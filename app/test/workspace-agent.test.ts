@@ -4187,6 +4187,36 @@ for (const [kind, { parts = {}, context = "", steps }] of Object.entries<{
     again.session.dispose();
   });
 
+for (const made of ["before", "after"] as const)
+  test(`Undo beside a message leaves an unsaved edit made ${made} it alone`, async () => {
+    const { session } = fixture();
+    const line = { key: "logic:0", content: "return; // My line" };
+    if (made === "before") session.drafts().stageTransaction([line]);
+    const before = session.model.capture().documents();
+    useAutoApply().setEnabled(true);
+    const { agent } = scriptedAgent(session, [
+      change("Notes", [{ key: "notes", content: "The Agent's notes" }]),
+      finishWith(),
+    ]);
+    await agent.send("Write notes");
+    const after = session.model.capture().documents();
+    assert.notDeepEqual(after, before);
+    if (made === "after") session.drafts().stageTransaction([line]);
+    const message = agent.current().messages.find((entry) => entry.commit)!.id;
+    const { version } = session.history.place;
+    for (const [move, documents] of [
+      ["undoMessage", before],
+      ["redoMessage", after],
+    ] as const) {
+      await agent[move](message);
+      assert.deepEqual(session.model.capture().documents(), documents);
+      assert.deepEqual(session.drafts().changes(), [line]);
+    }
+    // Its own step back when nothing came later, else a change of its own on top.
+    assert.equal(session.history.place.version === version, made === "before");
+    session.dispose();
+  });
+
 test("a change that leaves an error goes in, says so, and has its Undo beside the message", async () => {
   const { session } = fixture(undefined, false);
   await session.submit({

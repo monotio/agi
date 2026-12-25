@@ -362,6 +362,21 @@ test("Undo of the migration never adds a second entry on reopen", async () => {
   assert.equal(storedLogic0(stored), PRE_125_LOGIC0);
 });
 
+test("a line typed while an older game updates as it opens is the first thing Undo takes back", async () => {
+  const session = await open(await storedProject("script-size-typing"), []);
+  const drafts = session.drafts();
+  const logic0 = () => session.model.capture().documents()["logic:0"];
+  assert.equal(logic0(), PRE_125_LOGIC0);
+  drafts.stage([{ key: "notes", content: "Mine" }]);
+  await settle(session);
+  const updated = logic0();
+  assert.notEqual(updated, PRE_125_LOGIC0);
+  assert.equal((await session.undo())?.status, "draft");
+  assert.deepEqual(drafts.changes(), [{ key: "notes", content: null }]);
+  assert.equal(logic0(), updated);
+  session.dispose();
+});
+
 test("deleting the migrated line never adds a second entry on reopen", async () => {
   const projectId = await storedProject("script-size-delete");
   const admitted: Admitted = [];

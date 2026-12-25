@@ -309,6 +309,7 @@ function createSession(
       projectId,
       lifetime,
       currentImage: () => model.capture().documentId,
+      place: () => history.place,
       ...(transferFrom === undefined ? { savedHistory: acceptedHistory } : {}),
       canWrite: () => current() && journal.writeBlock === undefined && partDrafts?.store === store,
       read: (key) => model.capture().read(key)?.content,
@@ -494,7 +495,7 @@ function createSession(
         sameWorldGameContent(session.workingSnapshot().read("world")?.content, world.content)
       ) {
         const edited = world.content;
-        const result = await schedule(() =>
+        const result = await admission.schedule(() =>
           admission.apply({
             proposal: model.propose(model.capture(), "Edit launches", [
               {
@@ -758,20 +759,22 @@ function createSession(
     input.workingDocumentId === undefined &&
     journal.automaticWritesAllowed()
   )
-    void schedule(() =>
-      admission.apply({
-        proposal: model.propose(model.capture(), PROJECT_UPDATE_LABEL, updateChanges),
-        metadata: {
-          label: PROJECT_UPDATE_LABEL,
-          origin: "logic",
-          author: "creator",
-          time: Date.now(),
-        },
-        automatic: true,
-      }),
-    ).catch(() => {
-      /* Save status reports failures; reopening retries the stored old bytes. */
-    });
+    void admission
+      .schedule(() =>
+        admission.apply({
+          proposal: model.propose(model.capture(), PROJECT_UPDATE_LABEL, updateChanges),
+          metadata: {
+            label: PROJECT_UPDATE_LABEL,
+            origin: "logic",
+            author: "creator",
+            time: Date.now(),
+          },
+          automatic: true,
+        }),
+      )
+      .catch(() => {
+        /* Save status reports failures; reopening retries the stored old bytes. */
+      });
   return session;
 }
 /** The History entry an older authored game receives once (CHANGELOG 1.2.5). */

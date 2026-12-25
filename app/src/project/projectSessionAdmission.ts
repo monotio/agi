@@ -158,9 +158,16 @@ export function createProjectSessionAdmission(input: {
 }) {
   let pendingRestart: PendingProjectRestart | null = null;
   let pendingAdmission: PendingAdmission | undefined;
-  /** The version on the screen when Undo last took back an unsaved edit. */
-  let draftsUndoneAt: string | null = null;
   let admissionTail: Promise<void> | undefined;
+  /** The edit version when the running operation was asked for. Edits made since are later. */
+  let pressed: number | undefined;
+  function schedule<T>(operation: () => Promise<T>): Promise<T> {
+    const version = input.draftStore()?.editVersion() ?? 0;
+    return input.schedule(() => {
+      pressed = version;
+      return operation();
+    });
+  }
   const boundary = () =>
     input.boundary?.() ?? new Promise<void>((resolve) => setTimeout(resolve, 50));
 
@@ -175,7 +182,7 @@ export function createProjectSessionAdmission(input: {
       world: snapshot.read("world")?.content,
       read: (key: string) => snapshot.read(key)?.content,
     });
-    input.draftStore()?.rebase(step(before), step(after), updated);
+    input.draftStore()?.rebase(step(before), step(after), updated, pressed);
   }
   async function apply(options: ApplySessionEditOptions) {
     const {
@@ -221,10 +228,10 @@ export function createProjectSessionAdmission(input: {
       beforeCommit?.();
       const before = input.model.capture();
       const snapshot = input.model.apply(application);
-      rebaseDrafts(before, snapshot, updatedDrafts);
       if (action !== undefined) input.history.accept(action);
       else if (prospectiveHistory !== undefined) input.history.acceptRecorded(prospectiveHistory);
       else input.history.record(snapshot.documents(), metadata);
+      rebaseDrafts(before, snapshot, updatedDrafts);
       input.recordOperation({
         kind: "edit",
         changes: documentChanges.map((change) => ({
@@ -367,10 +374,10 @@ export function createProjectSessionAdmission(input: {
     const before = input.model.capture();
     const snapshot = input.model.apply(prepared.application);
     input.noteAcceptedChanges(changes);
-    rebaseDrafts(before, snapshot, updatedDrafts);
     if (action !== undefined) input.history.accept(action);
     else if (prospectiveHistory !== undefined) input.history.acceptRecorded(prospectiveHistory);
     else input.history.record(snapshot.documents(), metadata);
+    rebaseDrafts(before, snapshot, updatedDrafts);
     input.recordOperation({
       kind: "edit",
       ...(reviewedRenumbering === undefined ? {} : { reviewedRenumbering }),
@@ -517,6 +524,7 @@ export function createProjectSessionAdmission(input: {
       return pendingAdmission;
     },
     apply,
+    schedule,
     retryAdmission,
     activate,
     update(
@@ -528,7 +536,7 @@ export function createProjectSessionAdmission(input: {
       const drafts = reviewedRenumbering === undefined ? undefined : input.draftStore();
       const renumberDraftVersion = drafts?.editVersion();
       const beforeRenumber = drafts?.changes();
-      return input.schedule(() =>
+      return schedule(() =>
         apply({
           proposal: input.model.propose(input.model.capture(), "Update game", changes),
           metadata: { label: "Update game", origin: "logic", author: "creator", time: Date.now() },
@@ -542,10 +550,10 @@ export function createProjectSessionAdmission(input: {
       );
     },
     restartWithChanges() {
-      return input.schedule(() => activate("restart"));
+      return schedule(() => activate("restart"));
     },
     reenterRoom() {
-      return input.schedule(() => activate("reenter"));
+      return schedule(() => activate("reenter"));
     },
     submit(
       edit: { proposal: ProjectProposal; beforeCommit?: () => void } & Omit<
@@ -553,7 +561,7 @@ export function createProjectSessionAdmission(input: {
         "time"
       >,
     ) {
-      return input.schedule(() =>
+      return schedule(() =>
         apply({
           proposal: edit.proposal,
           metadata: {
@@ -576,7 +584,7 @@ export function createProjectSessionAdmission(input: {
       >,
     ) {
       const { proposal, beforeCommit, ...metadata } = edit;
-      return input.schedule(() =>
+      return schedule(() =>
         apply({
           proposal,
           metadata: { ...metadata, time: Date.now() },
@@ -585,16 +593,18 @@ export function createProjectSessionAdmission(input: {
         }),
       );
     },
-    /** Undo takes back an edit that waits, on `part` first, before a version of the game. */
+    /**
+     * Take back the latest step, an edit that waits or a version of the game. After a reopen the
+     * edits that wait go first, the one to `part` before the others.
+     */
     undo(part?: string) {
-      return input.schedule(async () => {
+      return schedule(async () => {
         const drafts = input.draftStore();
         await drafts?.ready;
-        if (drafts?.undo(part)) {
-          draftsUndoneAt = input.history.capture().cursor;
+        const edited = drafts?.next("undo") === "edit";
+        const action = edited ? undefined : input.history.undo(input.model);
+        if (action === undefined && drafts?.undo(part, !edited))
           return { status: "draft" as const, diagnostics: [] };
-        }
-        const action = input.history.undo(input.model);
         return action === undefined
           ? undefined
           : apply({
@@ -605,16 +615,12 @@ export function createProjectSessionAdmission(input: {
       });
     },
     redo() {
-      return input.schedule(async () => {
+      return schedule(async () => {
         const drafts = input.draftStore();
         await drafts?.ready;
-        // An edit taken back before the game went back returns after the game does.
-        const later =
-          drafts?.status().canUndo === false &&
-          input.history.capture().future.some((id) => id === draftsUndoneAt);
-        if (!later && drafts?.redo()) return { status: "draft" as const, diagnostics: [] };
-        if (drafts?.status().canUndo) return undefined;
-        const action = input.history.redo(input.model);
+        const next = drafts === undefined ? "version" : drafts.next("redo");
+        if (next === "edit" && drafts?.redo()) return { status: "draft" as const, diagnostics: [] };
+        const action = next === "version" ? input.history.redo(input.model) : undefined;
         return action === undefined
           ? undefined
           : apply({
@@ -625,7 +631,7 @@ export function createProjectSessionAdmission(input: {
       });
     },
     restore(id: string) {
-      return input.schedule(() => {
+      return schedule(() => {
         const metadata = { label: "Restore", author: "creator" as const, time: Date.now() };
         const action = input.history.restore(input.model, id, metadata);
         return apply({
