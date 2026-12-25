@@ -67,7 +67,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
       {
         id: "one-undo",
         title: "One Undo for everything",
-        body: "Undo takes back the latest step, whether you or the Agent made it. That is why deleting a room or a part no longer asks first.",
+        body: "Undo takes back the latest step, whether you or the Agent made it. It also brings back a room or a part you deleted.",
       },
       {
         id: "agent-applies",
