@@ -44,13 +44,18 @@ export function createProgressOwnership(ports: OwnershipPorts) {
       ports.changed(false);
     });
   }
-  /** Another tab opens the game: this one stops playing and stores no more progress. */
+  /**
+   * Another tab opens the game: this one stops playing and stores no more progress. A claim that
+   * still waits for its turn is called off.
+   */
   function giveUp(): void {
+    epoch++;
     generation = undefined;
     ports.changed(true);
   }
   function observe(key: string | null): void {
-    if (!target || key !== progressWriterKey(target.locator)) return;
+    // Without a claim there is none to lose, and one that waits comes after this news.
+    if (!target || generation === undefined || key !== progressWriterKey(target.locator)) return;
     if (!progressWriterMatches(ports.storage, target.locator, generation)) giveUp();
   }
   return {

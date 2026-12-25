@@ -95,6 +95,40 @@ test("the newest tab pauses the older owner, which can take the game back", asyn
   assert.deepEqual(notices, [false, true, false]);
 });
 
+test("a tab that hands its game over while its own claim waits stays without it", async () => {
+  const target = projectProgressTarget(testProjectId("both"), testRevision("both"), "initial")!;
+  const values = new Map<string, string>();
+  const waiting: (() => void)[] = [];
+  const notices: boolean[] = [];
+  const owner = createProgressOwnership({
+    storage: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    },
+    owner: "older",
+    lock: <T>(_key: string, action: () => T): Promise<T> =>
+      new Promise((resolve) => waiting.push(() => resolve(action()))),
+    changed: (lost) => notices.push(lost),
+  });
+  const claim = owner.acquire(target);
+  owner.giveUp();
+  waiting.shift()!();
+  await claim;
+  assert.deepEqual(notices, [true], "the game stays paused in the older tab");
+  assert.equal(owner.generation(), undefined);
+  assert.equal(values.size, 0, "the newer tab's progress has no second writer");
+
+  // Take back claims it again. News of the other tab's older claim does not call that off.
+  const back = owner.takeBack();
+  owner.observe(progressWriterKey(target.locator));
+  waiting.shift()!();
+  await back;
+  assert.deepEqual(notices, [true, false]);
+  assert.equal(owner.generation(), 1);
+});
+
 test("closing while an ownership claim waits does not publish a writer", async () => {
   const target = projectProgressTarget(
     testProjectId("close-game"),
