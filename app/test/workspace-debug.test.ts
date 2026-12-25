@@ -312,6 +312,23 @@ test("a breakpoint in a LOGIC with a waiting edit waits for the Update that brin
   h.debug.dispose();
 });
 
+test("a breakpoint on a line just typed stays there while the game still runs the old text", async () => {
+  let waiting = true;
+  const h = setup({ waits: () => waiting });
+  // Line 1 is a comment in the running LOGIC. In the editor it holds a statement by now.
+  await h.debug.runNext(() => h.debug.toggle(0, 1));
+  const lines = () => h.debug.state.breakpoints.map((point) => point.line);
+  // Update and restart arms the run while the edit is still on its way.
+  await h.debug.start();
+  assert.equal(h.requests.at(-1)?.type, "debugConfigure");
+  assert.deepEqual(lines(), [1]);
+  // Once the game has the text on the screen, the dot stands where it stops.
+  waiting = false;
+  await h.debug.runNext(() => h.debug.toggle(0, 3));
+  assert.deepEqual(lines(), [2, 3]);
+  h.debug.dispose();
+});
+
 test("a breakpoint stands on a line where the game stops, wherever the cursor was", async () => {
   const source = [
     "// inspect", // 1

@@ -165,14 +165,17 @@ export function createWorkspaceDebug(input: {
     state.statuses = [...reply.breakpoints];
     if (settle()) await configure();
   }
-  /** Each dot stands where the game stops, also when nothing runs at the cursor. */
+  /**
+   * Each dot stands where the game stops, also when nothing runs at the cursor. The game knows
+   * nothing yet about the lines of a LOGIC whose edit waits, so its dots stay.
+   */
   function settle(): boolean {
     const placed = new Map<string, DebugBreakpointSpec>();
     let changed = false;
     for (const point of state.breakpoints) {
       const { column, ...place } = point;
       const binding = state.statuses.find((row) => row.id === point.id)?.binding;
-      const reason = binding?.bound === false ? binding.reason : "";
+      const reason = binding?.bound === false && !input.waits?.(point.logic) ? binding.reason : "";
       let line = point.line;
       if (reason === "non-executable-line")
         line = statementLine(build.value, point.logic, line) ?? line;
