@@ -21,7 +21,11 @@ import {
 import { testProjectId, testRevision } from "./identity.ts";
 import { collectSegments } from "./worker-ctx.ts";
 import type { RoomLaunchRequest } from "../src/worker/roomLaunch.ts";
-import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
+import type {
+  WorkerControl,
+  WorkerInbound,
+  WorkerPresentation,
+} from "../src/worker/workerProtocol.ts";
 
 const GLOBAL = `if (v0 == 0) { new.room(1); }
 call.v(v0);
@@ -105,10 +109,13 @@ export async function create(
   } = {},
 ) {
   const control: WorkerControl[] = [];
+  /** Everything the page heard, in its order. */
+  const heard: (WorkerControl | WorkerPresentation)[] = [];
   let now = 0;
   const ctx = createWorkerContext({
     control: (message) => {
       control.push(message);
+      heard.push(message);
       if (message.type === "historyBatch")
         onWorkerMessage(ctx, {
           type: "historyAck",
@@ -116,7 +123,7 @@ export async function create(
           batch: message.batch.batch,
         });
     },
-    presentation: () => {},
+    presentation: (message) => heard.push(message),
     now: () => now,
     seedWord: () => 4711,
   });
@@ -173,7 +180,7 @@ export async function create(
     ctx.fns.historyFlush();
     return collectSegments(control);
   };
-  return { ctx, control, send, tick, update, cycles, segments };
+  return { ctx, control, heard, send, tick, update, cycles, segments };
 }
 
 /** The room of the game's own state, as Update and restart asks for it. */

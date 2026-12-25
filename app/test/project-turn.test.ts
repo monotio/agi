@@ -18,6 +18,8 @@ import {
   readProjectDocuments,
   compileProjectDocuments,
 } from "../../src/authoring/projectDocuments.ts";
+import { openContainer } from "../../src/container/container.ts";
+import { disassembleLogic } from "../../src/logic/disassembler.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { executeAgentTool } from "../../src/agent/tools.ts";
 import { submitAgentState, validateAgentState } from "../src/agent/projectTurn.ts";
@@ -174,11 +176,12 @@ const world = (rooms: Record<string, unknown>, rest: Record<string, unknown> = {
   JSON.stringify({ rooms, facts: {}, quests: {}, ...rest });
 
 /** A project with a finished room 2 that waits to go in, and what the creator does meanwhile. */
-function finishedRoom(id: string) {
+function finishedRoom(id: string, extra: Record<string, string> = {}) {
   const f = fixture(
     {
       world: world({ 1: { title: "Meadow", description: "Green.", exits: {} } }),
       "logic:9": "return;\n",
+      ...extra,
     },
     [],
   );
@@ -197,6 +200,12 @@ function finishedRoom(id: string) {
     session,
     tool,
     read,
+    /** A LOGIC as the game runs it, with every flag and variable by its number. */
+    running: (logic: number) => {
+      const files = session.model.capture().lastAdmissibleBuild!.files();
+      const payload = openContainer(files).getResource("logic", logic)!;
+      return disassembleLogic(payload, { dictionary: new Map() });
+    },
     rooms: () =>
       (JSON.parse(String(read("world"))) as { rooms: Record<string, { description: string }> })
         .rooms,
@@ -278,29 +287,120 @@ test("a finished room waits when the creator changed the same part, and goes in 
   }
 });
 
-test("a finished room waits when it and the creator named the same flag", async () => {
-  const { session, tool, creator, land, read } = finishedRoom("room-same-flag");
+const bindings = (names: Record<string, readonly [kind: string, num: number]>) =>
+  JSON.stringify(
+    Object.fromEntries(Object.entries(names).map(([name, [kind, num]]) => [name, { kind, num }])),
+  );
+const reserve = (name: string, kind: string, id: number) => ({ bindings: null, name, kind, id });
+const bothUse = (what: string) => ({
+  message: `You and the room both use ${what}. Your version stays. Undo it and Retry, or discard.`,
+});
+const KINDS = {
+  flag: { letter: "f", field: "flags", value: true, set: (it: string) => `set(${it});\n` },
+  variable: {
+    letter: "v",
+    field: "vars",
+    value: 1,
+    set: (it: string) => `assignn(${it}, 1);\n`,
+  },
+} as const;
+
+for (const kind of ["flag", "variable"] as const)
+  for (const creator of ["its number", "a new name", "an older name"] as const)
+    test(`a finished room takes another ${kind} when the creator started to use the same one by ${creator}`, async () => {
+      const { letter, field, value, set } = KINDS[kind];
+      const f = finishedRoom(`room-${kind}-${creator.replaceAll(" ", "-")}`, {
+        bindings: bindings({ old_lamp: [kind, 50] }),
+      });
+      try {
+        await f.session.ready;
+        f.tool("reserve_name", reserve("hall_seen", kind, 60));
+        f.tool("write_logic", { room: 2, source: set("hall_seen") + enter("The hall.") });
+        const seen = { ...entry("Hall seen", 2), expect: { [field]: [{ id: 60, value }] } };
+        f.tool("write_game_tests", { mode: "merge", names: null, tests: [seen] });
+        await f.creator(
+          creator === "its number"
+            ? { key: "logic:9", content: set(`${letter}60`) + "return;\n" }
+            : {
+                key: "bindings",
+                content: bindings(
+                  creator === "a new name"
+                    ? { old_lamp: [kind, 50], lamp_lit: [kind, 60] }
+                    : { old_lamp: [kind, 60] },
+                ),
+              },
+        );
+        const names = () =>
+          JSON.parse(String(f.read("bindings"))) as Record<string, { num: number }>;
+        const mine = names();
+        assert.equal((await f.land())?.status, "committed");
+        const { hall_seen: room, ...others } = names();
+        assert.deepEqual(others, mine, "the creator's names keep their numbers");
+        assert.ok(room!.num >= 32 && ![50, 60].includes(room!.num));
+        const source = f.running(2);
+        assert.match(
+          source,
+          new RegExp(`\\b${letter}${room!.num}\\b`),
+          "the game uses the new one",
+        );
+        assert.doesNotMatch(source, new RegExp(`\\b${letter}60\\b`));
+        const { tests } = JSON.parse(String(f.read("tests"))) as { tests: { expect: unknown }[] };
+        assert.match(JSON.stringify(tests[0]!.expect), new RegExp(`"id":${room!.num}\\b`));
+      } finally {
+        f.session.dispose();
+      }
+    });
+
+for (const [why, source, atDoor] of [
+  ["its LOGIC has the number itself", "set(f60);\n", false],
+  ["its LOGIC has both the name and the number", "set(hall_seen);\nreset(f60);\n", false],
+  ["its LOGIC finds flags by a number", "assignn(v90, 60);\nset.v(v90);\nset(hall_seen);\n", false],
+  ["the game has its LOGIC already", "set(hall_seen);\n", true],
+] as const)
+  test(`a finished room waits when the creator started to use the same flag and ${why}`, async () => {
+    const f = finishedRoom(`room-waits-${why.replaceAll(" ", "-").toLowerCase()}`);
+    try {
+      await f.session.ready;
+      f.tool("reserve_name", reserve("hall_seen", "flag", 60));
+      f.tool("write_logic", { room: 2, source: source + enter("The hall.") });
+      await f.creator({ key: "bindings", content: bindings({ lamp_lit: ["flag", 60] }) });
+      const before = f.session.model.capture().documentId;
+      await assert.rejects(f.land({ atDoor, checkOnly: atDoor }), bothUse("flag 60"));
+      assert.equal(f.session.model.capture().documentId, before, "nothing of the room went in");
+      await f.session.undo();
+      assert.equal((await f.land({ atDoor }))?.status, "committed");
+      assert.equal(JSON.parse(String(f.read("bindings"))).hall_seen.num, 60);
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+test("a finished room shares the numbers that the game had before, and the interpreter's own", async () => {
+  const f = finishedRoom("room-shared-numbers", { "logic:9": "set(f50);\nreturn;\n" });
   try {
-    await session.ready;
-    const flag = (name: string, id: number) => ({ bindings: null, name, kind: "flag", id });
-    tool("reserve_name", flag("hall_seen", 60));
-    await creator({
-      key: "bindings",
-      content: JSON.stringify({ lamp_lit: { num: 60, kind: "flag" } }),
-    });
-    await assert.rejects(land(), /both changed Game state\. Your version stays/);
-    assert.equal(read("logic:2"), undefined);
-    await creator({
-      key: "bindings",
-      content: JSON.stringify({ lamp_lit: { kind: "flag", num: 61 } }),
-    });
-    assert.equal((await land())?.status, "committed");
-    assert.deepEqual(JSON.parse(String(read("bindings"))), {
-      hall_seen: { kind: "flag", num: 60 },
-      lamp_lit: { kind: "flag", num: 61 },
-    });
+    await f.session.ready;
+    const both = "set(f50);\nset(f15);\nassignn(v19, 0);\n";
+    f.tool("write_logic", { room: 2, source: both + enter("The hall.") });
+    f.tool("reserve_name", reserve("hero_view", "view", 0));
+    await f.creator(
+      { key: "logic:9", content: `reset(f50);\n${both}return;\n` },
+      { key: "bindings", content: bindings({ walker: ["view", 0] }) },
+    );
+    assert.equal((await f.land())?.status, "committed");
   } finally {
-    session.dispose();
+    f.session.dispose();
+  }
+});
+
+test("a finished room waits when it and the creator gave names to the same new VIEW", async () => {
+  const f = finishedRoom("room-same-view");
+  try {
+    await f.session.ready;
+    f.tool("reserve_name", reserve("mug", "view", 77));
+    await f.creator({ key: "bindings", content: bindings({ cup: ["view", 77] }) });
+    await assert.rejects(f.land(), bothUse("VIEW 77"));
+  } finally {
+    f.session.dispose();
   }
 });
 

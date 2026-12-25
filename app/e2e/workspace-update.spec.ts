@@ -12,6 +12,7 @@ import {
   workspaceSaved,
   textHook,
 } from "./engineProbe.ts";
+import { open, start } from "./pictureWorkspaceShared.ts";
 import {
   openWorkspaceLogic,
   replaceWorkspaceDocument,
@@ -377,6 +378,52 @@ test("Update never asks: a new item name keeps the moment, and a removed item st
       .poll(async () => JSON.parse(await runningWorkspaceDocument(page, "inventory")).length)
       .toBe(names.length);
   }
+});
+
+/** The colour near the top left of a room's small picture, in the parts list or on the World map. */
+const roomFace = (page: Page, selector: string) =>
+  page.evaluate(async (selector) => {
+    const shown = document.querySelector(selector);
+    const source = shown?.getAttribute("src") ?? shown?.getAttribute("href");
+    if (!source) return "none";
+    const picture = new Image();
+    picture.src = source;
+    await picture.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(picture, 10, 10, 1, 1, 0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+  }, selector);
+
+test("an Update into another room gives that room its own small picture @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  await workspaceSaved(page);
+  const [sky, garden] = ["85,85,255", "0,170,170"];
+  for (const [room, name] of [
+    [8, "Garden"],
+    [1, "Home"],
+  ] as const) {
+    await open(page, `part-room:${room}:logic`);
+    const source = await runningWorkspaceDocument(page, `logic:${room}`);
+    const edited = source.replace("accept.input();", `accept.input(); reset(f9${room});`);
+    expect(edited).not.toBe(source);
+    await replaceWorkspaceDocument(page, `logic:${room}`, edited, false);
+    await page.getByTestId("workspace-update").click();
+    await expect(page.getByTestId("workspace-updated")).toContainText(`${name} restarted`);
+    expect((await textHook(page)).room).toBe(room);
+    await expect
+      .poll(() => roomFace(page, `[data-testid="part-room:${room}"] img`))
+      .toBe(room === 8 ? garden : sky);
+  }
+  // Home was drawn last; Garden keeps what it showed when it was entered.
+  expect(await roomFace(page, '[data-testid="part-room:8"] img')).toBe(garden);
+  await page.getByTestId("btn-world-map").click();
+  await expect.poll(() => roomFace(page, '[data-testid="map-node-8"] image')).toBe(garden);
+  await expect.poll(() => roomFace(page, '[data-testid="map-node-1"] image')).toBe(sky);
 });
 
 test("a download holds the last update whole while the game waits to restart", async ({ page }) => {

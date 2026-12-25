@@ -5,10 +5,25 @@ import { createWorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
+import { WorkerQueryTimeoutError } from "../src/engine/workerQueries.ts";
 import { createMainProjectAdmission } from "../src/engine/mainProjectAdmission.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer, openContainer } from "../../src/container/container.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { AgentSession } from "../src/agent/agentSession.ts";
+import {
+  refreshProjectAgent,
+  submitAgentState,
+  validateAgentState,
+} from "../src/agent/projectTurn.ts";
+import { createAgentSessionState } from "../../src/agent/agentState.ts";
+import { buildObjectFile } from "../../src/authoring/inventory.ts";
+import { readProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
+import { assembleLogic } from "../../src/logic/assembler.ts";
+import { buildWordsTok, parseWordsTok } from "../../src/logic/words.ts";
+import { STANDARD_NAV_WORDS } from "../../src/template/template.ts";
+import { providerSse } from "../../test/provider-stream.ts";
 import { decodeTextRows } from "../src/project/gameTypes.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
 import type {
@@ -18,18 +33,13 @@ import type {
   WorkerQueryFn,
 } from "../src/worker/workerProtocol.ts";
 
-test("an authored room answer joins History and keeps its parked print in every frame", async () => {
-  const roomSource =
-    'if (isset(f5)) { assignn(v50,2); load.pic(v50); draw.pic(v50); show.pic(); print("You stand in generated room 2."); } return;';
-  const documents = {
-    "logic:0": "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;",
-    words: "[]",
-  };
-  const compiled = compileProjectDocuments({
-    files: Object.fromEntries(createContainer().files),
-    documents,
-    profileId: "2.936",
-  });
+/** A game in Create, on the real worker, whose hero stands at the door of room 2. */
+async function gameAtTheDoor(
+  id: string,
+  files: Record<string, Uint8Array>,
+  documents: Readonly<Record<string, string | Uint8Array>>,
+) {
+  const compiled = compileProjectDocuments({ files, documents, profileId: "2.936" });
   const messages: WorkerControl[] = [];
   const frames: Extract<WorkerPresentation, { type: "frame" }>[] = [];
   let now = 0;
@@ -42,10 +52,11 @@ test("an authored room answer joins History and keeps its parked print in every 
     seedWord: () => 1,
   });
   ctx.host = createEngineHost(ctx);
+  const words = compiled.files().get("WORDS.TOK");
   onWorkerMessage(ctx, {
     type: "boot",
     files: Object.fromEntries(compiled.files()),
-    words: [],
+    words: words ? parseWordsTok(words).map(({ word, id }) => [word, id]) : [],
     profile: "2.936",
     authorRooms: true,
     projectMode: "create",
@@ -54,20 +65,25 @@ test("an authored room answer joins History and keeps its parked print in every 
   ctx.fns.stopTimers();
   const ack = messages.find((message) => message.type === "booted");
   assert.ok(ack?.type === "booted" && ack.projectAdmission);
+  const { projectAdmission } = ack;
   let queryId = 100;
+  /** While set, the game takes an update and its word about it never comes back. */
+  const lost = { updates: false };
   const query = (async (type, extra) => {
     const id = ++queryId;
     onWorkerMessage(ctx, { type, id, ...extra } as WorkerInbound);
+    if (lost.updates && (type === "previewUpdate" || (extra && "transactionId" in extra)))
+      throw new WorkerQueryTimeoutError(id, type);
     return messages.findLast((message) => "id" in message && message.id === id);
   }) as WorkerQueryFn;
   const admission = createMainProjectAdmission({
-    ...ack.projectAdmission,
+    ...projectAdmission,
     query,
     current: () => ctx.run.engine !== null,
   });
   const session = openProjectSession({
     data: {
-      projectId: requireProjectId("agent-room-worker"),
+      projectId: requireProjectId(id),
       title: "Room",
       authoredAt: "",
       files: Object.fromEntries(compiled.files()),
@@ -101,6 +117,39 @@ test("an authored room answer joins History and keeps its parked print in every 
     (message) => message.type === "hostRequest" && message.op === "room",
   );
   assert.ok(request?.type === "hostRequest");
+  const answer = (response: string) =>
+    onWorkerMessage(ctx, {
+      type: "hostAnswer",
+      generation: ctx.run.generation,
+      id: request.id,
+      response,
+    });
+  return { compiled, ctx, frames, projectAdmission, query, lost, session, answer };
+}
+
+/** What the Agent answers when `files` hold its room 2. */
+function roomTwoOf(files: ReadonlyMap<string, Uint8Array>): string {
+  const image = openContainer(files);
+  const resources = (["logic", "picture"] as const).map((kind) => ({
+    kind,
+    num: 2,
+    data: Array.from(image.getResource(kind, 2)!),
+  }));
+  return JSON.stringify({ room: 2, resources });
+}
+
+test("an authored room answer joins History and keeps its parked print in every frame", async () => {
+  const roomSource =
+    'if (isset(f5)) { assignn(v50,2); load.pic(v50); draw.pic(v50); show.pic(); print("You stand in generated room 2."); } return;';
+  const documents = {
+    "logic:0": "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;",
+    words: "[]",
+  };
+  const { compiled, ctx, frames, projectAdmission, query, session, answer } = await gameAtTheDoor(
+    "agent-room-worker",
+    Object.fromEntries(createContainer().files),
+    documents,
+  );
   const base = session.model.capture();
   const changes = [
     { key: "logic:2", content: roomSource },
@@ -111,20 +160,7 @@ test("an authored room answer joins History and keeps its parked print in every 
     documents: { ...documents, "logic:2": roomSource, "picture:2": "vis 2\nfill 0,0\nend\n" },
     profileId: "2.936",
   });
-  const image = openContainer(candidate.files());
-  onWorkerMessage(ctx, {
-    type: "hostAnswer",
-    generation: ctx.run.generation,
-    id: request.id,
-    response: JSON.stringify({
-      room: 2,
-      resources: ["logic", "picture"].map((kind) => ({
-        kind,
-        num: 2,
-        data: Array.from(image.getResource(kind as "logic" | "picture", 2)!),
-      })),
-    }),
-  });
+  answer(roomTwoOf(candidate.files()));
   ctx.fns.postFrame();
   assert.equal(ctx.run.engine!.modalKind, "print");
   const parked = ctx.run.engine!.getPresentation().text;
@@ -153,7 +189,7 @@ test("an authored room answer joins History and keeps its parked print in every 
   }
   const cursor = session.history.capture().cursor;
   const lateAdmission = createMainProjectAdmission({
-    ...ack.projectAdmission,
+    ...projectAdmission,
     query,
     current: () => ctx.run.engine !== null,
     acceptedImage: () => session.model.capture().lastAdmissibleBuild,
@@ -189,3 +225,121 @@ test("an authored room answer joins History and keeps its parked print in every 
   session.dispose();
   ctx.fns.stopTimers();
 });
+
+test("a second try saves the room when the game took the first one and its word was lost", async () => {
+  const files = Object.fromEntries(createContainer().files);
+  const documents = {
+    "logic:0": "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;",
+    words: "[]",
+  };
+  const room = { "logic:2": "return;", "picture:2": "vis 2\nfill 0,0\nend\n" };
+  const { ctx, lost, session, answer } = await gameAtTheDoor("lost-word", files, documents);
+  try {
+    await session.ready;
+    const made = { ...documents, ...room };
+    answer(
+      roomTwoOf(compileProjectDocuments({ files, documents: made, profileId: "2.936" }).files()),
+    );
+    const changes = Object.entries(room).map(([key, content]) => ({ key, content }));
+    const submit = () =>
+      session.submitPreparedRoom({
+        proposal: session.model.propose(session.model.capture(), "Room 2", changes),
+        label: "Room 2",
+        author: "agent",
+        origin: "agent",
+      });
+    lost.updates = true;
+    await assert.rejects(submit, WorkerQueryTimeoutError);
+    assert.equal(session.model.capture().read("logic:2"), undefined);
+    lost.updates = false;
+    assert.equal((await submit()).status, "committed");
+    assert.equal(session.model.capture().read("logic:2")!.content, "return;");
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
+
+/** The files of an imported game, whose own tools wrote its words and items differently. */
+function importedFiles(): Record<string, Uint8Array> {
+  const container = createContainer();
+  const logic = "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;";
+  container.putResource("logic", 0, assembleLogic(logic, { dictionary: new Map() }).payload);
+  const words = STANDARD_NAV_WORDS.flatMap((group, index) =>
+    group.map((word) => ({ word, id: 20 + index })),
+  );
+  const longer = (bytes: Uint8Array) => Uint8Array.from([...bytes, 0]);
+  container.putFile("WORDS.TOK", longer(buildWordsTok(words)));
+  container.putFile("OBJECT", longer(buildObjectFile([{ name: "a key", startingRoom: 1 }])));
+  return Object.fromEntries(container.files);
+}
+
+const LAMP = { mode: "merge", item: { id: null, name: "a lamp", location: "room", room: 2 } };
+const LOOK = { words: ["look"], groups: null, ignored: null };
+for (const [adds, calls] of [
+  ["no word or item", []],
+  ["only words that it has", [["write_words", LOOK]]],
+  ["a word", [["write_words", { ...LOOK, words: ["lamp"] }]]],
+  ["an item", [["write_objects", LAMP]]],
+] as const)
+  test(`the room that AI makes for an imported game is in the game and in the project alike (it adds ${adds})`, async (t) => {
+    const files = importedFiles();
+    const { documents } = readProjectDocuments({ files, profileId: "2.936" });
+    const { ctx, session, answer } = await gameAtTheDoor("imported-room", files, documents);
+    try {
+      await session.ready;
+      let replies = 0;
+      const call = ([name, input]: readonly [string, unknown], index: number) => ({
+        type: "function_call",
+        call_id: `call-${replies}-${index}`,
+        name,
+        arguments: JSON.stringify(input),
+      });
+      t.mock.method(globalThis, "fetch", async () => {
+        const output =
+          ++replies === 1
+            ? [
+                ["write_logic", { room: 2, source: "if (isset(f5)) { load.pic(v0); } return;" }],
+                ["write_picture", { room: 2, source: "vis 3\nfill 0,0\nend\n" }],
+                ...calls,
+              ]
+            : [["finish", { testReasons: null }]];
+        const reply = { id: `${replies}`, output: (output as [string, unknown][]).map(call) };
+        return new Response(providerSse("openai", reply), {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      });
+      const author = new AgentSession(
+        { provider: "openai", apiKey: "placeholder", model: "gpt-6-sol" },
+        () => {},
+        createAgentSessionState(),
+      );
+      const base = refreshProjectAgent(session, author.state, "2.936");
+      const response = await author.handle({ op: "room", context: { room: 2, from: 1 } });
+      const changes = validateAgentState(base, author.state, "2.936", true);
+      answer(response);
+      const result = await submitAgentState({
+        session,
+        base,
+        state: author.state,
+        profileId: "2.936",
+        label: "Room 2",
+        room: { changes, atDoor: true },
+      });
+      assert.equal(result?.status, "committed");
+      const project = session.model.capture().lastAdmissibleBuild!;
+      const running = computeResourceRevision(Object.fromEntries(ctx.run.engine!.containerFiles));
+      assert.equal(running, project.identity.revision);
+      const words = parseWordsTok(project.files().get("WORDS.TOK")!);
+      assert.equal(
+        words.some(({ word }) => word === "lamp"),
+        adds === "a word",
+      );
+      if (adds === "no word or item")
+        for (const name of ["WORDS.TOK", "OBJECT"])
+          assert.deepEqual(project.files().get(name), files[name], `${name} stays as it was`);
+    } finally {
+      session.dispose();
+      ctx.fns.stopTimers();
+    }
+  });

@@ -445,6 +445,11 @@ let modeChange = 0;
 let claimKeyboard = false;
 let modeKeyboard = false;
 watch(shell.mode, async (mode, previous) => {
+  // A room that waits on its card belongs to this run, and Play starts another one.
+  if (mode === "play" && engine.unsavedRoom() === "waiting" && shellBridge.roomKeepsGame()) {
+    shell.setMode(previous);
+    return;
+  }
   const change = ++modeChange;
   playAgent.retire();
   releaseMovement();

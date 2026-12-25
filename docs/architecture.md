@@ -119,9 +119,11 @@ when validation succeeds.
 Restart and re-entry publish the running identity only after worker acknowledgement. Re-entry
 preserves global state through `new.room`; room LOGIC controls subsequent actor
 placement and side effects. An Update that restarts a room with the game's own state
-goes on in the open rewind segment, as the changed image and a room entry
-(`restartInSegment`, `app/src/worker/hostRequests.ts`). Every other action opens a segment with
-the admitted image, retaining the preceding run and its queued recording batches.
+continues in the open rewind segment, as the changed image and a room entry
+(`restartInSegment`, `app/src/worker/hostRequests.ts`). The entry's first pass runs with the Update,
+also while the game is paused, so the page and the timeline show the new room from the start. Every
+other action opens a segment with the admitted image, retaining the preceding run and its queued
+recording batches.
 
 A game that stops on an error ends its segment at the last moment outside the pass that threw
 (`historyStop`, `app/src/worker/history.ts`), so the timeline plays to its end, and a rewind keeps
@@ -259,8 +261,8 @@ runs apply the same merge to the Agent's proposed tests first.
 4. The provider conversation (`agent/llmClient.ts`) calls tools through `executeAgentToolAsync` (`src/agent/tools.ts`), which refuses any tool outside the session's allowlist.
 5. Each tool validates what it writes: logic goes through the assembler (`src/logic/assembler.ts`), pictures and views through their compilers, and the `finish` tool runs the tests last, as Apply would leave them, against all prepared edits and pending proposals. A turn that hands over no documents keeps its answer without a handover check or test status. That check belongs to the Agent handover: creator approval, partial approval and test saves never rerun it, and proposal labels never become finish notes. The Agent may finish with red tests when its `testReasons` give every failing test a reason; its result and reply start with the test status, followed by each `test: reason` as written, which review shows again. The Agent never weakens a test on its own; a test change the creator asks for is proposed, `testReasons` say why each existing test changed, and review shows the test before and after. Existing test edits or deletions need the creator's Apply even when changes apply automatically. Direct room and power-up turns refuse those edits and keep game edits available. Creator test and game writes remain free.
 6. The gate: `turnBaseGuard` (`authoring/useAuthoringController.ts`) records the revision the turn builds on, and `requireSaved` (`project/projectTransaction.ts`) refuses the turn before it spends if the stored project moved on, and without an open project again before its room lands. Test saves and test Undo leave the turn current.
-7. `prepareRoomPatch` (`src/agent/roomPatch.ts`) checks the room as a whole, the answer returns in `hostAnswer`, and the worker checks it again before `Engine.patchResources` resumes `new.room`.
-8. For an owned project, the controller validates the complete candidate through `ProjectSession`. A finished room, from the World map or at the hero's door, goes in beside what the creator changed since the turn began (`submitAgentState` in `agent/projectTurn.ts`). Tests merge by name, and the plan, bindings, music and images entry by entry, as unsaved edits do (`projectDocumentMerge.ts`). When both changed the same LOGIC, PICTURE, VIEW, SOUND, Words, Objects or Notes, the same merged entry outside the plan, or gave two names to one flag or variable, the creator's version stays and the room waits on its card with Retry and Discard. So does a room that no longer fits the project, and a room at the door when Undo or Redo changed the game's bytes, because the running game goes on with the bytes it has. Retry checks the finished room against the project of that moment and never asks the model again. AI settings and a history version still refuse a project that changed. After the room answer resumes the worker, `mainProjectAdmission.ts` verifies the exact landed resource revision before recording one History commit and saving the background task chat. Detached compatibility services retain `writeOverSaved` and `confirmSaved`.
+7. `prepareRoomPatch` (`src/agent/roomPatch.ts`) checks the room as a whole, the answer returns in `hostAnswer`, and the worker checks it again before `Engine.patchResources` resumes `new.room`. The answer holds WORDS.TOK only when the room adds words and OBJECT only when it changes them, as the exact bytes that the project gets: a game made with other tools can spell the same content differently.
+8. For an owned project, the controller validates the complete candidate through `ProjectSession`. A finished room, from the World map or at the hero's door, goes in beside what the creator changed since the turn began (`submitAgentState` in `agent/projectTurn.ts`). Tests merge by name, and the plan, bindings, music and images entry by entry, as unsaved edits do (`projectDocumentMerge.ts`). When both changed the same LOGIC, PICTURE, VIEW, SOUND, Words, Objects or Notes, or the same merged entry outside the plan, the creator's version stays and the room waits on its card with Retry and Discard. When both started to use the same flag or variable, by name or by number, a room from the World map moves its own to a free number (`apartFromCreator`). It waits when its LOGIC has the number itself, when both named the same new resource, and at the hero's door, where the game has its LOGIC already. So does a room that no longer fits the project, and a room at the door when Undo or Redo changed the game's bytes, because the running game goes on with the bytes it has. Retry checks the finished room against the project of that moment and never asks the model again. AI settings and a history version still refuse a project that changed. After the room answer resumes the worker, `mainProjectAdmission.ts` verifies the exact landed resource revision before recording one History commit and saving the background task chat. When the project cannot take a room that the game has already, the controller tries once more by itself and then keeps the finished room on the card with Retry and Discard while the game waits (`keepAnsweredRoom`). The Agent's own state takes the room only from the project. Detached compatibility services retain `writeOverSaved` and `confirmSaved`.
 
 **A PICTURE edit becomes bytes**
 
@@ -309,9 +311,10 @@ Invalid source remains a draft while the admitted game runs. Update sends the ch
 admission and adds one History step. The worker compares two hidden arrivals in the running room
 (`app/src/worker/roomArrival.ts`), one on the new files and one that takes them after its first cycle.
 When both show, sound and set the same, the running game takes the files at its next message or
-completed cycle; otherwise, or when it cannot tell, the room starts again. Undo, Redo, Restore and
-an Agent change choose the same way. Any change that goes into a game that stopped on an error starts
-its room again. Every editor shares the same update and history owner.
+completed cycle; otherwise, or when it cannot tell within half a second, the room starts again. A
+room that LOGIC 0 runs without a LOGIC of its own has no start, so the game takes the files where it
+stands. Undo, Redo, Restore and an Agent change choose the same way. Any change that goes into a game
+that stopped on an error starts its room again. Every editor shares the same update and history owner.
 
 **Where authority lives.** Each of these is a check in code:
 
