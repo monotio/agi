@@ -101,7 +101,7 @@ for (const [width, height] of [
             const model = editor.getModel()!;
             return monaco.editor
               .getModelMarkers({ resource: model.uri })
-              .filter((marker) => marker.message.includes("picture:1"))
+              .filter((marker) => marker.message.includes("There is no PICTURE 1."))
               .map((marker) => ({
                 operand: model.getValueInRange(marker),
                 startLineNumber: marker.startLineNumber,
@@ -119,8 +119,11 @@ for (const [width, height] of [
       await parts(page);
       await page.getByTestId("part-problems").click();
       const problems = page.getByTestId("workspace-problems");
-      await expect(problems).toContainText("picture:1");
-      await problems.getByRole("button", { name: /picture:1.*load.pic/ }).click();
+      await expect(problems).toContainText("There is no PICTURE 1.");
+      await problems
+        .getByRole("button", { name: /There is no PICTURE 1\./ })
+        .first()
+        .click();
       await expect.poll(selection).toBe("v50");
       await parts(page);
       await page.getByRole("button", { name: "Add a picture", exact: true }).click();
