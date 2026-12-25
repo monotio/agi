@@ -68,8 +68,9 @@ back every step, also the ones the Agent made.
 - **Start over** no longer ends a room that AI makes or that waits for you.
 - A door that follows a picture item moves with it.
 - Your own edit stays when the Agent changes the same lines, until you choose. Undo and
-  Redo keep working while it waits, and Redo never takes away what the Agent changed
-  since.
+  Redo keep working while it waits. A new change ends Redo, also when the Agent makes it.
+- A change that the Agent makes while you press **Update**, or while another game opens,
+  is kept.
 - Replacing one answer in an imported room no longer changes another one that shares
   its message.
 - A download always holds one version of your game, the last one that was saved.
