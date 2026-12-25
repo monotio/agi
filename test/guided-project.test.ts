@@ -235,16 +235,19 @@ if (isset(new_room)) {
     assert.deepEqual(bindings.pic_num, { kind: "variable", num: 33 }, "v32 stays with the draft");
   });
 
-  test("refuses when a draft source's variable access is unprovable", () => {
+  test("the picture variable is the highest that no LOGIC names when a draft reaches variables by number", () => {
     const { ctx, draft } = workspace("starter");
-    draft.edit("logic:9", "lindirectn(v40, 3);\nreturn;\n", 0);
+    draft.edit("logic:9", "lindirectn(v40, 3);\nassignn(v255, 1);\nreturn;\n", 0);
+    const op = mustPrepare(prepareGuidedAddRoom(ctx, { title: "Safe room" }));
+    const bindings = JSON.parse(op.changes.find((c) => c.key === "bindings")!.content as string);
+    assert.deepEqual(bindings.pic_num, { kind: "variable", num: 254 });
+  });
+
+  test("a new room waits while another LOGIC has a mistake", () => {
+    const { ctx, draft } = workspace("starter");
+    draft.edit("logic:9", "nonsense(v40, 3);\nreturn;\n", 0);
     const op = prepareGuidedAddRoom(ctx, { title: "Safe room" });
-    assert.equal(op.ok, false);
-    if (!op.ok) {
-      assert.equal(op.code, "custom-code");
-      assert.equal(op.key, "logic:9");
-      assert.match(op.message, /indirect variable access/);
-    }
+    assert.equal(!op.ok && op.message, "LOGIC 9 has a mistake. Fix it, then try again.");
   });
 
   test("a variable binding reservation keeps the picture variable off it", () => {

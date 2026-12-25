@@ -28,6 +28,9 @@ if (isset(f5)) {
   accept.input();
 }
 if (said("look", "tree")) { print("A tall tree."); }
+if (isset(f40)) {
+  if (said("open", "door")) { print("It is locked."); }
+}
 return;
 `;
 
@@ -36,7 +39,7 @@ async function importGame(page: Page): Promise<void> {
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
     documents: {
-      "logic:0": "if (!isset(f200)) { set(f200); new.room(1); } call.v(v0);",
+      "logic:0": "if (!isset(f200)) { set(f200); new.room(1); v40 = 60; set.v(v40); } call.v(v0);",
       "logic:1": room(1, 60),
       "logic:2": room(2, 30),
       "picture:1": "vis 2\nfill 0,0\nend",
@@ -45,6 +48,8 @@ async function importGame(page: Page): Promise<void> {
       words: JSON.stringify([
         ["look", 100],
         ["tree", 101],
+        ["open", 102],
+        ["door", 103],
       ]),
       inventory: "[]",
     },
@@ -102,8 +107,16 @@ for (const width of [1280, 390] as const)
     await hero.getByRole("button", { name: "Cancel", exact: true }).click();
 
     const answer = await openForm(page, "response");
-    await answer.getByLabel("When the player types…", { exact: true }).fill("look at the moon");
+    const sentence = answer.getByLabel("When the player types…", { exact: true });
+    await sentence.fill("open the door");
     await answer.getByLabel("The game says…", { exact: true }).fill("The moon is full.");
+    // The room answers that inside another if. The form says where, and Add stays open to use.
+    const note = answer.getByText("Line 20 can already answer “open door”.", { exact: true });
+    await expect(note).toBeVisible();
+    await expect(answer.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+    await shot("already");
+    await sentence.fill("look at the moon");
+    await expect(note).toBeHidden();
     await expect(answer.getByTestId("guided-parser-check")).toContainText("look moon");
     await shot("answer");
     await answer.getByRole("button", { name: "Add", exact: true }).click();
@@ -140,4 +153,22 @@ test("a word that an imported game misses is taught and answered in Words", asyn
   await expect(teach).toBeHidden();
   await workspaceUpdated(page);
   expect(await workspaceDocument(page, "logic:1")).toContain('if (said("look", "moon"))');
+});
+
+test("a sentence plays a sound in an imported game that sets flags by number", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await importGame(page);
+  await page.getByTestId("part-room:1").click();
+  const original = await untouched(page, "logic:1");
+  const form = await openForm(page, "play-sound");
+  await form.getByLabel("When the player types…", { exact: true }).fill("ring the bell");
+  await form.getByRole("button", { name: "Discovery", exact: true }).click();
+  await reviewShot(page, "imported-sound-1280");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  await workspaceUpdated(page);
+  expect(await workspaceDocument(page, "logic:1")).toContain('if (said("ring", "bell"))');
+  await page.getByTestId("workspace-undo").click();
+  await workspaceUpdated(page);
+  await expect.poll(() => untouched(page, "logic:1")).toBe(original);
 });

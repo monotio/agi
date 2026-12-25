@@ -89,7 +89,7 @@ import { expandProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
-import { allocateProjectIds } from "./resourceAllocation.ts";
+import { freeStateId } from "./resourceAllocation.ts";
 import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import {
   BOILERPLATE_PART_LABEL,
@@ -167,6 +167,8 @@ export interface PreparedGuidedOperation {
   readonly showCode: readonly GuidedSourcePreview[];
   /** Where a door puts the hero: the spot asked for, or the place beside a door there. */
   readonly arrival?: Spot;
+  /** What the form says beside its buttons; it stops nothing. */
+  readonly note?: string;
   /** Commit through the issuing draft's atomic apply: one undoable transaction. */
   apply(): ReturnType<ProjectDraft["apply"]>;
 }
@@ -635,8 +637,8 @@ function salvageStateUse(
 
 /**
  * One fresh flag/variable number through the real allocation context: the
- * compiled image's operand scan (which itself refuses indirect access) plus
- * an operand-aware scan over draft logic sources the image cannot see.
+ * compiled image's operand scan plus an operand-aware scan over draft logic
+ * sources the image cannot see.
  */
 function allocateState(
   img: GuidedImage,
@@ -645,30 +647,23 @@ function allocateState(
   stateKind: "flag" | "variable",
   inFlight: Bindings,
 ): { num: number } | GuidedRefusal {
-  const extra = new Set<number>();
-  const numbers = inFlight;
+  const named = new Set<number>();
+  let byNumber = false;
   for (const key of img.snapshot.keys) {
     if (!key.startsWith("logic:")) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
-    const found = sourceStateUse(source, numbers, img.profile);
-    for (const num of stateKind === "flag" ? found.flags : found.vars) extra.add(num);
+    const found = sourceStateUse(source, inFlight, img.profile);
+    for (const num of stateKind === "flag" ? found.flags : found.vars) named.add(num);
     if (found.unprovable)
       return refuse(
         kind,
         label,
         "custom-code",
-        `State access in ${key} cannot be proven statically; bind the ${stateKind} by hand.`,
+        `LOGIC ${key.slice(6)} has a mistake. Fix it, then try again.`,
         key,
       );
-    if (stateKind === "flag" ? found.indirectFlag : found.indirectVar)
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `Draft source in ${key} uses indirect ${stateKind} access; bind the ${stateKind} by hand.`,
-        key,
-      );
+    byNumber ||= stateKind === "flag" ? found.indirectFlag : found.indirectVar;
   }
   const context = {
     container: img.savedContainer,
@@ -676,27 +671,18 @@ function allocateState(
     dictionary: img.dictionary,
     bindings: inFlight,
   };
-  // The allocator hands out the lowest free ids; extras from in-flight draft
-  // text can only enlarge the occupied set, so widen the batch until one id
-  // the draft does not already mention appears.
-  let count = 1;
-  while (count <= 224) {
-    let ids: readonly number[];
-    try {
-      ids = allocateProjectIds(context, stateKind, count).ids;
-    } catch (error) {
-      return refuse(
-        kind,
-        label,
-        "occupied",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-    const free = ids.find((id) => !extra.has(id));
-    if (free !== undefined) return { num: free };
-    count = ids.length + 1;
+  try {
+    const num = freeStateId(context, stateKind, { named, byNumber });
+    if (num !== undefined) return { num };
+  } catch (error) {
+    return refuse(kind, label, "occupied", error instanceof Error ? error.message : String(error));
   }
-  return refuse(kind, label, "occupied", `No free ${stateKind} ids remain.`);
+  return refuse(
+    kind,
+    label,
+    "occupied",
+    `This game uses all its ${stateKind}s. Take one out of a LOGIC, then try again.`,
+  );
 }
 
 // ---------- `// @rule` annotation scanning ----------
@@ -2113,13 +2099,13 @@ function saidSeqConsumes(
   return wi === input.length;
 }
 
-/** Top-level `if`s whose test mentions said(), with their resolved word sequences. */
+/** The `if`s of a list whose test mentions said(), with their resolved word sequences. */
 function commandHandlers(
-  room: ParsedRoom,
+  stmts: readonly Stmt[],
   dictionary: ReadonlyMap<string, number>,
 ): { stmt: IfStmt; seqs: number[][] }[] {
   const handlers: { stmt: IfStmt; seqs: number[][] }[] = [];
-  for (const stmt of room.program) {
+  for (const stmt of stmts) {
     if (stmt.type !== "if") continue;
     const seqs = testConds(stmt.test)
       .filter((cond) => cond.name === "said")
@@ -2172,7 +2158,7 @@ export function prepareGuidedRespondToCommand(
   const { retained, added } = resolved;
   const newSeq = retained.map((text) => dictionary.get(text)!);
 
-  const handlers = commandHandlers(room, dictionary);
+  const handlers = commandHandlers(room.program, dictionary);
   const identical = handlers.filter((handler) =>
     handler.seqs.some(
       (seq) => seq.length === newSeq.length && seq.every((v, i) => v === newSeq[i]),
@@ -2183,6 +2169,18 @@ export function prepareGuidedRespondToCommand(
       saidSeqConsumes(seq, newSeq, env.profile.wordSequenceTailTerminator),
     ),
   );
+
+  // An answer inside another block can come first, when that block runs.
+  const outer = new Set<Stmt>(room.program);
+  const inner = commandHandlers(
+    everyStatement(room.program).filter((stmt) => !outer.has(stmt)),
+    dictionary,
+  ).find(({ seqs }) =>
+    seqs.some((seq) => saidSeqConsumes(seq, newSeq, env.profile.wordSequenceTailTerminator)),
+  );
+  const note = inner && {
+    note: `Line ${lineOf(source, inner.stmt.tok.start - room.base)} can already answer “${retained.join(" ")}”.`,
+  };
 
   const changes: GuidedChange[] = [];
   const previews = new Map<string, { start: number; end: number }[]>();
@@ -2264,7 +2262,7 @@ export function prepareGuidedRespondToCommand(
     previews.set(key, [{ start: edit.start, end: edit.start + edit.text.length }]);
     texts.set(key, result.text);
     if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
-    return finish(ctx, env, changes, previews, texts);
+    return { ...finish(ctx, env, changes, previews, texts), ...note };
   }
 
   if (shadowing.length > 0) {
@@ -2290,7 +2288,7 @@ export function prepareGuidedRespondToCommand(
   previews.set(key, [{ start: inserted.start, end: inserted.start + inserted.text.length }]);
   texts.set(key, result.text);
   if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
-  return finish(ctx, env, changes, previews, texts);
+  return { ...finish(ctx, env, changes, previews, texts), ...note };
 }
 
 // ---------- 4. Connect door ----------
@@ -2833,7 +2831,7 @@ export function prepareGuidedPlaySound(
     }
     if (seq.length === 0)
       return refuse(kind, label, "invalid-input", "The cue command is only filler words.");
-    const handlers = commandHandlers(room, dictionary);
+    const handlers = commandHandlers(room.program, dictionary);
     const matches = handlers.filter((handler) =>
       handler.seqs.some((s) => s.length === seq.length && s.every((v, i) => v === seq[i])),
     );
@@ -3157,7 +3155,7 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     if (!dictionary.has(word)) entries.push({ word, id: dictionary.get(verb)! });
   const { retained } = resolved;
   const sentence = retained.map((word) => dictionary.get(word)!);
-  const earlier = commandHandlers(room, dictionary).find((handler) =>
+  const earlier = commandHandlers(room.program, dictionary).find((handler) =>
     handler.seqs.some((seq) =>
       saidSeqConsumes(seq, sentence, env.profile.wordSequenceTailTerminator),
     ),

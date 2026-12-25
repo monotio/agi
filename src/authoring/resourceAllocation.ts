@@ -31,11 +31,12 @@ export interface AllocationContext {
   readonly bindings: Readonly<Record<string, { readonly kind: string; readonly num: number }>>;
 }
 
-/** Discover static operands; refuse automatic allocation where runtime indirection obscures usage. */
+/** Discover static operands; refuse where runtime indirection obscures usage, or tell `unproven`. */
 function occupiedIds(
   context: AllocationContext,
   kind: AllocationKind,
   warnings: Set<string>,
+  unproven?: () => void,
 ): Set<number> {
   const used = new Set<number>();
   for (const binding of Object.values(context.bindings)) {
@@ -96,10 +97,13 @@ function occupiedIds(
           "isset.v",
         ].includes(name),
       )
-    )
-      throw new Error(
-        `Logic ${num} has indirect or undecodable state access. Read its logic and bind an explicit ID; automatic allocation cannot establish a free ${kind}.`,
-      );
+    ) {
+      if (!unproven)
+        throw new Error(
+          `Logic ${num} has indirect or undecodable state access. Read its logic and bind an explicit ID; automatic allocation cannot establish a free ${kind}.`,
+        );
+      unproven();
+    }
     for (const call of calls) {
       call.operands.forEach((operand, index) => {
         if (operand === (kind === "flag" ? "flag" : "var")) used.add(call.args[index]!);
@@ -175,4 +179,24 @@ export function allocateProjectIds(
   }
   if (ids.length < count) throw new Error(`No free ${kind} IDs remain.`);
   return { ids, warnings: [...warnings] };
+}
+
+/**
+ * One flag or variable for the ready-made forms: the lowest free one. Where a game also reaches
+ * them by a number in a variable, none is provably free, and a form takes the highest that nothing
+ * names; one Undo gives it back. The Agent's tools keep the refusal of `allocateProjectIds`.
+ */
+export function freeStateId(
+  context: AllocationContext,
+  kind: "flag" | "variable",
+  draft: { readonly named: ReadonlySet<number>; readonly byNumber: boolean },
+): number | undefined {
+  let proven = !draft.byNumber;
+  const used = occupiedIds(context, kind, new Set(), () => {
+    proven = false;
+  });
+  const free = Array.from({ length: 224 }, (_, index) => index + 32).filter(
+    (id) => !used.has(id) && !draft.named.has(id),
+  );
+  return free.at(proven ? 0 : -1);
 }

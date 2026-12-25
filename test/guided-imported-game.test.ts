@@ -51,7 +51,9 @@ if (said("get", "coin")) { get(1); }
 `;
 
 /** The game as an import opens it: no text, only bytes. */
-function imported(): GuidedContext & { documents: Record<string, string | Uint8Array> } {
+function imported(
+  logics: Record<string, string> = {},
+): GuidedContext & { documents: Record<string, string | Uint8Array> } {
   const cel = { width: 4, height: 8, transparentColor: 15, pixels: Array(32).fill(1) };
   const files = Object.fromEntries(
     compileProjectDocuments({
@@ -61,6 +63,7 @@ function imported(): GuidedContext & { documents: Record<string, string | Uint8A
         "logic:0": "if (isset(f5)) { set(f30); } call.v(v0);",
         "logic:1": room(1, ANSWERS),
         "logic:2": room(1),
+        ...logics,
         "picture:1": "vis 1\nfill 0,0\nend",
         "view:1": JSON.stringify({ loops: [{ cels: [cel] }] }),
         "sound:1": JSON.stringify(BASE_TEMPLATE_DEATH_TRACKS),
@@ -71,6 +74,8 @@ function imported(): GuidedContext & { documents: Record<string, string | Uint8A
           ["door", 103],
           ["get", 104],
           ["coin", 105],
+          ["open", 106],
+          ["climb", 107],
         ]),
         inventory: JSON.stringify([
           { name: "nothing", startingRoom: 0 },
@@ -212,4 +217,48 @@ test("a sentence with a small word is answered with and without it", () => {
   assert.equal(words.get("at"), 0);
   assert.equal(words.get("the"), 0);
   assert.match(prepared.changes[0]!.content as string, /said\("look", "moon"\)/);
+});
+
+test("Sound when… takes the highest flag that no LOGIC names in a game that sets flags by number", () => {
+  const boot = "if (isset(f5)) { set(f255); v40 = 60; set.v(v40); } call.v(v0);";
+  const prepared = FORMS["Sound when…"]!(imported({ "logic:0": boot }));
+  assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
+  const names = JSON.parse(
+    prepared.changes.find(({ key }) => key === "bindings")!.content as string,
+  ) as Record<string, { kind: string; num: number }>;
+  assert.deepEqual(
+    Object.values(names).filter(({ kind }) => kind === "flag"),
+    [{ kind: "flag", num: 254 }],
+  );
+  // Nothing is taken from a game that names every flag.
+  const every = Array.from({ length: 224 }, (_, index) => `set(f${index + 32});`).join(" ");
+  const full = FORMS["Sound when…"]!(imported({ "logic:0": `${every} ${boot}` }));
+  assert.equal(
+    !full.ok && full.message,
+    "This game uses all its flags. Take one out of a LOGIC, then try again.",
+  );
+});
+
+test("the answer form names the line inside another if that can already answer, and still adds", () => {
+  const nested = `if (isset(f40)) {
+  if (said("open", "door")) { print("Locked."); }
+  else { if (said("climb", "...")) { print("Too high."); } }
+}
+if (said("look", "lamp")) { print("Bright."); }`;
+  const answer = (command: string) => {
+    const prepared = prepareGuidedRespondToCommand(imported({ "logic:1": room(1, nested) }), {
+      room: 1,
+      command,
+      response: "It creaks.",
+      replaceExisting: true,
+    });
+    assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
+    assert.match(prepared.changes[0]!.content as string, /print\("It creaks\."\)|"It creaks\."/);
+    return prepared.note;
+  };
+  // Lines of the text that the editor shows: three messages, a gap, then the room.
+  assert.equal(answer("open the door"), "Line 18 can already answer “open door”.");
+  assert.equal(answer("climb door"), "Line 21 can already answer “climb door”.");
+  assert.equal(answer("open lamp"), undefined);
+  assert.equal(answer("look lamp"), undefined, "an answer of the room itself is replaced");
 });
