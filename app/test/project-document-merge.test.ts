@@ -161,6 +161,29 @@ test("text the game or the creator already has stays byte for byte", () => {
   });
 });
 
+test("over a game that lost the document, an edit keeps the fields that make it one", () => {
+  const world = (...rooms: string[]) => ({
+    rooms: Object.fromEntries(rooms.map((num) => [num, { title: num }])),
+    facts: { weather: "rain" },
+    quests: {},
+  });
+  const tests = (...names: string[]) => ({
+    format: "monotio.agi.tests.v2",
+    tests: names.map((name) => ({ name })),
+  });
+  for (const [key, before, draft] of [
+    ["world", world("1"), world("1", "2")],
+    ["tests", tests("a"), tests("a", "b")],
+  ] as const)
+    assert.deepEqual(merged(key, { content: json(before) }, undefined, json(draft)).value, draft);
+  // A name is an entry, not a field: the game took it back and the creator left it alone.
+  const names = [{ content: json({ old: flag(1) }) }, undefined] as const;
+  assert.deepEqual(merged("bindings", ...names, json({ old: flag(1), mine: flag(2) })), {
+    value: { mine: flag(2) },
+    overlap: false,
+  });
+});
+
 test("a document that cannot be merged keeps the edit whole and says so", () => {
   const game = json({ room2: flag(9) });
   for (const draft of ["not json", "[]", "7", new Uint8Array([1]), null])

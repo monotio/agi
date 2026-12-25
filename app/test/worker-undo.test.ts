@@ -556,6 +556,26 @@ test("a Launch goes into the game at once, so it is later than the lines typed b
   assert.equal(screen(page)["logic:10"], undefined);
 });
 
+test("a World edited over a restored game that has none opens again after its Update", async (t) => {
+  const projectId = await originalGame("world-over-a-restore");
+  let page = await open(projectId);
+  t.after(() => page.session.dispose());
+  const first = page.session.history.place.version!;
+  const world = (...titles: readonly string[]) => {
+    const rooms = titles.map((title, at) => [10 + at, { title, description: "", exits: {} }]);
+    return JSON.stringify({ rooms: Object.fromEntries(rooms), facts: {}, quests: {} });
+  };
+  await agentChange(page, { key: "world", content: world("Hall") });
+  page.session.drafts().stageTransaction([{ key: "world", content: world("Hall", "Cave") }]);
+  await page.session.restore(first);
+  assert.equal(page.documents()["world"], undefined);
+  assert.equal((await page.update()).status, "committed");
+  await page.session.flush();
+  page.session.dispose();
+  page = await open(projectId);
+  assert.equal(page.documents()["world"], world("Hall", "Cave"));
+});
+
 test("the notice that an edit and the game changed the same entry comes back with Undo", async (t) => {
   const page = await open(await originalGame("overlap-comes-back"));
   t.after(() => page.session.dispose());
