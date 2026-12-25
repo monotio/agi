@@ -205,8 +205,11 @@ const priorityText = computed(() => {
   .values__swatch {
     flex-direction: column;
     gap: var(--space-0);
-    width: 48px;
+    width: 56px;
     height: 32px;
+  }
+  .values__swatch small {
+    white-space: nowrap;
   }
 }
 /* On a phone the two pens stand over each other, so the colours are as large as a key to type on. */
