@@ -252,9 +252,9 @@ requested that exit. Build the destination to check what happens inside it.
 A test that needs another action, a later frame or an additional check there
 still fails until you build the room.
 
-Deleting a room asks for confirmation with **Also delete tests that use this room**
-checked by default. Clear it to keep those tests; they will fail when run until
-the room exists again.
+Deleting a room also deletes the tests that use it. Undo brings the room and its
+tests back. The app asks first when the room has edits that the game does not have
+yet, because Undo cannot return those after a reload.
 
 ## Debugging
 

@@ -766,7 +766,7 @@ function onKey(event: KeyboardEvent): void {
               class="danger"
               @click="emit('remove', row.key, row.id === `room:${row.room}` ? row.room : undefined)"
             >
-              {{ row.id === `room:${row.room}` ? "Delete room…" : "Delete…" }}
+              {{ row.id === `room:${row.room}` ? "Delete room" : "Delete" }}
             </button>
           </ActionMenu>
           <UiBanner

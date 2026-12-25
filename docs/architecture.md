@@ -216,8 +216,8 @@ settings before publishing the runtime configuration.
 Game tests are project documents about a game. Saving, editing or deleting a test records History,
 Undo and autosave without sending a worker command or changing game admission. Validate test
 structure at save; rooms, command words and objects may be added later, and a run names missing
-references. Tests never block game edits. Room deletion offers checked test cleanup; retained tests
-fail when run. Agent test changes compare base and candidate by name, then apply only changed,
+references. Tests never block game edits. Deleting a room deletes the tests that use it in the same
+Undo step. Agent test changes compare base and candidate by name, then apply only changed,
 added or removed names over the current document. Later commits win for a shared changed name;
 History and Undo retain the earlier version. Exports read the committed tests document; Agent test
 runs apply the same merge to the Agent's proposed tests first.

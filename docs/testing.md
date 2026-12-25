@@ -996,8 +996,8 @@ deleting rooms with their tests. Test writes use project history, Undo and
 autosave, send nothing to the running game's worker, and leave game admission
 and pending updates unchanged. Saving checks document structure; running checks
 game references and reports missing resources by name. A recorded setup's object
-locations do not make its test use those rooms. The room and optional test
-deletions share one Undo.
+locations do not make its test use those rooms. A room and the tests that use
+it share one Undo.
 
 Recorded game tests store a host snapshot and a bounded operation tape in
 `TESTS.JSON`: clocks, consumed input, random draws and prompt replies replay
