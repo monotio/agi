@@ -24,7 +24,7 @@ import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
 import { commitRoomReentry, restartInSegment } from "./hostRequests.ts";
 import { UnbuiltRoomError } from "./gameStop.ts";
 import { enterCreateRun } from "./resumePoint.ts";
-import { compareRoomStart } from "./roomArrival.ts";
+import { compareRoomStart, roomStartsAgain } from "./roomArrival.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import { detachedHost } from "./runSession.ts";
 import {
@@ -736,13 +736,17 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
           engine.previewKeepsMoment(keeping) &&
           (asked ||
             engine.roomEntryPending ||
-            compareRoomStart(
+            !roomStartsAgain(
+              compareRoomStart(
+                engine,
+                candidate.files,
+                ctx.boot.selectedSoundDevice,
+                ctx.run.rng.word,
+                ctx.ports.now,
+              ),
               engine,
               candidate.files,
-              ctx.boot.selectedSoundDevice,
-              ctx.run.rng.word,
-              ctx.ports.now,
-            ) === "same")
+            ))
         );
     /** Replace the run: the whole game, or the room of a launch, on the new files. */
     const replaceRunWith = (request: RoomLaunchRequest | null): void => {

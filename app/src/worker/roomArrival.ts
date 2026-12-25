@@ -1,6 +1,7 @@
 import type { Engine } from "../../../src/runtime/engine.ts";
 import { filesIdentical } from "../../../src/runtime/previewAdmission.ts";
 import { rngDraw } from "../../../src/runtime/rng.ts";
+import { roomResourcesChanged } from "./roomChange.ts";
 import { detachedEngine, enterFrom } from "./roomLaunch.ts";
 
 /** A room that has not arrived after ten seconds of hidden play tells nothing. */
@@ -122,4 +123,19 @@ export function compareRoomStart(
   } catch (cause) {
     return cause === UNSURE ? "unsure" : "broken";
   }
+}
+
+/**
+ * Whether the running game's room starts again for the new files. When nobody can tell how it
+ * starts, only a change to a part it has in use restarts it.
+ */
+export function roomStartsAgain(
+  start: ReturnType<typeof compareRoomStart>,
+  running: Engine,
+  files: ReadonlyMap<string, Uint8Array>,
+): boolean {
+  return (
+    start === "different" ||
+    (start !== "same" && roomResourcesChanged(running, running.containerFiles, files))
+  );
 }

@@ -90,7 +90,8 @@ for (const [what, from, to] of [
     assert.equal(h.ctx.run.engine!.repeatingLogic, to === LOOP ? 1 : null);
   });
 
-test("on a slow computer the room starts again instead of a long look at how it starts", async (t) => {
+const NEW_WORD = '[["look",10],["sparkle",11]]';
+test("on a slow computer an Update never waits, and a new word leaves the room as it is", async (t) => {
   const h = await create(t);
   let time = h.ctx.ports.now();
   t.mock.method(h.ctx.ports, "now", () => time);
@@ -100,10 +101,36 @@ test("on a slow computer the room starts again instead of a long look at how it 
   h.update({ ...DOCUMENTS, "logic:1": slow }, restart(), "ordinary");
   assert.ok(count() < 10, `${count()} passes`);
   assert.equal(h.ctx.run.engine!.vars[83], 2, "times the room started");
-  h.update(
-    { ...DOCUMENTS, "logic:1": slow, words: '[["look",10],["sparkle",11]]' },
-    restart(),
-    "ordinary",
-  );
-  assert.equal(h.ctx.run.engine!.vars[83], 3, "nobody could tell in time");
+  h.update({ ...DOCUMENTS, "logic:1": slow, words: NEW_WORD }, restart(), "ordinary");
+  assert.equal(h.ctx.run.engine!.vars[83], 2, "the room goes on");
 });
+
+for (const [what, again] of [
+  ["leads to another room", "new.room(2);"],
+  ["has a mistake", "random(77, 77, v86); load.pic(v86);"],
+] as const)
+  test(`a new word leaves the game as it is where the room's next start ${what}`, async (t) => {
+    const room = DOCUMENTS["logic:1"]!.replace(
+      "  accept.input();",
+      `  accept.input();\n  if (v83 == 2) { ${again} }`,
+    );
+    const h = await create(t, { documents: { ...DOCUMENTS, "logic:1": room } });
+    const { cycleCount } = h.ctx.run.cycle;
+    h.update({ ...DOCUMENTS, "logic:1": room, words: NEW_WORD }, restart(), "ordinary");
+    h.cycles(3);
+    assert.equal(h.ctx.run.cycle.stopped, null);
+    assert.ok(h.ctx.run.cycle.cycleCount > cycleCount);
+    const { vars } = h.ctx.run.engine!;
+    assert.deepEqual([vars[0], vars[83]], [1, 1], "the room, and the times it started");
+    assert.equal(h.ctx.boot.liveDictionary.get("sparkle"), 11);
+    // A new picture shows only when the room starts again.
+    const both = {
+      ...DOCUMENTS,
+      "logic:1": room,
+      words: NEW_WORD,
+      "picture:1": "vis 4\nfill 1,1\nend\n",
+    };
+    h.update(both, restart(), "ordinary");
+    h.cycles(1);
+    assert.ok(h.ctx.run.engine!.vars[83]! > 1);
+  });
