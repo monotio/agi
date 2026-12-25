@@ -149,6 +149,12 @@
 :root:has(.app-container.workspace-focus) {
   overflow: hidden;
 }
+/* The card of a room that waits while an editor covers the stage. */
+.in-game .shell-body > .room-generation {
+  position: fixed;
+  inset: var(--shell-bar-h) 0 0;
+  z-index: var(--z-dock);
+}
 .shell-center {
   min-width: 0;
   min-height: 0;

@@ -157,4 +157,16 @@ test("a finished new game that a full browser refuses says so and can be downloa
   expect(Object.keys(game.files)).toContain("LOGDIR");
   await expect(problem).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("new-game-downloaded.png") });
+
+  // Exit asks as the arrow does, because leaving loses this game.
+  await problem.getByRole("button", { name: "Exit", exact: true }).click();
+  const leaving = page.getByTestId("eject-refusal");
+  await expect(leaving).toContainText("Browser storage could not save latest progress.");
+  await page.screenshot({ path: testInfo.outputPath("new-game-exit-asks.png") });
+  await leaving.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(leaving).toBeHidden();
+  await expect(problem).toBeVisible();
+  await problem.getByRole("button", { name: "Exit", exact: true }).click();
+  await leaving.getByRole("button", { name: "Discard and exit", exact: true }).click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
 });

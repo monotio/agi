@@ -1267,6 +1267,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     recoverRoom = null;
   }
 
+  function showRoomGeneration(room: number): RoomGenerationUiState {
+    const feedStartSeq = (state.agentLog.at(-1)?.seq ?? 0) + 1;
+    state.roomGeneration = { room, busy: true, error: "", feedStartSeq };
+    return state.roomGeneration;
+  }
+
   async function handleRoomAuthoring(
     req: RoomAuthoringRequest,
     agent: AgentHandler,
@@ -1278,13 +1284,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       throw new Error("Wait for the current agent task to finish.");
     roomActive.value = true;
     const roomTurn = {};
-    state.roomGeneration = {
-      room: Number(req.context["room"]),
-      busy: true,
-      error: "",
-      feedStartSeq: (state.agentLog.at(-1)?.seq ?? 0) + 1,
-    };
-    const progress = state.roomGeneration;
+    const progress = showRoomGeneration(Number(req.context["room"]));
     const cancelled = Promise.withResolvers<null>();
     const game = getBootedGame();
     const worker = getWorker();
@@ -1594,6 +1594,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     if (state.powerUp.busy) throw new Error("Wait for the current agent task to finish.");
     mapBuildActive.value = true;
     pauseEngine("mapBuild");
+    const progress = showRoomGeneration(room);
+    const discarded = () => state.roomGeneration !== progress;
     try {
       const config =
         configForGame && getLlmConfig ? configForGame(game.projectId, getLlmConfig()) : null;
@@ -1605,6 +1607,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       // before the turn spends, and again before its staged room lands.
       const turnBase = turnBaseGuard(game, await refreshProjectTask(author));
       await turnBase();
+      if (discarded()) return;
       logAgent("request", `[Map build] room ${room} from room ${from}`, { room, from, notes });
       const response = await author.handle(
         {
@@ -1669,7 +1672,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       );
       bindProgressTarget(owner);
       postSessionSnapshot(author);
+    } catch (cause) {
+      if (!discarded()) throw cause;
     } finally {
+      if (!discarded()) state.roomGeneration = null;
       mapBuildActive.value = false;
       resumeEngine("mapBuild");
     }

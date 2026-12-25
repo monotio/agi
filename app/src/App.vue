@@ -1207,6 +1207,8 @@ watch(
             </UiButton>
           </template>
         </PlayArea>
+        <!-- An editor may cover the stage that shows this card. -->
+        <RoomGenerationOverlay v-if="engine.roomMap?.buildWaits.value && !playAreaShown" />
         <AgentDrawer v-if="state.phase === 'running' || emptyProject !== null" />
       </div>
     </div>
