@@ -21,7 +21,11 @@ import type { RoomTransitionNotice } from "../src/worker/workerProtocol.ts";
  * everything but the pixels. `state` must be reactive for the phase and
  * journal watchers; the tests only touch the fields the map reads.
  */
-function makeHarness(storage?: Pick<Storage, "getItem" | "setItem">): {
+function makeHarness(
+  storage?: Pick<Storage, "getItem" | "setItem">,
+  /** Rooms are read off the page: the answer comes when this runs it. */
+  whenRead: (answer: () => void) => void = (answer) => answer(),
+): {
   map: ReturnType<typeof useRoomMap>;
   state: EngineState;
   hook: TextHook;
@@ -64,8 +68,14 @@ function makeHarness(storage?: Pick<Storage, "getItem" | "setItem">): {
   };
   const map = useRoomMap({
     startAnalysis: ({ logics, profile }, answer) => {
-      answer({ phase: "resolved", ...scanContainerExits(logics, profile, { main: true }) });
-      return () => {};
+      let cancelled = false;
+      whenRead(() => {
+        if (!cancelled)
+          answer({ phase: "resolved", ...scanContainerExits(logics, profile, { main: true }) });
+      });
+      return () => {
+        cancelled = true;
+      };
     },
     state,
     hook,
@@ -429,6 +439,39 @@ test("thumbnail reads are pure — no render, no version churn", async () => {
   const settled = map.thumbVersion.value;
   for (let i = 0; i < 3; i++) assert.equal(map.thumbnailFor(1), first);
   assert.equal(map.thumbVersion.value, settled);
+});
+
+test("rooms keep their small picture until the one after an Update is drawn", async () => {
+  const files = (pictures: Record<number, number>) => {
+    const game = createContainer();
+    for (const [num, color] of Object.entries(pictures))
+      game.putResource("picture", Number(num), Uint8Array.of(0xf0, color, 0xf8, 0, 0, 0xff));
+    for (const room of [1, 2, 3])
+      game.putResource(
+        "logic",
+        room,
+        assembleLogic("load.pic(v0);draw.pic(v0);return;", { dictionary: new Map() }).payload,
+      );
+    return Object.fromEntries(game.files);
+  };
+  let read = () => {};
+  const { map, state, boot } = makeHarness(undefined, (answer) => (read = answer));
+  await boot(files({ 1: 3, 2: 3, 3: 3 }));
+  map.openMap({ experience: "create" });
+  const colors = () => [1, 2, 3].map((room) => map.thumbnailFor(room)?.pixels[0]);
+  void map.graph.value;
+  read();
+  await nextTick();
+  assert.deepEqual(colors(), [3, 3, 3]);
+
+  await boot(files({ 1: 3, 2: 4 }));
+  state.patchTick++;
+  map.projectImageAdmitted(1);
+  await nextTick();
+  assert.deepEqual(colors(), [3, 3, 3], "nothing disappears while the rooms are read");
+  read();
+  await nextTick();
+  assert.deepEqual(colors(), [3, 4, undefined]);
 });
 
 test("a stored test references its rooms but proves no traversal", async () => {
