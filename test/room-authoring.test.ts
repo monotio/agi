@@ -105,7 +105,7 @@ test("a stub build realizing a planned exit rewrites the source room's logic", a
   );
   const rewritten = disassembleLogic(
     patch.resources.find((r) => r.kind === "logic" && r.num === 2)!.payload,
-    { dictionary: new Map(patch.words) },
+    { dictionary: new Map(patch.words ?? GAME_DICTIONARY) },
   );
   assert.match(rewritten, /said\("north"\)/);
   assert.match(rewritten, /new\.room\(3\)/);

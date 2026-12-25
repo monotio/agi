@@ -374,10 +374,11 @@ export function createHostRequests(ctx: WorkerContext) {
                 ctx.boot.liveDictionary,
                 ctx.run.engine.profile,
               );
-              const words = buildWordsTok(compiled.words.map(([word, id]) => ({ word, id })));
+              const words =
+                compiled.words && buildWordsTok(compiled.words.map(([word, id]) => ({ word, id })));
               applyRoomPatchFiles({
                 resources: compiled.resources,
-                words,
+                ...(words ? { words } : {}),
                 ...(compiled.objects ? { objects: compiled.objects } : {}),
                 ...(compiled.tests ? { tests: compiled.tests } : {}),
               });
@@ -387,7 +388,7 @@ export function createHostRequests(ctx: WorkerContext) {
                   num: resource.num,
                   data: bytesToBase64(resource.payload),
                 })),
-                words: bytesToBase64(words),
+                ...(words ? { words: bytesToBase64(words) } : {}),
                 ...(compiled.objects ? { object: bytesToBase64(compiled.objects) } : {}),
                 ...(compiled.tests ? { tests: bytesToBase64(compiled.tests) } : {}),
               };
