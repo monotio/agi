@@ -23,6 +23,7 @@ import {
   readHistoryLifetime,
   saveAuthoredGameCapture,
 } from "../project/gameStorage.ts";
+import { readFailure } from "../project/gameBodyStorage.ts";
 import {
   DownloadMovedError,
   gameStorageKey,
@@ -1372,7 +1373,9 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       state.error =
         e instanceof ProjectKeptError
           ? e.message
-          : String(e).replace(/^ProviderRequestError: /, "");
+          : bootOptions?.useCached && e instanceof DOMException
+            ? readFailure(e)
+            : String(e).replace(/^ProviderRequestError: /, "");
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {
         const offer = genesisRun.recovery.fail(genesisRun.run);

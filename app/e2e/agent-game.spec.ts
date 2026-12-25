@@ -19,6 +19,7 @@ import {
   storedAutosave,
   textHook,
   waitForAutosaveAfter,
+  waitForCycles,
   savePlayProgress,
   enterCreateMode,
   openWorkspaceAgent,
@@ -241,10 +242,9 @@ test("in-game ZIP exports the live game after a patch and reload", async ({ page
   // patched world where the player left it (room 2) without reauthoring.
   await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.resumed)).toBe(true);
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
-  // Returning to Play started room 2 fresh for the sign; its entry message is up.
-  await expectPrintWindow(page, "generated room 2");
-  await page.keyboard.press("Enter");
-  await expect.poll(async () => (await textHook(page)).modal).toBe(null);
+  // The sign went in where the player stood, so room 2's entry message stays closed.
+  await waitForCycles(page, 2);
+  expect((await textHook(page)).modal).toBe(null);
   await openGameOptions(page, "settings-menu");
   await expect(page.getByTestId("btn-download-game")).toBeVisible();
   await expect.poll(async () => (await textHook(page)).cycle).toBeGreaterThan(0);

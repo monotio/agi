@@ -384,6 +384,7 @@ function walkRig(
     runner?: (input: RouteWorkerInbound) => Promise<RouteTestResult>;
     liveState?: () => Promise<LiveGameState | null>;
     currentSource?: () => string | undefined;
+    currentNames?: () => string | undefined;
     files?: ReadonlyMap<string, Uint8Array>;
   } = {},
 ) {
@@ -412,6 +413,7 @@ function walkRig(
       base,
       session,
       currentSource: options.currentSource,
+      currentNames: options.currentNames,
     });
     const ego: EgoShape = { ...DEFAULT_EGO, width: 3, height: 6 };
     const walk = useStudioWalk({
@@ -468,22 +470,66 @@ describe("the room logic draft", () => {
   });
 
   it("keeps the newest door when the save of an earlier one arrives late", async () => {
-    const rig = walkRig();
-    const text = () => ({ source: rig.logic.source.value, bytes: rig.logic.bytes.value! });
+    const text = shallowRef(ROOM_1);
+    const rig = walkRig({ currentSource: () => text.value });
+    const kept = () => {
+      text.value = rig.logic.source.value;
+      return { source: rig.logic.source.value, bytes: rig.logic.bytes.value! };
+    };
     assert.equal(rig.walk.addDoor({ x1: 120, y1: 130, x2: 145, y2: 150 }), true);
-    const first = text();
+    const first = kept();
+    await nextTick();
     assert.equal(rig.walk.addDoor({ x1: 90, y1: 130, x2: 105, y2: 150 }), true);
-    const second = text();
+    const second = kept();
     rig.base.value = first;
     await nextTick();
     assert.equal(rig.logic.source.value, second.source);
-    assert.equal(rig.logic.dirty.value, true);
     // Once both are saved, the same text is an Undo and takes the door away.
     rig.base.value = second;
     await nextTick();
-    rig.base.value = first;
+    text.value = first.source;
     await nextTick();
     assert.equal(rig.logic.source.value, first.source);
+    rig.stop();
+  });
+
+  it("sends a new flag's name once, and Undo and Redo take it back and bring it again", async () => {
+    const text = shallowRef(ROOM_1);
+    const names = shallowRef("{}");
+    const rig = walkRig({ currentSource: () => text.value, currentNames: () => names.value });
+    const { logic, walk } = rig;
+    /** The workspace takes an edit: the LOGIC, and the names that the edit adds. */
+    const send = async () => {
+      text.value = logic.source.value;
+      const added = logic.added.value;
+      names.value = JSON.stringify({ ...JSON.parse(names.value), ...added });
+      await nextTick();
+      return Object.keys(added);
+    };
+    const flags = () => Object.keys(logic.names.value);
+    walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 });
+    assert.deepEqual(await send(), []);
+    const before = [text.value, names.value] as const;
+    assert.equal(walk.setFlag("door-1", "cellar_open"), true);
+    assert.deepEqual(await send(), ["cellar_open"]);
+    const after = [text.value, names.value] as const;
+    walk.setDestination("door-1", 1);
+    assert.deepEqual(await send(), [], "a later edit does not send the name again");
+
+    [text.value, names.value] = before;
+    await nextTick();
+    assert.deepEqual(flags(), []);
+    [text.value, names.value] = after;
+    await nextTick();
+    assert.deepEqual(flags(), ["cellar_open"]);
+    assert.equal(walk.selectedDoor.value?.requiresFlag, "cellar_open", "Redo, before any Update");
+
+    [text.value, names.value] = before;
+    await nextTick();
+    assert.equal(walk.setFlag("door-1", "attic_open"), true);
+    assert.deepEqual(logic.added.value, { attic_open: { kind: "flag", num: 32 } });
+    assert.equal(walk.setFlag("door-1", "cellar_open"), true);
+    assert.deepEqual(await send(), ["attic_open", "cellar_open"]);
     rig.stop();
   });
 
@@ -667,7 +713,7 @@ describe("the room logic draft", () => {
     assert.equal(walk.setDestination("exit-south-1", 2), true);
     assert.match(rig.logic.source.value, /if \(equaln\(v2, 3\)\) \{\n {2}new\.room\(2\);\n\}/);
     assert.equal(walk.setFlag("exit-south-1", "cellar_open"), true);
-    assert.deepEqual(rig.logic.reserved.value, { cellar_open: { kind: "flag", num: 32 } });
+    assert.deepEqual(rig.logic.added.value, { cellar_open: { kind: "flag", num: 32 } });
     rig.stop();
   });
 

@@ -130,7 +130,7 @@ const {
   baseRevision = undefined,
   files = undefined,
   walk = undefined,
-  currentRoomSource = undefined,
+  currentText = undefined,
   underlay = null,
   readOnly = false,
   active = true,
@@ -155,7 +155,8 @@ const {
   files?: ReadonlyMap<string, Uint8Array> | undefined;
   /** The room framing the picture: its logic (doors), bindings, plan and tests. */
   walk?: StudioRoomSource | null | undefined;
-  currentRoomSource?: (() => string | undefined) | undefined;
+  /** A project part's text with its unsaved edits, by key. */
+  currentText?: ((key: string) => string | undefined) | undefined;
   /**
    * A prepared reference underlay (160x168 RGBA) from its project attachment,
    * blended over the art pane as a tracing guide — never a runtime bitmap.
@@ -301,8 +302,11 @@ const ruleSession = computed<RuleSession | null>(() => {
   for (const [word, id] of walk.words) state.sources.words.set(word, id);
   return state;
 });
-/** The room's LOGIC with its unsaved edits. Typing in another tab asks no work of this one. */
-const roomSource = computed<string | undefined>((last) => (active ? currentRoomSource?.() : last));
+/** A part's text with its unsaved edits. Typing in another tab asks no work of this one. */
+const latestText = (key: () => string) =>
+  computed<string | undefined>((last) => (active ? currentText?.(key()) : last));
+const roomSource = latestText(() => `logic:${walk?.room}`);
+const namesText = latestText(() => "bindings");
 const logic = useRoomLogicDraft({
   base: () =>
     walk?.logicSource !== undefined && walk.logicBytes
@@ -310,6 +314,7 @@ const logic = useRoomLogicDraft({
       : null,
   session: () => ruleSession.value,
   currentSource: () => roomSource.value,
+  currentNames: () => namesText.value,
 });
 /** Doors that follow picture art: Group and Ungroup keep them following. */
 const followingDoors = computed(() =>
@@ -336,7 +341,7 @@ watch([draft.source, draft.gesturing], ([source, gesturing], [before]) => {
   // The saved source can still match an Undo while a newer write is pending.
   localPictureSource = source;
   const room = followedLogic(before);
-  if (walk && room !== undefined) emit("room-edit", walk.room, room, logic.reserved.value, source);
+  if (walk && room !== undefined) emit("room-edit", walk.room, room, logic.added.value, source);
   else emit("edit", source);
   lesson.check({
     kind: "picture",
@@ -351,7 +356,7 @@ const frozen = (): boolean => readOnly || draft.saved.value.revision === undefin
 
 watch(logic.source, (source) => {
   if (!readOnly && walk && logic.dirty.value)
-    emit("room-edit", walk.room, source, logic.reserved.value, undefined);
+    emit("room-edit", walk.room, source, logic.added.value, undefined);
 });
 /** The selected items the agent's context chip follows: an item, a group's members, or several items. */
 const askTargets = computed<string[]>(() => {
@@ -672,7 +677,7 @@ const palette = useStudioPalette({
 });
 
 const flagNames = computed(() =>
-  Object.entries({ ...walk?.authoring.bindings, ...logic.reserved.value })
+  Object.entries(logic.names.value)
     .filter(([, binding]) => binding.kind === "flag")
     .sort(([, a], [, b]) => a.num - b.num)
     .map(([name, { num }]) => ({ name, num })),
@@ -838,8 +843,10 @@ const keys: StudioKeyActions = {
 /** Workspace Undo first abandons the open drawing or drag; committed edits stay with workspace history. */
 function studioUndoStep(direction: "undo" | "redo"): boolean {
   if (direction === "undo" && tools.backspace()) return true;
-  if (tools.cancel()) return true;
-  return drag.abort();
+  if (tools.cancel() || drag.abort()) return true;
+  // What the undone edit said is no longer so.
+  editing.say(null);
+  return false;
 }
 emit("undo-step", studioUndoStep);
 watch(

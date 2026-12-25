@@ -315,9 +315,10 @@ Invalid source remains a draft while the admitted game runs. Update sends the ch
 admission and adds one History step. The worker compares two hidden arrivals in the running room
 (`app/src/worker/roomArrival.ts`), one on the new files and one that takes them after its first cycle.
 When both show, sound and set the same, the running game takes the files at its next message or
-completed cycle; otherwise, or when it cannot tell within half a second, the room starts again. A
-room that LOGIC 0 runs without a LOGIC of its own has no start, so the game takes the files where it
-stands. Undo, Redo, Restore and an Agent change choose the same way. Any change that goes into a game
+completed cycle; otherwise the room starts again. When it cannot tell within half a second, or the
+start stops with an error, only a change to a LOGIC, PICTURE or VIEW that the room uses starts it
+again. A room that LOGIC 0 runs without a LOGIC of its own has no start, so the game takes the files
+where it stands. Undo, Redo, Restore and an Agent change choose the same way. Any change that goes into a game
 that stopped on an error starts its room again. Every editor shares the same update and history owner.
 
 **Where authority lives.** Each of these is a check in code:
@@ -618,6 +619,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   have met it. Most original games set some flags by a number in a variable, so none is provably
   free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's
   tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
+- **`+` beside PICTURES, VIEWS or SOUNDS can take the number of a damaged part.** Nobody is known to
+  have met it. An imported game can list a part whose file is missing, and `+` takes the lowest number
+  that shows no part. One Undo takes it back, and the forms avoid such numbers.
+  `app/src/studio/workspace/useWorkspaceParts.ts`, `add`.
 - **A line that a form adds also runs when the room jumps to its last label.** A creator meets it in
   a room that ends in `done: return;`: a new answer works even where the room skips its own. Before
   the label, a new door or thing would not work in a room that jumps there when nothing is typed. One

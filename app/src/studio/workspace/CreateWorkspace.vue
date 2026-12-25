@@ -1093,9 +1093,7 @@ onBeforeUnmount(() => {
         @agent-context="editor.setAgentContext(key, $event)"
         :underlay="traceUnderlays[key] ?? null"
         :walk="pictureWalks[key]"
-        :current-room-source="
-          () => (pictureWalks[key] ? text(`logic:${pictureWalks[key]!.room}`) : undefined)
-        "
+        :current-text="text"
         :priority-base="livePreview.state?.priorityBase"
         :lesson-session="editor.studioRequests.value[key]?.lesson"
         @room-edit="
