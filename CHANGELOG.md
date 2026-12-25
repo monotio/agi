@@ -36,8 +36,8 @@ back every step, also the ones the Agent made.
   one of the steps. While you type, a step is one correction instead of everything
   you wrote, and the screen shows the part that changes.
 - Deleting a room or a part, removing a picture item or a cel, **Discard changes** and
-  other steps that Undo takes back no longer ask first. A deletion asks only when it holds edits
-  that your game does not have yet.
+  other steps that Undo takes back no longer ask first. A deletion asks only when it
+  holds edits that your game does not have yet.
 - A room can be deleted although a LOGIC picks its rooms by a variable, as every
   original game does. Problems says where to look.
 - A breakpoint stops the game wherever its dot stands, also after an Update, a
@@ -65,7 +65,9 @@ back every step, also the ones the Agent made.
   AI settings no longer drops it.
 - **Start over** no longer ends a room that AI makes or that waits for you.
 - A door that follows a picture item moves with it.
-- Your own edit stays when the Agent changes the same lines, until you choose.
+- Your own edit stays when the Agent changes the same lines, until you choose. Undo and
+  Redo keep working while it waits, and Redo never takes away what the Agent changed
+  since.
 - Replacing one answer in an imported room no longer changes another one that shares
   its message.
 - A download always holds one version of your game, the last one that was saved.
