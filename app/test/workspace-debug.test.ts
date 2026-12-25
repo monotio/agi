@@ -241,6 +241,27 @@ for (const [how, leaves, lastRequest] of [
     h.debug.dispose();
   });
 
+test("breakpoint changes made faster than the game answers all count, in their order", async () => {
+  const h = setup();
+  const lines = () => h.debug.state.breakpoints.map((point) => point.line);
+  const change = (line: number) => h.debug.runNext(() => h.debug.toggle(0, line));
+  await change(2);
+  await setImmediate();
+  assert.equal(h.debug.state.epoch, 1);
+  // Clear it and set it again, then set one more, before the game has answered the first.
+  const changes = [change(2), change(2), change(3)];
+  assert.deepEqual(lines(), []);
+  // A second step or Continue does not pile up behind them.
+  let steps = 0;
+  await h.debug.run(async () => {
+    steps++;
+  });
+  await Promise.all(changes);
+  assert.deepEqual(lines(), [2, 3]);
+  assert.equal(steps, 0);
+  h.debug.dispose();
+});
+
 test("a breakpoint in a LOGIC with a waiting edit waits for the Update that brings its lines", async () => {
   let waiting = true;
   const h = setup({ waits: () => waiting });

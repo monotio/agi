@@ -318,8 +318,8 @@ export function createWorkspaceDebug(input: {
       void evaluateWatches();
     }
   });
-  async function run(operation: () => Promise<void>): Promise<void> {
-    if (state.busy || disposed) return;
+  let running: Promise<void> | undefined;
+  async function perform(operation: () => Promise<void>): Promise<void> {
     state.busy = true;
     state.error = "";
     try {
@@ -329,6 +329,18 @@ export function createWorkspaceDebug(input: {
     } finally {
       state.busy = false;
     }
+  }
+  /** Drops the operation while another goes on: a held F10 must not pile up steps. */
+  async function run(operation: () => Promise<void>): Promise<void> {
+    if (running || disposed) return;
+    await (running = perform(operation).finally(() => {
+      running = undefined;
+    }));
+  }
+  /** Waits for its turn instead: each breakpoint that is set or cleared counts. */
+  async function runNext(operation: () => Promise<void>): Promise<void> {
+    while (running) await running;
+    await run(operation);
   }
   return {
     state,
@@ -369,6 +381,7 @@ export function createWorkspaceDebug(input: {
       }
     },
     run,
+    runNext,
     framePosition(frame: ExecutionBoundary["frames"][number]) {
       return runningPosition(build.value, frame.logic, frame.pc);
     },

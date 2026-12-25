@@ -118,9 +118,9 @@ export function useWorkspaceDebug(input: {
         return;
       }
       // The lines on screen reach the game with the next Update, and the breakpoints with them.
-      await controller.run(controller.stop);
+      await controller.runNext(controller.stop);
     }
-    await controller.run(() => controller.toggle(logic, line, column));
+    await controller.runNext(() => controller.toggle(logic, line, column));
   }
   editor.debugCommand.value = async (action) => {
     if (!input.creating()) return;

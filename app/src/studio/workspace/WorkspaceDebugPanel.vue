@@ -271,7 +271,10 @@ function editValue(kind: "variable" | "flag", slot: number, event: Event): void 
             @click="
               () => {
                 const panel = debug;
-                panel?.run(() => panel.toggle(point.logic, point.line));
+                panel?.runNext(async () => {
+                  if (panel.state.breakpoints.some((row) => row.id === point.id))
+                    await panel.toggle(point.logic, point.line);
+                });
               }
             "
             ><UiIcon name="x" :size="16"
