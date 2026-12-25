@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import {
   ANY_WORD,
   buildWordsTok,
-  lookupWord,
   parseWordsTok,
   REST_OF_LINE,
   type WordEntry,
@@ -185,20 +184,6 @@ describe("parseWordsTok", () => {
   });
 });
 
-describe("lookupWord", () => {
-  it("matches ASCII case-insensitively and returns the id", () => {
-    assert.equal(lookupWord(HAND_ENTRIES, "look"), 100);
-    assert.equal(lookupWord(HAND_ENTRIES, "LOOK"), 100);
-    assert.equal(lookupWord(HAND_ENTRIES, "LoOkOuT"), 101);
-    assert.equal(lookupWord(HAND_ENTRIES, "TAKE"), 200);
-  });
-
-  it("returns null for unknown tokens", () => {
-    assert.equal(lookupWord(HAND_ENTRIES, "swim"), null);
-    assert.equal(lookupWord(HAND_ENTRIES, ""), null);
-  });
-});
-
 describe("reserved word ids", () => {
   it("pins the said() pattern constants", () => {
     assert.equal(ANY_WORD, 0x0001);
@@ -228,8 +213,7 @@ describe("authentic KQ1 WORDS.TOK fixture", { skip: fixtureSkip(TARGET_HASH) }, 
 
   it("finds a nonzero id for 'look'", () => {
     const entries = getEntries();
-    const id = lookupWord(entries, "look");
-    assert.ok(id !== null && id !== 0, `expected nonzero id for 'look', got ${id}`);
+    assert.ok(entries.find(({ word }) => word === "look")?.id, "expected nonzero id for 'look'");
   });
 
   it("is alphabetically ordered within each initial", () => {

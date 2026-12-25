@@ -126,10 +126,6 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
   AUTHORING_GUIDE_TOOL,
 ];
 
-export const PROJECT_AGENT_TOOL_NAMES: readonly string[] = PROJECT_AGENT_TOOLS.map(
-  (tool) => tool.name,
-);
-
 interface ProjectAgentReadView {
   documents: ReturnType<AgentWorkspace["documents"]>;
   diagnostics: AgentWorkspace["diagnostics"];

@@ -9,11 +9,9 @@ import { readProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createStarterProject, type StarterProject } from "../../src/authoring/starterProject.ts";
 import { projectToolResult } from "../../src/agent/toolTransport.ts";
 import type { ProfileId } from "../../src/runtime/profile.ts";
-import {
-  createProjectAgentDriver,
-  PROJECT_AGENT_TOOLS,
-  PROJECT_AGENT_TOOL_NAMES,
-} from "../src/agent/projectAgentTools.ts";
+import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "../src/agent/projectAgentTools.ts";
+
+const PROJECT_AGENT_TOOL_NAMES = PROJECT_AGENT_TOOLS.map(({ name }) => name);
 
 const PROFILE_ID: ProfileId = "2.936";
 

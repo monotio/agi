@@ -132,15 +132,6 @@ export const OPENAI_IMAGE_MODELS: Readonly<Record<string, CreativeImageModel>> =
   }),
 });
 
-/** Conservative starting options a caller can present; every request still names its own.
- * @public */
-export const OPENAI_IMAGE_DEFAULTS = Object.freeze({
-  model: "gpt-image-2.6-sunburst",
-  quality: "low" as CreativeImageQuality,
-  size: "1024x1024",
-  background: "opaque" as CreativeImageBackground,
-});
-
 /** Engineering admission bounds — a policy ceiling, not a promised dollar cost. */
 export const OPENAI_IMAGE_LIMITS: CreativeImageLimits = CREATIVE_IMAGE_PROVIDER_LIMITS;
 

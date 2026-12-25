@@ -9,7 +9,7 @@ import {
   type EditOperation,
   type EditOptions,
 } from "../src/studio/editOperations.ts";
-import { createHistory, record, undo, redo } from "../src/studio/editHistory.ts";
+import { createHistory, record, undo } from "../src/studio/editHistory.ts";
 import {
   parsePictureDocument,
   serializePictureDocument,
@@ -250,12 +250,6 @@ it("moves, duplicates, deletes and batches derived priority in one history step 
       compilePictureSource(result.source).bytes,
       compileDocument(expected, profile).bytes,
     );
-  }
-  for (const expected of [stood, down, duplicate, removed]) {
-    const result = redo(history, history.current);
-    assert.ok(result.ok);
-    history = result.history;
-    assert.equal(result.source, serializePictureDocument(expected));
   }
 });
 

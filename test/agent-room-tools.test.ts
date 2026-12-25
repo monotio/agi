@@ -7,8 +7,8 @@ import { assembleLogic } from "../src/logic/assembler.ts";
 import { parseLogicResource } from "../src/logic/resource.ts";
 import { buildWordsTok, parseWordsTok } from "../src/logic/words.ts";
 import { ROOM_TOOLS, executeRoomTool } from "../src/agent/roomTools.ts";
-import { installBaseTemplate } from "../src/agent/baseTemplate.ts";
 import { playtestRoom, validateGenesis } from "../src/agent/playtest.ts";
+import { installBaseTemplate } from "./installBaseTemplate.ts";
 
 function setup() {
   const state = createAgentSessionState();
@@ -108,7 +108,7 @@ test("write_room describes and compiles real room behavior with named references
 
 test("write_room can coordinate interactions with the editable template state", () => {
   const state = setup();
-  installBaseTemplate(state, state.profile);
+  installBaseTemplate(state);
   const result = executeRoomTool(state, "write_room", {
     ...args(),
     interactions: [{ commands: ["look"], response: "Nothing.", setFlag: 202 }],

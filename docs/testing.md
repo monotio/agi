@@ -876,11 +876,9 @@ reference data stays in the selected output directory.
 
 ### Planning a walk
 
-[`src/agent/navigation.ts`](../src/agent/navigation.ts) provides `planWalk`,
-`walkPlanned`, `describePosition` and `renderNavigationSnapshot`. It accepts a
-runner exposing an engine, a room/position state reader and a `walkTo` input
-driver, such as [Speedrun](../test/speedrun/runner.ts). Read-only planning and
-rendering need only the engine and state reader.
+[`src/agent/navigation.ts`](../src/agent/navigation.ts) provides `planWalk`
+and `renderNavigationSnapshot`. Both need only an engine and a room/position
+state reader, such as [Speedrun](../test/speedrun/runner.ts).
 
 `planWalk(run, { x0, y0, x1, y1 })` uses deterministic A\* over legal player
 baseline anchors:
@@ -945,7 +943,7 @@ are not interchangeable with playtest cycles. `expect.reachable` also executes
 normal inputs through the shared controller.
 
 `Speedrun.traverse` uses
-[`NavigationTraversal`](../src/agent/navigationTraversal.ts) for a declared
+[`NavigationTraversal`](../test/navigationTraversal.ts) for a declared
 approach, activation input, observed state change, passage and verified landing.
 An approach can finish on an explicit state predicate when a script takes over
 before the coordinate target. Each phase declares its geometry and trigger

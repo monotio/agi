@@ -51,7 +51,7 @@ export function useStudioEditing(options: {
   readonly selectItems?: (ids: readonly string[]) => void;
   /** Editing is blocked (view only, or a commit that needs a reload). */
   readonly frozen: () => boolean;
-  /** Edits wait (an AI request or its proposal is open); undo and redo still run. */
+  /** Edits wait (an AI request or its proposal is open); a recolour can still be undone. */
   readonly paused?: () => boolean;
   /** The step a lock refusal offers: Unlock for now, or Allow priority. */
   readonly offer?: (check: StudioCheck) => NoticeAction | undefined;
@@ -354,9 +354,9 @@ export function useStudioEditing(options: {
       "Add point to",
     );
 
-  function history(which: "undo" | "redo"): boolean {
+  function undo(): boolean {
     if (options.frozen()) return false;
-    const done = which === "undo" ? draft.undo() : draft.redo();
+    const done = draft.undo();
     if (done) say(null);
     return done;
   }
@@ -389,8 +389,7 @@ export function useStudioEditing(options: {
     setMeta,
     setPoint,
     insertPoint,
-    undo: () => history("undo"),
-    redo: () => history("redo"),
+    undo,
   };
 }
 

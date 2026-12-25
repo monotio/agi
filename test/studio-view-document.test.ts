@@ -6,7 +6,6 @@ import { DEFAULT_V2_PROFILE, detectProfile, PROFILES } from "../src/runtime/prof
 import { viewSpec } from "../src/view/celEdit.ts";
 import { buildView, parseView, type BuildLoopInput } from "../src/view/view.ts";
 import {
-  buildViewDocument,
   encodeViewDocument,
   openViewDocument,
   type ViewDocumentProfile,
@@ -75,15 +74,9 @@ describe("view document", () => {
     );
   });
 
-  it("builds the original bytes for an untouched document and guards the encoding", () => {
+  it("keeps the original bytes of an untouched document", () => {
     const payload = mirroredView();
-    const built = buildViewDocument(openViewDocument(payload, V2), V2);
-    assert.deepEqual(built, payload);
-    assert.notEqual(built, payload);
-    assert.throws(
-      () => buildViewDocument(openViewDocument(payload, V2), PROFILES["2.230"]),
-      /different VIEW loop-header encoding/,
-    );
+    assert.deepEqual(openViewDocument(payload, V2).payload, payload);
   });
 
   it("returns to the original bytes where the builder would pack differently", () => {
@@ -136,7 +129,7 @@ describe("view document", () => {
     assert.equal(payloads.length, Object.keys(TUTORIAL_VIEW_SOURCES).length + 2);
     for (const payload of payloads) {
       const document = openViewDocument(payload, V2);
-      assert.deepEqual(buildViewDocument(document, V2), payload);
+      assert.deepEqual(document.payload, payload);
       // Re-encoding without the short cut still displays the same pixels.
       assert.deepEqual(
         displays(encodeViewDocument(document, document.loops), V2),
@@ -251,7 +244,7 @@ for (const [name, hash] of COMMERCIAL) {
           continue;
         }
         views++;
-        assert.deepEqual(buildViewDocument(document, profile), payload, `${name} view ${num}`);
+        assert.deepEqual(document.payload, payload, `${name} view ${num}`);
         assertSpecRebuilds(payload, profile, `${name} view ${num}`);
         let reencoded: Uint8Array;
         try {

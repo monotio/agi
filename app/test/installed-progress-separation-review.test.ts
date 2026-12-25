@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { openContainer } from "../../src/container/container.ts";
-import { buildSyntheticGame } from "../../src/games/syntheticGame.ts";
+import { buildSyntheticGame } from "../../test/syntheticGame.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { stampBoot } from "../../src/agent/history.ts";

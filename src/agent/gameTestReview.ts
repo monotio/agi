@@ -181,15 +181,6 @@ export function gameTestReviewChanges(
   });
 }
 
-/** Visible named lines stay in their own Tests review section. */
-export function gameTestReviewLines(
-  before: ProjectContent | null | undefined,
-  after: ProjectContent | null | undefined,
-  profile: AgiProfile,
-): readonly string[] {
-  return gameTestReviewChanges(before, after, profile).map((change) => change.line);
-}
-
 /** Existing definitions and unreadable document repairs require the creator's review. */
 export function gameTestsNeedCreatorReview(
   before: ProjectContent | null | undefined,

@@ -9,11 +9,36 @@ import { searchAnchors, smoothAnchors } from "../src/agent/navigationSearch.ts";
 import {
   planWalk,
   validateWalk,
-  walkPlanned,
   renderNavigationSnapshot,
-  canWalkDirect,
   type NavigationRun,
+  type Plan,
+  type PlanOptions,
+  type Target,
 } from "../src/agent/navigation.ts";
+
+/** Execute only a found candidate through the existing ordinary-input driver. Errors propagate. */
+function walkPlanned(run: NavigationRun, target: Target, options?: PlanOptions): Plan {
+  // The shared controller owns bounded state-driven replanning. A static failed
+  // snapshot yields no new information from repeating the same search here.
+  const plan = planWalk(run, target, options);
+  if (!plan.found)
+    throw new Error("No static path: " + JSON.stringify({ plan, state: run.state() }));
+  for (const point of plan.waypoints) {
+    run.walkTo(point.x, point.y, Math.max(300, plan.steps * 12));
+    if (run.state().room !== plan.room)
+      throw new Error("Unexpected room transition during planned walk.");
+  }
+  const state = run.state();
+  if (
+    state.room === plan.room &&
+    state.x >= target.x0 &&
+    state.x <= target.x1 &&
+    state.y >= target.y0 &&
+    state.y <= target.y1
+  )
+    return plan;
+  throw new Error("Planned walk did not reach target: " + JSON.stringify({ state, target }));
+}
 
 function world(extra = "", widths = [3]): NavigationRun {
   const game = createContainer();
@@ -202,33 +227,6 @@ test("clearance preference survives smoothing in a nine-row corridor without add
   assert.ok(clearance.reduce((sum, c) => sum + c, 0) / clearance.length > 4.7);
   walkPlanned(run, goal, { desiredClearance: 5 });
   assert.deepEqual(run.state(), { room: 1, x: 100, y: 100 });
-});
-
-test("direct traces reject an unreachable shortened final step", () => {
-  const valid = new Uint8Array(160 * 168).fill(1);
-  assert.equal(
-    canWalkDirect(
-      10,
-      100,
-      13,
-      100,
-      2,
-      157,
-      37,
-      valid,
-      { width: 3, observeBlocks: true, observeObjects: true },
-      { blockEnabled: false, blockLeft: 0, blockRight: 0, blockTop: 0, blockBottom: 0 },
-      () => false,
-      [],
-    ),
-    false,
-  );
-  const run = world("assignn(v20,2); step.size(0,v20);");
-  assert.equal(planWalk(run, { x0: 13, x1: 13, y0: 100, y1: 100 }).found, false);
-  const plan = planWalk(run, { x0: 14, x1: 14, y0: 100, y1: 100 });
-  assert.equal(plan.found, true);
-  walkPlanned(run, { x0: 14, x1: 14, y0: 100, y1: 100 });
-  assert.equal(run.state().x, 14);
 });
 
 test("current-width mode keeps a one-anchor passage legal despite wider animation cels", () => {

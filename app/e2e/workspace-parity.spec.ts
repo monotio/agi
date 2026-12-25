@@ -801,6 +801,53 @@ test("drawing preserves invalid room LOGIC and Walk refuses to overwrite it", as
 // The retired live-edit tip is replaced by the Update game count, dots and
 // private stage overlay assertions in workspace-update.spec.ts.
 
+test("Undo takes back a door and a line in the order they were made @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const studio = await picture(page);
+  const lens = studio.getByRole("radiogroup", { name: "Lens", exact: true });
+  const both = async () => [
+    await workspaceDocument(page, "picture:1"),
+    await workspaceDocument(page, "logic:1"),
+  ];
+  const states = [await both()];
+  const made = async () => {
+    await expect.poll(both).not.toEqual(states.at(-1));
+    states.push(await both());
+  };
+  const door = async (x: number) => {
+    await lens.getByRole("radio", { name: "Priority", exact: true }).click();
+    await studio.locator('button[data-tool="door"]').click();
+    const from = await cell(page, x, 130);
+    const to = await cell(page, x + 15, 150);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await page.mouse.up();
+    await made();
+  };
+  await door(120);
+  await lens.getByRole("radio", { name: "Visual", exact: true }).click();
+  await studio.locator('button[data-tool="line"]').click();
+  await clickPictureCell(studio, 40, 110);
+  await clickPictureCell(studio, 60, 115);
+  await page.keyboard.press("Enter");
+  await made();
+  await door(90);
+
+  // One press takes back one change and no more: the state still stands once it is saved.
+  const press = async (keys: string, state: string[]) => {
+    await page.keyboard.press(keys);
+    await expect.poll(both).toEqual(state);
+    await workspaceSaved(page);
+    expect(await both()).toEqual(state);
+  };
+  await studio.locator(".studio__stage").focus();
+  for (const state of states.slice(0, -1).reverse()) await press("ControlOrMeta+z", state);
+  for (const state of states.slice(1)) await press("ControlOrMeta+Shift+z", state);
+});
+
 test("drawing cannot resubmit a door edit over a newer pending LOGIC draft", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const studio = await picture(page);

@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseView } from "../src/view/view.ts";
+import { buildView, parseView } from "../src/view/view.ts";
 import {
-  buildViewFromSheet,
   cutGrid,
   nearestEgaIndex,
   quantizeToEga,
+  sheetViewInput,
   type EgaSheet,
   type SheetCel,
+  type SheetViewLayout,
 } from "../src/view/sheet.ts";
+
+const viewFromSheet = (cels: readonly SheetCel[], layout: SheetViewLayout) =>
+  buildView(sheetViewInput(cels, layout));
 
 /** Build an RGBA buffer from a grid of `[r,g,b,a]` tuples in reading order. */
 function rgbaFrom(pixels: readonly (readonly [number, number, number, number])[]): Uint8Array {
@@ -258,7 +262,7 @@ describe("cutGrid", () => {
   });
 });
 
-describe("buildViewFromSheet", () => {
+describe("sheetViewInput", () => {
   const sheetCel = (width: number, height: number, colors: number[], mask: number[]): SheetCel => ({
     width,
     height,
@@ -269,7 +273,7 @@ describe("buildViewFromSheet", () => {
   it("picks the lowest free transparent colour and round-trips through parseView", () => {
     // 2x2 cel using colours 15 and 4: colour 0 is free, so it is transparent.
     const cels = [sheetCel(2, 2, [15, 4, 4, 4], [1, 1, 1, 1])];
-    const view = parseView(buildViewFromSheet(cels, { loops: [{ cels: [0] }] }));
+    const view = parseView(viewFromSheet(cels, { loops: [{ cels: [0] }] }));
     assert.equal(view.loops.length, 1);
     const cel = view.loops[0]!.cels[0]!;
     assert.equal(cel.width, 2);
@@ -281,23 +285,23 @@ describe("buildViewFromSheet", () => {
   it("avoids a transparent colour the art uses", () => {
     // Opaque black and white leave colour 1 as the lowest free index.
     const cels = [sheetCel(2, 2, [0, 0, 15, 15], [1, 1, 1, 1])];
-    const cel = parseView(buildViewFromSheet(cels, { loops: [{ cels: [0] }] })).loops[0]!.cels[0]!;
+    const cel = parseView(viewFromSheet(cels, { loops: [{ cels: [0] }] })).loops[0]!.cels[0]!;
     assert.equal(cel.transparentColor, 1);
     assert.deepEqual(Array.from(cel.pixels), [0, 0, 15, 15]);
     // preferTransparent is honoured when free, ignored when the art uses it.
     const preferred = parseView(
-      buildViewFromSheet(cels, { loops: [{ cels: [0] }], preferTransparent: 9 }),
+      viewFromSheet(cels, { loops: [{ cels: [0] }], preferTransparent: 9 }),
     ).loops[0]!.cels[0]!;
     assert.equal(preferred.transparentColor, 9);
     const clashing = parseView(
-      buildViewFromSheet(cels, { loops: [{ cels: [0] }], preferTransparent: 15 }),
+      viewFromSheet(cels, { loops: [{ cels: [0] }], preferTransparent: 15 }),
     ).loops[0]!.cels[0]!;
     assert.equal(clashing.transparentColor, 1);
   });
 
   it("writes masked-out pixels as the transparent colour", () => {
     const cels = [sheetCel(2, 2, [15, 13, 4, 4], [1, 0, 1, 1])];
-    const cel = parseView(buildViewFromSheet(cels, { loops: [{ cels: [0] }] })).loops[0]!.cels[0]!;
+    const cel = parseView(viewFromSheet(cels, { loops: [{ cels: [0] }] })).loops[0]!.cels[0]!;
     assert.equal(cel.transparentColor, 0);
     assert.deepEqual(Array.from(cel.pixels), [15, 0, 4, 4]);
   });
@@ -305,7 +309,7 @@ describe("buildViewFromSheet", () => {
   it("mirrors a loop by reusing the preceding loop's cel data", () => {
     const cels = [sheetCel(2, 2, [15, 4, 4, 4], [1, 1, 1, 1])];
     const view = parseView(
-      buildViewFromSheet(cels, {
+      viewFromSheet(cels, {
         loops: [{ cels: [0] }, { mirrorOf: 0 }],
         description: "ego",
       }),
@@ -319,9 +323,9 @@ describe("buildViewFromSheet", () => {
   });
 
   it("rejects an empty loop and an out-of-range cel index", () => {
-    assert.throws(() => buildViewFromSheet([], { loops: [{}] }), /neither cels nor mirrorOf/);
+    assert.throws(() => viewFromSheet([], { loops: [{}] }), /neither cels nor mirrorOf/);
     assert.throws(
-      () => buildViewFromSheet([], { loops: [{ cels: [0] }] }),
+      () => viewFromSheet([], { loops: [{ cels: [0] }] }),
       /references cel 0, but only 0 were cut/,
     );
   });
@@ -329,7 +333,7 @@ describe("buildViewFromSheet", () => {
   it("rejects a cel that leaves no colour for transparency", () => {
     const colors = Array.from({ length: 16 }, (_, i) => i);
     const cels = [sheetCel(16, 1, colors, new Array<number>(16).fill(1))];
-    assert.throws(() => buildViewFromSheet(cels, { loops: [{ cels: [0] }] }), /all 16 EGA colours/);
+    assert.throws(() => viewFromSheet(cels, { loops: [{ cels: [0] }] }), /all 16 EGA colours/);
   });
 });
 
@@ -337,7 +341,7 @@ describe("sheet to view pipeline", () => {
   it("carries hand-drawn sheet pixels through to decoded cels", () => {
     const cels = cutGrid(twoFrameSheet(), 2, 1);
     const view = parseView(
-      buildViewFromSheet(cels, {
+      viewFromSheet(cels, {
         loops: [{ cels: [0, 1] }, { mirrorOf: 0 }],
       }),
     );

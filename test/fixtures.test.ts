@@ -18,7 +18,7 @@ import {
   KNOWN_GAME_HASH,
   setFixtureRoot,
 } from "./fixtures.ts";
-import { buildSyntheticGame } from "../src/games/syntheticGame.ts";
+import { buildSyntheticGame } from "./syntheticGame.ts";
 import { readGameZip } from "../app/src/archive/gameZip.ts";
 import { gameRevision } from "../app/src/project/gameMetadata.ts";
 import { walkthroughServedRevisions } from "./speedrun/artifact.ts";

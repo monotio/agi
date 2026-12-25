@@ -283,14 +283,6 @@ export class AgiAudio {
     return this.machine.muted;
   }
 
-  get currentVolume(): number {
-    return this.volume;
-  }
-
-  get currentMode(): AudioMode {
-    return this.mode;
-  }
-
   get isPlaying(): boolean {
     return this.playing;
   }
@@ -356,12 +348,6 @@ export class AgiAudio {
     if (this.isPlaying) {
       this.stop();
     }
-  }
-
-  setVolume(vol: number): void {
-    this.volume = Math.max(0, Math.min(1, vol));
-    this.applyMasterGain();
-    this.syncAudioSession();
   }
 
   setMuted(mute: boolean): void {

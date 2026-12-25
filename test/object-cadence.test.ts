@@ -6,7 +6,6 @@ import { Engine, type EngineHost } from "../src/runtime/engine.ts";
 import { PROFILES, type ProfileId } from "../src/runtime/profile.ts";
 import { buildView } from "../src/view/view.ts";
 import { decodeSave } from "../src/runtime/persistence.ts";
-import { placeWindow } from "../src/runtime/textSurface.ts";
 
 const host: EngineHost = {
   print() {},
@@ -987,9 +986,8 @@ test("views hide game text by the rules of the screen they share", () => {
   // A window saves and restores the cells with their age: text a view hid
   // before the window is still hidden after it.
   // Text and the view over its first cell both sit inside the "Hi" window.
-  const box = placeWindow(["Hi"], 0);
-  const row = box.top + 1;
-  const col = box.left + 1;
+  const row = 10;
+  const col = 19;
   engine = game(
     `configure.screen(0, 23, 24); load.view(1); animate.obj(o0); set.view(o0, 1);
      position(o0, ${col * 4}, ${row * 8 + 4}); display(${row}, ${col}, "AB"); draw(o0); stop.update(o0);

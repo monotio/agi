@@ -12,7 +12,7 @@ import {
   executeAgentToolAsync,
 } from "../src/agent/tools.ts";
 import { executeAuthoringTool } from "../src/agent/authoringTools.ts";
-import { installBaseTemplate } from "../src/agent/baseTemplate.ts";
+import { installBaseTemplate } from "./installBaseTemplate.ts";
 import { playtestRoom } from "../src/agent/playtest.ts";
 import { verifyPlanConnections } from "../src/agent/roomMap.ts";
 import { executeRoomTool } from "../src/agent/roomTools.ts";
@@ -35,7 +35,7 @@ const EGO = buildView({
 
 function newGame(): AgentSessionState {
   const state = createAgentSessionState();
-  installBaseTemplate(state, state.profile);
+  installBaseTemplate(state);
   state.container.putResource("picture", 1, WALKABLE);
   state.container.putResource("view", 0, EGO);
   state.objectPayload = buildObjectFile([{ name: "Brass key", startingRoom: 1 }]);

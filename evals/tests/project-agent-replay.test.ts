@@ -1,4 +1,4 @@
-import { gameTestReviewLines } from "../../src/agent/gameTestReview.ts";
+import { gameTestReviewChanges } from "../../src/agent/gameTestReview.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 /** Replay whole-project task failures through the real coordinated candidate pipeline. */
 import assert from "node:assert/strict";
@@ -195,11 +195,11 @@ for (const file of readdirSync(directory).filter((file) => file.endsWith(".json"
       if (content.expectedReviewLines) {
         const review = agent.pending()!;
         assert.deepEqual(
-          gameTestReviewLines(
+          gameTestReviewChanges(
             review.proposal.base.read("tests")?.content,
             review.proposal.documents()["tests"],
             PROFILES["2.936"]!,
-          ),
+          ).map(({ line }) => line),
           content.expectedReviewLines,
         );
       }

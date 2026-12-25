@@ -11,8 +11,8 @@ import {
   selectViewCel,
   type BuildLoopInput,
 } from "../src/view/view.ts";
-import { buildViewFromSheet } from "../src/view/sheet.ts";
-import { buildViewDocument, openViewDocument } from "../src/view/viewDocument.ts";
+import { sheetViewInput } from "../src/view/sheet.ts";
+import { openViewDocument } from "../src/view/viewDocument.ts";
 import { applyViewEdit } from "../src/studio/view/viewOperations.ts";
 import { createAgentSessionState } from "../src/agent/agentState.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
@@ -90,9 +90,9 @@ for (const id of ["2.001", "2.411", "2.936", "2.230"] as const) {
       }
       const document = openViewDocument(payload, profile);
       assert.deepEqual([...document.loops[alias]!.cels[0]!.pixels], [0, 2, 1]);
-      assert.deepEqual(buildViewDocument(document, profile), payload);
+      assert.deepEqual(document.payload, payload);
       const container = createContainer();
-      container.putResource("view", 1, buildViewDocument(document, profile));
+      container.putResource("view", 1, document.payload);
       const imported = openContainer(container.files, { profile }).getResource("view", 1)!;
       const reopened = openViewDocument(imported, profile);
       assert.deepEqual([...reopened.loops[source]!.cels[0]!.pixels], [1, 2, 0]);
@@ -113,7 +113,7 @@ for (const id of ["2.001", "2.411", "2.936", "2.230"] as const) {
     );
     const result = applyViewEdit(document, { type: "addLoop", at: count, mirrorOf: count - 1 });
     assert.ok("document" in result, "error" in result ? result.error : "");
-    document = openViewDocument(buildViewDocument(result.document, profile), profile);
+    document = openViewDocument(result.document.payload, profile);
     assert.deepEqual([...document.loops[count]!.cels[0]!.pixels], [0, 2, 1]);
     const view = parseView(document.payload, profile);
     for (let repeat = 0; repeat < 3; repeat++)
@@ -232,11 +232,7 @@ for (const id of ["2.411", "2.936", "2.230"] as const) {
     if (profile.packedViewLoopHeader) original[9] = 0xe1;
     else original[14] = 0xa0;
     const document = openViewDocument(original, profile);
-    assert.deepEqual(
-      buildViewDocument(document, profile),
-      original,
-      "untouched bytes remain native",
-    );
+    assert.deepEqual(document.payload, original, "untouched bytes remain native");
     const result = applyViewEdit(document, {
       type: "setPixels",
       loop: 0,
@@ -277,7 +273,7 @@ test("editing a high packed loop does not retain metadata that arms mirroring on
   const at = original[13]! | (original[14]! << 8);
   original[at] = 0x81; // mutable, initially not mirrorable, one cel
   const document = openViewDocument(original, profile);
-  assert.deepEqual(buildViewDocument(document, profile), original);
+  assert.deepEqual(document.payload, original);
   const result = applyViewEdit(document, {
     type: "setPixels",
     loop: 4,
@@ -292,9 +288,11 @@ test("editing a high packed loop does not retain metadata that arms mirroring on
 
 test("view-sheet compilation carries the native mirror capabilities", () => {
   const profile = PROFILES["2.001"];
-  const payload = buildViewFromSheet(
-    [{ width: 3, height: 1, pixels: Uint8Array.of(1, 2, 0), mask: Uint8Array.of(1, 1, 0) }],
-    { loops: [{ cels: [0] }, { mirrorOf: 0 }] },
+  const payload = buildView(
+    sheetViewInput(
+      [{ width: 3, height: 1, pixels: Uint8Array.of(1, 2, 0), mask: Uint8Array.of(1, 1, 0) }],
+      { loops: [{ cels: [0] }, { mirrorOf: 0 }] },
+    ),
     profile,
   );
   assert.deepEqual([...selectViewCel(parseView(payload, profile), 1, 0)!.pixels], [0, 2, 1]);
