@@ -1958,6 +1958,36 @@ export function openProjectDrafts(input: {
     await clear(0, move, operation);
     recoveredRenumber = undefined;
   }
+  /** Edits the game does not hold, whether they show or wait for a choice. */
+  function unsaved(): PartDraft[] {
+    return Object.values(drafts).filter(
+      ({ key, content }) =>
+        held.get(key) !== "removed" && !samePartContent(key, content, readPart(key)),
+    );
+  }
+  /**
+   * What Undo takes back when an edit has no single steps, as after a reopen: the whole edit of
+   * the part on the screen, else of another part. Parts edited together go together.
+   */
+  function reopenedEdit(part: string | undefined): DraftEdit | undefined {
+    if (blocked || recoveredRenumber !== undefined) throw new Error(error);
+    const edits = unsaved();
+    const { key } =
+      edits.find((draft) => draft.key === part) ??
+      edits.findLast((draft) => !held.has(draft.key)) ??
+      edits[0] ??
+      {};
+    if (key === undefined) return undefined;
+    const together = mergeDraftOperations(edits.map(({ operation }) => operation ?? [])).find(
+      (keys) => keys.includes(key),
+    ) ?? [key];
+    const after = edits.filter((draft) => together.includes(draft.key));
+    return {
+      before: after.map(({ key }) => ({ key, content: readPart(key) ?? null })),
+      after: after.map(({ key, content }) => ({ key, content })),
+      version: 0,
+    };
+  }
   function clear(
     appliedThrough?: number,
     requestedMove?: DraftMove,
@@ -2632,8 +2662,9 @@ export function openProjectDrafts(input: {
     endTyping(): void {
       typing = undefined;
     },
-    undo(): boolean {
-      const edit = past.at(-1);
+    /** False only when no edit waits, so that Undo never reaches the game past one that does. */
+    undo(part?: string): boolean {
+      const edit = past.at(-1) ?? reopenedEdit(part);
       if (!edit) return false;
       stage(edit.before, true);
       edit.version = creatorEditVersion;
@@ -2785,7 +2816,9 @@ export function openProjectDrafts(input: {
         pending:
           pending.size > 0 || pendingRetirement !== undefined || recoveredRenumber !== undefined,
         error,
-        canUndo: past.length > 0,
+        /** An edit waits, so Undo is about that edit, also when it can only say what is in the way. */
+        canUndo:
+          past.length > 0 || blocked || recoveredRenumber !== undefined || unsaved().length > 0,
         canRedo: future.length > 0,
       };
     },

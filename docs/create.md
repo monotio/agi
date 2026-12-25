@@ -94,8 +94,9 @@ original project.
 entry LOGIC. Until then the game keeps running your last update. A source error keeps the game on
 its last working build, and **Saved** confirms the updated project.
 
-**Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
-right after it. **Saved** opens **History**, which shows the parts each version changed and when. You
+**Undo** and **Redo** step across edits to every part. Pending edits go first: after you reopen a
+game, Undo takes back the open part's edit before any update. Pressed while an update is saving, they
+run right after it. **Saved** opens **History**, which shows the parts each version changed and when. You
 can name a version or restore it. **Discard changes…** returns parts to the last update.
 
 ## Launches

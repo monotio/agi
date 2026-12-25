@@ -490,6 +490,52 @@ test("Undo takes back a room that a computed jump may reach, after the latest dr
   await expect(page.getByTestId("part-room:2:picture:9")).toBeHidden();
 });
 
+for (const size of [
+  { width: 1280, height: 720, tag: "" },
+  { width: 390, height: 844, tag: " @phone" },
+])
+  test(`after coming back Undo takes back the picture that waits, not finished work ${size.width}${size.tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await start(page);
+    await page.evaluate(async () => {
+      const session = (
+        window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+      ).__AGI_PROJECT__.getSession();
+      await session.update([{ key: "notes", content: "Plain shirt" }]);
+      await session.update([{ key: "notes", content: "Red shirt" }]);
+      session.drafts().stage([{ key: "picture:9", content: "vis 1\nfill 0,0\nend\n" }]);
+    });
+    await expect(page.getByTestId("workspace-pending")).toBeAttached();
+    await expect(page.getByTestId("workspace-saved")).toContainText("Draft saved");
+
+    await page.reload();
+    await waitForRoom(page, 1, { coldBoot: true });
+    await workspaceSaved(page);
+    await open(page, "part-picture:9");
+    const studio = page.getByTestId("picture-studio").filter({ visible: true });
+    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([0, 0, 170]);
+    const undo = page.getByTestId("workspace-undo");
+    await undo.click();
+    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([170, 0, 170]);
+    expect(await workspaceDocument(page, "notes")).toBe("Red shirt");
+    await page.screenshot({
+      path: test.info().outputPath(`picture-taken-back-${size.width}.png`),
+      animations: "disabled",
+    });
+
+    // Nothing waits any more, so the next step is the last update.
+    await undo.click();
+    await expect.poll(() => workspaceDocument(page, "notes")).toBe("Plain shirt");
+    const redo = page.getByTestId("workspace-redo");
+    await redo.click();
+    await expect.poll(() => workspaceDocument(page, "notes")).toBe("Red shirt");
+    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([170, 0, 170]);
+    await redo.click();
+    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([0, 0, 170]);
+  });
+
 test("picture-only editor sits beside the game with a Views slider", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page);

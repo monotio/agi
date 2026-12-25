@@ -686,7 +686,7 @@ export function useWorkspaceSession(input: {
         if (editingPaused.value) return;
       }
       // The step always lands. Problems lists what was already wrong in the version it returns to.
-      await owner[direction]();
+      await (direction === "undo" ? owner.undo(editor.selected.value) : owner.redo());
       failed = false;
     } catch (cause) {
       failed = true;

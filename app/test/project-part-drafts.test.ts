@@ -674,6 +674,7 @@ test("Discard works once the tab that left another version of an edit is closed"
   );
   assert.deepEqual(reopened.changes(), [{ key: "notes", content: "first, then the second tab" }]);
   assert.deepEqual(reopened.leftovers(), [{ key: "notes", content: "first, then the first tab" }]);
+  assert.throws(() => reopened.undo(), /tab that is now closed\. Download your unsaved edits/);
 
   await reopened.clear();
   assert.deepEqual(reopened.changes(), []);

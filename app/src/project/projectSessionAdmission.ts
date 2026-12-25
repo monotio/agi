@@ -158,6 +158,8 @@ export function createProjectSessionAdmission(input: {
 }) {
   let pendingRestart: PendingProjectRestart | null = null;
   let pendingAdmission: PendingAdmission | undefined;
+  /** The version on the screen when Undo last took back an unsaved edit. */
+  let draftsUndoneAt: string | null = null;
   let admissionTail: Promise<void> | undefined;
   const boundary = () =>
     input.boundary?.() ?? new Promise<void>((resolve) => setTimeout(resolve, 50));
@@ -582,9 +584,15 @@ export function createProjectSessionAdmission(input: {
         }),
       );
     },
-    undo() {
+    /** Undo takes back an edit that waits, on `part` first, before a version of the game. */
+    undo(part?: string) {
       return input.schedule(async () => {
-        if (input.draftStore()?.undo()) return { status: "draft" as const, diagnostics: [] };
+        const drafts = input.draftStore();
+        await drafts?.ready;
+        if (drafts?.undo(part)) {
+          draftsUndoneAt = input.history.capture().cursor;
+          return { status: "draft" as const, diagnostics: [] };
+        }
         const action = input.history.undo(input.model);
         return action === undefined
           ? undefined
@@ -597,8 +605,14 @@ export function createProjectSessionAdmission(input: {
     },
     redo() {
       return input.schedule(async () => {
-        if (input.draftStore()?.redo()) return { status: "draft" as const, diagnostics: [] };
-        if (input.draftStore()?.status().canUndo) return undefined;
+        const drafts = input.draftStore();
+        await drafts?.ready;
+        // An edit taken back before the game went back returns after the game does.
+        const later =
+          drafts?.status().canUndo === false &&
+          input.history.capture().future.some((id) => id === draftsUndoneAt);
+        if (!later && drafts?.redo()) return { status: "draft" as const, diagnostics: [] };
+        if (drafts?.status().canUndo) return undefined;
         const action = input.history.redo(input.model);
         return action === undefined
           ? undefined
