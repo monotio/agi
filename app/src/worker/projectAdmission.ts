@@ -21,7 +21,7 @@ import {
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { validateCompleteImage } from "../../../src/runtime/projectImageValidation.ts";
 import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
-import { commitRoomReentry } from "./hostRequests.ts";
+import { commitRoomReentry, restartInSegment } from "./hostRequests.ts";
 import { enterCreateRun } from "./resumePoint.ts";
 import { roomResourcesChanged } from "./roomChange.ts";
 import { installProjectRestart } from "./projectRestart.ts";
@@ -706,7 +706,15 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         engine.vars[0]!,
       ) !== null &&
       openContainer(candidate.files, { profile }).getResource("logic", engine.vars[0]!) === null;
-    if (msg.mode === "restart" || msg.launch || removedCurrentRoom) {
+    const image =
+      candidate.profile === undefined
+        ? { files: candidate.files }
+        : { files: candidate.files, profile: candidate.profile };
+    const recorded =
+      msg.launch && !removedCurrentRoom && ctx.run.projectAdmission === lane
+        ? restartInSegment(ctx, engine, msg.launch, image)
+        : null;
+    if (msg.mode === "restart" || (msg.launch && !recorded) || removedCurrentRoom) {
       let replacement;
       let launch: PreparedRoomLaunch | undefined;
       let debugSession: PreviewPreparedSession | undefined;
@@ -843,11 +851,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // broke.
     let plan: PreviewUpdatePlan;
     try {
-      plan = engine.preparePreviewUpdate(
-        candidate.profile === undefined
-          ? { files: candidate.files }
-          : { files: candidate.files, profile: candidate.profile },
-      );
+      plan = recorded?.plan ?? engine.preparePreviewUpdate(image);
     } catch (error) {
       settleRefused(
         `preview staging failed: ${String(error instanceof Error ? error.message : error)}`,
@@ -866,7 +870,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       return;
     }
     const explicitReentry =
-      msg.mode === "reenter" ||
+      (msg.mode === "reenter" && !recorded) ||
       (msg.mode === undefined &&
         !launchMetadataOnly &&
         ctx.run.projectAdmission === lane &&
@@ -914,7 +918,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         : engine.commitPreviewUpdate(plan, {
             // Adoption publishes sources for bytes the room answer installed.
             sourceAuthorityChanged: sourceAuthorityChanged && !adoptingRoom && !launchMetadataOnly,
-            messageWaiting: msg.mode === "keep",
+            messageWaiting: msg.mode === "keep" || recorded !== null,
           });
     const result = options.commitAtBoundary ? options.commitAtBoundary(commit) : commit();
 
@@ -947,7 +951,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // identity and same typed bindings) reports unchanged; any
     // source/binding drift commits the verified authority with the native
     // revision untouched.
-    const installed = result.status === "committed" || sourceAuthorityChanged;
+    const installed = result.status === "committed" || sourceAuthorityChanged || recorded !== null;
     if (installed) {
       if (ctx.run.projectAdmission === lane)
         ctx.boot.project = { documents: admittedDocuments!, documentId: documentId! };
@@ -988,6 +992,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       if (segment === "resume") ctx.fns.historyResume();
       ctx.fns.postFrame(true);
     }
+    if (recorded) ctx.fns.onReenter({ type: "reenter", room: recorded.room });
     // A reload needs progress for these admitted bytes, even when the last
     // periodic checkpoint belongs to the image before the edit.
     if (ctx.run.projectAdmission === lane && result.status === "committed") ctx.fns.autosave(true);

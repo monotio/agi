@@ -28,6 +28,7 @@ import { projectDocumentId } from "../../../src/authoring/projectContent.ts";
 import { readProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
+import { openRecordedImage, type RecordedImage } from "./recordedImage.ts";
 import { OperationRecorder } from "../../../src/agent/recordedReplay.ts";
 import { recordedEventFromCause } from "../authoring/gameRecording.ts";
 import {
@@ -82,6 +83,8 @@ function executableProject(project: NonNullable<HistoryBoot["project"]>) {
 
 export function createHistory(ctx: WorkerContext) {
   let bootOverBudget = false;
+  /** What the open segment recorded of the game's files and sources. */
+  let recorded: RecordedImage | null = null;
   /** A live segment records; scratch replay traffic never does. */
   function live(): boolean {
     return ctx.history.segment !== null && ctx.replay.replay === null && ctx.run.engine !== null;
@@ -177,6 +180,8 @@ export function createHistory(ctx: WorkerContext) {
     if (!live()) return;
     const h = ctx.history;
     flushSpill();
+    if (cause.kind === "projectImage") cause = recorded!.shorten(cause);
+    else recorded!.record(cause);
     h.open.events.push({ seq: h.seq++, tick: tick(), cycle: cycle(), cause });
     h.openBytes += JSON.stringify(cause).length + 64;
     if (h.open.events.length >= BATCH_EVENT_MAX || h.openBytes >= BATCH_BYTE_MAX) closeBatch();
@@ -610,6 +615,11 @@ export function createHistory(ctx: WorkerContext) {
   function beginSegment(boot: HistoryBoot): void {
     const h = ctx.history;
     h.segment = `${h.session}.s${++h.segmentSerial}`;
+    recorded = openRecordedImage({
+      files: new Map(ctx.run.engine!.containerFiles),
+      profile: boot.profile,
+      project: boot.project,
+    });
     h.seq = 0;
     h.tickBase = ctx.run.cycle.tickCount;
     h.cycleBase = ctx.run.cycle.cycleCount;
