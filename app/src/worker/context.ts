@@ -697,6 +697,8 @@ export interface WorkerContext {
    * replacements; a replay keeps its recorded pause in its own run.
    */
   livePause: boolean;
+  /** The open Agent took that pause. */
+  agentPause: boolean;
   /** The `repeatingLogic` the page last received; a replaced run clears it. */
   reportedRepeatingLogic: number | null;
   projectLoader: {
@@ -800,6 +802,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
     },
     previewVisitSerial: 0,
     livePause: false,
+    agentPause: false,
     reportedRepeatingLogic: null,
     projectLoader: { loading: null, installed: false, queue: [] },
     debuggerLoader: newDebuggerLoaderState(),

@@ -580,6 +580,37 @@ test("after a refused Create entry, unanswered commands in Play stay out of sent
   }
 });
 
+test("only the Agent's pause lets a game that has not begun show its first room", async () => {
+  for (const [opener, room] of [
+    ["Agent", 1],
+    ["dialog", 0],
+  ] as const) {
+    resetHooks();
+    const data = makeAuthoredData(`first-room-behind-${opener}`);
+    await saveAuthoredGame(data.projectId, data);
+    const { ctx } = workerHarness(
+      gameContainer(["if(equaln(v0,0)){new.room(1);}return;", "return;"]),
+    );
+    const scope = effectScope();
+    try {
+      const engine = scope.run(() => useEngine(() => {}))!;
+      onWorkerMessage = (worker, message) => {
+        if (message.type === "boot")
+          worker.emit({ type: "booted", profile: "2.936", kind: "default" });
+        else if (message.type === "pause") dispatchWorkerMessage(ctx, message);
+      };
+      await bootCached(engine, data);
+      if (opener === "Agent") void engine.openPowerUp(dummyConfig);
+      else engine.pauseEngine(opener);
+      await waitUntil(() => ctx.run.cycle.paused, "the page paused the game");
+      ctx.fns.hostTick();
+      assert.equal(ctx.run.engine!.vars[0], room, opener);
+    } finally {
+      scope.stop();
+    }
+  }
+});
+
 for (const project of ["live", "idle"] as const) {
   test(`a parked room keeps its ${project} project when Create is refused`, async () => {
     resetHooks();

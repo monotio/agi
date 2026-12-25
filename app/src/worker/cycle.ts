@@ -179,9 +179,12 @@ export function createCycle(ctx: WorkerContext) {
         // a change shows, and Play's save has its room, while the game waits.
         // A recording whose poll ran no cycle replays it the same way; an armed
         // pass counts once when it completes and its yielded remainder runs on
-        // the next paused polls, as a cycle poll's would.
+        // the next paused polls, as a cycle poll's would. Behind the open Agent
+        // a game at its start owes its first cycle too, so the stage is not empty.
         const owed =
-          engine.roomEntryPending || (ctx.run.cycle.pausedEntry && engine.executionYieldPending);
+          engine.roomEntryPending ||
+          (engine.coldStart && (ctx.agentPause || obs?.cycle === true)) ||
+          (ctx.run.cycle.pausedEntry && engine.executionYieldPending);
         if (
           !owed ||
           obs?.cycle === false ||
@@ -364,6 +367,7 @@ export function createCycle(ctx: WorkerContext) {
   function onPause(msg: Inbound<"pause">): void {
     if (msg.paused === true) ctx.fns.onJoystick({ type: "joystick", sample: null });
     ctx.livePause = msg.paused === true;
+    ctx.agentPause = ctx.livePause && msg.agent === true;
     ctx.run.cycle.paused = ctx.livePause;
     // An adopted session carries its recorded clock across the parked
     // interval: restoring it at adopt time would lose the accumulators to

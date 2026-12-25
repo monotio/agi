@@ -413,8 +413,12 @@ export function useEngine(
     onBehindStorage: tellBehindStorage,
   });
   const { pauseEngine, resumeEngine, resetPauseOwners, pauseOwners } = createPauseHolds({
-    post: (paused) =>
-      link.getWorker()?.postMessage({ type: "pause", paused } satisfies WorkerInbound),
+    post: (paused, owner) =>
+      link.getWorker()?.postMessage({
+        type: "pause",
+        paused,
+        ...(owner === "powerUp" && { agent: true }),
+      } satisfies WorkerInbound),
     audio: { setPaused: (paused) => audio?.setPaused(paused) },
     state,
   });
