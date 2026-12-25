@@ -239,10 +239,13 @@ test("a question that a closed page never answered offers Ask again; an answered
   again.session.dispose();
 });
 
+const ROOM = [
+  write(2, "return;"),
+  { name: "write_picture", input: { room: 2, source: "vis 1\nfill 0,0\nend" } },
+];
 /** A room that waits because its key was refused after the first step. */
 async function pausedRoom(t: TestContext, failure: Step = { status: 401 }) {
-  const picture = { name: "write_picture", input: { room: 2, source: "vis 1\nfill 0,0\nend" } };
-  const script = scriptProvider(t, "openai", [[write(2, "return;"), picture], failure, finish]);
+  const script = scriptProvider(t, "openai", [ROOM, failure, finish]);
   const session = new AgentSession(
     { provider: "openai", model: MODELS.openai, apiKey: "first-key" },
     () => {},
@@ -290,6 +293,62 @@ test("a room goes on with another model, which reads what was made so far", asyn
   await work;
   assert.equal(script.requests[2]!["model"], "gpt-6-astra");
   assert.match(script.conversation(2), /Previous authoring conversation.*write_picture/s);
+});
+
+for (const pause of ["during a request", "between two tools"] as const)
+  test(`AI settings saved while a room is made wait until it paused ${pause} and goes on`, async (t) => {
+    const script = scriptProvider(t, "openai", [
+      ROOM,
+      ...(pause === "during a request" ? ["WAIT" as const] : []),
+      finish,
+    ]);
+    const next = { provider: "openai" as const, model: "gpt-6-astra", apiKey: "first-key" };
+    const session: AgentSession = new AgentSession(
+      { provider: "openai", model: MODELS.openai, apiKey: "first-key" },
+      (_kind, _text, data) => {
+        if (pause === "between two tools" && (data as { tool?: string })?.tool === "write_logic") {
+          session.changeSettings(next);
+          session.task.stop();
+        }
+      },
+      createAgentSessionState(),
+    );
+    const work = session.handle({ op: "room", context: { room: 2, from: 1 } });
+    if (pause === "during a request") {
+      await waitUntil(() => script.requests.length === 2, "the second request never left");
+      session.changeSettings(next);
+      assert.equal(session.task.snapshot().status, "running", "the save does not stop the room");
+      assert.equal(session.getProviderContext().model, MODELS.openai);
+      session.task.stop();
+    }
+    await waitUntil(() => session.task.snapshot().status === "paused", "the room never paused");
+    session.task.resume();
+    await work;
+    assert.deepEqual(
+      script.requests.map((request) => request["model"]),
+      pause === "during a request"
+        ? [MODELS.openai, MODELS.openai, "gpt-6-astra"]
+        : [MODELS.openai, "gpt-6-astra"],
+    );
+    assert.match(script.conversation(-1), /Previous authoring conversation.*write_logic/s);
+  });
+
+test("a room that never pauses ends with the model it began with", async (t) => {
+  const script = scriptProvider(t, "openai", [ROOM, finish]);
+  const session: AgentSession = new AgentSession(
+    { provider: "openai", model: MODELS.openai, apiKey: "first-key" },
+    (_kind, _text, data) => {
+      if ((data as { tool?: string })?.tool === "write_logic")
+        session.changeSettings({ provider: "openai", model: "gpt-6-astra", apiKey: "first-key" });
+    },
+    createAgentSessionState(),
+  );
+  await session.handle({ op: "room", context: { room: 2, from: 1 } });
+  assert.deepEqual(
+    script.requests.map((request) => request["model"]),
+    [MODELS.openai, MODELS.openai],
+  );
+  assert.equal(session.savedSettings?.model, "gpt-6-astra", "the next room takes it");
 });
 
 test("a declined room or new game offers Continue once another model is saved, and only then", async (t) => {

@@ -544,9 +544,8 @@ watch(
   },
   { immediate: true },
 );
-// Another tab removed the key that this task uses.
-watch(settings.aiConfigured, (configured) => {
-  if (!configured && agent.value?.task?.status === "running") agent.value.stop();
+watch(settings.keyRemovals, () => {
+  if (agent.value?.task?.status === "running") agent.value.stop();
 });
 watch(
   () => editor.selected.value,
@@ -632,6 +631,10 @@ const task = computed(() => {
   void tick.value;
   return agent.value?.task ?? null;
 });
+watch(
+  () => task.value?.status === "running",
+  (running) => (settings.chatRunning.value = running),
+);
 const unanswered = computed(() => {
   void tick.value;
   return agent.value?.unanswered;
@@ -1036,6 +1039,7 @@ const offNewChat = commands?.register({
 });
 onBeforeUnmount(() => {
   retired = true;
+  settings.chatRunning.value = false;
   keepDraft(draftProject, draft);
   off?.();
   offApprove?.();
@@ -1404,18 +1408,11 @@ onBeforeUnmount(() => {
       >Jump to latest</UiButton
     >
     <p v-if="!settings.aiConfigured.value" class="agent-panel__intro agent-panel__setup">
-      <!-- A disabled button's title never reaches touch or keyboard players, so the sentence
-           itself says when Connect AI works again. -->
-      {{
-        settings.aiSettingsUnavailable.value
-          ? "Connect your AI provider when the Agent finishes."
-          : "Connect your AI provider in Settings to start a task."
-      }}
+      Connect your AI provider in Settings to start a task.
       <UiButton
         size="sm"
         variant="primary"
         data-testid="agent-open-ai-settings"
-        :disabled="settings.aiSettingsUnavailable.value"
         @click="settings.openAiSettings($event, 'agent')"
         >Connect AI</UiButton
       >

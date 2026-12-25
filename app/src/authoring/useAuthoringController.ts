@@ -648,6 +648,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   }
 
   async function getOrCreateSession(game: BootedGame, config: LlmConfig): Promise<AgentSession> {
+    takeSavedSettings();
     if (!session) {
       session = await createGameSession(game, config);
     }
@@ -680,6 +681,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
 
   function getSession(): AgentSession | null {
     return session;
+  }
+
+  /** The next room takes the AI settings that were saved while the last one was made. */
+  function takeSavedSettings(): void {
+    const config = session?.savedSettings;
+    if (config && session!.task.snapshot().status === "idle")
+      session = session!.reconfigure(config);
   }
 
   /** Saved AI settings replace the session but keep its authored state, so `author`'s work goes on. */
@@ -893,10 +901,18 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       // Save applies them directly.
       if (opening && (!state.powerUp.open || opening.owner.opening !== openingGeneration))
         throw new Error("The Agent closed before the settings applied. Save again.");
-      if (state.powerUp.busy || conversationAgent?.busy)
-        throw new Error("Wait for the current agent task to finish before changing AI settings.");
     }
     requireConfigOwner();
+    // Work in progress keeps the game and its saves to itself, so only the settings are saved.
+    if (
+      (session?.task.snapshot().status ?? "idle") !== "idle" ||
+      state.powerUp.busy ||
+      conversationAgent?.busy
+    ) {
+      if (session) session.changeSettings(config, commit, keyRemoved);
+      else commit?.();
+      return;
+    }
 
     // Opening the Agent can still be saving its first catalog chat.
     // Settle that owned fork before capturing the game a new session loads.
@@ -908,19 +924,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     }
     requireConfigOwner();
     const current = session;
-    if (current?.task.snapshot().status === "paused") {
-      current.changeSettings(config, commit, keyRemoved);
-      return;
-    }
     let replacement: AgentSession;
     if (current) {
       replacement = current.reconfigure(config);
-      replacement.setRuntime({
-        frames: { read: readFrames },
-        engine: engineSource,
-        checkpoint: checkpointSource,
-        referenceArt: projectReferenceArt,
-      });
     } else {
       const game = getBootedGame();
       if (!game) {
@@ -1431,6 +1437,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   ): Promise<string | (() => Promise<string>)> {
     if (state.powerUp.busy) throw new Error("Wait for the current agent task to finish.");
     const game = getBootedGame();
+    takeSavedSettings();
     let author = getSession();
     const current = () => turn.current() && continues(author);
     // A game that writes its rooms creates its session on the first one;

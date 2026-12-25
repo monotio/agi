@@ -11,14 +11,16 @@ browser, and asks it once whether it accepts a new key when you save. A refused 
 if the provider cannot be reached, the settings are saved and the dialog says the key was not
 checked. The key is saved in browser storage and sent only to the provider you choose, along with
 the game content each request needs. A saved key is never shown again: AI settings names it by its
-last four characters. **Remove key** deletes it from the browser at once. A task that uses it in
-another open tab stops, and a stopped or waiting task keeps its work until you add another key. The
-key itself stays valid until you delete it at the provider. [Security](../SECURITY.md) covers
-storage and data flow.
+last four characters. **Remove key** deletes it from the browser at once. A task that uses it
+stops, also in another open tab, and a stopped or waiting task keeps its work until you add another
+key. The key itself stays valid until you delete it at the provider. [Security](../SECURITY.md)
+covers storage and data flow.
 
-You can change the model or the key while a chat is open. With a new key the same conversation goes
-on; a new model starts from a summary of it, and the earlier chat stays in the list. When a newer
-model takes the place of the one you chose, yours stays in the menu until you choose another.
+You can change AI settings at any time, also while the agent works. The current task keeps its model
+and effort; the next one uses the new ones, and so does a paused task that changes your game when
+you choose **Continue**. With a new key the same conversation goes on; a new model starts from a
+summary of it, and the earlier chat stays in the list. When a newer model takes the place of the one
+you chose, yours stays in the menu until you choose another.
 Claude starts with Claude Opus 5.6. It and Claude Fable 5.2 are available only to accounts where
 Anthropic keeps requests for 30 days; with another account, choose Claude Opus 5.5.
 

@@ -29,8 +29,7 @@ import type { ProjectId } from "../../../src/gameIdentity.ts";
 
 const open = defineModel<boolean>("open", { required: true });
 const LocalProjectForm = defineAsyncComponent(() => import("./LocalProjectForm.vue"));
-const { aiConfigured, aiModelLabel, aiSettings, aiSettingsUnavailable, openAiSettings } =
-  useAiSettings();
+const { aiConfigured, aiModelLabel, aiSettings, openAiSettings } = useAiSettings();
 /** Without a key for its Images provider, the model draws every picture itself. */
 const imagesReady = computed(() => {
   const { provider, profiles } = aiSettings.value;
@@ -259,7 +258,6 @@ async function onAiCreated(title: string): Promise<void> {
       :initial-choice="selectedTemplateId ? 'ai' : undefined"
       :suggested-title="adventureDraft.title || undefined"
       :ai-ready="aiConfigured"
-      :ai-unavailable="aiSettingsUnavailable"
       :ai-valid="Boolean(adventureDraft.brief.trim())"
       @created="onLocalCreated"
       @ai="onAiCreated"
@@ -326,12 +324,7 @@ async function onAiCreated(title: string): Promise<void> {
         <span class="note" data-testid="create-ai-images"
           >{{ aiModelLabel }} draws the pictures. For AI-painted pictures, add an image key.</span
         >
-        <UiButton
-          size="sm"
-          :disabled="aiSettingsUnavailable"
-          @click="openAiSettings($event, 'create')"
-          >AI settings</UiButton
-        >
+        <UiButton size="sm" @click="openAiSettings($event, 'create')">AI settings</UiButton>
       </template>
     </LocalProjectForm>
     <p v-if="loadFailure" class="create-error" role="alert" data-testid="local-create-open-error">

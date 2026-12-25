@@ -1238,6 +1238,7 @@ watch(
       :saving="aiSettingsSaving"
       :error="aiSettingsError"
       :note="aiSettingsNote"
+      :task-running="ai.aiTaskRunning.value"
       @save="applyAiSettings"
       @remove-key="removeAiKey"
       @closed="onAiSettingsClosed"
