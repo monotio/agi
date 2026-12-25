@@ -89,6 +89,8 @@ const last = computed(() => {
       : undefined;
   return {
     record,
+    saved,
+    installed,
     usedAt: Math.max(record.savedAt, Date.parse(saved?.authoredAt ?? "") || 0),
     title:
       (saved ? shelfTitle(saved, catalogEntries.value) : undefined) ??
@@ -351,10 +353,18 @@ const primaryDisabled = computed(
 
 function onPrimary(): void {
   if (primaryDisabled.value) return;
-  const record = last.value?.record;
   if (made.value) bridge.openLogicProject(made.value.game.projectId);
-  else if (record) void playGuarded(record.game.identity.project, onResumeAutosave);
-  else
+  else if (last.value) {
+    const { record, saved, installed } = last.value;
+    // Another tab may have played on. A card's own Play reads the newest place.
+    void playGuarded(record.game.identity.project, () =>
+      saved
+        ? onPlayLibraryGame(saved)
+        : installed
+          ? onPlayLocalGame(installed.folder ?? installed.hash)
+          : onResumeAutosave(),
+    );
+  } else
     void playGuarded(catalogProjectId(featuredCatalog), () => playCatalogGame(featuredCatalog.id));
 }
 </script>

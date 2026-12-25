@@ -5,7 +5,7 @@ import { emptyProject, followEmptyProjectRoute } from "../src/home/emptyProjectR
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { testProjectId } from "./identity.ts";
 
-installIndexedDbFixture();
+const records = installIndexedDbFixture();
 
 test("a stale Create route resolution leaves the newer blank project in place", async (t) => {
   const values = new Map<string, string>();
@@ -61,4 +61,14 @@ test("a stale Create route resolution leaves the newer blank project in place", 
   place.hash = `#create/${encodeURIComponent(testProjectId("missing"))}`;
   assert.equal(await followEmptyProjectRoute(), false);
   assert.equal(emptyProject.value, null);
+
+  // The browser fails to read the project once: the ordinary opening reads it again, or says why.
+  place.hash = second;
+  const refuse = t.mock.method(records, "get", () => {
+    throw new DOMException("Internal error.", "UnknownError");
+  });
+  assert.equal(await followEmptyProjectRoute(), false);
+  refuse.mock.restore();
+  assert.equal(emptyProject.value, null);
+  assert.equal(place.hash, second, "the link still names the project");
 });
