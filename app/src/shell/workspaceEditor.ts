@@ -94,6 +94,18 @@ export interface WorkspaceFrameAction {
   readonly run: () => void;
 }
 
+export const tabsStorageKey = (project: string): string => `monotio_agi.workspaceTabs.${project}`;
+
+/** The parts a game had open: in this page, or else the latest list of any page. */
+export function readSavedTabs(project: string): { tabs?: string[]; selected?: string } | null {
+  const key = tabsStorageKey(project);
+  try {
+    return JSON.parse(sessionStorage.getItem(key) ?? localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 export function createWorkspaceEditor(engine: EngineApi) {
   const debugCommand =
     shallowRef<
@@ -234,9 +246,14 @@ export function createWorkspaceEditor(engine: EngineApi) {
     }
   }
   function revealUse(use: BindingInfo["uses"][number]): void {
-    open(use.key);
-    nameLocation.value = { key: use.key, line: use.range.start.line + 1, serial: ++revealSerial };
+    openLine(use.key, use.range.start.line + 1);
   }
+  function openLine(key: string, line: number): void {
+    open(key);
+    nameLocation.value = { key, line, serial: ++revealSerial };
+  }
+  /** The line of its LOGIC where the game stopped on an error, once it has been worked out. */
+  const stoppedLine = ref<number>();
   const nameLocation = shallowRef<{ key: string; line: number; serial: number }>();
   const agentPrefill = shallowRef<{
     text: string;
@@ -264,9 +281,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
         "This result shows an earlier version. Choose Open current resource to edit the current game.",
       );
     agentTarget.value = target;
-    open(target.resource);
-    if (target.line !== undefined)
-      nameLocation.value = { key: target.resource, line: target.line, serial: ++revealSerial };
+    if (target.line === undefined) open(target.resource);
+    else openLine(target.resource, target.line);
   }
   const agentContexts: Record<string, { label: string; text: string } | null> = {};
   function setAgentContext(key: string, context: { label: string; text: string } | null): void {
@@ -551,6 +567,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
     removalReview,
     selected,
     nameLocation,
+    openLine,
+    stoppedLine,
     stateLocation,
     references,
     findReferences,

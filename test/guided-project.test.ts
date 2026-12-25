@@ -145,6 +145,22 @@ if (isset(new_room)) {
     }
   });
 
+  test("a new room's PICTURE has the room's number when it is free, and else the lowest free one", () => {
+    for (const [taken, picture] of [
+      [[], 4],
+      [[4], 1],
+    ] as const) {
+      const { ctx, draft } = workspace("blank");
+      for (const room of [1, 2, 3]) draft.edit(`logic:${room}`, "return;", 0);
+      for (const num of taken) draft.edit(`picture:${num}`, "end\n", 0);
+      const op = mustPrepare(prepareGuidedAddRoom(ctx, { title: "Cellar" }));
+      assert.deepEqual(op.affectedKeys.filter((key) => /^(logic|picture):/.test(key)).sort(), [
+        "logic:4",
+        `picture:${picture}`,
+      ]);
+    }
+  });
+
   test("honors explicit ids and names bindings only when asked", () => {
     const { ctx, draft } = workspace("blank");
     const op = mustPrepare(

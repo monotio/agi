@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
-import { heardFrom, storedDocument } from "./workspaceShared.ts";
+import { heardFrom, openParts, storedDocument } from "./workspaceShared.ts";
 
 // Take back returns a game to this tab after another tab opened it. The other tab may have
 // typed meanwhile, so this tab first saves its own unsaved edits and then opens the project as
@@ -15,12 +15,6 @@ async function projectOpen(page: Page): Promise<void> {
   await page.waitForFunction(
     () => (window as unknown as Probe).__AGI_PROJECT__.getSession() !== null,
   );
-}
-
-async function parts(page: Page): Promise<void> {
-  if (page.viewportSize()!.width <= 600 && !(await page.getByTestId("parts-list").isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
 }
 
 /** A new starter project open in Create on its Notes. */
@@ -37,7 +31,7 @@ async function starter(page: Page): Promise<string> {
 }
 
 async function openNotes(page: Page) {
-  await parts(page);
+  await openParts(page);
   await page.getByTestId("part-notes").click();
   const notes = page.getByLabel("Game notes", { exact: true });
   await expect(notes).toBeVisible();

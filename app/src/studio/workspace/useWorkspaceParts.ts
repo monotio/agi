@@ -28,7 +28,12 @@ import {
 } from "./stateBindings.ts";
 import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
-import type { createWorkspaceEditor, WorkspaceOpenIntent } from "../../shell/workspaceEditor.ts";
+import {
+  readSavedTabs,
+  tabsStorageKey,
+  type createWorkspaceEditor,
+  type WorkspaceOpenIntent,
+} from "../../shell/workspaceEditor.ts";
 import type { CreateWorkspace } from "../../shell/useCreateWorkspace.ts";
 import type { useWorkspaceSession } from "./useWorkspaceSession.ts";
 
@@ -125,7 +130,7 @@ export function useWorkspaceParts(input: {
     ([, creating]) => {
       const project = engine.currentGame()?.projectId;
       if (!creating || !project) return;
-      const storageKey = `monotio_agi.workspaceTabs.${project}`;
+      const storageKey = tabsStorageKey(project);
       if (tabsProject === storageKey) return;
       tabsProject = storageKey;
       const rename = localStorage.getItem(`monotio_agi.workspaceRename.${project}`);
@@ -148,12 +153,7 @@ export function useWorkspaceParts(input: {
         return;
       }
       try {
-        const saved = JSON.parse(
-          sessionStorage.getItem(storageKey) ?? localStorage.getItem(storageKey) ?? "null",
-        ) as {
-          tabs?: string[];
-          selected?: string;
-        } | null;
+        const saved = readSavedTabs(project);
         for (const key of saved?.tabs ?? [])
           if (!editor.tabs.value.includes(key)) editor.tabs.value.push(key);
         for (const key of editor.tabs.value)

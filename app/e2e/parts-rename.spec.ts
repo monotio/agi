@@ -19,8 +19,6 @@ async function start(page: Page, width: number, height: number) {
   await waitForRoom(page, 1);
   await workspaceUpdated(page);
   const parts = page.getByTestId("parts-list");
-  // Phones open Parts from the top bar; wider screens show it beside the game.
-  if (width <= 600) await page.getByTestId("workspace-parts").click();
   await expect(parts).toBeVisible();
   return parts;
 }

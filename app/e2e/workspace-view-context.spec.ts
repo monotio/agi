@@ -54,7 +54,6 @@ for (const [width, height] of [
     await page.getByTestId("catalog-play-adventure-department").click();
     await waitForRoom(page, 1, { coldBoot: true });
     await enterCreateMode(page);
-    await page.getByTestId("workspace-parts").click();
     await page.getByTestId("part-view:0").click();
     const studio = page.getByTestId("view-studio").filter({ visible: true });
     const cel = studio.locator(".view-studio__canvas canvas").first();

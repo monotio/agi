@@ -1,7 +1,7 @@
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom } from "./engineProbe.ts";
 import type { Page } from "@playwright/test";
-import { findWorkspaceLogic } from "./workspaceShared.ts";
+import { findWorkspaceLogic, openParts } from "./workspaceShared.ts";
 
 async function starter(page: Page): Promise<void> {
   await isolateStorage(page);
@@ -14,9 +14,7 @@ async function parts(page: Page): Promise<void> {
   await expect(page.getByTestId("workspace-editor")).toBeAttached();
   const show = page.getByTestId("workspace-show-game");
   if (await show.isVisible()) await show.click();
-  if (page.viewportSize()!.width <= 600 && !(await page.getByTestId("parts-list").isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await openParts(page);
 }
 
 test("debug controls follow LOGIC and a paused session @webkit-desktop", async ({ page }) => {

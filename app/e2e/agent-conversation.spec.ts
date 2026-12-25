@@ -144,10 +144,7 @@ for (const width of [1440, 390]) {
     if (width === 390) await openWorkspaceAgent(page);
     await expect(page.getByRole("button", { name: "Undo this", exact: true })).toBeEnabled();
     const boot = await workspaceDocument(page, "logic:0");
-    if (width === 390) {
-      await page.getByTestId("agent-panel-close").click();
-      await page.getByTestId("workspace-parts").click();
-    }
+    if (width === 390) await page.getByTestId("agent-panel-close").click();
     await replaceWorkspaceDocument(page, "logic:0", `${boot}\n// Later human edit\n`);
     if (width === 390) await openWorkspaceAgent(page);
     await page.getByTestId("agent-view-result").click();

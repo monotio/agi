@@ -98,7 +98,6 @@ for (const size of [
         },
       });
     });
-    if (size.width === 390) await page.getByTestId("workspace-parts").click();
     await page.getByTestId("part-room:1:picture:1").click();
     await page.getByRole("button", { name: "Generate", exact: true }).click();
     const form = page.getByTestId("generate-form");

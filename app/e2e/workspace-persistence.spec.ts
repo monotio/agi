@@ -36,7 +36,6 @@ async function starter(page: Page) {
     .fill("Save boundaries");
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await expect(page.getByTestId("parts-list")).toBeVisible();
   await workspaceSaved(page);
 }

@@ -800,7 +800,8 @@ export function useWorkspaceSession(input: {
       return;
     }
     buildErrorLocation.value = undefined;
-    const room = editor.actionRoom.value;
+    // A start from the beginning needs no room.
+    const room = editor.actionRoom.value ?? (launchOverride ? 0 : undefined);
     const roomName = editor.actionRoomName.value;
     const launchId = editor.selectedLaunch.value;
     const beginning =

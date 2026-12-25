@@ -10,6 +10,7 @@ import {
 import type { Page } from "@playwright/test";
 import {
   findWorkspaceLogic,
+  openParts,
   replaceWorkspaceDocument,
   runningWorkspaceDocument,
 } from "./workspaceShared.ts";
@@ -22,8 +23,7 @@ async function starterLogic(page: Page): Promise<void> {
   await waitForRoom(page, 1);
   const show = page.getByTestId("workspace-show-game");
   if (await show.isVisible()) await show.click();
-  if (page.viewportSize()!.width <= 600 && !(await page.getByTestId("parts-list").isVisible()))
-    await page.getByTestId("workspace-parts").click();
+  await openParts(page);
   await page.getByTestId("part-room:1:logic").click();
   await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
 }

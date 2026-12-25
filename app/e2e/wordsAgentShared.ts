@@ -14,7 +14,6 @@ export async function checkWordsAgentHandoff(
   await page.goto("/#create-adventure");
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
-  if (width === 390) await page.getByTestId("workspace-parts").click();
   await page.getByTestId("part-words").click();
   const words = page.getByTestId("workspace-words-editor");
   await expect(words).toBeVisible();

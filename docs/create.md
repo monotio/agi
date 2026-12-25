@@ -25,8 +25,9 @@ When a room calls the shared game-over code, the room freezes. Press **F7** to r
 **F9** to restart or **Esc** to open the menu. You can also type `restore`, `restart` or
 `quit`. Saving becomes available again when you return to play.
 
-To go on with a game you made, choose **Edit** on its card. A game you added has **Edit in Create**
-in its ⋯ menu, and [Open an existing game](existing-games.md) shows how to work with it.
+To go on with a game you made, choose **Edit** on its card. The parts you had open are open again. A
+game you added has **Edit in Create** in its ⋯ menu, and [Open an existing game](existing-games.md)
+shows how to work with it.
 
 ## The workspace
 
@@ -38,8 +39,9 @@ beside it.
   game.
 - **Stacked** puts the editor below the game. A narrow window starts that way, and so does a tablet
   held upright.
-- A phone switches between **Edit** and **Game**. Parts, Undo, Redo and the Agent are at the bottom
-  of the screen, and **Keyboard shortcuts** is in the editor's ⋯ menu.
+- A phone switches between **Edit** and **Game**, and shows the parts list while no part is open.
+  Parts, Undo, Redo and the Agent are at the bottom of the screen, and **Keyboard shortcuts** is in
+  the editor's ⋯ menu.
 - **Focus**, on a tablet or computer, gives an editor the whole workspace while the game keeps
   running. Toggle it again, or press Escape twice, to return. A PICTURE opens the way you last chose
   for one, until you close the game.
@@ -93,6 +95,10 @@ original project.
 **Update and restart** applies all changed parts together as one Undo step and runs the open room's
 entry LOGIC. Until then the game keeps running your last update. A source error keeps the game on
 its last working build, and **Saved** confirms the updated project.
+
+Some mistakes show only when the game reaches them, such as a number that no PICTURE has. The game
+then stops, and a note over it names the LOGIC and the line. **Go to error** opens that line, and
+**Restart** starts the room again.
 
 **Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
 right after it. **Saved** opens **History**, which shows the parts each version changed and when. You

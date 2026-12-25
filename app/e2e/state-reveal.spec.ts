@@ -1,13 +1,7 @@
 import { devices, expect, test } from "./test.ts";
 import type { Page } from "@playwright/test";
 import { configureAi, isolateStorage, waitForRoom, workspaceUpdated } from "./engineProbe.ts";
-import { replaceWorkspaceDocument } from "./workspaceShared.ts";
-
-async function showParts(page: Page, width: number): Promise<void> {
-  if (width === 390 && !(await page.getByTestId("parts-list").isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
-}
+import { openParts, replaceWorkspaceDocument } from "./workspaceShared.ts";
 
 for (const [width, height] of [[1440, 900]] as const) {
   test(`Parts reveals Game state and its LOGIC uses at ${width} @webkit-desktop`, async ({
@@ -23,9 +17,9 @@ for (const [width, height] of [[1440, 900]] as const) {
     await waitForRoom(page, 1);
     await workspaceUpdated(page);
     const source = `${"// Source line\n".repeat(40)}set(chime_done);\nif (isset(chime_done)) { reset(chime_done); }\nassignn(current_room, 1);\nreturn;`;
-    await showParts(page, width);
+    await openParts(page);
     await replaceWorkspaceDocument(page, "logic:1", source);
-    await showParts(page, width);
+    await openParts(page);
     const parts = page.getByTestId("parts-list");
     await parts.getByTestId("parts-toggle-game-state").click();
     await parts.getByRole("button", { name: "chime_done Flag 204", exact: true }).click();
@@ -68,7 +62,7 @@ for (const [width, height] of [[1440, 900]] as const) {
       "isset(chime_done)",
     );
 
-    await showParts(page, width);
+    await openParts(page);
     await parts.getByTestId("part-state").click();
     const builtin = state.getByTestId("state-builtin");
     await builtin.locator("summary").click();
@@ -90,7 +84,7 @@ for (const [width, height] of [[1440, 900]] as const) {
     });
 
     // Revealing again focuses the existing tab; Find references uses the same entry.
-    await showParts(page, width);
+    await openParts(page);
     await parts.getByLabel("Actions for chime_done", { exact: true }).click();
     await page.getByRole("menuitem", { name: "Find references", exact: true }).click();
     await expect(entry).toBeFocused();
@@ -201,7 +195,7 @@ test.describe("touch phone", () => {
   });
   test("state rows reveal and their uses open LOGIC @webkit-desktop @phone", async ({ page }) => {
     await start(page);
-    await showParts(page, 390);
+    await openParts(page);
     const parts = page.getByTestId("parts-list");
     await parts.getByTestId("parts-toggle-game-state").tap();
     await parts.getByRole("button", { name: "chime_done Flag 204", exact: true }).tap();
@@ -221,7 +215,7 @@ test.describe("touch phone", () => {
     });
     await uses.getByRole("button", { name: /Changed · first_room · LOGIC 1/ }).tap();
     await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
-    await showParts(page, 390);
+    await openParts(page);
     await parts.getByTestId("part-state").tap();
     const state = page.getByTestId("workspace-state");
     const builtin = state.getByTestId("state-builtin");

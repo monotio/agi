@@ -883,3 +883,26 @@ test("Debug still stops at the first instruction when the active room is deleted
     f.ctx.fns.stopTimers();
   }
 });
+
+test("an Update whose room stops at its first command has still updated the game", async () => {
+  const f = await fixture(
+    "stops-at-entry",
+    { "logic:0": "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;", "logic:1": "return;" },
+    false,
+    { progressMode: "create" },
+  );
+  try {
+    const source = "if (isset(f5)) { random(77,77,v201); load.pic(v201); } return;";
+    const result = await f.session.update([{ key: "logic:1", content: source }], true, { room: 1 });
+    assert.equal(result.status, "committed");
+    assert.equal(f.session.model.capture().read("logic:1")?.content, source);
+    const stops = f.messages.filter((message) => message.type === "error");
+    assert.deepEqual(
+      stops.map((message) => message.type === "error" && message.fault?.logic),
+      [1],
+    );
+  } finally {
+    f.session.dispose();
+    f.ctx.fns.stopTimers();
+  }
+});

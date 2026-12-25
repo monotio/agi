@@ -13,8 +13,6 @@ async function starter(page: Page): Promise<void> {
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   const parts = page.getByTestId("parts-list");
-  if (page.viewportSize()!.width <= 600 && !(await parts.isVisible()))
-    await page.getByTestId("workspace-parts").click();
   await expect(parts).toBeVisible();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 }

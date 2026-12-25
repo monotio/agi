@@ -4,6 +4,7 @@ import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved } from "./engineProbe.ts";
 import { readZipEntries } from "../src/archive/gameZip.ts";
+import { openParts } from "./workspaceShared.ts";
 
 // Two tabs edited the same part, and the tab whose edit was refused is closed. Its edit is
 // still in the browser. The project says so, Download unsaved edits holds both versions, and
@@ -18,9 +19,7 @@ async function projectOpen(page: Page): Promise<void> {
 }
 
 async function openNotes(page: Page) {
-  if (page.viewportSize()!.width <= 600 && !(await page.getByTestId("parts-list").isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await openParts(page);
   await page.getByTestId("part-notes").click();
   const notes = page.getByLabel("Game notes", { exact: true });
   await expect(notes).toBeVisible();
