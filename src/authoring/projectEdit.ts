@@ -303,6 +303,10 @@ export function prepareProjectEdit(input: {
     });
     // Match multiplicity: additional broken uses are new damage.
     const existing = new Map<string, number>(base && readExistingDamage(base));
+    /** The operands where a line already says that the part is gone. */
+    const told = new Set<string>();
+    const operand = (use: { document: string; pc?: number; operand?: number }) =>
+      JSON.stringify([use.document, use.pc, use.operand]);
     for (const diagnostic of references.diagnostics) {
       // Computed dispatch is ordinary AGI; the reference index retains its details.
       if (diagnostic.code === "unresolved-reference") continue;
@@ -310,6 +314,8 @@ export function prepareProjectEdit(input: {
       const known = existing.get(marker) ?? 0;
       const preExisting = known > 0;
       if (preExisting) existing.set(marker, known - 1);
+      else if (diagnostic.code === "missing-resource" && diagnostic.severity === "error")
+        told.add(operand(diagnostic));
       diagnostics.push({
         ...sourceRange(diagnostic),
         ...(diagnostic.document === "bindings" &&
@@ -368,7 +374,6 @@ export function prepareProjectEdit(input: {
       const named = new Set<string | undefined>();
       for (const finding of inspectProjectRemoval({
         removals: removedResources,
-        renumbering: reviewedMove ? renumbering?.key : undefined,
         image: references,
         authoring,
         references: documents["references"],
@@ -378,10 +383,10 @@ export function prepareProjectEdit(input: {
         ),
         profile,
       })) {
-        // A use that nobody can prove never blocks a deleted PICTURE, VIEW or SOUND. Original games
-        // pick those all over their code, so one line for each deleted part says it.
-        const unproven = finding.unproven && !finding.computedResource?.startsWith("logic:");
-        if (unproven && named.has(finding.computedResource)) continue;
+        // A use that nobody can prove never blocks a deleted part. Original games pick rooms and
+        // other parts all over their code, so one line for each deleted part says it.
+        const { unproven } = finding;
+        if (unproven ? named.has(finding.computedResource) : told.has(operand(finding))) continue;
         if (unproven) named.add(finding.computedResource);
         const source =
           unselectedDrafts.find((draft) => draft.key === finding.document)?.content ??

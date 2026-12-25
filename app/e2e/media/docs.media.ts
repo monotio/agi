@@ -16,6 +16,7 @@ import {
   openAiSettings,
   openGameOptions,
   openWorkspaceAgent,
+  screenText,
   settled,
   textHook,
   workspaceSaved,
@@ -23,7 +24,9 @@ import {
 import { open, start } from "../pictureWorkspaceShared.ts";
 import { openRoomGenerationGame, walkInto } from "./roomGeneration.ts";
 import {
+  clickContextAction,
   clickPictureCell,
+  focusWorkspaceGame,
   focusWorkspaceLogic,
   runningWorkspaceDocument,
   workspaceDocumentEnd,
@@ -303,6 +306,157 @@ test("launch-menu-1.2", async ({ page }) => {
     page.getByRole("menuitem", { name: "Back from the garden", exact: true }),
   ).toBeVisible();
   await shot(page, "launch-menu-1.2", "keep");
+});
+
+/** The pictures of docs/first-game.md, made by doing what the guide says up to its fifth part. */
+test("first-game-1.3", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const guideShot = async (name: string) => {
+    await page.mouse.move(1279, 719);
+    await page.screenshot({
+      path: test.info().outputPath(`${name}.png`),
+      scale: "css",
+      animations: "disabled",
+      caret: "hide",
+    });
+  };
+  const action = page.getByTestId("workspace-update");
+  const update = async () => {
+    await workspaceSaved(page);
+    await expect(action).toHaveText(/^\s*Update\s*$/);
+    await action.click();
+    await expect(page.getByTestId("workspace-updated")).toBeVisible();
+    await workspaceSaved(page);
+  };
+  const inRoom = (room: number) =>
+    expect.poll(async () => (await textHook(page)).room, { timeout: 20_000 }).toBe(room);
+
+  // 1. Start the game.
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.locator(".local-create").getByRole("textbox").fill("The Red Door");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await inRoom(1);
+  await settled(page);
+
+  // 2. Change the picture.
+  await page.getByTestId("part-room:1:picture:1").click();
+  const studio = page.getByTestId("picture-studio").filter({ visible: true });
+  await expect(studio).toBeVisible();
+  const pane = studio.locator(".studio-pane").last();
+  const drag = async (from: readonly [number, number], to: readonly [number, number]) => {
+    const box = (await pane.boundingBox())!;
+    const at = ([x, y]: readonly [number, number]) =>
+      [box.x + ((x + 0.5) * box.width) / 160, box.y + ((y + 0.5) * box.height) / 168] as const;
+    await page.mouse.move(...at(from));
+    await page.mouse.down();
+    await page.mouse.move(...at(to), { steps: 8 });
+    await page.mouse.up();
+  };
+  await clickPictureCell(studio, 147, 14);
+  await expect(page.getByTestId("selection-name")).toHaveText("Sun");
+  await drag([147, 14], [20, 14]);
+  await workspaceSaved(page);
+  await expect(action).toHaveText(/^\s*Update\s*$/);
+  await guideShot("first-game-sun-1.3");
+  await update();
+
+  // 3. Draw a second room.
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  await page.getByTestId("room-rename-input").fill("Garden");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { selected: true })).toContainText("PICTURE 2");
+  const colour = (index: number) =>
+    studio.locator(`.workspace-palette__choices button[data-colour="${index}"]`).click();
+  await studio.locator('button[data-tool="line"]').click();
+  await clickPictureCell(studio, 0, 70);
+  await clickPictureCell(studio, 159, 70);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await studio.locator('button[data-tool="fill"]').click();
+  await colour(9);
+  await clickPictureCell(studio, 80, 30);
+  await colour(10);
+  await clickPictureCell(studio, 80, 120);
+  await studio.locator('button[data-tool="rect"]').click();
+  await studio.getByTestId("studio-tool-filled").check();
+  await colour(6);
+  await drag([112, 108], [124, 119]);
+  await workspaceSaved(page);
+  await guideShot("first-game-garden-1.3");
+  const form = page.getByTestId("workspace-guided-form");
+  await clickContextAction(page, "room-action-place-ego");
+  await form.getByRole("button", { name: "Place hero", exact: true }).click();
+  await expect(form).toBeHidden();
+  await update();
+  await inRoom(2);
+
+  // 4. Join the two rooms.
+  for (const [room, edge, destination] of [
+    [1, 0.96, "Garden"],
+    [2, 0.01, "Meadow"],
+  ] as const) {
+    await page.getByTestId(`part-room:${room}:logic`).click();
+    await clickContextAction(page, "room-action-door");
+    const overlay = page.getByTestId("guided-placement");
+    await expect(overlay).toBeVisible();
+    const game = (await overlay.boundingBox())!;
+    await page.mouse.move(game.x + game.width * edge, game.y + game.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(game.x + game.width * (edge + 0.03), game.y + game.height * 0.95, {
+      steps: 6,
+    });
+    await page.mouse.up();
+    await overlay.getByRole("button", { name: "Done", exact: true }).click();
+    await form.getByRole("button", { name: new RegExp(destination) }).click();
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(form).toBeHidden();
+  }
+  await update();
+
+  // 5. Hide a key.
+  await page.getByRole("button", { name: "Add an object", exact: true }).click();
+  await page.keyboard.type("key");
+  const objects = page.getByTestId("workspace-table-editor").filter({ visible: true });
+  await objects.getByRole("combobox").selectOption({ label: "Garden · Room 2" });
+  await page.getByTestId("project-tab-logic:2").click();
+  for (const [command, answer] of [
+    ["look", "A quiet garden. A brown flower pot stands in the grass."],
+    ["look pot", "Something shiny is under the pot. It is a key!"],
+    ["get key", "You lift the pot and take the key."],
+  ] as const) {
+    await clickContextAction(page, "room-action-response");
+    await form.getByLabel("When the player types…", { exact: true }).fill(command);
+    await form.getByLabel("The game says…", { exact: true }).fill(answer);
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(form).toBeHidden();
+  }
+  // The middle of the short line is past its text, so the cursor lands at its end.
+  await page
+    .locator(".view-line")
+    .filter({ hasText: /said\("get",\s"key"\)/, visible: true })
+    .click();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("get(i0);");
+  await page.keyboard.press("Escape");
+  await update();
+  await focusWorkspaceGame(page);
+  for (const [command, answer] of [
+    ["look", "A quiet garden."],
+    ["look pot", "Something shiny"],
+    ["get key", "You lift the pot"],
+  ] as const) {
+    await page.keyboard.type(command);
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(async () => (await screenText(page)).replace(/[#\s]+/g, " "))
+      .toContain(answer);
+    if (command === "get key") break;
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await textHook(page)).modal).toBeNull();
+  }
+  await workspaceSaved(page);
+  await guideShot("first-game-key-1.3");
 });
 
 /** The names of room 1's Launches in the working project. */

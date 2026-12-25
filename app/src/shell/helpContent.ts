@@ -331,7 +331,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "launches",
         title: "Launches",
         body: [
-          "A Launch starts a room the way you need it for a test: where the hero comes from, flags, variables and who carries what. Choose or make one in the menu beside the room's button.",
+          "A Launch starts a room the way you need it for a test: where the hero comes from, flags, variables and who carries what. Choose or make one in Launch options, the small arrow in the top bar.",
           "Carry over keeps your test run going. From my game continues from the moment you left Play. From the beginning starts a new game.",
         ],
       },
@@ -339,7 +339,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "debugger",
         title: "Breakpoints",
         body: [
-          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. The game pauses the next time it reaches that line. In a LOGIC with unsaved edits, that begins with your next update. Step over goes on one line at a time, and Continue lets the game run.",
+          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. The game pauses the next time it reaches that line. In a LOGIC with unsaved edits, that begins with your next update. Step over runs one line at a time, and Continue lets the game run.",
           "While it is paused, Variables shows every value and Watch follows the ones you choose.",
         ],
       },

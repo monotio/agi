@@ -122,6 +122,11 @@ export class ProjectHistory {
     return snapshot;
   }
 
+  /** The version the game holds, and the one that Redo brings next. */
+  get place(): { readonly version: string | null; readonly next: string | undefined } {
+    return { version: this.state.cursor, next: this.state.future[0] };
+  }
+
   /** Immutable portable envelope; only newly encountered byte blobs need number arrays. */
   capturePortable(): PortableProjectHistory {
     const blobs = Object.fromEntries(

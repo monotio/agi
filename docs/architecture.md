@@ -49,7 +49,11 @@ A named version contains the visible documents, including invalid source, while
 the playable image remains the last admissible build. Restore, Undo and Redo keep
 their busy guards. They return to a version the project already had, so nothing asks and no
 use of a part stops them; a game that cannot follow keeps running until its restart. **Undo this**
-beside an Agent message takes back that one change by the same rule.
+beside an Agent message takes back that one change by the same rule. A step of an unsaved edit names
+the version it was made on, so Undo and Redo walk edits and versions in one order, and a return to a
+version puts the edits back as they stood on it. An edit made while a version is on its way comes
+after that version. The steps live in memory: after a reopen, an edit that waits counts as one step,
+later than every version made before.
 
 Editor buffers stay in memory until accepted and saved, or explicitly discarded.
 Keep the tab open until it says Saved. Unsaved edits may be lost if the tab closes
