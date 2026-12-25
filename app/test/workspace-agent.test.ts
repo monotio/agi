@@ -2136,6 +2136,39 @@ for (const mode of ["review", "auto"] as const)
       session.dispose();
     }
   });
+test("an automatic change waits while the creator still has two versions of that part to choose from", async () => {
+  const creator = 'print("Mine"); return;';
+  const { session, agent, projectId } = fixture();
+  draftRecords.set(`lifetime/${projectId}`, {
+    projectId: `lifetime/${projectId}`,
+    epoch: "test",
+    deleted: false,
+  });
+  try {
+    await session.drafts().ready;
+    session.drafts().stage([{ key: "logic:0", content: creator }]);
+    await agent.send("Add sign");
+    await agent.approve(undefined, { chooseAfterwards: true });
+    const applied = session.model.capture().read("logic:0")!.content;
+    assert.deepEqual(session.drafts().waiting(), [{ key: "logic:0", content: creator }]);
+
+    agent.autoApprove = true;
+    const again = 'print("Second sign"); return;';
+    const { agent: next } = scriptedAgent(session, [
+      change("Another sign", [{ key: "logic:0", content: again }]),
+      finishWith(),
+    ]);
+    await next.send("Change the sign");
+    assert.deepEqual(next.clash()?.keys, ["logic:0"]);
+    assert.equal(session.model.capture().read("logic:0")!.content, applied);
+    assert.deepEqual(session.drafts().waiting(), [{ key: "logic:0", content: creator }]);
+    await next.approve(undefined, { chooseAfterwards: true });
+    assert.equal(session.model.capture().read("logic:0")!.content, again);
+    assert.deepEqual(session.drafts().waiting(), [{ key: "logic:0", content: creator }]);
+  } finally {
+    session.dispose();
+  }
+});
 test("an edit typed while Apply runs that clashes with it waits beside the game's part", async () => {
   const creator = 'print("Typed during Apply"); return;';
   let typed = false;

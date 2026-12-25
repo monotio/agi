@@ -2573,7 +2573,8 @@ export function openProjectDrafts(input: {
     },
     /**
      * Parts among `changes` whose unsaved edit would have to wait if the game took the change:
-     * the edit and the change clash and cannot be combined. Nothing is changed.
+     * the edit and the change clash and cannot be combined, or the creator still has to choose
+     * between the edit and the part as it stands. Nothing is changed.
      */
     clashes(changes: readonly ProjectChange[]): readonly string[] {
       const incoming = new Map(changes.map(({ key, content }) => [key, content ?? undefined]));
@@ -2585,11 +2586,13 @@ export function openProjectDrafts(input: {
       };
       return [...incoming].flatMap(([key, game]) => {
         const draft = drafts[key];
-        if (draft === undefined || held.has(key) || renumber !== undefined || moving(draft))
-          return [];
+        if (draft === undefined || renumber !== undefined || moving(draft)) return [];
+        if (held.get(key) === "removed") return [];
         const typed = readPart(key);
         return judgePartDraft({ key, base: partBaseOf(typed), game, draft: draft.content }) ===
-          "choose" && combineText(key, typed, game, draft.content, before, after) === undefined
+          "choose" &&
+          (held.has(key) ||
+            combineText(key, typed, game, draft.content, before, after) === undefined)
           ? [key]
           : [];
       });
