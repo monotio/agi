@@ -22,11 +22,11 @@ import AdventureOutline from "../home/AdventureOutline.vue";
 import AgentResult from "./AgentResult.vue";
 import AgentReviewActions from "./AgentReviewActions.vue";
 import { blankAgentOpen } from "./openAgent.ts";
+import { keepDraft, takeDraft } from "./agentDraft.ts";
 import {
   AgentTestReviewChanged,
   borrowWorkspaceAgent,
   type AgentTurnContext,
-  type ReplyFormatter,
 } from "./workspaceAgent.ts";
 import { useReadingPosition } from "../shell/useReadingPosition.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
@@ -109,10 +109,10 @@ watch(
 );
 const agent = shallowRef<ReturnType<typeof borrowWorkspaceAgent>>();
 const tick = ref(0);
-const input = ref("");
-const readOnly = ref(false);
-const taskContext = ref("");
-const formatReply = shallowRef<ReplyFormatter>();
+/** The game that the unsent message belongs to. */
+let draftProject = engine.getBootedGame()?.projectId;
+const draft = takeDraft(draftProject);
+const { input, readOnly, taskContext, formatReply, contexts } = draft;
 const composer = useTemplateRef("composer");
 let consumedFocusRequest: typeof props.focusRequest;
 watch(
@@ -163,7 +163,6 @@ const chatList = ref(false);
 const settingsOpen = ref(false);
 const addContext = ref(false);
 const pendingContext = ref("");
-const contexts = ref<string[]>([]);
 function appendSelectedContext(): void {
   const value = pendingContext.value;
   pendingContext.value = "";
@@ -505,6 +504,7 @@ async function attach() {
     }
     attachedSession = acquiredSession;
     attachedGame = engine.getBootedGame();
+    draftProject = attachedGame?.projectId;
     off = attached.subscribe(() => {
       tick.value++;
     });
@@ -1043,6 +1043,7 @@ const offNewChat = commands?.register({
 });
 onBeforeUnmount(() => {
   retired = true;
+  keepDraft(draftProject, draft);
   off?.();
   offApprove?.();
   offSend?.();
@@ -1501,6 +1502,7 @@ onBeforeUnmount(() => {
     <form class="agent-panel__composer" @submit.prevent="send">
       <PendingReferences
         :busy
+        :project="engine.getBootedGame()?.projectId"
         :room="engine.state.phase === 'running' ? (engine.roomMap.currentRoom.value ?? 0) : 0"
         :allow-attach="creating && !readOnly"
       />

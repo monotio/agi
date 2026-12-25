@@ -701,7 +701,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     stopRoomGeneration();
     session?.task.cancel();
     session = null;
-    pendingReferences.splice(0);
   }
 
   /** The game's one conversation: the project's own, or an installed edition's stored chats. */

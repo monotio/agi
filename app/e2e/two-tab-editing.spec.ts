@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
   configureAi,
+  editFromCard,
   enterPlayMode,
   isolateStorage,
   openLibraryActions,
@@ -139,6 +140,74 @@ test("the older tab's Agent opens without a failed save, and only Take back is o
   await expect(notice(page)).toBeHidden();
   await expect(page.getByTestId("agent-error")).toHaveCount(0);
   await expect(page.getByTestId("agent-retry-save")).toHaveCount(0);
+});
+
+test("words and art waiting for the Agent are there after Take back, in their own game only", async ({
+  page,
+  context,
+}) => {
+  const { encodePngRgb } = await import("../../src/picture/png.ts");
+  const { projectId } = await starter(page);
+  const game = page.url();
+  await openWorkspaceAgent(page);
+  const words = page.getByTestId("agent-message");
+  const art = page.getByTestId("agent-pending-references");
+  await page.getByTestId("agent-attach-reference").click();
+  const upload = page.getByTestId("reference-upload");
+  await upload.getByTestId("reference-room-file").setInputFiles({
+    name: "bridge.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(encodePngRgb(1, 1, new Uint8Array([0, 0, 170]))),
+  });
+  await upload.getByTestId("reference-attach").click();
+  await expect(upload.getByTestId("reference-staged")).toBeVisible();
+  await upload.getByRole("button", { name: "Close", exact: true }).click();
+  await words.fill("Paint the bridge like this");
+  await expect(art).toContainText("Room 1");
+
+  const second = await context.newPage();
+  await openTab(second, game);
+  await expect(notice(page)).toBeVisible();
+  await expect(words).toHaveValue("Paint the bridge like this");
+  await words.fill("Paint the bridge like this, at night");
+  await takeBack(page);
+  await expect(notice(page)).toBeHidden();
+  await openWorkspaceAgent(page);
+  await expect(words).toHaveValue("Paint the bridge like this, at night");
+  await expect(art).toContainText("Room 1");
+  await page.screenshot({ path: test.info().outputPath("words-after-take-back.png") });
+
+  await page.goto("/#create-adventure");
+  await page.getByRole("button", { name: "Make a new game", exact: true }).click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page).not.toHaveURL(game);
+  await waitForRoom(page, 1);
+  await openWorkspaceAgent(page);
+  await expect(words).toBeEnabled();
+  await expect(words).toHaveValue("");
+  await expect(art).toHaveCount(0);
+
+  await page.goto("/#create-adventure");
+  await editFromCard(page, page.locator(`[data-project-id="${projectId}"]`));
+  await waitForRoom(page, 1);
+  await openWorkspaceAgent(page);
+  await expect(words).toHaveValue("Paint the bridge like this, at night");
+  await expect(art).toContainText("Room 1");
+  const panel = page.getByTestId("workspace-agent-panel");
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(words).toHaveValue("");
+  await expect(art).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  await takeBack(second);
+  await expect(notice(page)).toBeVisible();
+  await takeBack(page);
+  await expect(notice(page)).toBeHidden();
+  await openWorkspaceAgent(page);
+  await expect(panel).toContainText("Paint the bridge like this, at night");
+  await expect(words).toBeEnabled();
+  await expect(words).toHaveValue("");
+  await expect(art).toHaveCount(0);
 });
 
 test("the tab that opens a game gets what is still being typed in a field of the other @webkit-desktop", async ({
