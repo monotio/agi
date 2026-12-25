@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import {
+  agentAsksFirst,
   configureAi,
   isolateStorage,
   workspaceSaved,
@@ -27,6 +28,7 @@ const suites = (width: number) =>
   width === 390 ? " @phone" : width === 1063 ? " @webkit-desktop" : "";
 async function start(page: Page) {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");

@@ -4,7 +4,7 @@ import { AgentRun } from "../src/agent/agentRun.ts";
 import { MODEL_CAPABILITIES } from "../../src/agent/modelEffort.ts";
 import { providerSse } from "../../test/provider-stream.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import {
   borrowWorkspaceAgent,
   createWorkspaceAgent,
@@ -39,8 +39,12 @@ import { wordsTaskReply } from "../src/studio/workspace/wordsPrompts.ts";
 import { validateTranscript } from "../../src/agent/transcript.ts";
 import { buildView } from "../../src/view/view.ts";
 import { compileViewSource } from "../../src/view/viewSource.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
 
 let seq = 0;
+
+// Most of these tests are about a change that asks first; the others turn the setting on.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 for (const mode of ["review", "auto", "background"] as const) {
   for (const failure of ["exit", "tests"] as const) {

@@ -1,6 +1,7 @@
 import { DEADLINES } from "./deadlines.ts";
 import { test, expect } from "./test.ts";
 import {
+  agentAsksFirst,
   isolateStorage,
   configureAi,
   textHook,
@@ -19,6 +20,7 @@ import type { Page } from "@playwright/test";
 
 async function starter(page: Page) {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");
@@ -33,6 +35,7 @@ test("one Agent keeps the draft across Play, Create, resource selection and clos
 }) => {
   await page.setViewportSize({ width: 1063, height: 815 });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");
@@ -580,6 +583,7 @@ test("first Agent save failure keeps its owner, draft and retry available @webki
   page,
 }) => {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");

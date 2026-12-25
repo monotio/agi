@@ -1,7 +1,13 @@
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
-import { configureAi, isolateStorage, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
+import {
+  agentAsksFirst,
+  configureAi,
+  isolateStorage,
+  workspaceSaved,
+  workspaceUpdated,
+} from "./engineProbe.ts";
 import {
   focusWorkspaceLogic,
   openWorkspaceLogic,
@@ -47,6 +53,7 @@ async function unsavedEdits(page: Page) {
 /** A new starter project open in Create on LOGIC 1, with the test provider's Agent. */
 async function starter(page: Page, name: string): Promise<string> {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");

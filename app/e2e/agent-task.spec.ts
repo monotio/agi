@@ -5,6 +5,7 @@ import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
 import {
+  agentAsksFirst,
   configureAi,
   openAiSettings,
   textHook,
@@ -88,6 +89,7 @@ test("GPT-6.1 Sol is the new-user default; Stop and budget pauses retain a stage
     }
   });
   try {
+    await agentAsksFirst(page);
     await page.goto("/");
     await openAiSettings(page);
     await expect(page.getByTestId("model-select")).toHaveValue("gpt-6.2-sol");

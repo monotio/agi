@@ -1,6 +1,6 @@
 /** A task outlives its page: a reload, a crash, another tab, another chat or another game. */
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { beforeEach, test, type TestContext } from "node:test";
 import type { AgentTaskRecord } from "../src/project/agentTaskRecords.ts";
 import { borrowWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { clearCachedGame } from "../src/project/gameStorage.ts";
@@ -18,6 +18,10 @@ import {
   type Provider,
   type Step,
 } from "./agentTaskFixture.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
@@ -415,8 +419,9 @@ test("a task set aside after a change was applied is not taken for a finished on
   await waiting(again.agent);
   assert.ok(!again.agent.current().messages.some((message) => message.spend));
   await again.agent.continue();
-  assert.match(String(again.session.model.capture().read("logic:1")?.content ?? ""), /return/);
-  assert.deepEqual(changed(again.agent), ["logic:1"]);
+  // The setting outlives the page, so the finished change goes in here too.
+  assert.equal(again.session.model.capture().read("logic:1")?.content, LOOK);
+  assert.equal(again.agent.pending(), null);
   again.session.dispose();
 });
 

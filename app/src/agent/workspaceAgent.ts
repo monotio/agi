@@ -56,6 +56,7 @@ import {
   type UnifiedConversation,
 } from "./llmClient.ts";
 import { ProviderRequestError, refusedAsSent } from "./providerFailure.ts";
+import { useAutoApply } from "../settings/autoApply.ts";
 import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "./projectAgentTools.ts";
 import {
   ASK_TOOLS,
@@ -576,7 +577,7 @@ export function createWorkspaceAgent(options: Options) {
   const unfinished = new Map<string, WaitingTask>();
   /** How the editor that asked a question shows its answer. */
   const replyFormats = new Map<string, ReplyFormatter>();
-  let autoApprove = false;
+  const autoApply = useAutoApply();
   /** Parts where the creator's unsaved edits clash with the review that Apply was asked for. */
   let clash: {
     readonly review: NonNullable<typeof review>;
@@ -1622,7 +1623,7 @@ export function createWorkspaceAgent(options: Options) {
       reviews.set(chat.id, review);
       notify();
       assertLive();
-      if ((autoApprove || automatic) && !forceReview && !review.stale()) {
+      if ((autoApply.enabled.value || automatic) && !forceReview && !review.stale()) {
         try {
           await approve(undefined, { automatic: true, taskRuntime: capturedRuntime });
         } catch (cause) {
@@ -2082,7 +2083,7 @@ export function createWorkspaceAgent(options: Options) {
                 nextSteps.length === 0 &&
                 !awaitingFollowupAnswer &&
                 followupAnswers.length === 0 &&
-                (autoApprove || automatic)
+                (autoApply.enabled.value || automatic)
               ) {
                 acceptingSteps = false;
                 notify();
@@ -2834,11 +2835,10 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     },
     get autoApprove() {
-      return autoApprove;
+      return autoApply.enabled.value;
     },
     set autoApprove(value: boolean) {
-      autoApprove = value;
-      notify();
+      autoApply.setEnabled(value);
     },
     /** Whether the Agent works right now. A paused task leaves everything else free. */
     get busy() {

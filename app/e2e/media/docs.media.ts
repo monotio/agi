@@ -10,6 +10,7 @@ import { EGA_RGB } from "../../../scripts/png.ts";
 import { buildZip } from "../../src/archive/zip.ts";
 import { providerReply } from "../../../test/provider-stream.ts";
 import {
+  agentAsksFirst,
   configureAi,
   isolateStorage,
   openAiSettings,
@@ -52,6 +53,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function starter(page: Page): Promise<void> {
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.goto("/#create-adventure");
