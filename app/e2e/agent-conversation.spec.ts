@@ -64,7 +64,7 @@ test("one Agent keeps the draft across Play, Create, resource selection and clos
   await page.getByRole("radio", { name: "Create", exact: true }).click();
   await expect(page.getByTestId("workspace-agent")).toHaveAttribute(
     "title",
-    "Ask questions or describe changes to your game. (⌘I)",
+    /^Ask questions or describe changes to your game\. \((⌘I|Ctrl\+I)\)$/,
   );
   await expect(panel).toBeVisible();
   await expect(composer).toHaveValue("Keep this question while I inspect the game");
@@ -174,6 +174,10 @@ for (const size of [
         Object.defineProperty(navigator, "userAgentData", { get: () => undefined });
       });
       await starter(page);
+      await expect(page.getByTestId("workspace-agent")).toHaveAttribute(
+        "title",
+        `Ask questions or describe changes to your game.${phone ? "" : " (Ctrl+I)"}`,
+      );
       const composer = page.getByTestId("agent-message");
       await composer.fill("Add a welcome sign");
       await page.getByTestId("agent-send").click();

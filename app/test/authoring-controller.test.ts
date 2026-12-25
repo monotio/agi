@@ -1845,7 +1845,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string, source: "ow
     await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
     assert.equal(
       ui.roomGeneration?.error,
-      "Browser storage could not save the room. Retry or stop.",
+      "Browser storage could not save the room. Retry or discard.",
     );
     assert.equal(controller.unsavedRoom(), "waiting");
     assert.deepEqual([...holds], pausedBy, "the game stands still");
