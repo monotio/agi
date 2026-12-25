@@ -1,6 +1,6 @@
 /** What a paused task offers when the same request cannot work: other settings, or a new chat. */
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { beforeEach, test, type TestContext } from "node:test";
 import { AgentSession } from "../src/agent/agentSession.ts";
 import { borrowWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import type { AgentTaskRecord } from "../src/project/agentTaskRecords.ts";
@@ -19,6 +19,10 @@ import {
   write,
   type Step,
 } from "./agentTaskFixture.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';

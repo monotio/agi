@@ -681,6 +681,10 @@ for (const [width, height] of [
     await openWorkspaceAgent(page);
     const panel = page.getByTestId("workspace-agent-panel");
     await expect(panel).toBeVisible();
+    const agentSettings = panel.getByRole("button", { name: "Agent settings", exact: true });
+    await agentSettings.click();
+    await panel.getByRole("switch", { name: /^Apply changes automatically/ }).click();
+    await agentSettings.click();
     await panel.getByTestId("agent-message").fill("Remove Garden and its picture");
     await panel.getByRole("button", { name: "Send", exact: true }).click();
     const review = page.getByTestId("agent-review");

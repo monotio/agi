@@ -383,6 +383,20 @@ export async function isolateStorage(page: Page): Promise<void> {
   });
 }
 
+/**
+ * This creator turned off "Apply changes automatically", so every Agent change waits for Apply.
+ * Call it after `isolateStorage` and before the page opens.
+ */
+export async function agentAsksFirst(page: Page): Promise<void> {
+  await page.addInitScript((key) => {
+    try {
+      localStorage.setItem(key, localStorage.getItem(key) ?? "off");
+    } catch {
+      /* a page without storage has no setting to keep */
+    }
+  }, "monotio_agi.autoApply");
+}
+
 /** Find one saved-game card by the title visible to the player. */
 export function savedGameCard(page: Page, title: string | RegExp): Locator {
   const titlePattern =

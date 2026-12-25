@@ -12,6 +12,7 @@ import {
   replaceWorkspaceDocument,
 } from "./workspaceShared.ts";
 import {
+  agentAsksFirst,
   isolateStorage,
   textHook,
   configureAi,
@@ -25,6 +26,7 @@ import {
 import type { Page } from "@playwright/test";
 async function start(page: Page, provider: "stub" | "openai" = "stub", openLogic = true) {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, {
     provider,
@@ -213,7 +215,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await expect(panel.locator(".agent-panel__context")).toContainText("LOGIC 1");
     await expect(panel.locator(".agent-panel__context")).toContainText("Meadow");
     await expect(panel.locator(".agent-panel__context")).not.toContainText("logic:1");
-    // Changes wait for Apply until the creator turns the one switch on.
+    // The creator turned the one switch off, so changes wait for Apply.
     await expect(
       panel.getByRole("switch", { name: /^Apply changes automatically/ }),
     ).toHaveAttribute("aria-checked", "false");
@@ -362,6 +364,7 @@ for (const size of [
   }) => {
     await page.setViewportSize(size);
     await isolateStorage(page);
+    await agentAsksFirst(page);
     await page.goto("/");
     await configureAi(page, { provider: "stub" });
     await page.goto("/#create-adventure");
@@ -956,6 +959,7 @@ test("an Agent edit to an imported game's LOGIC shows only the changed lines", a
     );
   });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "openai", key: "test-placeholder" });
   await page.getByTestId("game-zip-input").setInputFiles({

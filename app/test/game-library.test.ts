@@ -23,8 +23,15 @@ import {
 } from "../src/project/gameMetadata.ts";
 import { addLibraryGame, copyLibraryGame } from "../src/library/gameLibrary.ts";
 import { bindSavedProgressTarget } from "../src/project/progressBinding.ts";
+import { prepareLocalProject } from "../src/project/localProject.ts";
+import { isOwnGame } from "../src/home/ownGame.ts";
+import {
+  readProjectWorkspace,
+  writeProjectWorkspace,
+} from "../../src/authoring/projectWorkspace.ts";
 import {
   clearCachedGame,
+  getCachedGameMeta,
   loadAuthoredGame,
   setStoredRoomGeneration,
   updateAuthoredGameFiles,
@@ -328,6 +335,45 @@ test("project imports with identical resources retain separate private histories
   assert.notEqual(second, first);
   assert.equal((await loadAuthoredGame(first))?.model, "one");
   assert.equal((await loadAuthoredGame(second))?.model, "two");
+});
+
+test("a Project file with source for every LOGIC is the person's own game; an added game's is not", async (t) => {
+  installLocalStorage(t);
+  const reopen = async (data: CachedGameData) => {
+    const file = await readGameZip(await buildProjectZip(data));
+    return getCachedGameMeta(await addLibraryGame(file, data.title, "zip", opening))!;
+  };
+  const made = prepareLocalProject({ title: "Made here", kind: "starter" });
+  const own = { ...made.data(), projectId: made.projectId, authoredAt: "2026-09-23" };
+  // The playable game somebody shares holds no source.
+  const shared = await readGameZip(buildPublicGameZip(own));
+  const sharedId = await addLibraryGame(shared, "Shared", "zip", opening);
+  assert.equal(isOwnGame(getCachedGameMeta(sharedId)!), false);
+  assert.equal(isOwnGame(await reopen(own)), true);
+  // A game the AI made and nobody opened in Create keeps its source in the older place.
+  assert.equal(isOwnGame(await reopen({ ...own, workspace: undefined })), true);
+
+  // Somebody's game added as a ZIP: no source at all, then one LOGIC edited in Create.
+  const added: CachedGameData = {
+    projectId: testProjectId("added"),
+    title: "Added",
+    authoredAt: "2026-09-23",
+    imported: true,
+    files: own.files,
+    words: own.words,
+  };
+  assert.equal(isOwnGame(await reopen(added)), false);
+  const documents = readProjectWorkspace(own.workspace!);
+  const native = openContainer(new Map(Object.entries(own.files))).getResource("logic", 1)!;
+  assert.equal(
+    isOwnGame(
+      await reopen({
+        ...added,
+        workspace: writeProjectWorkspace({ ...documents, "logic:1": native }),
+      }),
+    ),
+    false,
+  );
 });
 
 /** A decoded upload without DOM — the smallest sheet stageCharacterView accepts. */

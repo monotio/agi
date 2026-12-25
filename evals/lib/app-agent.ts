@@ -139,6 +139,8 @@ export function openAppAgent(game: EvalGame, { config, runtime }: EvalAgentOptio
             noted(createLlmConversation({ config, transcript, run, catalog, sessionId })),
         }),
   });
+  // send() reads the proposed change before it applies it.
+  agent.autoApprove = false;
   return {
     record,
     /** The game's files as they stand now. */

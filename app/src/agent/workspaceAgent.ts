@@ -56,6 +56,7 @@ import {
   type UnifiedConversation,
 } from "./llmClient.ts";
 import { ProviderRequestError, refusedAsSent } from "./providerFailure.ts";
+import { useAutoApply } from "../settings/autoApply.ts";
 import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "./projectAgentTools.ts";
 import {
   ASK_TOOLS,
@@ -485,6 +486,7 @@ export function borrowWorkspaceAgent(options: Options) {
   owned.set(session, { agent, options: own });
   return agent;
 }
+const LEFT_ERRORS = "This change left errors. Check Problems, or choose Undo this.";
 export function createWorkspaceAgent(options: Options) {
   const session = options.session;
   const store = session.chats();
@@ -576,7 +578,7 @@ export function createWorkspaceAgent(options: Options) {
   const unfinished = new Map<string, WaitingTask>();
   /** How the editor that asked a question shows its answer. */
   const replyFormats = new Map<string, ReplyFormatter>();
-  let autoApprove = false;
+  const autoApply = useAutoApply();
   /** Parts where the creator's unsaved edits clash with the review that Apply was asked for. */
   let clash: {
     readonly review: NonNullable<typeof review>;
@@ -585,6 +587,8 @@ export function createWorkspaceAgent(options: Options) {
   } | null = null;
   const reviewOutcomes = new Map<string, string>();
   let error = "";
+  /** The first error that the last applied change left, for the model to repair. */
+  let leftError = "";
   /** Plain sentences about parts of the game that cannot be read or are missing. */
   let notice: readonly string[] = [];
   /** What Discard left behind, until the next task or chat. */
@@ -927,7 +931,8 @@ export function createWorkspaceAgent(options: Options) {
             continue;
           throw error;
         }
-        if (!["committed", "unchanged", "restartRequired"].includes(result.status))
+        // A change that leaves errors is in the project all the same, so its message keeps Undo.
+        if (!["committed", "unchanged", "restartRequired", "diagnostics"].includes(result.status))
           throw new Error("The changes could not be applied. Check Problems and revise them.");
         const own = session.history
           .capture()
@@ -939,7 +944,7 @@ export function createWorkspaceAgent(options: Options) {
           );
         ownedCommit = own?.id;
         ownedParent = own?.parent ?? undefined;
-        if (gameChanged)
+        if (gameChanged && result.status !== "diagnostics")
           taskRuntime?.advanceRevision?.(
             current.lastAdmissibleBuild!.identity.revision,
             admittedRevision,
@@ -978,6 +983,8 @@ export function createWorkspaceAgent(options: Options) {
       delete chat.pendingReview;
       reviews.delete(approving.chatId);
       if (review === approving) review = null;
+      leftError = result.diagnostics.find((entry) => entry.severity === "error")?.message ?? "";
+      if (leftError) error = LEFT_ERRORS;
       notify();
       await save();
       return commit;
@@ -1163,6 +1170,7 @@ export function createWorkspaceAgent(options: Options) {
     }
     let driver = projectDriver();
     let selectionReview = "";
+    /** Undo brings back what goes in, so only the creator's tests and an uncertain result wait. */
     let forceReview = false;
     /** Continue found that the game or the creator had moved on; that holds until the task ends. */
     let reviewHeld = false;
@@ -1622,7 +1630,7 @@ export function createWorkspaceAgent(options: Options) {
       reviews.set(chat.id, review);
       notify();
       assertLive();
-      if ((autoApprove || automatic) && !forceReview && !review.stale()) {
+      if ((autoApply.enabled.value || automatic) && !forceReview && !review.stale()) {
         try {
           await approve(undefined, { automatic: true, taskRuntime: capturedRuntime });
         } catch (cause) {
@@ -1895,10 +1903,9 @@ export function createWorkspaceAgent(options: Options) {
                   names: input["names"] as Parameters<typeof proposeNames>[0]["names"],
                 });
                 stageChanges("Name game parts", candidate, changes);
-                forceReview = true;
                 result = {
                   success: true,
-                  message: "Names and their evidence are ready for review.",
+                  message: "Names and their evidence staged.",
                   details: { names: input["names"] },
                 };
               } else if (SELECTION_TOOL_NAMES.includes(call.name)) {
@@ -1925,10 +1932,6 @@ export function createWorkspaceAgent(options: Options) {
                       ? candidate.draft.source
                       : candidate.draft.payload;
                   stageChanges(candidate.summary, stagedProposal(), [{ key, content }]);
-                  if (
-                    candidate.ops.some((op) => op.type === "deleteItem" || op.type === "deleteCel")
-                  )
-                    forceReview = true;
                   const effects = candidate.check.sideEffects;
                   if (effects?.cells)
                     selectionReview = `Also changes: ${effects.items.map((item) => item.label).join(", ")} (${effects.cells} cells).`;
@@ -2082,7 +2085,7 @@ export function createWorkspaceAgent(options: Options) {
                 nextSteps.length === 0 &&
                 !awaitingFollowupAnswer &&
                 followupAnswers.length === 0 &&
-                (autoApprove || automatic)
+                (autoApply.enabled.value || automatic)
               ) {
                 acceptingSteps = false;
                 notify();
@@ -2098,7 +2101,7 @@ export function createWorkspaceAgent(options: Options) {
                     ? "Proposal retained for review: the project changed during this task."
                     : review
                       ? "Changes ready for creator review."
-                      : "Changes applied as one History commit. Read current documents before further changes.",
+                      : `Changes applied as one History commit. Read current documents before further changes. ${leftError}`.trim(),
                 };
               }
             } catch (cause) {
@@ -2718,6 +2721,7 @@ export function createWorkspaceAgent(options: Options) {
           : "This change needs a fresh room. Return to the room and retry.",
       );
     }
+    if (error === LEFT_ERRORS) error = "";
     action(chat, direction === "undo" ? "undo" : "restore", {
       messageId,
       checkpoint: to.id,
@@ -2834,11 +2838,10 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     },
     get autoApprove() {
-      return autoApprove;
+      return autoApply.enabled.value;
     },
     set autoApprove(value: boolean) {
-      autoApprove = value;
-      notify();
+      autoApply.setEnabled(value);
     },
     /** Whether the Agent works right now. A paused task leaves everything else free. */
     get busy() {
