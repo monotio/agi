@@ -29,7 +29,13 @@ import { matchDictionaryPhrase, parseWordsTok, type WordEntry } from "../logic/w
 import { renderPicture } from "../picture/renderer.ts";
 import { compilePictureSource } from "../picture/source.ts";
 import { PROFILES, type AgiProfile, type ProfileId } from "../runtime/profile.ts";
-import { doorWithinReach, reachableCells, walkableMask } from "../runtime/walkable.ts";
+import {
+  doorWithinReach,
+  reachableCells,
+  standVerdict,
+  walkableBounds,
+  walkableMask,
+} from "../runtime/walkable.ts";
 import { createPictureSurface, type GameContainer } from "../types.ts";
 import { buildView, parseView, type AgiView, type BuildViewInput } from "../view/view.ts";
 import {
@@ -60,6 +66,7 @@ import {
   stmtTokens,
   testConds,
   type ParsedRoom,
+  type SplicedText,
   type TextEdit,
 } from "./guidedSource.ts";
 import {
@@ -158,6 +165,8 @@ export interface PreparedGuidedOperation {
   readonly affectedKeys: readonly string[];
   /** Exact new source ranges per edited document, for "Show code". */
   readonly showCode: readonly GuidedSourcePreview[];
+  /** Where a door puts the hero: the spot asked for, or the place beside a door there. */
+  readonly arrival?: Spot;
   /** Commit through the issuing draft's atomic apply: one undoable transaction. */
   apply(): ReturnType<ProjectDraft["apply"]>;
 }
@@ -181,6 +190,11 @@ export type GuidedOutcome = PreparedGuidedOperation | GuidedRefusal;
 type Bindings = AuthoringState["bindings"];
 type World = AuthoringState["world"];
 type Snapshot = ReturnType<ProjectDraft["capture"]>;
+
+interface Spot {
+  readonly x: number;
+  readonly y: number;
+}
 
 interface RuleBox {
   readonly x1: number;
@@ -1177,6 +1191,65 @@ function doorFor(env: Env, room: ParsedRoom, drawn: RuleBox): RuleBox | null {
   return reached.some((hit, cell) => hit && insideBox(cell % 160, Math.floor(cell / 160), box))
     ? box
     : null;
+}
+
+/** The plain numbers of a `position`, or null when it has none. */
+function spotOf(position: ActionStmt | null): Spot | null {
+  const x = numRef(position?.args[1]);
+  const y = numRef(position?.args[2]);
+  return x === null || y === null ? null : { x, y };
+}
+
+/**
+ * Where the hero comes in: the spot itself or, when he would stand in a door there and leave again
+ * at once, straight out of the door to the side where he can walk furthest. `added` is a door the
+ * LOGIC does not have yet, and then the only one that moves him.
+ */
+function besideDoors(env: Env, room: ParsedRoom, spot: Spot, added?: RuleBox, view?: number): Spot {
+  const entry = recognizeEgoSetup(room);
+  if (!entry.ok) return spot;
+  const { init, setView, horizon } = entry.setup;
+  const hero = viewOf(env, view ?? numRef(setView?.args[1]) ?? 0);
+  const { width, height } = (hero && footprint(hero)) ?? { width: 1, height: 1 };
+  const feet = {
+    egoWidth: width,
+    egoHeight: height,
+    horizon: horizon === "dynamic" ? null : horizon,
+  };
+  // The engine moves a hero from beyond these lines onto them.
+  const { minY, maxX } = walkableBounds(feet);
+  const x = Math.min(spot.x, maxX);
+  const y = Math.max(spot.y, minY);
+  const doors = room.program.flatMap((stmt) => doorExitOf(stmt)?.box ?? []);
+  if (!(added ? [added] : doors).some((box) => insideBox(x, y, box))) return spot;
+  if (added) doors.push(added);
+  const pic = roomPicture(room, init);
+  const ground = {
+    ...feet,
+    priority: (pic === null ? null : pictureSurface(env, pic)) ?? createPictureSurface().priority,
+    observeBlocks: true,
+    waterGate: null,
+  };
+  let beside = spot;
+  let furthest = 0;
+  for (const [dx, dy] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    let steps = 0;
+    const inDoor = () => doors.some((box) => insideBox(x + dx * steps, y + dy * steps, box));
+    while (inDoor()) steps++;
+    const out = { x: x + dx * steps, y: y + dy * steps };
+    const first = steps;
+    while (!inDoor() && standVerdict(ground, x + dx * steps, y + dy * steps) === "ok") steps++;
+    if (steps - first > furthest) {
+      furthest = steps - first;
+      beside = out;
+    }
+  }
+  return beside;
 }
 
 /** A free rule id below the given stem (`stem`, `stem-2`, …). */
@@ -2315,18 +2388,15 @@ export function prepareGuidedConnectDoor(
 
   // Entering the room at its own spawn must not stand inside the doorway.
   const srcSetup = recognizeEgoSetup(src.room);
-  if (srcSetup.ok && srcSetup.setup.position) {
-    const sx = numRef(srcSetup.setup.position.args[1]);
-    const sy = numRef(srcSetup.setup.position.args[2]);
-    if (sx !== null && sy !== null && insideBox(sx, sy, box))
-      return refuse(
-        kind,
-        label,
-        "conflict",
-        `The room's own spawn (${sx},${sy}) stands inside this doorway; it would retrigger on entry.`,
-        src.key,
-      );
-  }
+  const srcStart = srcSetup.ok ? spotOf(srcSetup.setup.position) : null;
+  if (srcStart && insideBox(srcStart.x, srcStart.y, box))
+    return refuse(
+      kind,
+      label,
+      "conflict",
+      `The room's own spawn (${srcStart.x},${srcStart.y}) stands inside this doorway; it would retrigger on entry.`,
+      src.key,
+    );
 
   const srcId = input.id ?? freeRuleId(srcScan.rules, `door-${input.destination}`);
   if (srcId === null || !RULE_ID.test(srcId))
@@ -2350,7 +2420,7 @@ export function prepareGuidedConnectDoor(
     );
 
   const changes: GuidedChange[] = [];
-  const previews = new Map<string, { start: number; end: number }[]>();
+  const previews = new Map<string, SplicedText["spans"]>();
   const texts = new Map<string, string>();
   const srcEdits: TextEdit[] = [];
 
@@ -2365,6 +2435,16 @@ export function prepareGuidedConnectDoor(
       src.key,
     );
   srcEdits.push(inserted);
+  // The hero whom another door puts in the new one comes in beside it.
+  const placed = srcSetup.ok ? everyStatement(srcSetup.setup.init.then) : [];
+  for (const stmt of actionsNamed(placed, "position").filter(({ args }) => isEgo(args[0]))) {
+    const spot = spotOf(stmt);
+    const beside = spot && besideDoors(env, src.room, spot, box);
+    const first = callArgSpan(src.room, stmt, 1);
+    const last = callArgSpan(src.room, stmt, 2);
+    if (beside && beside !== spot && first && last)
+      srcEdits.push({ start: first.start, end: last.end, text: `${beside.x}, ${beside.y}` });
+  }
 
   const world: World = JSON.parse(JSON.stringify(env.world)) as World;
   const ensureRoomMeta = (num: number) => {
@@ -2380,12 +2460,25 @@ export function prepareGuidedConnectDoor(
   };
   ensureRoomMeta(input.room).exits[srcId] = input.destination;
 
-  if (input.returnDoor !== undefined || input.arrival !== undefined) {
-    const destFound = roomSourceOf(env, input.destination);
-    if (!destFound.ok) return destFound;
-    const dest = destFound;
+  // An explicit point, or the destination's own start.
+  if (
+    input.arrival !== undefined &&
+    (!intIn(input.arrival.x, 0, 159) || !intIn(input.arrival.y, 0, 167))
+  )
+    return refuse(kind, label, "invalid-input", "arrival x must be 0..159 and y 0..167.");
+  const dest = roomSourceOf(env, input.destination);
+  const destSetup: EgoRecognition = dest.ok
+    ? recognizeEgoSetup(dest.room)
+    : { ok: false, problem: "" };
+  const destStart = destSetup.ok ? spotOf(destSetup.setup.position) : null;
+  const asked = input.arrival ?? destStart;
+  const arrival =
+    dest.ok && asked ? besideDoors(env, dest.room, asked, undefined, input.arrival?.view) : asked;
+  const writes = input.returnDoor !== undefined || input.arrival !== undefined;
+  if (writes || arrival !== asked) {
+    if (!dest.ok) return dest;
     const destScan = scanRules(dest.source);
-    if (destScan.blocker)
+    if (writes && destScan.blocker)
       return refuse(
         kind,
         label,
@@ -2460,36 +2553,22 @@ export function prepareGuidedConnectDoor(
       ensureRoomMeta(input.destination).exits[retId] = input.room;
     }
 
-    // Arrival placement: an explicit point, or the destination's own spawn —
-    // and it must not stand inside the return doorway. The override also
+    // The arrival must not stand inside the return doorway. The override also
     // stops ego's carried direction, so walking momentum cannot drift ego
     // back into a doorway after landing.
-    const destSetup = recognizeEgoSetup(dest.room);
     const newEgo =
       input.arrival?.view !== undefined &&
       destSetup.ok &&
       actorFreeEntry(dest.room.program, env.profile);
     if (newEgo) {
-      const placed = egoEdits(env, dest, input.arrival!);
+      const placed = egoEdits(env, dest, { ...input.arrival!, ...arrival });
       if (!Array.isArray(placed)) return placed;
       edits.push(...placed);
     }
-    let arrival: { x: number; y: number } | null = null;
-    if (input.arrival !== undefined) {
-      if (!intIn(input.arrival.x, 0, 159) || !intIn(input.arrival.y, 0, 167))
-        return refuse(kind, label, "invalid-input", "arrival x must be 0..159 and y 0..167.");
-      arrival = { x: input.arrival.x, y: input.arrival.y };
-    } else if (destSetup.ok && destSetup.setup.position) {
-      const ax = numRef(destSetup.setup.position.args[1]);
-      const ay = numRef(destSetup.setup.position.args[2]);
-      if (ax !== null && ay !== null) arrival = { x: ax, y: ay };
-    }
-    const destSpawn = destSetup.ok && destSetup.setup.position ? destSetup.setup.position : null;
-    const spawnX = destSpawn ? numRef(destSpawn.args[1]) : null;
-    const spawnY = destSpawn ? numRef(destSpawn.args[2]) : null;
     const mustLand =
       input.returnDoor !== undefined ||
-      (!newEgo && arrival !== null && (arrival.x !== spawnX || arrival.y !== spawnY));
+      arrival !== asked ||
+      (!newEgo && (arrival?.x !== destStart?.x || arrival?.y !== destStart?.y));
     if (input.returnDoor !== undefined) {
       if (arrival === null)
         return refuse(
@@ -2524,7 +2603,8 @@ export function prepareGuidedConnectDoor(
         `  assignn(${systemOperand("variable", 6, env.bindings)}, 0);`,
         `}`,
       ]);
-      if (guard === "shared-line")
+      if (guard !== "shared-line") edits.push(guard);
+      else if (writes)
         return refuse(
           kind,
           label,
@@ -2532,7 +2612,6 @@ export function prepareGuidedConnectDoor(
           "Studio cannot safely change the destination room's starting lines. Place the arrival point in the room's LOGIC by hand.",
           dest.key,
         );
-      edits.push(guard);
     } else if (input.arrival !== undefined && !destSetup.ok) {
       return refuse(
         kind,
@@ -2547,7 +2626,7 @@ export function prepareGuidedConnectDoor(
     // arrives in *this* room — outside its doorway, standing still.
     if (input.returnDoor !== undefined) {
       const ret = input.returnDoor;
-      let landing: { x: number; y: number } | null = ret.arrival ?? null;
+      const landing = ret.arrival ?? srcStart;
       if (landing !== null && (!intIn(landing.x, 0, 159) || !intIn(landing.y, 0, 167)))
         return refuse(
           kind,
@@ -2556,11 +2635,6 @@ export function prepareGuidedConnectDoor(
           "The return landing needs x 0..159 and y 0..167.",
           src.key,
         );
-      if (landing === null && srcSetup.ok && srcSetup.setup.position) {
-        const lx = numRef(srcSetup.setup.position.args[1]);
-        const ly = numRef(srcSetup.setup.position.args[2]);
-        if (lx !== null && ly !== null) landing = { x: lx, y: ly };
-      }
       if (landing === null)
         return refuse(
           kind,
@@ -2612,24 +2686,20 @@ export function prepareGuidedConnectDoor(
     if (edits.length > 0) {
       const destResult = spliceText(dest.source, edits);
       changes.push({ key: dest.key, content: destResult.text });
-      previews.set(
-        dest.key,
-        edits.map((e) => ({ start: e.start, end: e.start + e.text.length })),
-      );
+      previews.set(dest.key, destResult.spans);
       texts.set(dest.key, destResult.text);
     }
   }
 
   const srcResult = spliceText(src.source, srcEdits);
   changes.push({ key: src.key, content: srcResult.text });
-  previews.set(
-    src.key,
-    srcEdits.map((e) => ({ start: e.start, end: e.start + e.text.length })),
-  );
+  // The door comes first: its lines are the ones the editor shows.
+  previews.set(src.key, [...srcResult.spans].reverse());
   texts.set(src.key, srcResult.text);
 
   changes.push({ key: "world", content: worldDocument(world) });
-  return finish(ctx, env, changes, previews, texts);
+  const prepared = finish(ctx, env, changes, previews, texts);
+  return prepared.ok && arrival ? { ...prepared, arrival } : prepared;
 }
 
 // ---------- 5. Play sound on event ----------

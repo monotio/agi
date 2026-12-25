@@ -348,8 +348,7 @@ function place(target: "ego" | "box" | "arrival" | "item"): void {
   editor.phonePlaytest.value = true;
   editor.partsOpen.value = false;
   placing.value = true;
-  const spot =
-    target === "arrival" ? arrivalSpot.value : target === "item" ? lies.value : undefined;
+  const spot = target === "arrival" ? standsAt.value : target === "item" ? lies.value : undefined;
   function close(): void {
     placing.value = false;
     editor.focus.value = wasFocused;
@@ -373,8 +372,10 @@ function place(target: "ego" | "box" | "arrival" | "item"): void {
             ? "Drag the thing to its place"
             : "Drag the hero to the start",
     done(value: GuidedPlacement) {
-      if (target === "arrival") arrival.value = { x: value.x, y: value.y };
-      else if (target === "item") itemSpot.value = { x: value.x, y: value.y };
+      if (target === "arrival") {
+        arrival.value = { x: value.x, y: value.y };
+        arrival.value = standsAt.value;
+      } else if (target === "item") itemSpot.value = { x: value.x, y: value.y };
       else if (target === "ego") {
         x.value = value.x;
         y.value = value.y;
@@ -589,13 +590,15 @@ const arrivalSpot = computed(() =>
 const arrivalSent = computed(() =>
   newEgo.value ? { ...arrivalSpot.value!, view: view.value } : arrival.value,
 );
+/** The hero dragged onto a door of that room comes in beside it. */
+const standsAt = computed(
+  () => (prepared.value?.ok ? prepared.value.arrival : undefined) ?? arrivalSpot.value,
+);
 function roomImage(room: number, spot?: { x: number; y: number }, cel?: ViewDocumentCel): string {
   return drawRoom(roomSurface(room), spot && { ...spot, cel });
 }
 const arrivalImage = computed(() =>
-  behindDoor.value === undefined
-    ? ""
-    : roomImage(destination.value!, arrivalSpot.value, egoCel.value),
+  behindDoor.value === undefined ? "" : roomImage(destination.value!, standsAt.value, egoCel.value),
 );
 const itemImage = computed(() => roomImage(props.room, lies.value, itemCel.value));
 const doorReady = computed(

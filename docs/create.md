@@ -199,7 +199,8 @@ beside **ROOMS** in the parts list adds a room, and **Add** writes common pieces
 
 - **Place hero** puts the hero where you point. The hero stands still until the player walks.
 - **Answer a sentence** replies to what the player types.
-- **Door** is a box you draw. The hero who walks into it goes to another room.
+- **Door** is a box you draw. The hero who walks into it goes to another room. **Hero arrives here**
+  shows where he comes in, and you can move him. He stands beside a door, never in one.
 - **Thing to pick up** adds an object with its drawing. It lies where you put it until the player
   takes it.
 - **Sound when…** plays a sound when the player types something.
