@@ -1632,7 +1632,7 @@ for (const [kind, own] of [
     engine.exportCurrentGame = lifecycle.exportCurrentGame;
     if (own) {
       // The Download dialog names the unbuilt rooms of the version it downloads.
-      const { exits } = await lifecycle.inspectUnbuiltExits();
+      const exits = await lifecycle.inspectUnbuiltExits();
       assert.deepEqual(
         exits.map(({ to }) => to),
         [7],
