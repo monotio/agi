@@ -250,14 +250,16 @@ const roomStaysNote = useTemplateRef("roomStaysNote");
 watch(roomStays, () => (roomStaysNote.value?.$el as HTMLElement | undefined)?.togglePopover(true), {
   flush: "post",
 });
+function roomKeepsGame(): boolean {
+  const room = engine.unsavedRoom();
+  roomStays.value = room ? ROOM_STAYS[room] : "";
+  return room !== null;
+}
 async function onEjectGame(
   leave: "save" | "abandonUnsaved" | "abandonHistory" = "save",
   retry = false,
 ): Promise<void> {
-  if (ejectBusy.value) return;
-  const room = engine.unsavedRoom();
-  roomStays.value = room ? ROOM_STAYS[room] : "";
-  if (room) return;
+  if (ejectBusy.value || roomKeepsGame()) return;
   ejectBusy.value = true;
   if (!retry) ejectRefusal.value = "";
   historyExit.value = false;
@@ -306,6 +308,7 @@ const historyExit = ref(false);
  */
 async function onStartOver(anyway = false): Promise<void> {
   historyStartOver.value = false;
+  if (roomKeepsGame()) return;
   if (!touchControls) bridge.focusGameInput();
   try {
     await startGameOver(anyway ? { abandonHistory: true } : undefined);

@@ -682,6 +682,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return session;
   }
 
+  /** Saved AI settings replace the session but keep its authored state, so `author`'s work goes on. */
+  function continues(author: AgentSession | null): boolean {
+    return session?.state === author?.state;
+  }
+
   function setSession(s: AgentSession | null): void {
     if (session !== s) cancelAnsweredRoom();
     session = s;
@@ -1192,7 +1197,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       worker,
       awaitPatched: options.awaitPatched,
       query,
-      current: () => getBootedGame() === owner && getWorker() === worker && session === author,
+      current: () => getBootedGame() === owner && getWorker() === worker && continues(author),
     };
   }
 
@@ -1427,7 +1432,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     if (state.powerUp.busy) throw new Error("Wait for the current agent task to finish.");
     const game = getBootedGame();
     let author = getSession();
-    const current = () => turn.current() && session === author;
+    const current = () => turn.current() && continues(author);
     // A game that writes its rooms creates its session on the first one;
     // the session (and the authoring stack it loads) comes up under the
     // room progress below.

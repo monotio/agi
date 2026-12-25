@@ -125,9 +125,9 @@ and **Retry**. Home can rename a game, or change its computer profile or room se
 other tab has it open.
 
 A game stays open in its tab while AI makes a room there, also when the room waits for
-**Continue** or **Retry**. The arrow in the bar and the browser's Back say what to do first. Another
-tab that opens the game asks you to close that tab, then try again. It can also open the game once
-the room is finished or discarded.
+**Continue** or **Retry**. The arrow in the bar, the browser's Back and **Start over** say what to
+do first. Another tab that opens the game asks you to close that tab, then try again. It can also
+open the game once the room is finished or discarded.
 
 When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
 read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
