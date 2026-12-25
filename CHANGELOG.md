@@ -78,7 +78,8 @@ on a phone.
 - Leaving a game asks first when neither your place nor the timeline can be saved.
 - With the Agent open, **Play** in a new game shows its first room at once, never an
   empty stage.
-- **Go to error** shows what is wrong, right below the mistake.
+- A refused Update says why, also when no editor is on the screen. **Go to error**
+  shows what is wrong, right below the mistake.
 - On a phone, messages in the PICTURE and VIEW editors no longer cover the buttons.
 - Update still works when a part of the app cannot be loaded.
 - A new game that the browser could not save says so and offers **Download game**.
