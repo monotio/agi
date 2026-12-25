@@ -353,8 +353,10 @@ export async function createOrders() {
               origin: "agent",
               author: "agent",
             });
-            if (result.status === "committed")
-              made.get(project)!.set(answer, { mark: answer, key: step.part, by: "agent" });
+            if (result.status !== "committed") return;
+            made.get(project)!.set(answer, { mark: answer, key: step.part, by: "agent" });
+            if (session.drafts().status().canRedo)
+              failures.push("Redo goes on after a new change.");
           });
           return;
         }

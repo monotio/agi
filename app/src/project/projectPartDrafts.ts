@@ -1425,11 +1425,8 @@ export function openProjectDrafts(input: {
               storedReceipt: entry.storedReceipt,
             });
           }
-          if (!seededHistory) {
-            const hadLocalEdits = past.length > 0;
-            past.unshift(...received(transferred.past));
-            if (!hadLocalEdits) future.push(...received(transferred.future));
-          }
+          // A store that was still opening has edits, and nothing taken back: Undo waits for it.
+          if (!seededHistory) past.unshift(...received(transferred.past));
           pendingRetirement = { previous: input.transferFrom, entries: copied };
         }
       }
@@ -2228,7 +2225,7 @@ export function openProjectDrafts(input: {
     after: GameStep,
     applied?: readonly string[],
     queued = false,
-    follows = input.place === undefined ? [past, future] : [],
+    follows = input.place === undefined ? past : [],
   ): void {
     const all = Object.values(drafts).filter(
       (draft) => !queued || draft.baseImage === before.documentId,
@@ -2256,10 +2253,9 @@ export function openProjectDrafts(input: {
       if (!samePartContent(key, before.read(key) ?? null, after.read(key))) combined.delete(key);
     }
     /**
-     * Undo and Redo steps hold whole parts. A step that `follows` the game takes the change to
-     * its parts along, so it brings back no part without it. One that cannot, or that the change
-     * made as well, is left out. Steps made while the change was on its way keep their order, so
-     * those before it stay behind too.
+     * An Undo step holds whole parts. One made while the change was on its way `follows` it and
+     * takes the change to its parts along, so it brings back no part without it. One that cannot,
+     * or that the change made as well, is left out, with those before it: the order stays.
      */
     const carrySteps = () => {
       const names = whole || queued;
@@ -2284,19 +2280,16 @@ export function openProjectDrafts(input: {
         });
         return carried.length === side.length ? carried : undefined;
       };
-      for (const steps of follows) {
-        const carried = steps.map((step) => {
-          const [before, after] = [onGame(step.before), onGame(step.after)];
-          const idle = after?.every(
-            ({ key, content }, at) => before && samePartContent(key, content, before[at]!.content),
-          );
-          return before && after && (step.discarded || !idle)
-            ? { ...step, before, after }
-            : undefined;
-        });
-        const from = [past, future].includes(steps) ? 0 : carried.lastIndexOf(undefined) + 1;
-        steps.splice(0, steps.length, ...carried.slice(from).filter((step) => step !== undefined));
-      }
+      const carried = follows.map((step) => {
+        const [before, after] = [onGame(step.before), onGame(step.after)];
+        const idle = after?.every(
+          ({ key, content }, at) => before && samePartContent(key, content, before[at]!.content),
+        );
+        return before && after && !idle ? { ...step, before, after } : undefined;
+      });
+      const from = follows === past ? 0 : carried.lastIndexOf(undefined) + 1;
+      const kept = carried.slice(from).filter((step) => step !== undefined);
+      follows.splice(0, follows.length, ...kept);
     };
     const follow = (draft: PartDraft, base: PartBase | undefined, merge = typedOver(draft)) => {
       changes.push({
@@ -2698,6 +2691,7 @@ export function openProjectDrafts(input: {
       combined.delete(key);
       // A game that went back to the text the edit was typed over leaves nothing to choose.
       if (partBaseOf(readPart(key)) !== apart.base) wait(key, apart.base);
+      future.length = 0;
       typing = undefined;
       notify();
     },
@@ -2742,22 +2736,18 @@ export function openProjectDrafts(input: {
     rebase(before: GameStep, after: GameStep, applied?: readonly string[], pressed = Infinity) {
       const from = place;
       place = input.place?.();
+      const back = place !== undefined && place.next === from?.version;
+      // A new version ends Redo, whoever made it. Undo and Redo walk to a version that is there.
+      if (!back && (!place || ![from?.version, from?.next].includes(place.version)))
+        future.length = 0;
       if (before.documentId === after.documentId || blocked) return;
       if (!settledReady) pendingRebases.push({ before, after, applied });
       if (from === undefined || place === undefined) return reconcile(before, after, applied);
-      const back = place.next === from.version;
       const later = past.filter((step) => step.version > pressed);
       const late = [...later];
-      const follows = [late];
       const stood = editsBefore([]);
       const was = left.get(place.version);
-      if (!back && place.version !== from.next) {
-        // Edits taken back on the version before a new one come back on top of the new one.
-        const kept = future.filter((step) => step.place?.version === from.version);
-        future.splice(0, future.length, ...kept);
-        follows.push(future);
-      }
-      reconcile(before, after, applied, false, follows);
+      reconcile(before, after, applied, false, late);
       // A later step that could not follow stays before the change, on the version it was made on.
       for (const step of later) step.place = { ...from, next: undefined };
       const followed = later.slice(later.length - late.length);
@@ -2765,7 +2755,7 @@ export function openProjectDrafts(input: {
       else if (was !== undefined && settledReady) putBack(was, later);
       // Edits without a step that Undo stepped over go along to the version before.
       if (back && opened?.version === from.version) opened = { ...place, next: undefined };
-      for (const step of follows.flat()) step.place = place;
+      for (const step of late) step.place = place;
       const older = past.filter((step) => !(back ? later : followed).includes(step));
       past.splice(0, past.length, ...older, ...late);
       // Made while the game went back, and in the way of it: the edit waits, without a step.

@@ -1805,48 +1805,29 @@ test("a change to a part whose choice between two versions still waits is a clas
   }
 });
 
-test("typing undone before the game changed the text comes back on top of that change", async () => {
+test("typing undone before the game changed stays undone: a new change ends Redo", async () => {
   const saved = game({ "logic:1": roomBase, words: "[]" });
   const drafts = open("parts-carry-steps", journal(), saved);
   try {
     await drafts.ready;
     const mine = lines("one", "two", "three", "four", "five", "MINE");
     drafts.stage([{ key: "logic:1", content: mine }]);
-    drafts.endTyping();
     drafts.undo();
-    assert.equal(contents(drafts.changes())["logic:1"], roomBase);
+    assert.equal(drafts.status().canRedo, true);
     changeLive(drafts, saved, { "logic:1": roomAgent });
-    drafts.redo();
-    assert.deepEqual(contents(drafts.changes()), {
-      "logic:1": lines("AGENT", "two", "three", "four", "five", "MINE"),
-    });
-    // The game takes its change back, as Undo in History does: the steps follow it again.
-    drafts.undo();
-    changeLive(drafts, saved, { "logic:1": roomBase });
-    drafts.redo();
-    assert.deepEqual(contents(drafts.changes()), { "logic:1": mine });
+    assert.equal(drafts.status().canRedo, false);
+    assert.equal(drafts.redo(), false);
+    assert.deepEqual(drafts.changes(), []);
     await drafts.clear();
   } finally {
     drafts.dispose();
   }
 });
 
-test("a combination is no longer on offer to undo once the game changed the text again", async () => {
+test("a text combined with a second change still goes back to the creator's own first text", async () => {
   const { saved, drafts } = await combinedLogic("parts-combine-again", journal());
   const mine = lines("one", "two", "three", "four", "five", "MINE", "more");
   try {
-    // Undo takes the creator's typing out, the game then takes its change back, and Redo
-    // brings the typing in again: an ordinary edit over the game as it stands.
-    drafts.undo();
-    drafts.undo();
-    assert.equal(contents(drafts.changes())["logic:1"], roomAgent);
-    changeLive(drafts, saved, { "logic:1": roomBase });
-    drafts.redo();
-    drafts.redo();
-    assert.deepEqual(contents(drafts.changes()), { "logic:1": mine });
-    assert.deepEqual(drafts.status().combined, []);
-    // Combined again with a second change, the way back is still the creator's own first text.
-    changeLive(drafts, saved, { "logic:1": roomAgent });
     changeLive(drafts, saved, { "logic:1": lines("AGENT", "two", "TWICE", "four", "five", "six") });
     assert.deepEqual(drafts.status().combined, ["logic:1"]);
     assert.equal(

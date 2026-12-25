@@ -650,6 +650,9 @@ test("a deferred prepared room retries its native image adoption", async () => {
     },
   });
   try {
+    session.drafts().stageTransaction([{ key: "notes", content: "Mine" }]);
+    assert.equal((await session.undo())?.status, "draft");
+    assert.equal(session.drafts().status().canRedo, true);
     await session.submitPreparedRoom({
       proposal: session.model.propose(session.model.capture(), "Room", [
         { key: "logic:0", content: "// room\nreturn;" },
@@ -663,6 +666,7 @@ test("a deferred prepared room retries its native image adoption", async () => {
     assert.equal(attempts, 2);
     assert.equal(committed, true);
     assert.equal(session.capture().pendingAdmission, false);
+    assert.equal(session.drafts().status().canRedo, false, "a room that AI made ends Redo");
   } finally {
     session.dispose();
   }
