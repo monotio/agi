@@ -39,7 +39,10 @@ import { wordsTaskReply } from "../src/studio/workspace/wordsPrompts.ts";
 import { validateTranscript } from "../../src/agent/transcript.ts";
 import { buildView } from "../../src/view/view.ts";
 import { compileViewSource } from "../../src/view/viewSource.ts";
+import { SELECTION_TOOLS } from "../../src/agent/selectionTools.ts";
+import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { useAutoApply } from "../src/settings/autoApply.ts";
+import { BRIDGE_SOURCE, ROBOT_VIEW } from "../../test/studioAgentFixtures.ts";
 
 let seq = 0;
 
@@ -3994,6 +3997,202 @@ test("selected art tools use the workspace review and one Undo", async () => {
   session.dispose();
 });
 
+/** One edit_selection call; every field its operation leaves out is null. */
+function selectionEdit(
+  list: "pictureOps" | "spriteOps",
+  operation: Record<string, unknown>,
+): (last: AgentToolResult) => { name: string; input: Record<string, unknown> } {
+  const tool = SELECTION_TOOLS.find((entry) => entry.name === "edit_selection")!;
+  const { required } = (
+    tool.parameters.properties[list] as { items: { required: readonly string[] } }
+  ).items;
+  return (last) => ({
+    name: "edit_selection",
+    input: {
+      baseRevision: last.details?.["baseRevision"],
+      summary: "Took it out.",
+      pictureOps: null,
+      spriteOps: null,
+      [list]: [Object.fromEntries(required.map((field) => [field, operation[field] ?? null]))],
+    },
+  });
+}
+const readSelection = { name: "read_edit_context", input: { images: false } };
+const finishWith = (testReasons: readonly unknown[] = []) => ({
+  name: "finish",
+  input: { testReasons },
+});
+const change = (label: string, changes: readonly { key: string; content: string | null }[]) => ({
+  name: "propose_changes",
+  input: { label, changes },
+});
+const ROOM = { "logic:1": "return;" };
+const KEY_CODE = 'if (isset(f36)) { print("A brass key"); } set(f36); return;';
+for (const [kind, { parts = {}, context = "", steps }] of Object.entries<{
+  parts?: Record<string, ProjectContent>;
+  context?: string;
+  steps: Parameters<typeof scriptedAgent>[1];
+}>({
+  "a deleted picture item": {
+    parts: { "picture:1": BRIDGE_SOURCE },
+    context:
+      "Current room 1\nSelection: PICTURE 1 · Bridge\nSelected item ids: bridge. Lens: visual.",
+    steps: [
+      readSelection,
+      selectionEdit("pictureOps", { type: "deleteItem", itemId: "bridge" }),
+      finishWith(),
+    ],
+  },
+  "a deleted cel": {
+    parts: { "view:2": ROBOT_VIEW },
+    context: "Current room 1\nSelection: VIEW 2 · Robot\nSelected VIEW 2, loop 0, cel 1.",
+    steps: [
+      readSelection,
+      selectionEdit("spriteOps", { type: "deleteCel", loop: 0, cel: 1 }),
+      finishWith(),
+    ],
+  },
+  "a batch of names": {
+    parts: { "logic:1": KEY_CODE },
+    steps: [
+      {
+        name: "propose_names",
+        input: {
+          names: [
+            {
+              kind: "flag",
+              id: 36,
+              name: "key_found",
+              logic: null,
+              rename: null,
+              evidence: ["Changed", "Read"].map((role) => ({
+                logic: 1,
+                line: 1,
+                role,
+                text: KEY_CODE,
+                nearbyMessages: ["A brass key"],
+              })),
+            },
+          ],
+        },
+      },
+      finishWith(),
+    ],
+  },
+  "a new room": {
+    steps: [
+      change("Cellar", [
+        { key: "logic:0", content: "if (isset(f40)) { new.room(2); } return;" },
+        { key: "logic:2", content: "return;" },
+        { key: "picture:2", content: "vis 4\nfill 0,0\nend\n" },
+      ]),
+      finishWith(),
+    ],
+  },
+  "a deleted room": {
+    parts: ROOM,
+    steps: [
+      change("Remove the room", [
+        { key: "logic:1", content: null },
+        { key: "picture:1", content: null },
+      ]),
+      finishWith(),
+    ],
+  },
+  "a new test that still fails": {
+    parts: ROOM,
+    steps: [
+      change("Score", [
+        {
+          key: "tests",
+          content: JSON.stringify({
+            format: "monotio.agi.tests.v2",
+            tests: [{ name: "Open door", room: 1, steps: [], expect: { score: 99 } }],
+          }),
+        },
+      ]),
+      finishWith([{ test: "Open door", reason: "the door has no score yet." }]),
+    ],
+  },
+}))
+  test(`${kind} goes in without asking, and Undo beside the message brings the game back, also after a reload in another chat`, async () => {
+    const opened = fixture();
+    const { session } = opened;
+    if (Object.keys(parts).length)
+      await session.submit({
+        proposal: session.model.propose(
+          session.model.capture(),
+          "Mine",
+          Object.entries(parts).map(([key, content]) => ({ key, content })),
+        ),
+        label: "Mine",
+        origin: "logic",
+        author: "creator",
+      });
+    const before = session.model.capture().documents();
+    useAutoApply().setEnabled(true);
+    const { agent, results } = scriptedAgent(session, steps);
+    await agent.send("Do it", context);
+    assert.equal(agent.pending(), null, JSON.stringify(results));
+    assert.notDeepEqual(session.model.capture().documents(), before, JSON.stringify(results));
+    const after = session.model.capture().documents();
+    const message = agent.current().messages.find((entry) => entry.commit)!.id;
+    assert.equal(agent.reviewOutcome(message), "Applied automatically");
+    await agent.undoMessage(message);
+    assert.deepEqual(session.model.capture().documents(), before);
+    await agent.redoMessage(message);
+    assert.deepEqual(session.model.capture().documents(), after);
+    await session.flush();
+    const saved = opened.saved();
+    session.dispose();
+    const again = fixture(undefined, true, undefined, saved);
+    again.agent.newChat();
+    assert.equal(again.agent.reviewOutcome(message), "Applied");
+    await again.agent.undoMessage(message);
+    assert.deepEqual(again.session.model.capture().documents(), before);
+    assert.equal(again.agent.reviewOutcome(message), "Undone");
+    again.session.dispose();
+  });
+
+test("a change waits for Apply when the creator changed the game while the Agent worked", async () => {
+  const { session } = fixture();
+  const mine = 'print("Mine"); return;';
+  const agent = createWorkspaceAgent({
+    session,
+    profileId: "2.936",
+    config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+    conversation: () => ({
+      setAvailableTools() {},
+      appendToolResults() {},
+      getTranscript: () => [],
+      async sendUserMessage() {
+        return {
+          toolCalls: [
+            { id: "draw", name: "write_picture", input: { room: 1, source: "vis 4\nend\n" } },
+          ],
+        };
+      },
+      async complete() {
+        await session.submit({
+          proposal: session.model.propose(session.model.capture(), "Typing", [
+            { key: "logic:0", content: mine },
+          ]),
+          label: "Typing",
+          origin: "logic",
+          author: "creator",
+        });
+        return { text: "Painted it red.", toolCalls: [] };
+      },
+    }),
+  });
+  agent.autoApprove = true;
+  await agent.send("Paint it red");
+  assert.equal(agent.pending()?.stale(), true);
+  assert.equal(session.model.capture().read("logic:0")!.content, mine);
+  assert.equal(session.model.capture().read("picture:1")!.content, "vis 1\nfill 0,0\nend\n");
+  session.dispose();
+});
+
 test("evidence naming batches all binding kinds for review with byte-preserving renames", async () => {
   const { session } = fixture();
   await session.submit({
@@ -4064,7 +4263,6 @@ test("evidence naming batches all binding kinds for review with byte-preserving 
       },
     }),
   });
-  agent.autoApprove = true;
   await agent.send("Name the key from its code", "");
   assert.ok(agent.pending(), JSON.stringify(namingResults));
   assert.ok(

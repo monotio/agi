@@ -1164,6 +1164,7 @@ export function createWorkspaceAgent(options: Options) {
     }
     let driver = projectDriver();
     let selectionReview = "";
+    /** Undo brings back what goes in, so only the creator's tests and an uncertain result wait. */
     let forceReview = false;
     /** Continue found that the game or the creator had moved on; that holds until the task ends. */
     let reviewHeld = false;
@@ -1896,10 +1897,9 @@ export function createWorkspaceAgent(options: Options) {
                   names: input["names"] as Parameters<typeof proposeNames>[0]["names"],
                 });
                 stageChanges("Name game parts", candidate, changes);
-                forceReview = true;
                 result = {
                   success: true,
-                  message: "Names and their evidence are ready for review.",
+                  message: "Names and their evidence staged.",
                   details: { names: input["names"] },
                 };
               } else if (SELECTION_TOOL_NAMES.includes(call.name)) {
@@ -1926,10 +1926,6 @@ export function createWorkspaceAgent(options: Options) {
                       ? candidate.draft.source
                       : candidate.draft.payload;
                   stageChanges(candidate.summary, stagedProposal(), [{ key, content }]);
-                  if (
-                    candidate.ops.some((op) => op.type === "deleteItem" || op.type === "deleteCel")
-                  )
-                    forceReview = true;
                   const effects = candidate.check.sideEffects;
                   if (effects?.cells)
                     selectionReview = `Also changes: ${effects.items.map((item) => item.label).join(", ")} (${effects.cells} cells).`;
