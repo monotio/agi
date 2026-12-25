@@ -233,7 +233,7 @@ test(
 test("pencil strokes in VIEW editor keep frames responsive", PERF, async ({ page }) => {
   await playTutorial(page);
   const studio = await openWorkspaceView(page, 0, false);
-  await studio.locator('.view-workspace-palette [data-colour="4"]').click();
+  await studio.getByTestId("view-palette").locator('[data-colour="4"]').click();
   await studio.locator('[data-loop="0"][data-cel="0"]').click();
   const canvas = studio.getByTestId("view-canvas");
   const width = Number(await canvas.getAttribute("data-width"));

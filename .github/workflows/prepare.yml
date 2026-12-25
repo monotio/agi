@@ -78,7 +78,9 @@ jobs:
           path: |
             node_modules
             app/node_modules
-          key: deps-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}-v2
+          key: deps-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}-v3
       - name: Install workspaces once
         if: steps.duplicate.outputs.duplicate != 'true' && steps.deps.outputs.cache-hit != 'true'
-        run: npm ci
+        # Node 22's npm 10 ignores `allowScripts` in package.json and would run every install
+        # script. npm 12 obeys it. Run only the one that package.json allows.
+        run: npm ci --ignore-scripts && npm rebuild @ast-grep/cli

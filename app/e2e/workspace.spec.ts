@@ -485,6 +485,10 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await shot("play");
     await page.getByTestId("btn-exit").click();
     await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.phase)).toBe("idle");
+    // Leaving goes back to Home's own step a moment later; an address typed before that is lost.
+    await expect
+      .poll(() => page.evaluate(() => (history.state as { stepsAdded: number }).stepsAdded))
+      .toBe(0);
     await page.goto("/#create-adventure");
     await page
       .getByTestId("create-adventure-disclosure")
@@ -874,7 +878,7 @@ test("keyboard authors all three parts, undoes across them and reloads @webkit-d
   await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.phase)).toBe("idle");
 });
 
-test("Quick open moves focus from Game command into PICTURE and VIEW @webkit-desktop", async ({
+test("Quick open moves focus from Game command into PICTURE, VIEW and LOGIC @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -891,6 +895,11 @@ test("Quick open moves focus from Game command into PICTURE and VIEW @webkit-des
     await expect(page.getByTestId(studio)).toBeVisible();
     await expect(page.getByTestId(studio)).toBeFocused();
   }
+  // Tab stays in the game while the game has the keyboard, so LOGIC takes it too.
+  await focusWorkspaceGame(page);
+  await keyboardOpen(page, "LOGIC 1");
+  await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
+  await expect(page.getByTestId("workspace-editor")).toBeFocused();
 });
 
 test("Quick open survives passive focus loss and respects later typing @webkit-desktop", async ({
@@ -1208,7 +1217,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     expect(footer.y + 1).toBeGreaterThanOrEqual(paletteBox.y + paletteBox.height);
     await expect(studio.getByTestId("studio-value-priority")).toBeVisible();
     await expect(studio.getByTestId("studio-value-priority")).toHaveText("None");
-    await expect(studio.getByTestId("studio-value-priority")).toBeDisabled();
+    await expect(studio.getByTestId("studio-value-priority")).toBeEnabled();
     await studio.getByTestId("explain-drawing-priority").click();
     await expect(page.getByTestId("explain-pop")).toContainText("drawing tools");
     await page.keyboard.press("Escape");
@@ -1224,7 +1233,10 @@ for (const size of [{ width: 1440, height: 900 }]) {
     const game = (await page.locator(".play-area").boundingBox())!;
     // Side by side is the default on wide viewports: the editor sits beside the game.
     expect(edit.x).toBeGreaterThanOrEqual(game.x + game.width);
-    expect(edit.height).toBeCloseTo(game.height, 0);
+    // The editor is as high as the game and the parts list under it.
+    const list = (await page.getByTestId("parts-list").boundingBox())!;
+    expect(edit.y).toBeCloseTo(game.y, 0);
+    expect(edit.height).toBeCloseTo(game.height + list.height, 0);
     await shot("view");
     await page.getByTestId("part-words").click();
     await expect(
@@ -1244,7 +1256,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await workspaceUpdated(page);
     await shot("words");
     await page.getByTestId("part-inventory").click();
-    await expect(page.getByRole("button", { name: "+ Add object", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add object", exact: true })).toBeVisible();
     await expect(page.getByText("No objects in the game yet.")).toBeVisible();
     await page.getByTestId("part-view:0").click();
     await page.getByTestId("part-words").click();

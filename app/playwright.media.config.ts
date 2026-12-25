@@ -35,5 +35,6 @@ export default defineConfig<GpuStageOption>({
     url: `http://localhost:${PORT}`,
     reuseExistingServer: false,
     timeout: 30_000,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
   },
 });

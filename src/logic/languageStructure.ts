@@ -1,5 +1,5 @@
 /** Editor structure and colouring from the compiler's recoverable lexer. */
-import { analyzeLogicSyntax } from "./syntax.ts";
+import { analyzeLogicSyntax, commentsBetween } from "./syntax.ts";
 import { createTextCoordinates } from "./lspTypes.ts";
 import type { DocumentSymbol, FoldingRange, Range, SemanticTokens } from "./lspTypes.ts";
 
@@ -57,14 +57,8 @@ export function createLogicLanguageStructure(source: string) {
     let previousEnd = 0;
     for (let i = 0; i < syntax.tokens.length; i++) {
       const token = syntax.tokens[i]!;
-      const gap = source.slice(previousEnd, token.start);
-      // Strings are tokens, so a comment marker inside a string never enters a gap.
-      for (const match of gap.matchAll(/\/\/[^\r\n]*|#[^\r\n]*/g))
-        spans.push({
-          start: previousEnd + match.index,
-          end: previousEnd + match.index + match[0].length,
-          type: 6,
-        });
+      for (const comment of commentsBetween(source, previousEnd, token.start))
+        spans.push({ ...comment, type: 6 });
       previousEnd = token.end;
       let type: number | undefined;
       if (

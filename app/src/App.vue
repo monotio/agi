@@ -37,6 +37,7 @@ import { readCrtAmount } from "./settings/crtPreference.ts";
 import SetupPanel from "./home/SetupPanel.vue";
 import { emptyProject, followEmptyProjectRoute } from "./home/emptyProjectRoute.ts";
 import StartOverNote from "./play/StartOverNote.vue";
+import OtherTabNotice from "./shell/OtherTabNotice.vue";
 import { createFullscreenController } from "./play/fullscreen.ts";
 import {
   displayAspect,
@@ -45,8 +46,19 @@ import {
   nextViewportLayout,
   type ViewportLayout,
 } from "./play/viewportLayout.ts";
+import type { DownloadKind } from "./library/downloadName.ts";
 import { createShell, provideShell } from "./shell/useShell.ts";
-import { isGameRoute, parseGameHash } from "./shell/shellRoute.ts";
+import {
+  arriveRoute,
+  clearRoute,
+  isGameRoute,
+  leaveRoute,
+  PAGE_STAYS_EVENTS,
+  pageLeaves,
+  pageStays,
+  parseGameHash,
+  showRoute,
+} from "./shell/shellRoute.ts";
 import { createPlayAgentOpening } from "./shell/playAgentOpening.ts";
 import { createCreateWorkspace, provideCreateWorkspace } from "./shell/useCreateWorkspace.ts";
 import { useCreateMode } from "./shell/useCreateMode.ts";
@@ -73,17 +85,17 @@ const touchControls = ref(
     (localStorage.getItem("monotio_agi.touchControls") !== "off" &&
       matchMedia("(any-pointer: coarse)").matches),
 );
-const viewport = ref(
-  nextViewportLayout(null, window.innerWidth, window.visualViewport?.height ?? window.innerHeight),
-);
+/** The height a keyboard leaves. Two fingers that zoom the page leave it as it is. */
+function visibleHeight(): number {
+  const visual = window.visualViewport;
+  return visual ? Math.round(visual.height * visual.scale) : window.innerHeight;
+}
+const viewport = ref(nextViewportLayout(null, window.innerWidth, visibleHeight()));
 watch(touchControls, (enabled) => {
   localStorage.setItem("monotio_agi.touchControls", enabled ? "on" : "off");
-  viewport.value = nextViewportLayout(
-    null,
-    window.innerWidth,
-    window.visualViewport?.height ?? window.innerHeight,
-    { virtualKeyboard: enabled },
-  );
+  viewport.value = nextViewportLayout(null, window.innerWidth, visibleHeight(), {
+    virtualKeyboard: enabled,
+  });
 });
 // Display fixtures start crisp; an explicit preference also exercises CRT.
 const crtAmount = ref(readCrtAmount(localStorage, testMode ? 0 : 1));
@@ -196,6 +208,7 @@ const {
   aiSettingsError,
   aiSettingsNote,
   applyAiSettings,
+  removeAiKey,
   onAiSettingsClosed,
   llmConfig,
 } = ai;
@@ -206,20 +219,23 @@ const { exportBusy, exportRefusal } = lib;
 
 /** A phone held upright: Create is one view-only sheet instead of two docks. */
 const phone = computed(() => touchControls.value && viewport.value.height >= viewport.value.width);
-const workspacePhone = computed(() => viewport.value.width <= 600);
 const workspaceEditor = createWorkspaceEditor(engine);
 provideWorkspaceEditor(workspaceEditor);
 /** The Create docks' tabs and folds (shell/useCreateWorkspace.ts). */
 const workspace = createCreateWorkspace({
   panelDock: (id) => workspaceEditor.panelDock(id),
   viewOnly: () => phone.value,
+  // Under the game the list takes no width from the Agent.
   compactAgent: () =>
-    state.powerUp.open && viewport.value.width >= 601 && viewport.value.width < 1440,
+    state.powerUp.open &&
+    viewport.value.width >= 601 &&
+    viewport.value.width < 1440 &&
+    !workspaceEditor.besideGame.value,
   agentOpen: () => state.powerUp.open,
   parts: {
     open: workspaceEditor.partsOpen,
     focus: workspaceEditor.focus,
-    phone: () => workspacePhone.value,
+    phone: () => workspaceEditor.phoneFrame.value,
   },
 });
 provideCreateWorkspace(workspace);
@@ -254,12 +270,7 @@ const fullscreen = createFullscreenController({
         ? beforeFullscreen
         : viewport.value;
     beforeFullscreen = null;
-    viewport.value = fullscreenViewportLayout(
-      base,
-      active,
-      window.innerWidth,
-      window.visualViewport?.height ?? window.innerHeight,
-    );
+    viewport.value = fullscreenViewportLayout(base, active, window.innerWidth, visibleHeight());
   },
 });
 shellBridge.fullscreenSupported = fullscreen.supported;
@@ -280,7 +291,9 @@ const playAreaShown = computed(
   () =>
     !creating.value ||
     !workspaceEditor.selected.value ||
-    (workspacePhone.value ? workspaceEditor.phonePlaytest.value : !workspaceEditor.focus.value),
+    (workspaceEditor.phoneFrame.value
+      ? workspaceEditor.phonePlaytest.value
+      : !workspaceEditor.focus.value),
 );
 watch(
   () => state.phase,
@@ -299,9 +312,9 @@ const commands = createCommandRegistry(
   () => createKeyboard.value?.context() ?? emptyCommandContext(),
 );
 provideCommands(commands);
-async function exportWorkspaceGame(project: boolean): Promise<void> {
+async function exportWorkspaceGame(kind: DownloadKind): Promise<void> {
   try {
-    await lib.onExportAgiZip(true, project);
+    await lib.onExportAgiZip(true, kind);
   } catch (cause) {
     exportRefusal.value = cause instanceof Error ? cause.message : String(cause);
   }
@@ -371,7 +384,12 @@ function openDeveloperActivity(): void {
 shellBridge.openDeveloperActivity = openDeveloperActivity;
 // Reload after a release (shell/staleVersion.ts) stores the work first.
 registerSaveBeforeReload(async () => {
-  if (state.powerUp.busy || state.roomGeneration)
+  const room = engine.unsavedRoom();
+  if (room === "waiting")
+    throw new Error(
+      "The next room is waiting for you. Finish or discard it, then try Reload again.",
+    );
+  if (state.powerUp.busy || room)
     throw new Error("The agent is still working. Try Reload when it finishes.");
   await workspaceEditor.flush.value?.();
   if (state.phase !== "running") return;
@@ -408,7 +426,8 @@ const repeating = computed(() => {
     : { key: `logic:${logic}`, name: numberedSlot("logic", logic) };
 });
 const repeatingOpen = computed(
-  () => !workspacePhone.value && workspaceEditor.selected.value === repeating.value?.key,
+  () =>
+    !workspaceEditor.phoneFrame.value && workspaceEditor.selected.value === repeating.value?.key,
 );
 async function restartRepeatingGame(): Promise<void> {
   try {
@@ -492,20 +511,45 @@ watch(
   },
 );
 
-/** Back and Forward between Play and Create; at the menu a stale game route is cleared. */
+/** Where Back or Forward went while a game was opening; followed as soon as the game runs. */
+let movedTo: string | null = null;
+let openingRoute = false;
+
+function followInGame(hash: string): void {
+  if (isGameRoute(hash)) {
+    shell.followRoute(hash);
+    return;
+  }
+  // The game stays open, and in the address, until its work is saved.
+  shell.markRoute();
+  shellBridge.leaveGame();
+}
+
+/** Back and Forward between Home, Play and Create. */
 async function onPopState(): Promise<void> {
+  const cameHome = arriveRoute();
+  if (state.phase === "loading" || (state.phase === "idle" && openingRoute)) {
+    if (!cameHome) movedTo = location.hash;
+    return;
+  }
   if (state.phase === "idle" && followUnsupportedProjectRoute()) {
     clearPlayHash();
     return;
   }
   if (state.phase === "idle" && (await followEmptyProjectRoute())) return;
-  if (state.phase === "running") shell.followRoute(location.hash);
-  else if (state.phase === "idle" && isGameRoute(location.hash)) clearPlayHash();
+  if (state.phase === "running") followInGame(location.hash);
+  else if (state.phase === "idle" && isGameRoute(location.hash)) {
+    const route = parseGameHash(location.hash);
+    await openGameRoute();
+    if (state.phase === "idle") clearPlayHash();
+    else if (route?.mode === "create" && movedTo === null) shell.expectCreate(route.key);
+  }
 }
 
 async function onStartWalkthrough(targetGame: string): Promise<void> {
   await resumeAudio();
-  clearPlayHash();
+  cancelWatchHash();
+  clearRoute();
   await startWalkthrough(targetGame);
 }
 shellBridge.startWalkthrough = (target) => void onStartWalkthrough(target);
@@ -568,7 +612,7 @@ let watchHashTimer: number | null = null;
 function writeWatchHash(alias: string, tick: number): void {
   watchHashLastWrite = performance.now();
   const target = `${WATCH_HASH_PREFIX}${encodeURIComponent(alias)}${tick > 0 ? `/${tick}` : ""}`;
-  if (location.hash !== target) history.replaceState(null, "", target);
+  showRoute(target);
 }
 
 function cancelWatchHash(): void {
@@ -594,8 +638,7 @@ function updateWatchHash(): void {
 /** Back at the picker the URL must not name a game any more. */
 function clearPlayHash(): void {
   cancelWatchHash();
-  if (isGameRoute(location.hash) || location.hash.startsWith(WATCH_HASH_PREFIX))
-    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  if (isGameRoute(location.hash) || location.hash.startsWith(WATCH_HASH_PREFIX)) leaveRoute();
 }
 
 const latestAgentAudio = computed(
@@ -621,8 +664,12 @@ function resizeViewport(): void {
   viewport.value = nextViewportLayout(
     viewport.value,
     window.innerWidth,
-    window.visualViewport?.height ?? window.innerHeight,
-    { virtualKeyboard: touchControls.value },
+    visibleHeight(),
+    // An editor on a phone fits above the keyboard; the game keeps its size.
+    {
+      virtualKeyboard:
+        touchControls.value && (playAreaShown.value || !workspaceEditor.phoneFrame.value),
+    },
   );
   // Typing on a phone: bring the whole game screen, with the command line it
   // draws, to the top of what the keyboard leaves visible.
@@ -715,6 +762,8 @@ const initialRoutePending = ref(parseGameHash(location.hash) !== null);
 let appUnmounted = false;
 async function mountApplication(): Promise<void> {
   const initialHash = location.hash;
+  // A reload on the way Home stays there: the step forgets the game.
+  if (!initialHash) clearRoute();
   // An unreadable game route can never resume: drop it before anything waits.
   if (isGameRoute(location.hash) && !parseGameHash(location.hash)) clearPlayHash();
   fullscreen.mount();
@@ -725,6 +774,8 @@ async function mountApplication(): Promise<void> {
   window.addEventListener("keyup", onGlobalKeyup);
   window.addEventListener("hashchange", onMenuHashChange);
   window.addEventListener("popstate", onPopState);
+  window.addEventListener("beforeunload", pageLeaves);
+  for (const type of PAGE_STAYS_EVENTS) window.addEventListener(type, pageStays, true);
   document.addEventListener("visibilitychange", onPageHidden);
   window.addEventListener("pagehide", onPageHide);
   for (const type of AUDIO_UNLOCK_EVENTS)
@@ -754,7 +805,6 @@ async function mountApplication(): Promise<void> {
   const finish = import.meta.hot?.data?.["monotio_agi_resume"] as AutosaveRecord | undefined;
   if (import.meta.hot?.data) delete import.meta.hot.data["monotio_agi_resume"];
   lib.refreshPendingAutosave();
-  const playKey = parseGameHash(location.hash)?.key ?? null;
   const watchTarget = watchHashTarget();
   if (finish) await resumeFromRecord(finish, llmConfig());
   else if (watchTarget)
@@ -768,12 +818,7 @@ async function mountApplication(): Promise<void> {
     shell.reset();
   } else if (await followEmptyProjectRoute()) {
     return;
-  } else if (playKey) {
-    // Only a routed key that proves no resume offer takes the ordinary routed
-    // open. An offer that was attempted and refused stays the runtime's own
-    // visible result — never retried and never booted over by this caller.
-    if ((await lib.routedResume(playKey)) === "absent") await openRoutedGame(playKey);
-  }
+  } else await openGameRoute();
   if (state.phase === "idle") {
     shell.reset();
     clearPlayHash();
@@ -828,6 +873,21 @@ async function hostedCatalogSettled(): Promise<void> {
   });
 }
 
+/** Open the game the address names, at its saved position if it has one. */
+async function openGameRoute(): Promise<void> {
+  const key = parseGameHash(location.hash)?.key;
+  openingRoute = true;
+  try {
+    // Only a routed key that proves no resume offer takes the ordinary routed
+    // open. An offer that was attempted and refused stays the runtime's own
+    // visible result — never retried and never booted over by this caller.
+    if (key && (await lib.routedResume(key)) === "absent") await openRoutedGame(key);
+  } finally {
+    openingRoute = false;
+    if (state.phase === "idle") movedTo = null;
+  }
+}
+
 /**
  * A cold `#play/<target>` or `#create/<target>` whose game has no pending
  * autosave: a link opened or pasted opens the stored library project or
@@ -860,6 +920,7 @@ async function openRoutedGame(key: string): Promise<void> {
   }
   const navigation = performance.getEntriesByType("navigation")[0];
   if (
+    initialRoutePending.value &&
     navigation instanceof PerformanceNavigationTiming &&
     navigation.type === "reload" &&
     parseGameHash(location.hash)?.mode !== "create"
@@ -888,6 +949,8 @@ onUnmounted(() => {
   window.removeEventListener("keyup", onGlobalKeyup);
   window.removeEventListener("hashchange", onMenuHashChange);
   window.removeEventListener("popstate", onPopState);
+  window.removeEventListener("beforeunload", pageLeaves);
+  for (const type of PAGE_STAYS_EVENTS) window.removeEventListener(type, pageStays, true);
   document.removeEventListener("visibilitychange", onPageHidden);
   window.removeEventListener("pagehide", onPageHide);
   for (const type of AUDIO_UNLOCK_EVENTS)
@@ -915,6 +978,8 @@ watch(
   ([phase, paused, watching]) => {
     if (phase === "running") {
       routeNote.value = "";
+      if (movedTo !== null) followInGame(movedTo);
+      movedTo = null;
       if (!paused || (!watching && !state.historyView.active)) {
         if (watching) updateWatchHash();
         else shell.markRoute();
@@ -922,6 +987,7 @@ watch(
       return;
     }
     if (phase === "idle" || phase === "error") {
+      movedTo = null;
       shell.reset();
       clearPlayHash();
       lib.syncMenuPhase();
@@ -994,6 +1060,7 @@ watch(
            takes the right column. -->
       <div
         class="shell-body"
+        :role="state.phase === 'running' ? 'main' : undefined"
         :style="
           creating
             ? {
@@ -1009,6 +1076,7 @@ watch(
           'shell-body--logic': creating && workspaceEditor.kind.value === 'logic',
           'shell-body--sound': creating && workspaceEditor.kind.value === 'sound',
           'shell-body--stacked': creating && workspaceEditor.stackedLayout.value,
+          'shell-body--beside': creating && workspaceEditor.besideGame.value,
           'shell-body--focus':
             creating && workspaceEditor.focus.value && !!workspaceEditor.selected.value,
           'shell-body--sheet': creating && phone,
@@ -1066,25 +1134,7 @@ watch(
             <UiToast v-if="state.entryProblem" tone="warn" data-testid="entry-notice">
               {{ state.entryProblem }}
             </UiToast>
-            <UiToast v-if="state.otherTab" tone="warn" data-testid="other-tab-notice">
-              <template v-if="state.takeBack === 'unsaved'">
-                <span
-                  >This tab could not save its unsaved edits, so it still shows its own version.
-                  Download them, or retry.</span
-                >
-                <UiButton size="sm" @click="workspaceEditor.downloadUnsavedEdits()"
-                  >Download unsaved edits</UiButton
-                >
-                <UiButton size="sm" @click="engine.takePlayBack()">Retry</UiButton>
-              </template>
-              <span v-else-if="state.takeBack === 'busy'"
-                >Opening this game as it was last saved.</span
-              >
-              <template v-else>
-                <span>This game is open in another tab.</span>
-                <UiButton size="sm" @click="engine.takePlayBack()">Take back</UiButton>
-              </template>
-            </UiToast>
+            <OtherTabNotice v-if="state.otherTab && playAreaShown" />
             <UiToast
               v-if="state.returnNote !== null && !creating"
               :key="state.returnNote"
@@ -1105,7 +1155,11 @@ watch(
             >
               {{ lib.freshStartNotice.value.message }}
             </UiToast>
-            <UiToast v-if="state.returnProblem" tone="warn" data-testid="return-notice">
+            <UiToast
+              v-if="state.returnProblem && state.returnRoom === null"
+              tone="warn"
+              data-testid="return-notice"
+            >
               <span>{{ state.returnProblem }}</span>
               <UiButton size="sm" @click="restartPlay">Restart</UiButton>
             </UiToast>
@@ -1153,6 +1207,8 @@ watch(
             </UiButton>
           </template>
         </PlayArea>
+        <!-- An editor may cover the stage that shows this card. -->
+        <RoomGenerationOverlay v-if="engine.roomMap?.buildWaits.value && !playAreaShown" />
         <AgentDrawer v-if="state.phase === 'running' || emptyProject !== null" />
       </div>
     </div>
@@ -1168,14 +1224,17 @@ watch(
       :error="aiSettingsError"
       :note="aiSettingsNote"
       @save="applyAiSettings"
+      @remove-key="removeAiKey"
       @closed="onAiSettingsClosed"
     />
 
-    <SetupPanel
-      :route-note="routeNote"
-      :route-pending="initialRoutePending"
-      :unsupported-project="unsupportedRouteProject"
-    />
+    <main v-show="state.phase !== 'running'" class="home">
+      <SetupPanel
+        :route-note="routeNote"
+        :route-pending="initialRoutePending"
+        :unsupported-project="unsupportedRouteProject"
+      />
+    </main>
 
     <!-- Below the fold: while Focus holds the page still they wait hidden,
          out of Tab's reach. -->

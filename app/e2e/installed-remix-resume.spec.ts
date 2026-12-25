@@ -11,6 +11,7 @@ import {
   enterCreateMode,
   downloadFromSettings,
   isolateStorage,
+  observe,
   openWorkspaceAgent,
   playFromCreate,
   savedGameCard,
@@ -96,16 +97,25 @@ for (const handoff of ["new", "attached", "reversed", "replaced", "cancelled"] a
     }
     const opening = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    await page.route(
+    const held =
       handoff === "cancelled"
-        ? "**/src/agent/installedConversation.ts"
-        : "**/src/engine/mainProjectAdmission.ts",
-      async (route) => {
-        opening.resolve();
-        await release.promise;
-        await route.continue();
-      },
-    );
+        ? "/src/agent/installedConversation.ts"
+        : "/src/engine/mainProjectAdmission.ts";
+    await page.route(`**${held}`, async (route) => {
+      opening.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    /** Lets the held module arrive late, and gives the page time to act on it. */
+    const arriveLate = async () => {
+      const arrived = page.waitForEvent("requestfinished", (request) =>
+        new URL(request.url()).pathname.endsWith(held),
+      );
+      release.resolve();
+      await arrived;
+      await observe(page);
+    };
+    const play = page.getByRole("radio", { name: "Play", exact: true });
     await enterCreateMode(page);
     await opening.promise;
     await openWorkspaceAgent(page);
@@ -128,21 +138,19 @@ for (const handoff of ["new", "attached", "reversed", "replaced", "cancelled"] a
       await message.fill("The new game owns this draft");
       await expect(send).toBeEnabled();
       expect(requests).toBe(0);
-      release.resolve();
-      await expect(page.getByRole("radio", { name: "Play", exact: true })).toHaveAttribute(
-        "aria-checked",
-        "true",
-      );
+      await arriveLate();
+      await expect(play).toHaveAttribute("aria-checked", "true");
       await expect(message).toHaveValue("The new game owns this draft");
       return;
     }
     if (handoff === "reversed" || handoff === "cancelled") {
-      await page.getByRole("radio", { name: "Play", exact: true }).click();
+      await play.click();
       await expect
         .poll(() => page.evaluate(() => window.__AGI_STATE__?.conversationTransitioning))
         .toBe(false);
       if (handoff === "cancelled") {
-        release.resolve();
+        await arriveLate();
+        await expect(play).toHaveAttribute("aria-checked", "true");
         await expect(send).toBeEnabled();
         await expect(message).toHaveValue("Add an alligator");
         expect(requests).toBe(0);

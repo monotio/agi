@@ -6,6 +6,10 @@ import UiButton from "../../ui/UiButton.vue";
 import UiIconButton from "../../ui/UiIconButton.vue";
 import UiInput from "../../ui/UiInput.vue";
 import UiSheet from "../../ui/UiSheet.vue";
+import { formatRelativeTime } from "../../home/relativeTime.ts";
+import { useNow } from "../../home/useNow.ts";
+import { useProjectLabels } from "../../shell/useProjectLabels.ts";
+import { historyVersions } from "./historyVersions.ts";
 
 const props = defineProps<{
   historyState: ProjectHistoryState | undefined;
@@ -19,7 +23,13 @@ const open = defineModel<boolean>("open", { required: true });
 const versionName = ref("");
 const editingName = ref<string>();
 const nameInput = useTemplateRef("nameInput");
-const commits = computed(() => [...(props.historyState?.commits ?? [])].reverse());
+const now = useNow();
+const labels = useProjectLabels();
+const versions = computed(() => historyVersions(props.historyState?.commits ?? [], labels.value));
+/** A version made before times were kept shows none. */
+function detail({ parts, time }: { parts: string; time: number }): string {
+  return [parts, time && formatRelativeTime(time, now.value)].filter(Boolean).join(" · ");
+}
 const versionNames = computed(() => {
   const names: Record<string, string[]> = {};
   for (const [name, id] of Object.entries(props.historyState?.tags ?? {}))
@@ -57,7 +67,7 @@ async function clearName(name: string): Promise<void> {
     v-model:open="open"
     title="History"
     edge="right"
-    class="workspace-history"
+    class="workspace-drawer workspace-history"
     data-testid="workspace-history"
   >
     <div id="workspace-history-errors"></div>
@@ -83,11 +93,11 @@ async function clearName(name: string): Promise<void> {
         >Cancel</UiButton
       >
     </form>
-    <p v-if="!commits.length" class="workspace-history__empty">No saved versions yet.</p>
-    <div v-for="commit in commits" :key="commit.id" class="workspace-history__row">
+    <p v-if="!versions.length" class="workspace-history__empty">No saved versions yet.</p>
+    <div v-for="version in versions" :key="version.id" class="workspace-history__row">
       <div class="workspace-history__labels">
         <div
-          v-for="name in versionNames[commit.id] ?? []"
+          v-for="name in versionNames[version.id] ?? []"
           :key="name"
           class="workspace-history__checkpoint"
         >
@@ -111,14 +121,19 @@ async function clearName(name: string): Promise<void> {
         </div>
         <span
           class="workspace-history__label"
-          :class="{ 'is-secondary': versionNames[commit.id]?.length }"
-          >{{ commit.label }}</span
+          :class="{ 'is-secondary': versionNames[version.id]?.length }"
+          >{{ version.title }}</span
         >
+        <div v-if="detail(version)" class="workspace-history__detail">{{ detail(version) }}</div>
       </div>
-      <span v-if="commit.id === historyState?.cursor" class="workspace-history__current"
+      <span v-if="version.id === historyState?.cursor" class="workspace-history__current"
         >Current</span
       >
-      <UiButton v-else size="sm" :disabled="editingPaused || busy" @click="props.restore(commit.id)"
+      <UiButton
+        v-else
+        size="sm"
+        :disabled="editingPaused || busy"
+        @click="props.restore(version.id)"
         >Restore</UiButton
       >
     </div>
@@ -126,26 +141,9 @@ async function clearName(name: string): Promise<void> {
 </template>
 
 <style scoped>
-/* Keep the drawer's original flush edge shape over UiSheet's floating-card defaults. */
-.workspace-history.ui-sheet {
-  z-index: 3;
-  width: 360px;
-  max-width: 100%;
-  padding: var(--space-5);
-  border: 0;
-  border-left: 1px solid var(--hairline);
-  border-radius: 0;
-  background: var(--surface-1);
-}
-.workspace-history :deep(.ui-sheet__head) {
-  position: static;
-  padding: 0;
-  border-bottom: 0;
-  background: transparent;
-}
 .workspace-history :deep(.ui-sheet__body) {
   display: block;
-  padding: 0;
+  padding-top: 0;
 }
 .workspace-history__current {
   display: inline-flex;
@@ -155,6 +153,10 @@ async function clearName(name: string): Promise<void> {
   background: var(--surface-2);
   color: var(--action);
   font: var(--weight-semibold) var(--text-xs) var(--font-sans);
+}
+.workspace-history__detail {
+  color: var(--ink-3);
+  font-size: var(--text-xs);
 }
 .workspace-history__empty {
   color: var(--ink-3);

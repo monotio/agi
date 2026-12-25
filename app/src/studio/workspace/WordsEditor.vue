@@ -2,6 +2,7 @@
 import UiSelect from "../../ui/UiSelect.vue";
 import UiInput from "../../ui/UiInput.vue";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
+import { roomPictures } from "../../shell/roomPictures.ts";
 import { numberedLabel, numberedSlot } from "../../../../src/logic/numberedLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
@@ -27,6 +28,7 @@ import { wordsTaskReply, wordsTaskRequest, type WordsTask } from "./wordsPrompts
 import { useOpenAgent } from "../../agent/openAgent.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import { prepareWorkspaceAction, type WorkspaceAction } from "./workspaceGuided.ts";
+import EditorFrame from "./EditorFrame.vue";
 import SentenceFields from "./SentenceFields.vue";
 const props = defineProps<{
   readOnly?: boolean;
@@ -79,6 +81,13 @@ const entries = computed<WordRows>(() => {
   }
 });
 const uses = computed(() => meaningUses(entries.value, props.documents, props.profile));
+/** The words whose many uses are listed line by line. */
+const usesOpen = ref<number[]>([]);
+function toggleUses(id: number): void {
+  usesOpen.value = usesOpen.value.includes(id)
+    ? usesOpen.value.filter((open) => open !== id)
+    : [...usesOpen.value, id];
+}
 const empty = ref<number[]>([]);
 const drafts = ref<Record<string, string>>({});
 const find = ref("");
@@ -297,7 +306,7 @@ function askAgent(value: Exclude<WordsTask, { kind: "review" }>): void {
       : {
           ...value,
           roomName: roomName.value,
-          pictures: engine.roomMap.resources.value.scans.get(props.room)?.pictures ?? [],
+          pictures: roomPictures(props.room, engine.roomMap.resources.value.scans, props.documents),
         };
   const request = wordsTaskRequest(task, props.documents);
   openAgent(request.text, {
@@ -319,15 +328,14 @@ function dismissPopovers(event: KeyboardEvent): void {
 }
 </script>
 <template>
-  <div class="words-editor" data-testid="workspace-words-editor" @keydown.esc="dismissPopovers">
-    <header class="words-toolbar">
-      <UiInput
-        size="sm"
-        v-model="find"
-        :aria-label="VOCABULARY.findWord.label"
-        :placeholder="VOCABULARY.findWord.label"
-        :title="VOCABULARY.findWord.help"
-      />
+  <EditorFrame
+    v-model:filter="find"
+    data-testid="workspace-words-editor"
+    :filter-label="VOCABULARY.findWord.label"
+    :filter-help="VOCABULARY.findWord.help"
+    @keydown.esc="dismissPopovers"
+  >
+    <template #actions>
       <UiButton
         size="sm"
         icon="sparkles"
@@ -338,12 +346,13 @@ function dismissPopovers(event: KeyboardEvent): void {
       >
       <UiButton
         size="sm"
+        icon="plus"
         @click="addMeaning()"
         :disabled="readOnly"
         :title="readOnly ? 'Editing is paused in this tab' : undefined"
         >{{ VOCABULARY.meaningButton.label }}</UiButton
       >
-    </header>
+    </template>
     <UiBanner v-if="error" tone="warn" class="words-error">{{ error }}</UiBanner>
     <form
       v-if="moving"
@@ -738,8 +747,24 @@ function dismissPopovers(event: KeyboardEvent): void {
           </div>
           <div class="meaning-uses">
             <template v-if="group.usage.locations.length">
-              <span>{{ group.usage.count }}</span>
-              <span v-for="use in group.usage.locations" :key="use.logic">
+              <button
+                v-if="group.usage.folded"
+                class="words-link"
+                :aria-expanded="usesOpen.includes(group.id)"
+                @click="toggleUses(group.id)"
+              >
+                <UiIcon
+                  :name="usesOpen.includes(group.id) ? 'chevron-down' : 'chevron-right'"
+                  :size="14"
+                />
+                {{ group.usage.count }}</button
+              ><span v-else>{{ group.usage.count }}</span>
+              <span
+                v-for="use in group.usage.folded && !usesOpen.includes(group.id)
+                  ? []
+                  : group.usage.locations"
+                :key="use.logic"
+              >
                 · {{ use.label }}
                 <template v-for="(line, index) in use.lines" :key="line"
                   ><span v-if="index">, </span
@@ -834,7 +859,7 @@ function dismissPopovers(event: KeyboardEvent): void {
         >
       </footer>
     </div>
-  </div>
+  </EditorFrame>
 </template>
 <style scoped>
 .teach-form {
@@ -866,31 +891,10 @@ function dismissPopovers(event: KeyboardEvent): void {
   font: var(--text-xs) var(--font-mono);
   max-height: 160px;
 }
-.words-editor {
-  height: 100%;
-  overflow: auto;
-  color: var(--ink-2);
-}
-.words-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
-  background: var(--surface-0);
-  border-bottom: 1px solid var(--hairline);
-}
-.words-toolbar input {
-  flex: 1;
-  min-width: 100px;
-}
 .words-body {
   display: grid;
+  color: var(--ink-2);
   gap: var(--space-6);
-  padding: var(--space-5);
 }
 .words-section {
   display: flex;
@@ -1037,7 +1041,7 @@ p {
   font: inherit;
 }
 .word-chip:has(.chip-remove) {
-  min-width: 44px;
+  min-width: calc(2 * var(--space-7) + 2px);
 }
 .word-chip .chip-remove,
 .word-chip .chip-move {
@@ -1056,7 +1060,7 @@ p {
   right: 0;
 }
 .word-chip .chip-move {
-  right: var(--space-5);
+  right: var(--space-7);
   box-shadow: -6px 0 6px var(--surface-3);
 }
 .word-chip:hover .chip-remove,
@@ -1067,15 +1071,20 @@ p {
   pointer-events: auto;
   padding: 0 var(--space-1);
 }
+/* Without a pointer to hover, both buttons stand beside the word at a finger's size. */
 @media (hover: none) {
+  .word-chip:has(.chip-remove) {
+    height: var(--control-h-sm);
+    padding-right: 0;
+  }
   .word-chip .chip-remove,
   .word-chip .chip-move {
+    position: static;
+    width: var(--control-h-sm);
+    background: transparent;
+    box-shadow: none;
     opacity: 1;
     pointer-events: auto;
-    padding: 0 var(--space-1);
-  }
-  .word-chip:has(.chip-remove) {
-    padding-right: calc(var(--space-3) + var(--space-8));
   }
 }
 .words-link {
@@ -1158,9 +1167,8 @@ code {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-3);
+  margin-bottom: var(--space-4);
   background: var(--surface-2);
-  border-bottom: 1px solid var(--hairline);
-  scroll-margin-top: 64px;
 }
 .words-choice label {
   font-size: var(--text-xs);
@@ -1169,7 +1177,7 @@ code {
   width: 100%;
 }
 .words-error {
-  margin: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 .reserved-words {
   display: flex;

@@ -7,7 +7,7 @@ import {
   workspaceDocument,
 } from "./workspaceShared.ts";
 
-const helpers = ["Place hero", "Answer a sentence", "Door", "Sound when…"];
+const helpers = ["Place hero", "Answer a sentence", "Door", "Thing to pick up", "Sound when…"];
 test.describe.configure({ mode: "parallel" });
 
 for (const [width, height] of [
@@ -235,3 +235,31 @@ for (const [width, height] of [
       });
   });
 }
+
+test("the open tab stays in sight when Focus ends and the tabs have less room", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  for (const id of [
+    "part-room:1:logic",
+    "part-room:1:picture:1",
+    "part-view:0",
+    "part-logic:0",
+    "part-inventory",
+    "part-words",
+  ])
+    await open(page, id);
+  const strip = page.getByTestId("project-studio-tabs");
+  const last = strip.getByRole("tab").last();
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  const width = () => strip.evaluate((el) => el.clientWidth);
+  const narrow = await width();
+  await page.getByTestId("workspace-focus").click();
+  await expect.poll(width).toBeGreaterThan(narrow);
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await page.getByTestId("workspace-focus").click();
+  await expect.poll(width).toBe(narrow);
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+});

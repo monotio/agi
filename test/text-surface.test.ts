@@ -1139,26 +1139,27 @@ test("TextSurface: a fully off-screen save canonicalizes to an empty in-range re
   );
 });
 
-test("show.obj routes through the profile window frame selector with zero legacy border glyphs", () => {
-  // Hand-computed for show.obj(1) with description "Hi" (1 row, 2 cols, displayBase = 1):
-  // ShowObj calls WindowPrint(description) at row = 2 + displayBase = 3 across all 20
-  // shipped binaries, so it stamps the profile's WindowOverlay without writing legacy
-  // 0x01..0x06 border glyphs into textCells.
+test("show.obj centers its description window like print, in the profile's own frame", () => {
+  // Hand-computed for show.obj(1) with description "Hi" (1 row, 2 cols, displayBase = 1).
+  // ShowObj hands the description to the same message box as print and sets no row, so the
+  // window centers: row = displayBase + 1 + ((20 - 1 - 1) >> 1) = 11, and 2.001 counts
+  // from 19 instead of 20: 1 + 1 + ((19 - 1 - 1) >> 1) = 10 (docs/fidelity.md, F-VIEWS-13).
+  // The frame is an overlay: no legacy 0x01..0x06 border glyphs reach textCells.
   const viewBytes = new Uint8Array([
     0, 0, 1, 15, 0, 7, 0, 1, 3, 0, 3, 1, 0, 0x53, 0, 0x48, 0x69, 0,
   ]);
-  for (const [profile, topBarY, rightBarX] of [
-    ["2.936", 20, 175],
-    ["2.001", 20, 175],
-    ["amiga-2.316", 20, 176],
-    ["iigs-1.014", 21, 175],
+  for (const [profile, row, topBarY, rightBarX] of [
+    ["2.936", 11, 84, 175],
+    ["2.001", 10, 76, 175],
+    ["amiga-2.316", 11, 84, 176],
+    ["iigs-1.014", 11, 85, 175],
   ] as const) {
     const container = gameWith("configure.screen(1, 22, 0); show.obj(1); return;");
     container.putResource("view", 1, viewBytes);
     const engine = new Engine(container, new Host(), DICT, { profile });
     engine.tick();
     assert.equal(engine.modalKind, "showObj", `${profile}: showObj modal open`);
-    assert.equal(engine.textRow(3).slice(19, 21), "Hi", `${profile}: description row`);
+    assert.equal(engine.textRow(row).slice(19, 21), "Hi", `${profile}: description row`);
     for (let i = 0; i < engine.textCells.length; i += 2) {
       assert.ok(
         engine.textCells[i]! === 0 || engine.textCells[i]! >= 0x20,
@@ -1167,7 +1168,11 @@ test("show.obj routes through the profile window frame selector with zero legacy
     }
     const ov = engine.getPresentation().windowOverlay;
     assert.equal(ov[topBarY * 320 + 144], 5, `${profile}: top red bar at y=${topBarY}`);
-    assert.equal(ov[26 * 320 + rightBarX], 5, `${profile}: right red bar at x=${rightBarX}`);
+    assert.equal(
+      ov[(row * 8 + 2) * 320 + rightBarX],
+      5,
+      `${profile}: right red bar at x=${rightBarX}`,
+    );
   }
 });
 

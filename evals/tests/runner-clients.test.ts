@@ -123,7 +123,7 @@ for (const shape of ["anthropic", "openai"] as const)
           template: "test",
           tracePath: "unused",
           maxTurns: 3,
-          budgetUsd: 1,
+          budgetUsd: 10,
           ...(effort === undefined ? {} : { effort }),
         },
         "Create an opening.",
@@ -197,7 +197,7 @@ for (const shape of ["anthropic", "openai"] as const)
   });
 
 for (const shape of ["anthropic", "openai"] as const)
-  test(`Genesis charges cached usage before requesting or executing another turn (${shape})`, async (t) => {
+  test(`Genesis charges cached usage and sends nothing once the budget is spent (${shape})`, async (t) => {
     let requests = 0;
     const model = shape === "anthropic" ? "claude-opus-5-5" : "gpt-6-sol";
     const bill = { input: 100000, output: 20000, cachedInput: 10000, cacheWriteInput: 5000 };
@@ -248,27 +248,38 @@ for (const shape of ["anthropic", "openai"] as const)
         headers: { "content-type": "text/event-stream" },
       });
     });
-    const trace: Parameters<typeof runProviderGenesis>[3] = [];
-    await assert.rejects(
-      runProviderGenesis(
-        {
-          provider: shape,
-          model,
-          apiKey: "offline-test-key",
-          template: "test",
-          tracePath: "unused",
-          maxTurns: 6,
-          budgetUsd: requestCost(model, bill)! * 1.5,
-        },
-        "Create an opening.",
-        createAgentSessionState(),
-        trace,
-      ),
-      /Budget reached/,
-    );
+    const run = async (spentUsd: number) => {
+      requests = 0;
+      const trace: Parameters<typeof runProviderGenesis>[3] = [];
+      await assert.rejects(
+        runProviderGenesis(
+          {
+            provider: shape,
+            model,
+            apiKey: "offline-test-key",
+            template: "test",
+            tracePath: "unused",
+            maxTurns: 6,
+            budgetUsd: requestCost(model, bill)! * 1.5,
+            spentUsd,
+          },
+          "Create an opening.",
+          createAgentSessionState(),
+          trace,
+        ),
+        /Budget reached/,
+      );
+      return trace;
+    };
+    await run(requestCost(model, bill)!);
+    assert.equal(requests, 1, "an earlier run's cost counts against the same budget");
+    const trace = await run(0);
     assert.equal(requests, 2);
-    assert.equal(trace.filter((entry) => entry.type === "tool_execution").length, 1);
-    const output = trace.at(-1)!.payload as { usage: typeof bill };
+    // The reply that crosses the budget is paid for, so its tools run.
+    assert.equal(trace.filter((entry) => entry.type === "tool_execution").length, 2);
+    const output = trace.findLast((entry) => entry.type === "model_output")!.payload as {
+      usage: typeof bill;
+    };
     for (const [field, value] of Object.entries(bill))
       assert.equal(output.usage[field as keyof typeof bill], value);
   });

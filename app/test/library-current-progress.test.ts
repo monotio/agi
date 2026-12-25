@@ -31,6 +31,7 @@ import {
   writeResumePointer,
 } from "../src/saves/resumePointer.ts";
 import {
+  getCachedGameMeta,
   loadAuthoredGame,
   removeProjectWithProgress,
   saveAuthoredGame,
@@ -215,6 +216,7 @@ function fakeEngine(installed: InstalledGameDescriptor[] = []): {
       calls.resumeLastGame += 1;
       return Promise.resolve(true);
     },
+    takeProject: () => Promise.resolve(),
     resumeFromRecord: (record: AutosaveRecord, _config: unknown, locator?: string) => {
       calls.resumeFromRecord.push({ record, locator });
       return Promise.resolve(resumeAnswer);
@@ -322,6 +324,31 @@ for (const outcome of [
       assert.equal(lib.libraryActionError.value, "Audio files could not load");
   });
 }
+
+test("a full browser that cannot copy a game's earlier progress says why it kept the game", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const id = testProjectId("full-browser-removal");
+  assert.equal(await saveAuthoredGame(id, savedProjectBody({})), true);
+  const target = await bindSavedProgressTarget(id);
+  assert.ok(target !== null);
+  cleanup.later(() => removeProjectWithProgress(target, []));
+  records.set(`history/${id}`, { format: "earlier progress" });
+  const lib = library(fakeEngine().api);
+  lib.selectLibraryGame(lib.savedGames.value.find((entry) => entry.projectId === id)!);
+
+  // Chromium's own error has this name and no message.
+  const refuse = t.mock.method(records, "set", () => {
+    throw new DOMException("", "QuotaExceededError");
+  });
+  assert.equal(await lib.onClearSavedGame(), undefined);
+  refuse.mock.restore();
+  assert.equal(
+    lib.libraryActionError.value,
+    "Your browser has no space left. Free some space on this device, or remove a game you are done with, and try again.",
+  );
+  assert.ok(records.has(id), "the game stays");
+});
 
 test("a retired saved opening does not publish its late audio failure", async (t) => {
   const cleanup = cleanupAfter(t);
@@ -435,6 +462,43 @@ test("a strict project pointer publishes the proven pair and Resume hands off re
   assert.equal(lib.pendingProgressTarget.value?.locator, target.locator);
   assert.deepEqual(await lib.routedResumeOffer(id), { record, target });
 });
+
+for (const { before, after } of [
+  { before: "no place", after: "a place" },
+  { before: "an older place", after: "a place" },
+  { before: "no place", after: "no place" },
+]) {
+  test(`Play finds ${after} and the edits that another tab stores as it hands the game over, after ${before}`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const engine = fakeEngine();
+    const id = testProjectId("handed-over-game");
+    const store = async (byte: number) => {
+      const body = savedProjectBody({ "vol.0": new Uint8Array([1, byte]) });
+      assert.equal(await saveAuthoredGame(id, body), true);
+      return (await bindSavedProgressTarget(id))!;
+    };
+    const target = await store(2);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    if (before === "an older place") {
+      writeAutosave(localStorage, target, autosaveFor(target, 4));
+      await store(3);
+    }
+    engine.api.takeProject = async () => {
+      const edited = await store(4);
+      if (after === "a place") writeAutosave(localStorage, edited, autosaveFor(edited, 9));
+    };
+
+    await library(engine.api).onPlayLibraryGame(getCachedGameMeta(id)!);
+    const edited = (await bindSavedProgressTarget(id))!;
+    assert.notEqual(edited.identity.revision, target.identity.revision);
+    assert.equal(engine.calls.bootAuthoredGame, after === "a place" ? 0 : 1);
+    assert.deepEqual(
+      engine.calls.resumeFromRecord,
+      after === "a place" ? [{ record: autosaveFor(edited, 9), locator: target.locator }] : [],
+    );
+  });
+}
 
 test("a pointer naming a retired saved epoch offers nothing and leaves bytes and pointer", async (t) => {
   const cleanup = cleanupAfter(t);

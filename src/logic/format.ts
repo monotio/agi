@@ -1,5 +1,11 @@
 /** Whitespace-only LOGIC formatting: tokens and their intervening trivia stay in order. */
-import { AssemblerError, parseLogicSyntax, scanLogicTokens, type Token } from "./syntax.ts";
+import {
+  AssemblerError,
+  commentsBetween,
+  parseLogicSyntax,
+  scanLogicTokens,
+  type Token,
+} from "./syntax.ts";
 import { systemBindings } from "./systemNames.ts";
 import { rangeAt, type TextEdit } from "./lspTypes.ts";
 
@@ -42,11 +48,8 @@ export function formatLogic(source: string, options: FormatOptions = {}): TextEd
   const pieces: Piece[] = [];
   let end = 0;
   for (const token of tokens) {
-    const gap = source.slice(end, token.start);
-    for (const match of gap.matchAll(/\/\/[^\n]*|#[^\n]*/g)) {
-      const start = end + match.index;
-      pieces.push({ start, end: start + match[0].length, text: match[0].trimEnd() });
-    }
+    for (const comment of commentsBetween(source, end, token.start))
+      pieces.push({ ...comment, text: source.slice(comment.start, comment.end).trimEnd() });
     if (token.type !== "eof")
       pieces.push({
         start: token.start,
@@ -71,7 +74,7 @@ export function formatLogic(source: string, options: FormatOptions = {}): TextEd
     previous = "";
     boundary = false;
   };
-  const operators = /^(?:=|==|!=|<=|>=|<|>|&&|\|\|)$/;
+  const operators = /^(?:[-+*/]?=|==|!=|<=|>=|<|>|&&|\|\|)$/;
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]!;
     const text = piece.text;
@@ -126,7 +129,10 @@ export function formatLogic(source: string, options: FormatOptions = {}): TextEd
     }
     if (punct && text === "(") parens++;
     if (punct && text === "{") depth++;
-    if ((punct && [";", "{", "}", ":"].includes(text)) || !token) boundary = true;
+    // A block comment inside a line leaves the rest of the line beside it.
+    const inline =
+      text.startsWith("/*") && !source.slice(piece.end, pieces[index + 1]?.start).includes("\n");
+    if (punct ? [";", "{", "}", ":"].includes(text) : !token && !inline) boundary = true;
     previous = text;
     previousEnd = piece.end;
   }

@@ -1,8 +1,10 @@
 import type { ProjectSession } from "../src/project/projectSession.ts";
-import { test, expect } from "./test.ts";
+import type { Locator } from "@playwright/test";
+import { test, expect, reviewShot } from "./test.ts";
 import { textHook } from "./engineProbe.ts";
 import { start, open } from "./pictureWorkspaceShared.ts";
 import {
+  clickContextAction,
   focusWorkspaceLogic,
   findWorkspaceLogic,
   runningWorkspaceDocument,
@@ -147,6 +149,72 @@ for (const action of ["update", "shortcut", "F5", "breakpoint"] as const) {
     expect(await editor.boundingBox()).toEqual(before);
   });
 }
+
+for (const [width, height, where] of [
+  [1280, 720, "with every tab closed"],
+  [393, 659, "from Game on a phone @phone"],
+] as const)
+  test.describe(`without an editor at ${width}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: width === 393 });
+    test(`a refused update says why ${where}`, async ({ page }) => {
+      await start(page);
+      await open(page, "part-room:1:logic");
+      await focusWorkspaceLogic(page);
+      await workspaceDocumentEnd(page);
+      await page.keyboard.insertText("\nif (");
+      await expect(page.getByTestId("workspace-status-problems")).toBeVisible();
+      if (width === 393) await page.getByRole("button", { name: "Game", exact: true }).click();
+      else await page.getByTestId("project-tab-close-logic:1").click();
+      await expect(page.getByTestId("workspace-editor")).toBeHidden();
+      await page.getByTestId("workspace-update").click();
+      const notice = page
+        .getByRole("alert")
+        .filter({ hasText: "LOGIC 1 has errors. Fix them to update the game." });
+      const go = notice.getByRole("button", { name: "Go to error", exact: true });
+      // Its lower edge can fall between two pixels; the words and the button are whole.
+      await expect(notice).toBeInViewport({ ratio: 0.95 });
+      await expect(go).toBeInViewport({ ratio: 1 });
+      await expect(notice).toHaveCount(1);
+      await reviewShot(page, `refused-update-${width}`);
+      // With the LOGIC open, the status line says it, still once.
+      await go.click();
+      await expect(
+        page.getByTestId("workspace-logic-editor").filter({ visible: true }),
+      ).toBeInViewport();
+      const line = page.getByTestId("workspace-status").getByRole("alert");
+      await expect(line).toBeInViewport({ ratio: 1 });
+      await expect(notice).toHaveCount(1);
+    });
+  });
+
+test("a refused update covers neither the open part nor an Add form", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-room:1:logic");
+  await focusWorkspaceLogic(page);
+  await workspaceDocumentEnd(page);
+  await page.keyboard.insertText("\nif (");
+  await page.getByTestId("workspace-update").click();
+  const notice = page.getByRole("alert").filter({ hasText: "LOGIC 1 has errors." });
+  await expect(notice).toBeVisible();
+  const clear = async (part: Locator, name: string) => {
+    await expect(part).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath(`refused-${name}.png`),
+      animations: "disabled",
+    });
+    const box = (await part.boundingBox())!;
+    const top = (await notice.boundingBox())!.y;
+    expect(top, `the notice lies below ${name}`).toBeGreaterThanOrEqual(box.y + box.height - 1);
+  };
+  const surface = page.locator(".workspace-editor__surface").filter({ visible: true });
+  await clear(surface, "logic");
+  await clickContextAction(page, "room-action-play-sound");
+  await clear(page.getByTestId("workspace-guided-form"), "sound-form");
+  await page.keyboard.press("Escape");
+  await open(page, "part-view:0");
+  await clear(surface, "view");
+});
 
 test("a failed build can be repaired from its error notice", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

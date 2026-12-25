@@ -50,6 +50,12 @@ import { buildView, parseView, type BuildViewInput } from "../view/view.ts";
 import { validateAuthoringState, type AuthoringState } from "./authoringState.ts";
 import { buildObjectFile, readInventoryObjects } from "./inventory.ts";
 import { captureProjectBuild } from "./projectBuild.ts";
+import { sameBytes } from "./projectContent.ts";
+import {
+  checkProjectDocumentKey,
+  readProjectDocumentKey,
+  type ProjectDocumentKey,
+} from "./projectDocumentKey.ts";
 import { compileProjectLogic } from "./projectLogic.ts";
 
 type DocumentContent = string | Uint8Array;
@@ -129,42 +135,7 @@ export function isCompiledProjectDocuments(value: ProjectDocumentsCompile): bool
   return compiledProjects.has(value);
 }
 
-type DocumentKey =
-  | { readonly type: "resource"; readonly kind: ResourceKind; readonly num: number }
-  | { readonly type: "words" }
-  | { readonly type: "inventory" }
-  | { readonly type: "bindings" }
-  | { readonly type: "metadata" };
-
-const RESOURCE_DOCUMENT = /^(logic|picture|view|sound):(0|[1-9]\d{0,2})$/;
-
-function classifyDocumentKey(key: string): DocumentKey {
-  if (/^attachment:[a-f0-9]{64}$/.test(key) || key === "images") return { type: "metadata" };
-  const resource = RESOURCE_DOCUMENT.exec(key);
-  if (resource) {
-    const num = Number(resource[2]);
-    if (num > 255) throw new Error(`Invalid project document: ${key}`);
-    return { type: "resource", kind: resource[1] as ResourceKind, num };
-  }
-  switch (key) {
-    case "words":
-      return { type: "words" };
-    case "inventory":
-      return { type: "inventory" };
-    case "bindings":
-      return { type: "bindings" };
-    case "notes":
-    case "world":
-    case "tests":
-    case "references":
-    case "music":
-      return { type: "metadata" };
-    default:
-      throw new Error(`Invalid project document: ${key}`);
-  }
-}
-
-function describeKey(key: DocumentKey): string {
+function describeKey(key: ProjectDocumentKey): string {
   switch (key.type) {
     case "resource":
       return `${key.kind.toUpperCase()} ${key.num}`;
@@ -175,10 +146,6 @@ function describeKey(key: DocumentKey): string {
     default:
       return "document";
   }
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
 
 function sameDocumentContent(
@@ -537,6 +504,7 @@ function resolveUntouchedLegacyPayloads(input: {
         profile,
         dictionary,
         bindings: typed,
+        stored,
       }).assembly.payload;
       typedMatches = sameBytes(compiled, stored);
     } catch {
@@ -548,6 +516,7 @@ function resolveUntouchedLegacyPayloads(input: {
         profile,
         dictionary,
         bindings: untyped,
+        stored,
       }).assembly.payload;
       if (sameBytes(legacy, stored)) reused.set(key, stored);
     } catch {
@@ -610,11 +579,12 @@ interface CompileContext {
       { readonly kind?: AuthoringState["bindings"][string]["kind"]; readonly num: number }
     >
   >;
+  readonly stored?: Uint8Array | undefined;
 }
 
 /** The one compile path shared by source verification and image building. */
 function compileTextDocument(
-  key: Extract<DocumentKey, { type: "resource" | "words" | "inventory" }>,
+  key: Extract<ProjectDocumentKey, { type: "resource" | "words" | "inventory" }>,
   text: string,
   context: CompileContext,
 ): Uint8Array {
@@ -634,6 +604,7 @@ function compileTextDocument(
             profile: context.profile,
             dictionary: context.dictionary,
             bindings: context.bindings,
+            stored: context.stored,
           }).assembly.payload;
         case "picture":
           return compilePictureSource(text, { profile: context.profile }).bytes;
@@ -764,14 +735,8 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
 
   for (const key of Object.keys(input.sources ?? {}).sort()) {
     const source = input.sources![key]!;
-    let target: DocumentKey;
-    try {
-      target = classifyDocumentKey(key);
-    } catch {
-      diagnostics.push({ key, message: "Claimed source has no playable document." });
-      continue;
-    }
-    if (target.type === "bindings" || target.type === "metadata") {
+    const target = readProjectDocumentKey(key);
+    if (target === undefined || target.type === "bindings" || target.type === "metadata") {
       diagnostics.push({ key, message: "Claimed source has no playable document." });
       continue;
     }
@@ -792,6 +757,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
         const compiled = compileTextDocument(target, source, {
           ...context,
           dictionary: logicDictionary,
+          stored,
         });
         matched = sameBytes(compiled, stored);
       } catch (error) {
@@ -803,6 +769,7 @@ export function readProjectDocuments(input: ReadProjectDocumentsInput): ProjectD
             profile,
             dictionary: logicDictionary,
             bindings: untypedLogicBindings(bindings),
+            stored,
           }).assembly.payload;
           matched = sameBytes(legacy, stored);
         } catch {
@@ -844,7 +811,7 @@ export function compileProjectDocuments(
   // Detached, fully classified desired set — unknown keys and content types fail.
   const documents = new Map<string, DocumentContent>();
   for (const [key, content] of Object.entries(input.documents)) {
-    classifyDocumentKey(key);
+    checkProjectDocumentKey(key);
     if (typeof content !== "string" && !(content instanceof Uint8Array))
       throw new Error(`Invalid project document ${key}: content must be text or bytes.`);
     documents.set(key, content instanceof Uint8Array ? new Uint8Array(content) : content);
@@ -945,6 +912,19 @@ export function compileProjectDocuments(
     dictionary,
     bindings: buildBindings,
   };
+  // A changed native LOGIC names words even when no authored source does.
+  let nativeWords: ReadonlyMap<string, number> | undefined;
+  function nativeDictionary(): ReadonlyMap<string, number> {
+    if (nativeWords) return nativeWords;
+    nativeWords = dictionary;
+    if (dictionary.size === 0 && wordsBytes)
+      try {
+        nativeWords = new Map(parseWordsTok(wordsBytes).map(({ word, id }) => [word, id]));
+      } catch {
+        // Opaque WORDS leave only the word numbers a LOGIC can spell without them.
+      }
+    return nativeWords;
+  }
   const untouchedLegacyPayloads = untypedExpansion
     ? new Map<string, Uint8Array>()
     : resolveUntouchedLegacyPayloads({
@@ -959,12 +939,14 @@ export function compileProjectDocuments(
 
   // Resolve every desired payload before touching the container; a rejected
   // document leaves the staged image (and both caller arguments) untouched.
-  const desired = new Map<string, { kind: ResourceKind; num: number; payload: Uint8Array }>();
+  const desired = new Set<string>();
+  const changes: { kind: ResourceKind; num: number; payload: Uint8Array | null }[] = [];
   const sources: Record<string, string> = {};
   for (const [key, content] of documents) {
-    const documentKey = classifyDocumentKey(key);
+    const documentKey = checkProjectDocumentKey(key);
     if (documentKey.type !== "resource") continue;
     const { kind, num } = documentKey;
+    const current = indexedPayload(container, kind, num);
     let payload: Uint8Array;
     try {
       if (typeof content === "string") {
@@ -972,25 +954,32 @@ export function compileProjectDocuments(
         payload =
           preserved !== undefined
             ? new Uint8Array(preserved)
-            : compileTextDocument(documentKey, content, context);
+            : compileTextDocument(documentKey, content, {
+                ...context,
+                // An earlier release's bytes stay with the text they were made from. With
+                // base files, `files` holds a finished image to check, not the saved one.
+                stored:
+                  input.base === undefined ||
+                  input.base.files !== undefined ||
+                  input.base.documents[key] === content
+                    ? indexedPayload(container, kind, num)
+                    : undefined,
+              });
         if (kind === "logic") sources[String(num)] = content;
       } else {
         payload = content;
-        const current = indexedPayload(container, kind, num);
         // Unchanged imported bytes stay opaque; a new or changed native payload
         // must pass the family's existing structural validation.
         if (current === undefined || !sameBytes(current, content))
-          validateNativeResource(kind, num, content, context);
+          validateNativeResource(kind, num, content, {
+            ...context,
+            dictionary: kind === "logic" ? nativeDictionary() : dictionary,
+          });
       }
     } catch (error) {
       throw new ProjectDocumentCompileError(key, error);
     }
-    desired.set(key, { kind, num, payload });
-  }
-
-  const changes: { kind: ResourceKind; num: number; payload: Uint8Array | null }[] = [];
-  for (const { kind, num, payload } of desired.values()) {
-    const current = indexedPayload(container, kind, num);
+    desired.add(key);
     if (current === undefined || !sameBytes(current, payload)) changes.push({ kind, num, payload });
   }
   for (const kind of RESOURCE_KINDS) {

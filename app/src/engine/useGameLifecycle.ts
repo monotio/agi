@@ -41,6 +41,7 @@ import {
   type useAutosaveController,
 } from "../saves/useAutosaveController.ts";
 import { bindProgressTarget } from "../project/progressBinding.ts";
+import { ProjectKeptError } from "../project/projectOwner.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import {
   advanceAuthoring,
@@ -49,6 +50,7 @@ import {
   hydrateConversation,
   needsReload,
   ResourceCommitError,
+  NEVER_SAVED_MESSAGE,
 } from "../project/projectTransaction.ts";
 import type { EngineState, TextHook } from "./useEngineTypes.ts";
 import { detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
@@ -132,6 +134,8 @@ export interface GameLifecycleOptions {
   readonly getSessionId: () => number;
   readonly nextSessionId: () => number;
   readonly acquirePlayOwnership?: (game: BootedGame) => Promise<void>;
+  /** Another tab that has the project saves and closes it before this one reads it. */
+  readonly takeProject?: (projectId: ProjectId) => Promise<void>;
   readonly getActiveReplayRngVersion?: () => 1 | 2;
   readonly getActiveReplaySeed: () => number | null;
   readonly setActiveReplaySeed: (seed: number | null) => void;
@@ -225,10 +229,11 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     state.otherTab = false;
     state.takeBack = "";
     state.returnProblem = "";
+    state.returnRoom = null;
     state.returnNote = null;
     state.entryProblem = "";
     state.staleTab = false;
-    state.projectRemoved = false;
+    state.projectRemoved = "";
     // The timeline notices belong to the session that raised them.
     state.historyBlocked = null;
     state.historyRetry = null;
@@ -690,7 +695,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    * Leave the game: save it, then wait until this session's timeline is
    * durable. `abandonUnsaved` leaves without the latest progress checkpoint,
    * `abandonHistory` without the timeline. A timeline storage can never
-   * take (`state.historyBlocked`) never holds Exit — the game itself saved.
+   * take (`state.historyBlocked`) holds Exit only at a moment whose position
+   * cannot be saved either.
    */
   async function ejectGame(ejectOptions?: {
     abandonUnsaved?: boolean;
@@ -702,6 +708,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     // Departure owns both clocks before persistence/history can suspend.
     retireGenesisStarter();
     const ejectEpoch = lifecycleEpoch;
+    let unsavedPosition = false;
     autosave.beginResumeBoot();
     try {
       if (!ejectOptions?.abandonProject) await options.flushProject?.();
@@ -723,7 +730,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         session &&
         !storageMovedPast(game) &&
         !needsReload(game) &&
-        (!game.installed || options.authoring?.isRemixNeedsSave())
+        !game.installed
       ) {
         const files = await link.query("exportFiles");
         if (!files)
@@ -743,6 +750,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         !(game !== null && (storageMovedPast(game) || needsReload(game)))
       ) {
         const flushResult = await autosave.flushAutosaveDetailed(2000);
+        unsavedPosition = flushResult.status === "not_checkpointable";
         if (flushResult.status === "storage_failure") {
           throw new Error(
             "Browser storage could not save latest progress. Use Settings → This game → Download… for a development backup, or leave with previously saved progress.",
@@ -760,7 +768,11 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     }
     try {
       if (ejectOptions?.abandonHistory) await options.drainHistoryCommits();
-      else await sealHistory();
+      else {
+        await sealHistory();
+        // As Reload asks: neither a position nor the timeline holds this moment.
+        if (unsavedPosition && state.historyBlocked) throw new HistoryUnsavedError();
+      }
       // Create stays open during the waits above, so an edit may have come after the first save.
       if (!ejectOptions?.abandonProject) await options.flushProject?.();
     } catch (error) {
@@ -917,11 +929,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     const historyLifetime = saved?.lifetime ?? null;
     if (saved !== null) authoredGame = saved.data;
     if (!isCurrent()) return;
-    if (historyLifetime === null)
-      logAgent(
-        "error",
-        "Browser storage could not save this world. Use Settings → This game → Download… to keep it.",
-      );
+    if (historyLifetime === null) logAgent("error", NEVER_SAVED_MESSAGE);
     if (historyLifetime !== null)
       logAgent(
         "log",
@@ -949,7 +957,9 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       words,
       authoredGame,
       historyLifetime,
+      ...(historyLifetime === null ? { removed: true as const } : {}),
     };
+    if (game.removed) state.projectRemoved = NEVER_SAVED_MESSAGE;
     // The epoch the body's own save returned binds the physical progress
     // target before the worker can send its first history or save request.
     bindProgressTarget(game);
@@ -1092,6 +1102,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       if (bootOptions?.useCached) {
         // Start the authoring stack's download while storage reads the world.
         if (getCachedGameMeta(projectId)?.roomGeneration) void loadAuthoring().catch(() => {});
+        await options.takeProject?.(projectId);
+        if (!isCurrent()) return;
         const loaded = await loadAuthoredGameWithHistoryLifetime(
           projectId,
           options.getProjectMode?.() === "create",
@@ -1355,7 +1367,10 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         return;
       state.phase = "error";
       state.genesisShowreel = null;
-      state.error = String(e).replace(/^ProviderRequestError: /, "");
+      state.error =
+        e instanceof ProjectKeptError
+          ? e.message
+          : String(e).replace(/^ProviderRequestError: /, "");
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {
         const offer = genesisRun.recovery.fail(genesisRun.run);
@@ -1506,7 +1521,8 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       notes.push("Your unsaved edits are not in it: use Download unsaved edits.");
     else if (draftOwner?.pendingChanges && notes.length === 0)
       notes.push("Some updates are still waiting to save. Save the project and download again.");
-    if (game.removed) notes.push("The game is from this tab before the project was removed.");
+    if (game.removed && game.historyLifetime !== null)
+      notes.push("The game is from this tab before the project was removed.");
     else if (needsReload(game)) notes.push("The game is from before the changes in the other tab.");
     if (game !== booted) throw new Error("The game changed during download. Try again.");
     const progressTarget = game.progressTarget;

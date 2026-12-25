@@ -62,8 +62,8 @@ import { MAX_GAME_ZIP_BYTES } from "../archive/gameZipLimits.ts";
 import type { OpenedGame } from "../archive/gameZip.ts";
 import { readGameProgress, autosaveKey, type GameProgress } from "../saves/gameProgress.ts";
 import { autosaveRecordRestores, checkpointBasisMatches } from "./exportCheckpoint.ts";
-import { downloadName } from "./downloadName.ts";
-import { askToKeepFirstGame } from "./keepGames.ts";
+import { downloadName, type DownloadKind } from "./downloadName.ts";
+import { askToKeepFirstGame, askToKeepOwnGames } from "./keepGames.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { captureDropHandles } from "./gameDropCapture.ts";
@@ -139,6 +139,7 @@ export function createGameLibrary(
     bootGame,
     bootAuthoredGame,
     resumeFromRecord,
+    takeProject,
     startOver,
     currentGame,
     getBootedGame,
@@ -418,8 +419,11 @@ export function createGameLibrary(
 
   async function saveGameTitle(): Promise<void> {
     const id = selectedProjectId.value;
-    if (!id || !(await renameAuthoredGame(id, gameTitle.value))) {
-      renameError.value = "Could not save the name. Use 1–100 characters and try again.";
+    try {
+      if (!id || !(await renameAuthoredGame(id, gameTitle.value)))
+        throw new Error("Could not save the name. Use 1–100 characters and try again.");
+    } catch (cause) {
+      renameError.value = cause instanceof Error ? cause.message : String(cause);
       return;
     }
     cachedMeta.value = getCachedGameMeta(id);
@@ -502,6 +506,13 @@ export function createGameLibrary(
     (copy) => {
       const id = copy === undefined ? null : projectId(copy);
       if (id !== null) void askToKeepFirstGame(id, listCachedGames());
+    },
+  );
+  watch(
+    () => state.phase,
+    (phase) => {
+      const id = phase === "running" ? currentGame()?.projectId : undefined;
+      if (id !== undefined) void askToKeepOwnGames(id, listCachedGames());
     },
   );
 
@@ -1107,7 +1118,7 @@ export function createGameLibrary(
     // The checkpoint answers to the live body incarnation: its target is
     // re-bound atomically with the body at admission, so a click between a
     // delete and a recreate can never resume the removed epoch's record.
-    const target = await bindSaved(selected).catch(() => null);
+    let target = await bindSaved(selected).catch(() => null);
     if (selectionContext !== context) return;
     // A caller carrying the binding it proved — an ended note's own target —
     // accepts only the live body bound to that exact instance: the id may
@@ -1115,7 +1126,22 @@ export function createGameLibrary(
     // never answers for the note's intent.
     if (expected !== undefined && !bindsTarget(target, expected)) return;
     if (isCurrent !== undefined && !isCurrent()) return;
-    const autosave = target === null ? null : projectCheckpoint(target);
+    let autosave = target === null ? null : projectCheckpoint(target);
+    if (
+      target !== null &&
+      expected === undefined &&
+      autosave?.game.identity.revision !== target.identity.revision &&
+      !libraryActionBusy.value
+    ) {
+      // Another tab that has the game open stores its edits and its place as it hands the game
+      // over. When it keeps the game, the opening below says why.
+      libraryActionBusy.value = true;
+      await takeProject(selected).catch(() => {});
+      target = await bindSaved(selected).catch(() => null);
+      libraryActionBusy.value = false;
+      if (selectionContext !== context || (isCurrent !== undefined && !isCurrent())) return;
+      autosave = target === null ? null : projectCheckpoint(target);
+    }
     if (
       autosave !== null &&
       target !== null &&
@@ -1227,11 +1253,14 @@ export function createGameLibrary(
     return copySelectedGame();
   }
 
-  async function onExportLibraryGame(game: CachedGameMeta, project = false): Promise<void> {
+  async function onExportLibraryGame(
+    game: CachedGameMeta,
+    kind: DownloadKind = "game",
+  ): Promise<void> {
     // The card's id is the download's owner, captured at entry — a selection
     // that moves while the export awaits can never redirect it to another body.
     selectLibraryGame(game);
-    await onExportAgiZip(false, project, { id: game.projectId, selection: selectionContext });
+    await onExportAgiZip(false, kind, { id: game.projectId, selection: selectionContext });
   }
 
   async function onRemoveLibraryGame(game: CachedGameMeta): Promise<string | null | undefined> {
@@ -1514,6 +1543,8 @@ export function createGameLibrary(
       catalogEntries.value = [...GAME_CATALOG, ...entries];
     } catch (error) {
       hostedCatalogError.value = String(error).replace(/^Error: /, "");
+      const cause = (error as Error).cause;
+      if (cause) engine.logAgent("error", `This site's game list did not load: ${String(cause)}`);
     } finally {
       hostedCatalogBusy.value = false;
     }
@@ -1539,10 +1570,25 @@ export function createGameLibrary(
     }
   }
 
+  /** What a first game waits for on its way to the screen, asked for together. */
+  function loadPlayParts(): void {
+    void Promise.allSettled([
+      import("./gamePreview.ts"),
+      import("./gameLibrary.ts"),
+      import("../world/useRoomMap.ts"),
+      import("../history/useHistoryController.ts"),
+      import("../history/useHistoryView.ts"),
+      import("../history/historyStorage.ts"),
+      import("../audio/AgiAudio.ts"),
+      import("../play/PlayArea.vue"),
+    ]);
+  }
+
   async function playCatalogGame(id: string): Promise<void> {
     if (libraryActionBusy.value) return;
     const entry = catalogEntries.value.find((item) => item.id === id);
     if (!entry) return;
+    loadPlayParts();
     if (!state.paused) gameplayAudioGesture.unlock();
     libraryActionError.value = "";
     libraryActionBusy.value = true;
@@ -1633,9 +1679,10 @@ export function createGameLibrary(
 
   async function onExportAgiZip(
     live = false,
-    project = false,
+    kind: DownloadKind = "game",
     card?: { id: ProjectId; selection: number },
   ): Promise<void> {
+    const project = kind === "project";
     // The live capture is the runtime's own boot object — its immutable
     // progress binding and the interpreter it runs under — never a fresh
     // CurrentGame DTO, whose object identity says nothing.
@@ -1867,6 +1914,11 @@ export function createGameLibrary(
       // The archive readers/writers load with the download action, not the
       // menu — a Home shelf and a Play boot never fetch them.
       const { buildProjectZip, buildPublicGameZip } = await import("../archive/projectArchive.ts");
+      const source =
+        kind === "source"
+          ? (await import("../archive/sourceArchive.ts")).buildSourceZip(data)
+          : undefined;
+      notes.push(...(source?.notes ?? []));
       let zipBytes: Uint8Array<ArrayBuffer>;
       for (;;) {
         zipBytes = project
@@ -1877,7 +1929,7 @@ export function createGameLibrary(
               backup?.history ?? undefined,
               backup?.report,
             )
-          : buildPublicGameZip(data);
+          : (source?.zip ?? buildPublicGameZip(data));
         // Re-read the same physical owner after ZIP preparation. This can
         // replay a late accepted update, so draft verification comes after it.
         if (live) {
@@ -1952,7 +2004,7 @@ export function createGameLibrary(
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = downloadName(data.title, project ? "project" : "game");
+      a.download = downloadName(data.title, kind);
       a.click();
       URL.revokeObjectURL(url);
       if (downloadNotes.length > 0) message = `Downloaded the game. ${downloadNotes.join(" ")}`;

@@ -116,6 +116,7 @@ export function captureProjectBuild(input: ProjectBuildInput) {
         dictionary,
         bindings,
         sourceMap: true,
+        stored: payload,
       });
       if (matchesPayload(candidate.assembly.payload)) compiled = candidate;
     } catch (error) {
@@ -128,6 +129,7 @@ export function captureProjectBuild(input: ProjectBuildInput) {
           dictionary,
           bindings: untypedBindings,
           sourceMap: true,
+          stored: payload,
         });
         if (matchesPayload(legacy.assembly.payload)) compiled = legacy;
       } catch {

@@ -30,7 +30,7 @@ import type { LessonSession } from "../lessons/lessonCheck.ts";
 import LessonCard from "../lessons/LessonCard.vue";
 import { useStudioLesson } from "../lessons/useStudioLesson.ts";
 import UiSegmented from "../ui/UiSegmented.vue";
-import PaletteStrip from "./workspace/PaletteStrip.vue";
+import StudioCurrentValues from "./StudioCurrentValues.vue";
 import { useStudioPalette } from "./useStudioPalette.ts";
 import DrawOrderScrubber from "./DrawOrderScrubber.vue";
 import StandInProbe from "./StandInProbe.vue";
@@ -284,13 +284,6 @@ const shareFile = computed(() => shareFileBase(shareGame.value, shareRoom.value)
 const lesson = useStudioLesson(() => lessonSession);
 watch(
   () => lessonSession,
-  (session) => {
-    if (session && window.innerWidth <= 600) side.value = "inspector";
-  },
-  { immediate: true },
-);
-watch(
-  () => lessonSession,
   () =>
     lesson.check({
       kind: "picture",
@@ -426,11 +419,13 @@ const undoOrder = useUndoOrder([
 
 const stage = useTemplateRef("stage");
 const panes = computed(() => panesFor(lens.value, mode.value));
-const { viewport, zoom, dpr, fitted, zoomBy, zoomToFit } = useStudioViewport(
+/** Enough to start a selection box beside the picture; on a phone the picture takes it all. */
+const pictureInset = computed(() => (workspaceEditor?.phoneFrame.value ? 0 : 12));
+const { viewport, zoom, dpr, fitted, stageWidth, zoomBy, zoomToFit } = useStudioViewport(
   stage,
   () => panes.value.length,
   undefined,
-  true,
+  pictureInset,
 );
 
 /** The planes on screen: the drag's preview while one runs, else the scrubbed draft. */
@@ -570,9 +565,13 @@ const standIn = useStandInProbe({
   profile: () => profile,
   priorityBase: () => priorityBase,
 });
+/** The stand-in reads out in Views: placing it opens the tab, putting it away returns. */
+let sideBefore = "items";
 watch(standIn.active, (on) => {
-  if (on && (side.value === "views" || window.innerWidth <= 600)) side.value = "inspector";
+  if (on) sideBefore = side.value;
+  if (on || side.value === "views") side.value = on ? "views" : sideBefore;
 });
+const showsViews = computed(() => figures.length > 0 || standIn.active.value);
 /** The priority-plane item under a cell, named for the probe's verdict. */
 const describeCell = (x: number, y: number): string | undefined => {
   const id = doc.rowAt(x, y, "priority");
@@ -649,21 +648,15 @@ const fillAdvice = computed(() => {
   return { notice: fillNotice(why, owner) };
 });
 
+/** Only the editor's width joins the two bars, so nothing you pick moves the picture. */
+const merged = computed(
+  () => active && !!workspaceEditor?.contextTarget.value && stageWidth.value >= 800,
+);
 /** The options bar folds what it cannot fit: see StudioSelectionBar and StudioToolOptions. */
 const optionsBar = useTemplateRef("optionsBar");
-const optionsFold = useFold(optionsBar, 4, (bar) => {
-  const boxes = [...bar.children]
-    .map((child) => child.getBoundingClientRect())
-    .filter((box) => box.width > 0 && box.height > 0);
-  const singleRow =
-    boxes.length <= 1 ||
-    Math.max(...boxes.map((box) => box.top)) < Math.min(...boxes.map((box) => box.bottom));
-  return (
-    singleRow &&
-    bar.scrollHeight <= bar.clientHeight + 1 &&
-    [bar, ...bar.children].every((element) => element.scrollWidth <= element.clientWidth + 1)
-  );
-});
+const optionsFold = useFold(optionsBar, 4, (bar) =>
+  [bar, ...bar.children].every((element) => element.scrollWidth <= element.clientWidth + 1),
+);
 watch(
   () => [
     tools.tool.value,
@@ -673,7 +666,6 @@ watch(
     fillAdvice.value?.notice.summary,
     lens.value,
     tools.insertion.value.index,
-    figures.length,
   ],
   () => void optionsFold.refit(),
   { flush: "post" },
@@ -690,6 +682,8 @@ const palette = useStudioPalette({
   editing,
   current: tools.current,
   setValues: tools.setValues,
+  busy: () => tools.busy.value,
+  drew: tools.drew,
   frozen,
 });
 
@@ -907,6 +901,7 @@ function onKeyup(event: KeyboardEvent): void {
     :class="{
       'has-reference': !!underlay,
       'is-visual-idle': lens === 'visual' && !draft.gesturing.value,
+      'is-merged': merged,
     }"
     data-testid="picture-studio"
     tabindex="-1"
@@ -922,11 +917,16 @@ function onKeyup(event: KeyboardEvent): void {
     "
   >
     <div class="studio__scrubber studio__palette-row">
-      <PaletteStrip
-        :context="palette.context.value"
-        :value="lens === 'visual' ? palette.values.value.visual : palette.values.value.priority"
-        :disabled="frozen()"
-        @choose="palette.choose(lens === 'visual' ? { visual: $event } : { priority: $event })"
+      <StudioCurrentValues
+        v-model:plane="palette.plane.value"
+        :lens
+        :unlocks
+        :values="palette.values.value"
+        :palette-action="palette.context.value.action"
+        :frozen="frozen()"
+        :cursor-y="tools.cursor.value?.y"
+        @values="palette.choose"
+        @unlocks="(next) => (unlocks = next)"
       />
       <DrawOrderScrubber
         v-model="playhead"
@@ -938,114 +938,104 @@ function onKeyup(event: KeyboardEvent): void {
       />
     </div>
 
-    <div
-      ref="optionsBar"
-      class="studio__options"
-      role="group"
-      aria-label="Tool and view options"
-      data-testid="studio-options-bar"
-    >
-      <StudioSelectionBar
-        v-if="selectionBar && selectedRow"
-        v-model:open="priorityOpen"
-        :label="selectedRow.display"
-        :several="editing.several.value"
-        :priority="single('priority')"
-        :priority-locked="itemLocks.priority"
-        :edit="editing"
-        :grouped="editing.grouped.value"
-        :fold="optionsFold.level.value"
-        @combine="openCombine"
-        @ungroup="editing.ungroup()"
-      />
-      <StudioToolOptions
-        v-else
-        v-model:filled="tools.filled.value"
-        v-model:radius="tools.radius.value"
-        v-model:stipple="tools.stipple.value"
-        v-model:seed="tools.seed.value"
-        :tool="tools.tool.value"
-        :notice="fillAdvice?.notice ?? null"
-        :fold="optionsFold.level.value"
-      />
-      <!-- In the frame, where new shapes draw and an open path ride the context row above. -->
-      <Teleport
-        :disabled="!active || !workspaceEditor?.contextTarget.value"
-        defer
-        :to="workspaceEditor?.contextTarget.value"
+    <!-- A wide editor has one bar: these join the frame's row, after Add and Generate. -->
+    <Teleport :disabled="!merged" defer :to="workspaceEditor?.contextTarget.value">
+      <div
+        ref="optionsBar"
+        class="studio__options"
+        :class="{ 'is-merged': merged }"
+        role="group"
+        aria-label="Tool and view options"
+        data-testid="studio-options-bar"
+        @keydown="onKeydown"
+        @keyup="onKeyup"
+        @keypress.stop
+        @click="keepFocus"
       >
-        <StudioDrawingAt :at="position" @end="seek(total)" />
-        <StudioPathBar
-          v-if="tools.path.value"
-          :name="ROOM_TOOL_NAMES[tools.path.value.tool]"
-          :points="tools.path.value.points.length"
-          @undo="
-            tools.backspace();
-            keepFocus();
-          "
-          @done="
-            tools.finish();
-            keepFocus();
-          "
+        <StudioSelectionBar
+          v-if="selectionBar && selectedRow"
+          v-model:open="priorityOpen"
+          :label="selectedRow.display"
+          :several="editing.several.value"
+          :priority="single('priority')"
+          :priority-locked="itemLocks.priority"
+          :edit="editing"
+          :grouped="editing.grouped.value"
+          :fold="optionsFold.level.value"
+          @combine="openCombine"
+          @ungroup="editing.ungroup()"
         />
-      </Teleport>
-      <span class="studio__spacer"></span>
-      <label v-if="figures.length > 0" class="studio__views-slider"
-        >Views
-        <input
-          v-model.number="viewOverlayOpacity"
-          type="range"
-          min="0"
-          max="100"
-          aria-label="Views"
+        <StudioToolOptions
+          v-else
+          v-model:filled="tools.filled.value"
+          v-model:radius="tools.radius.value"
+          v-model:stipple="tools.stipple.value"
+          v-model:seed="tools.seed.value"
+          :tool="tools.tool.value"
+          :notice="fillAdvice?.notice ?? null"
+          :fold="optionsFold.level.value"
         />
-        <output>{{ viewOverlayOpacity }}%</output>
-      </label>
-      <UiSegmented
-        v-model="lens"
-        size="sm"
-        :label="VOCABULARY.lens.label"
-        :options="[
-          {
-            value: 'visual',
-            label: LENS_NAMES.visual.label,
-            title: `${LENS_NAMES.visual.help} (1)`,
-          },
-          {
-            value: 'priority',
-            label: LENS_NAMES.priority.label,
-            title: `${LENS_NAMES.priority.help} (2)`,
-          },
-        ]"
-      />
-      <StudioViewBar
-        v-model:mode="mode"
-        v-model:bands="showBands"
-        v-model:filter="priorityFilter"
-        :lens
-        :fold="optionsFold.level.value"
-      />
-    </div>
+        <!-- In the frame, where new shapes draw and an open path ride the context row above. -->
+        <Teleport
+          :disabled="!active || !workspaceEditor?.contextTarget.value"
+          defer
+          :to="workspaceEditor?.contextTarget.value"
+        >
+          <StudioDrawingAt :at="position" @end="seek(total)" />
+          <StudioPathBar
+            v-if="tools.path.value"
+            :name="ROOM_TOOL_NAMES[tools.path.value.tool]"
+            :points="tools.path.value.points.length"
+            @undo="
+              tools.backspace();
+              keepFocus();
+            "
+            @done="
+              tools.finish();
+              keepFocus();
+            "
+          />
+        </Teleport>
+        <span class="studio__spacer"></span>
+        <UiSegmented
+          v-model="lens"
+          size="sm"
+          :label="VOCABULARY.lens.label"
+          :options="[
+            {
+              value: 'visual',
+              label: LENS_NAMES.visual.label,
+              title: `${LENS_NAMES.visual.help} (1)`,
+            },
+            {
+              value: 'priority',
+              label: LENS_NAMES.priority.label,
+              title: `${LENS_NAMES.priority.help} (2)`,
+            },
+          ]"
+        />
+        <StudioViewBar
+          v-model:mode="mode"
+          v-model:bands="showBands"
+          v-model:filter="priorityFilter"
+          :lens
+          :fold="optionsFold.level.value"
+        />
+      </div>
+    </Teleport>
 
     <StudioToolRail
       :tool="tools.tool.value"
       class="studio__rail"
-      :active
       :frozen="frozen()"
       :probe-active="standIn.active.value"
       :probe-available="views.length > 0"
       :lens
-      :unlocks
-      :values="palette.values.value"
-      :palette-action="palette.context.value.action"
-      :cursor-y="tools.cursor.value?.y"
       :doors-editable="logic.editable.value"
       @update:tool="pickTool"
       @probe="standIn.toggle()"
-      @values="palette.choose"
-      @unlocks="(next) => (unlocks = next)"
     />
-    <main class="studio__frame">
+    <div class="studio__frame">
       <div
         ref="stage"
         class="studio__stage"
@@ -1151,7 +1141,7 @@ function onKeyup(event: KeyboardEvent): void {
           </StudioCanvas>
         </div>
       </div>
-    </main>
+    </div>
 
     <aside class="studio__side">
       <UiSegmented
@@ -1161,11 +1151,18 @@ function onKeyup(event: KeyboardEvent): void {
         :options="[
           { value: 'items', label: 'Items' },
           { value: 'inspector', label: 'Inspector' },
-          ...(figures.length > 0 ? [{ value: 'views', label: 'Views' }] : []),
+          ...(showsViews ? [{ value: 'views', label: 'Views' }] : []),
         ]"
       />
+      <!-- A lesson's card stays in sight in every tab, off the stage. -->
+      <LessonCard
+        v-if="lesson.session.value"
+        class="studio__lesson"
+        :session="lesson.session.value"
+        :outcome="lesson.outcome.value"
+      />
       <StudioViewsPanel
-        v-if="figures.length > 0"
+        v-if="showsViews"
         v-show="side === 'views'"
         class="studio__views"
         :figures
@@ -1175,7 +1172,15 @@ function onKeyup(event: KeyboardEvent): void {
         @reset="resetFigure"
         @copy="copyFigureSpot"
         @reveal="(line) => emit('reveal-figure', line)"
-      />
+      >
+        <!-- On the art, only the stand-in and its handle. -->
+        <StandInReadout
+          v-if="standIn.active.value"
+          :probe="standIn"
+          :describe-cell="describeCell"
+          :labels="probeLabels"
+        />
+      </StudioViewsPanel>
       <ItemList
         v-show="side === 'items'"
         v-model:filter="filter"
@@ -1204,10 +1209,7 @@ function onKeyup(event: KeyboardEvent): void {
       />
       <PixelInspector
         class="studio__inspector"
-        :class="{
-          'is-compact':
-            !selectedRow && lens !== 'priority' && !lesson.session.value && !standIn.active.value,
-        }"
+        :class="{ 'is-compact': !selectedRow && lens !== 'priority' }"
         :row="selectedRow"
         :commands="readout.commands.value"
         :colours="drawn('visual')"
@@ -1227,21 +1229,6 @@ function onKeyup(event: KeyboardEvent): void {
         @seek="seek"
         @select="selectedId = $event"
       >
-        <template #lead>
-          <!-- The lesson's card docks at the top of the inspector, off the stage. -->
-          <LessonCard
-            v-if="lesson.session.value"
-            :session="lesson.session.value"
-            :outcome="lesson.outcome.value"
-          />
-          <!-- The probe's readout docks here too: on the art, only the standIn and its handle. -->
-          <StandInReadout
-            v-if="standIn.active.value"
-            :probe="standIn"
-            :describe-cell="describeCell"
-            :labels="probeLabels"
-          />
-        </template>
         <template #editor>
           <StudioGroupEditor
             v-if="editing.several.value && editing.editableItems.value.length > 1"
@@ -1251,7 +1238,6 @@ function onKeyup(event: KeyboardEvent): void {
           <StudioItemEditor
             v-else-if="editing.editable.value"
             :item="editing.editable.value"
-            :visual="single('visual')"
             :priority="single('priority')"
             :locks="itemLocks"
             :edit="editing"
@@ -1285,7 +1271,6 @@ function onKeyup(event: KeyboardEvent): void {
           >
             <h3>Priority for all <UiExplain v-bind="explain('priority')" /></h3>
             <StudioValuePicker
-              plane="priority"
               label="Priority for all"
               :value="single('priority')"
               :disabled="itemLocks.priority !== null"
@@ -1372,7 +1357,7 @@ function onKeyup(event: KeyboardEvent): void {
 .studio {
   position: relative;
   display: grid;
-  container-type: inline-size;
+  container: studio / inline-size;
   /* Rows: the meta strip, the tool and view options, the canvas (which takes
      what's left), the palette and draw order, then the status bar, which is
      28px and grows to fit its controls. The canvas keeps a floor because the
@@ -1396,20 +1381,44 @@ function onKeyup(event: KeyboardEvent): void {
   grid-row: 2;
   grid-column: 2;
 }
-/* The options bar docks over the rail and the canvas: nothing floats on the picture. */
+/* The options bar docks over the rail and the canvas: nothing floats on the picture.
+   One height for every tool and selection, so the picture stays where it is. */
 .studio__options {
+  --bar-control: var(--control-h-sm);
   position: relative;
   z-index: var(--z-dock);
   grid-row: 1;
   grid-column: 2 / 5;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+  box-sizing: border-box;
   min-width: 0;
+  min-height: calc(var(--bar-control) + 2 * var(--space-1) + 1px);
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--hairline);
   background: var(--surface-1);
+}
+.studio.is-merged {
+  grid-template-rows: 0 minmax(160px, 1fr) auto;
+}
+/* An open path hides the row's own actions and stands in their place; these stay. */
+.studio__options.is-merged {
+  flex: 4 1 0;
+  order: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  font: var(--text-sm) / var(--leading) var(--font-sans);
+  visibility: visible;
+}
+.studio__options > :is(.ui-seg, .view-bar) {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .studio__options {
+    --bar-control: var(--control-h-touch);
+  }
 }
 .studio__frame {
   position: relative;
@@ -1437,12 +1446,12 @@ function onKeyup(event: KeyboardEvent): void {
 .studio__stage.is-panning :deep(.studio-pane) {
   cursor: grab;
 }
-/* Gap and inset match PANE_GAP and STAGE_INSET in useStudioViewport.ts. */
+/* The gap matches PANE_GAP in useStudioViewport.ts. */
 .studio__panes {
   display: flex;
   gap: var(--space-5);
   margin: auto;
-  padding: var(--space-7);
+  padding: v-bind("`${pictureInset}px`");
 }
 .studio__scrubber {
   grid-row: 3;
@@ -1538,6 +1547,7 @@ function onKeyup(event: KeyboardEvent): void {
 }
 .studio__palette-row {
   display: grid;
+  container: palette-row / inline-size;
   min-width: 0;
 }
 .studio__side {
@@ -1553,6 +1563,10 @@ function onKeyup(event: KeyboardEvent): void {
 .studio__side > .ui-seg {
   flex-shrink: 0;
   margin: var(--space-2);
+}
+.studio__lesson {
+  max-height: 60%;
+  overflow: auto;
 }
 .studio__side > .item-list,
 .studio__side > .inspector {
@@ -1573,8 +1587,23 @@ function onKeyup(event: KeyboardEvent): void {
 .studio__side:has(.studio__views:not([style*="display: none"])) > .inspector {
   display: none;
 }
+/* A wide editor stands the draw order beside the colours; its place is a tooltip until it fits. */
+@container studio (min-width: 1240px) {
+  .studio__palette-row {
+    grid-template-columns: minmax(706px, 2.4fr) minmax(0, 1fr);
+    border-top: 1px solid var(--hairline);
+  }
+  .studio__palette-row :deep(.scrubber) {
+    grid-template-columns: auto minmax(0, 1fr);
+    border-top: 0;
+    border-left: 1px solid var(--hairline);
+  }
+  .studio__palette-row :deep(.scrubber__label) {
+    display: none;
+  }
+}
 @media (min-width: 601px) {
-  @container (max-width: 760px) {
+  @container studio (max-width: 760px) {
     .studio__palette-row :deep(.scrubber) {
       grid-template-columns: auto minmax(96px, 1fr);
       gap: var(--space-1) var(--space-2);
@@ -1591,34 +1620,97 @@ function onKeyup(event: KeyboardEvent): void {
     }
   }
 }
+/* On a phone the picture takes the screen's width and stays in sight while the rest scrolls:
+   the tool's options, the tools, the colours, the draw order, then the lists. */
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .studio .studio__frame {
+    position: sticky;
+    top: 0;
+    z-index: calc(var(--z-dock) + 1);
+  }
+  .studio .studio__options {
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
+  }
+  .studio .studio__side {
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
+  }
+  .studio .studio__side:has(.item-list:not([style*="display: none"])) > .inspector {
+    display: none;
+  }
+}
 @media (max-width: 600px) {
   .studio {
-    grid-template-columns: 0 44px minmax(0, 1fr) 0;
-    grid-template-rows: auto minmax(180px, 1fr) auto minmax(240px, 0.8fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: calc(100vw * 168 / 320) repeat(3, max-content) minmax(240px, 1fr);
+    scroll-padding-top: calc(100vw * 168 / 320);
   }
-  .studio .studio__palette-row {
-    grid-column: 1 / 4;
+  .studio > * {
+    grid-area: auto / 1;
+  }
+  .studio > .studio__frame {
+    order: -3;
+  }
+  .studio > .studio__options {
+    order: -2;
+  }
+  .studio > .studio__rail {
+    order: -1;
+  }
+  /* Visual and Priority stand in the tools' second row, where eight to a row leave room. */
+  .studio .studio__options > .ui-seg {
+    position: absolute;
+    top: calc(100% + var(--control-h-touch) + var(--space-2));
+    right: var(--space-2);
   }
   .studio .studio__palette-row :deep(.scrubber) {
     grid-template-columns: auto minmax(0, 1fr) minmax(64px, 100px);
     gap: var(--space-2);
     padding-inline: var(--space-2);
   }
-  .studio .studio__side {
-    grid-column: 2 / 4;
-    grid-row: 4;
-    border-top: 1px solid var(--hairline);
+}
+/* Sideways the tools stand left of the picture, everything else right of it. */
+@media (min-width: 601px) and (max-width: 959px) and (max-height: 440px) {
+  .studio {
+    grid-template-columns: 0 89px minmax(0, 1fr) 300px;
+    grid-template-rows: auto auto minmax(240px, 1fr);
   }
-  .studio .studio__side > .item-list {
-    flex: 1;
-    height: 0;
-    min-height: 0;
+  .studio > :is(.studio__frame, .studio__rail) {
+    grid-row: 1 / 4;
+    align-self: start;
+    height: 100cqb;
   }
-  .studio .studio__side:has(.item-list:not([style*="display: none"])) > .inspector {
-    display: none;
+  .studio > .studio__rail {
+    position: sticky;
+    top: 0;
   }
-  .studio .studio__panes {
-    padding: var(--space-1);
+  .studio > :is(.studio__options, .studio__palette-row, .studio__side) {
+    grid-area: 1 / 4;
+    border-left: 1px solid var(--hairline);
+  }
+  /* Two rows for every tool: its options, then the view. */
+  .studio > .studio__options {
+    flex-wrap: wrap;
+    align-content: start;
+    height: calc(2 * var(--control-h-touch) + var(--space-2));
+  }
+  .studio .studio__options > :first-child {
+    flex: 0 0 100%;
+    height: var(--control-h-touch);
+  }
+  .studio > .studio__palette-row {
+    grid-row: 2;
+  }
+  .studio > .studio__side {
+    grid-row: 3;
+  }
+  .studio .studio__palette-row :deep(.scrubber) {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline: var(--space-2);
+  }
+  .studio .studio__palette-row :deep(.scrubber__track) {
+    grid-area: 2 / 1 / 3 / 3;
   }
 }
 @container (max-width: 232px) {
@@ -1650,20 +1742,7 @@ function onKeyup(event: KeyboardEvent): void {
   }
 }
 
-.studio__views-slider {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink-2);
-  font-size: var(--text-xs);
-}
-.studio__views-slider input {
-  width: 76px;
-}
-.studio__views-slider output {
-  min-width: 3ch;
-}
-@media (max-height: 800px) {
+@media (min-height: 441px) and (max-height: 800px) and (min-width: 601px) {
   .studio :deep(.tool-rail__tool .ui-icon-btn) {
     width: var(--control-h-sm);
     height: var(--control-h-sm);

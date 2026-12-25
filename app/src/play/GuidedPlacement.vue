@@ -197,7 +197,14 @@ function keys(event: KeyboardEvent): void {
       >✚</span
     >
     <span v-else class="placement-box" :style="boxStyle" />
-    <div class="placement-controls" @pointerdown.stop @click.stop>
+    <!-- The picture is 21 text rows of 4% each. The bar starts a pixel below it, so that a press on
+         the last line of the picture reaches the picture. -->
+    <div
+      class="placement-controls"
+      :style="{ top: `calc(${(picRow + 21) * 4}% + 1px)` }"
+      @pointerdown.stop
+      @click.stop
+    >
       <span class="placement-controls__label" :title="guidedPlacement?.label">{{
         guidedPlacement?.label
       }}</span>
@@ -241,7 +248,6 @@ function keys(event: KeyboardEvent): void {
 }
 .placement-controls {
   position: absolute;
-  bottom: 0;
   left: 0;
   right: 0;
   display: flex;
@@ -250,7 +256,7 @@ function keys(event: KeyboardEvent): void {
   justify-content: center;
   gap: var(--space-1);
   padding: var(--space-0) var(--space-2);
-  background: var(--surface-overlay);
+  background: var(--surface-1);
   border-top: 1px solid var(--hairline);
   color: var(--ink);
   font-size: var(--text-xs);

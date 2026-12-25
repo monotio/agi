@@ -5,9 +5,10 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * of detail, and the play split button — Resume or Play, with a ▾ "More ways
  * to play" half when the game offers a choice (Start over with a saved game,
  * Watch walkthrough with a recording) — plus a flat ⋯ menu (edit, rename,
- * copy, download, details, remove). With `featured`, the card is also that
- * catalog release's only card on the shelf (the tutorial): it keeps the
- * catalog card's test ids and badge.
+ * copy, download, details, remove). A game the person made or remixed shows
+ * Edit on the card instead, and its first room while nothing else pictures
+ * it. With `featured`, the card is also that catalog release's only card on the
+ * shelf (the tutorial): it keeps the catalog card's test ids and badge.
  */
 import { computed, ref, useSlots, useTemplateRef, watch } from "vue";
 import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
@@ -19,6 +20,7 @@ import RemoveGameDialog from "./RemoveGameDialog.vue";
 import ProjectJournalRecovery from "./ProjectJournalRecovery.vue";
 import StartFresh from "./StartFresh.vue";
 import { libraryDetails, showDetails } from "./cardDetails.ts";
+import { firstRoomPicture, isOwnGame } from "./ownGame.ts";
 import { shelfTitle } from "./shelfIdentity.ts";
 import { useProjectRecovery } from "./projectRecovery.ts";
 import { formatRelativeTime } from "./relativeTime.ts";
@@ -111,6 +113,13 @@ const image = computed<CardImage | undefined>(() => {
   return undefined;
 });
 
+const own = computed(() => !featured && isOwnGame(game));
+
+/** An own game's first room, drawn when its card has no stored picture. */
+const firstRoom = computed(() =>
+  own.value && !image.value && !isUnreadable(game.projectId) ? firstRoomPicture(game) : undefined,
+);
+
 /**
  * A game played without an autosave to show for it (a 1.0 copy, say) still
  * has its room journal: the last room it reached. Unreadable map data says
@@ -140,8 +149,8 @@ const meta = computed(() => {
 
 const badge = computed(() => {
   if (featured) return "Tutorial";
-  const source = game.library?.source;
-  return source === "remix" ? "Remix" : !source || source === "authored" ? "Yours" : undefined;
+  if (!own.value) return undefined;
+  return game.library?.source === "remix" ? "Remix" : "Yours";
 });
 
 const playLabel = computed(() => (autosave.value ? "Resume" : "Play"));
@@ -184,7 +193,7 @@ function play(): void {
 /** Remove game deletes everything stored for the game: it asks first. */
 const confirmRemove = ref(false);
 
-/** Download… asks which file: the project or the playable game. */
+/** Download… asks which file. */
 const confirmDownload = ref(false);
 const cardUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
 const cardScanStatus = ref<"pending" | "complete" | "incomplete" | "failed">("pending");
@@ -246,12 +255,14 @@ function openDetails(): void {
     title-test-id="saved-game-title"
     :monogram
     :image
+    :lazy="firstRoom"
+    :lazy-alt="`${title}, first room`"
     :badge
     :meta
     :heading-hidden="editing"
     :play-label="isUnreadable(game.projectId) ? undefined : playLabel"
     :play-disabled="libraryActionBusy || importBusy"
-    :class="{ selected: selectedProjectId === game.projectId }"
+    :class="{ selected: selectedProjectId === game.projectId, own }"
     :data-testid="featured ? `catalog-${featured.id}` : `saved-game-card-${game.projectId}`"
     :data-project-id="game.projectId"
     @play="play"
@@ -321,55 +332,77 @@ function openDetails(): void {
           <slot name="menu" />
         </ActionMenu>
       </span>
-      <ActionMenu
-        label="Game actions"
-        icon="ellipsis"
-        icon-only
-        :test-id="featured ? `game-actions-${featured.id}` : `game-actions-${game.projectId}`"
-      >
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="edit-library-game"
+      <span class="game-card__manage">
+        <UiButton
+          v-if="own"
+          class="game-card__actions-main"
+          data-testid="edit-own-game"
+          :disabled="libraryActionBusy || importBusy"
           @click="bridge.openLogicProject(game.projectId)"
         >
-          Edit in Create
-        </button>
-        <button type="button" role="menuitem" data-testid="rename-game" @click="beginRename(game)">
-          Rename…
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="copy-library-game"
-          :disabled="libraryActionBusy"
-          @click="onCopyLibraryGame(game)"
+          Edit
+        </UiButton>
+        <ActionMenu
+          label="Game actions"
+          icon="ellipsis"
+          icon-only
+          :test-id="featured ? `game-actions-${featured.id}` : `game-actions-${game.projectId}`"
         >
-          Make a copy
-        </button>
-        <div role="separator"></div>
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="open-game-download"
-          @click="confirmDownload = true"
-        >
-          Download…
-        </button>
-        <button type="button" role="menuitem" data-testid="game-details-item" @click="openDetails">
-          Details…
-        </button>
-        <div role="separator"></div>
-        <button
-          type="button"
-          role="menuitem"
-          class="danger"
-          data-testid="remove-library-game"
-          @click="confirmRemove = true"
-        >
-          Remove game…
-        </button>
-      </ActionMenu>
+          <button
+            v-if="!own"
+            type="button"
+            role="menuitem"
+            data-testid="edit-library-game"
+            @click="bridge.openLogicProject(game.projectId)"
+          >
+            Edit in Create
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="rename-game"
+            @click="beginRename(game)"
+          >
+            Rename…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="copy-library-game"
+            :disabled="libraryActionBusy"
+            @click="onCopyLibraryGame(game)"
+          >
+            Make a copy
+          </button>
+          <div role="separator"></div>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="open-game-download"
+            @click="confirmDownload = true"
+          >
+            Download…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="game-details-item"
+            @click="openDetails"
+          >
+            Details…
+          </button>
+          <div role="separator"></div>
+          <button
+            type="button"
+            role="menuitem"
+            class="danger"
+            data-testid="remove-library-game"
+            @click="confirmRemove = true"
+          >
+            Remove game…
+          </button>
+        </ActionMenu>
+      </span>
       <GameDownloadDialog
         v-model:open="confirmDownload"
         :title
@@ -377,14 +410,14 @@ function openDetails(): void {
         :unbuilt-exits="cardUnbuiltExits"
         :scan-status="cardScanStatus"
         :error="libraryActionError"
-        @choose="(project) => onExportLibraryGame(game, project)"
+        @choose="(kind) => onExportLibraryGame(game, kind)"
         @closed="onDialogClosed"
       />
       <RemoveGameDialog
         v-model:open="confirmRemove"
         :title
         :download-disabled="exportBusy"
-        @download="onExportLibraryGame(game, true)"
+        @download="onExportLibraryGame(game, 'project')"
         @remove="remove"
       />
     </template>
@@ -395,10 +428,23 @@ function openDetails(): void {
 .selected {
   border-color: var(--action-line);
 }
-.game-card__play {
+.game-card__play,
+.game-card__manage {
   display: flex;
-  flex: 1 1 auto;
   min-width: 0;
+}
+.game-card__play {
+  flex: 1 1 auto;
+}
+.game-card__manage {
+  gap: var(--space-2);
+}
+/* Play and Edit share a row where both fit; on a narrow card Edit starts the next one. */
+.own :deep(.game-card__actions) {
+  flex-wrap: wrap;
+}
+.own .game-card__manage {
+  flex: 1 1 auto;
 }
 .game-card__play :deep(.ui-btn) {
   flex: 1 1 auto;

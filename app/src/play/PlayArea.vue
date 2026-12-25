@@ -32,6 +32,7 @@ import { displayAspect, stageScreenWidth } from "./viewportLayout.ts";
 import UiButton from "../ui/UiButton.vue";
 import { FRAME_HEIGHT, FRAME_WIDTH } from "../render/composite.ts";
 import { amigaPointerCursor } from "./amigaPointer.ts";
+import UnbuiltRoomNote from "./UnbuiltRoomNote.vue";
 import type { ModalKind } from "../engine/useEngine.ts";
 import { modalWaitsOnClock } from "../engine/useEngineTypes.ts";
 import { movementDirection, touchKeyLabels } from "./gameControls.ts";
@@ -1461,7 +1462,7 @@ defineExpose({
             id="game-command"
             :disabled="inputDisabled"
             aria-label="Game command"
-            aria-describedby="game-input-help"
+            aria-description="Shift+Tab leaves the game"
             ref="inputEl"
             v-model="nativeInput"
             :inputmode="state.prompt?.kind === 'getnum' ? 'numeric' : 'text'"
@@ -1486,6 +1487,7 @@ defineExpose({
           @pointerdown.stop
         >
           <slot name="screen-notes" />
+          <UnbuiltRoomNote />
         </div>
 
         <!-- Draggable visual/priority wipe for the dock's Split mode. -->
@@ -1720,7 +1722,8 @@ defineExpose({
   bottom: calc(100% * 3 / 25);
   z-index: 3;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
   max-width: calc(100% - 2 * var(--space-2));
   pointer-events: none;
 }

@@ -258,7 +258,6 @@ test("Leaving a game behind storage saves nothing over the newer project, and is
       hook: {},
       authoring: {
         getSession: () => ({}),
-        isRemixNeedsSave: () => true,
         persistRemix: async () => {
           calls.push("persist");
           throw new Error("The game was changed elsewhere");
@@ -310,6 +309,7 @@ function quitHarness(flushResult: object = { status: "saved" }) {
     leaving: false,
     phase: "running",
     gameEnded: null as { projectId: string; title: string } | null,
+    historyBlocked: null as { message: string } | null,
     powerUp: { busy: false },
     walkthrough: { active: false, status: "stopped" },
   };
@@ -382,6 +382,16 @@ test("Exit leaves quietly when the current moment cannot be progress entryed", a
   await lifecycle.ejectGame();
   assert.deepEqual(calls, ["flush", "historyEnd", "terminate"], "the timeline is still sealed");
   assert.equal(state.leaving, false);
+});
+
+test("Exit asks first when neither a position nor the timeline holds the current moment", async () => {
+  const { calls, state, lifecycle } = quitHarness({ status: "not_checkpointable" });
+  state.historyBlocked = { message: "This session's rewind timeline cannot be saved." };
+  await assert.rejects(lifecycle.ejectGame(), HistoryUnsavedError);
+  assert.deepEqual(calls, ["flush"], "the game stays open");
+  assert.equal(state.leaving, false);
+  await lifecycle.ejectGame({ abandonHistory: true });
+  assert.deepEqual(calls, ["flush", "flush", "terminate"]);
 });
 
 test("Exit leaves when newer progress replaced the save", async () => {

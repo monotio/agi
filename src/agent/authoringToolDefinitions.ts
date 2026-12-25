@@ -47,7 +47,7 @@ export const AUTHORING_TOOLS: readonly ToolDefinition[] = [
     name: "edit_source",
     description: toolDescription(
       "edit_source",
-      "Apply a batch of exact-text edits to logic or picture `kind` number `num` in one call. Every `find` must occur exactly once in the same source snapshot read_logic or read_picture returns. overlapping occurrences count, and all matches resolve against that snapshot before any edit applies. Edits must not overlap; they apply together through one compilation and one commit. `expectedRevision` must match the current revision. Any conflict or compile error changes nothing.",
+      "Apply a batch of exact-text edits to logic or picture `kind` number `num` in one call. Every `find` must occur exactly once in the same source snapshot read_logic or read_picture returns; overlapping occurrences count, and all matches resolve against that snapshot before any edit applies. Edits must not overlap; they apply together through one compilation and one commit. `expectedRevision` must match the current revision. Any conflict or compile error changes nothing.",
     ),
     parameters: parameterDescriptions("edit_source", {
       type: "object",
@@ -138,7 +138,7 @@ export const AUTHORING_TOOLS: readonly ToolDefinition[] = [
     name: "configure_launch",
     description: toolDescription(
       "configure_launch",
-      "Create, update or remove a named Launch configuration for `room`. Create requires a new id or null to allocate one; an existing id is rejected. Update requires an existing id: null or omitted fields retain their values, supplied values replace them, and `clear` lists optional fields to remove. A field cannot be both set and cleared. Maps are arrays of unique {id,value} records; [] removes all map entries. Remove deletes launch `id`. Create uses defaults for null fields. `selected` true selects this launch, false deselects it, and null leaves selection unchanged.",
+      "Create, update or remove (`action`) a named Launch configuration for `room`: a saved way to start playing there. It may set `name`, `note`, `cameFrom` (the room before), `flags`, `variables`, `items`, `hero` (where the hero stands) and `seed` (the same random numbers each time). Create requires a new id or null to allocate one; an existing id is rejected. Update requires an existing id: null or omitted fields retain their values, supplied values replace them, and `clear` lists optional fields to remove. A field cannot be both set and cleared. Maps are arrays of unique {id,value} records; [] removes all map entries. Remove deletes launch `id`. Create uses defaults for null fields. `selected` true selects this launch, false deselects it, and null leaves selection unchanged.",
     ),
     parameters: parameterDescriptions("configure_launch", {
       type: "object",
@@ -154,7 +154,13 @@ export const AUTHORING_TOOLS: readonly ToolDefinition[] = [
           additionalProperties: false,
           properties: {
             room: { type: "integer", minimum: 0, maximum: 255 },
-            edge: { type: ["integer", "null"], minimum: 1, maximum: 4 },
+            edge: {
+              type: ["integer", "null"],
+              minimum: 1,
+              maximum: 4,
+              description:
+                "Where the hero walked out of that room: 1 top, 2 right, 3 bottom, 4 left.",
+            },
           },
           required: ["room", "edge"],
         },
@@ -192,7 +198,12 @@ export const AUTHORING_TOOLS: readonly ToolDefinition[] = [
             additionalProperties: false,
             properties: {
               id: { type: "integer", minimum: 0, maximum: 255 },
-              value: { type: "integer", minimum: 0, maximum: 255 },
+              value: {
+                type: "integer",
+                minimum: 0,
+                maximum: 255,
+                description: "The room the item is in; 255 is carried.",
+              },
             },
             required: ["id", "value"],
           },

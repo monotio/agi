@@ -40,7 +40,7 @@ picture. Validation, compiling and resource previews run through the real app.
 | [Blank start](blank-start-1.2.png)             | A Blank game's first steps inside the game screen           |
 | [Play with CRT](play-crt-1.2.png)              | Adventure Department on the CRT display                     |
 | [PICTURE workspace](workspace-picture-1.2.png) | Parts list, live Starter game and PICTURE tools             |
-| [Drawing a line](picture-line-1.2.png)         | A line in progress, finished from the context row           |
+| [Drawing a line](picture-line-1.2.png)         | A line in progress, with Undo point and Done                |
 | [LOGIC and Problems](logic-problems-1.2.png)   | Source diagnostics beside the last working game             |
 | [VIEW editor](view-editor-1.2.png)             | Loops and cels with the imported walking frames             |
 | [Cels from an image](cels-from-image-1.2.png)  | Frame preparation from Starter's original hero              |
@@ -53,7 +53,10 @@ picture. Validation, compiling and resource previews run through the real app.
 | [Agent review](agent-review-1.2.png)           | Code differences, art previews, Apply and Reject            |
 | [AI rooms](room-setting-1.2.png)               | The game setting that lets the agent build new rooms        |
 | [A room being built](room-generation-1.2.png)  | Play waits while the agent writes the next room             |
-| [History](history-1.2.png)                     | Saved edits and checkpoint naming                           |
+| [History](history-1.2.png)                     | Saved versions, with Name this version and Restore          |
+| [Moving the sun](first-game-sun-1.3.png)       | The first change in the first-game guide                    |
+| [Drawing a room](first-game-garden-1.3.png)    | The guide's second room, with sky, grass and a flower pot   |
+| [Finding the key](first-game-key-1.3.png)      | The guide's three answers, and the game giving one          |
 
 ![Create workspace with Starter and its PICTURE editor](workspace-picture-1.2.png)
 

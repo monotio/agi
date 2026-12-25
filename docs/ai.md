@@ -10,27 +10,43 @@ Add an OpenAI, Anthropic or Google Gemini API key in AI settings. The app talks 
 browser, and asks it once whether it accepts a new key when you save. A refused key saves nothing;
 if the provider cannot be reached, the settings are saved and the dialog says the key was not
 checked. The key is saved in browser storage and sent only to the provider you choose, along with
-the game content each request needs. [Security](../SECURITY.md) covers storage and data flow.
+the game content each request needs. A saved key is never shown again: AI settings names it by its
+last four characters. **Remove key** deletes it from the browser at once. A task that uses it in
+another open tab stops, and a stopped or waiting task keeps its work until you add another key. The
+key itself stays valid until you delete it at the provider. [Security](../SECURITY.md) covers
+storage and data flow.
+
+You can change the model or the key while a chat is open. With a new key the same conversation goes
+on; a new model starts from a summary of it, and the earlier chat stays in the list. When a newer
+model takes the place of the one you chose, yours stays in the menu until you choose another.
+Claude starts with Claude Opus 5.6. It and Claude Fable 5.2 are available only to accounts where
+Anthropic keeps requests for 30 days; with another account, choose Claude Opus 5.5.
+
+A message that Claude declines stays in your chat and is left out of what Claude reads next. Ask
+again with the whole request in other words, or choose another model.
 
 Requests are billed to your account. Each task starts with a $5 budget that you can change, and one
 budget covers agent requests and generated images. The app shows actual spending as your provider
 reports it, for example **$0.14 / $5 spent**.
 
-The request in flight finishes before the agent pauses at the budget, so spending can pass it.
-**Continue** adds another task budget. A task keeps the budget it began with, so a new one in AI
-settings counts from the next task. **Stop** pauses the task and keeps its work, and so does a
-request that fails: go on with **Continue** or **Try again**, send a message, or **Discard** the
-unfinished work. A task that a closed or reloaded page left waits in its chat with **Continue** and
-**Discard**. If the browser refuses to store a task, a notice says to keep the tab open until it
-finishes; leaving then goes back to the last stored step. For models whose prices the app does not
-list, check your provider's usage page.
+At the budget the agent pauses. The reply that reached it is still used, so spending can pass the
+budget. Only **Continue** spends more: it adds another task budget, and a message you send waits
+until then. A task keeps the budget it began with, so a new one in AI settings counts from the next
+task. **Stop** pauses the task and keeps its work, and so does a request that fails: go on with
+**Continue** or **Try again**, send a message, or **Discard** the unfinished work. A task in a
+game's chat also waits there with **Continue** and **Discard** after its page was closed or
+reloaded. **Create with AI** and a room that the agent writes while you play need the page to stay
+open; the browser asks before you leave it. If the browser refuses to store a task, a notice says to
+keep the tab open until it finishes; leaving then goes back to the last stored step. For models
+whose prices the app does not list, check your provider's usage page.
 
 ## Create with AI
 
-**Make a new game → Create with AI** offers themed briefs or your own hero, setting and trouble. The
-agent builds the opening from editable Boilerplate.
+**Make a new game → Create with AI** starts from your own idea. One or two lines are enough: the
+agent plans the rest and builds the opening from editable Boilerplate. You can also pick a
+ready-made adventure:
 
-| Template                                                   | Your predicament                                                     |
+| Adventure                                                  | Your predicament                                                     |
 | ---------------------------------------------------------- | -------------------------------------------------------------------- |
 | [Knight's Trial](../games/knights-trial/SKILL.md)          | Find three impossible treasures before the kingdom runs out of time. |
 | [Badge of Millhaven](../games/badge-of-millhaven/SKILL.md) | A rookie cop discovers that procedure is easier to follow on paper.  |
@@ -64,20 +80,27 @@ The same conversation follows you between Play and Create.
   untouched.
 - In **Create**, open **Agent** (⌘I, which works in Play too) over any editor to ask questions or
   change resources together.
+- An empty chat offers three requests to try. Choose one to put it in the message box, and change it
+  before you send it if you like.
 - Ask a question while the agent works. Its answer appears with the proposed changes and
   stays in the chat after Apply or Reject. If the answer is unavailable, you can still
   review the changes.
 - For a VIEW, choose a loop and play both versions together. Pause to step through the
   cels or pick one pose on each side and overlay them. Both versions use the same scale,
   left edge and baseline, so a jump between poses stays visible.
-- Previews of pictures, animation frames, sounds and source appear beside the conversation. A
-  coordinated change applies as one History commit, or turn on **Auto-approve** for the current game
-  session. **Undo this** takes an applied change back and marks it **Undone**, and **Redo** brings it
-  again. If a change cannot be undone, the message says why and points to Project history.
+- Previews of pictures, animation frames, sounds and source appear beside the conversation.
+  **Apply** puts a coordinated change in the game as one History commit. **Apply changes
+  automatically** lets changes in without asking for the current game session. Some still wait for
+  **Apply**, such as changes to your own tests. **Undo this** takes an applied change back and marks
+  it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says why
+  and points to Project history.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
   rules. Private project backups keep the chats. When you open a Project file, its chats are in the
   list and the agent starts a new one. A conversation that is too long for the model offers
   **Continue in new chat**, which takes the edits and a summary along.
+- With an **Images** key in AI settings, the agent can draw a room as an image and trace it into a
+  PICTURE with its priority, and build a four-direction walk from one sheet of artwork. Without one,
+  the model you chose draws the pictures itself. If an image model makes no image, the chat says why.
 - Attach reference images for rooms and actors. The agent gets a thumbnail of each and looks closer
   at the parts it needs.
 - Preview the game's sounds as WAV clips.

@@ -211,6 +211,28 @@ test("Game and Project downloads enforce the reader's exact encoded GAME.JSON li
   await assert.rejects(buildProjectZip(partial), /GAME.JSON is too large/);
 });
 
+test("a Project download is packed, and opens the same where a browser cannot pack it", async (t) => {
+  const data = {
+    projectId: testProjectId("packed"),
+    title: "Packed",
+    authoredAt: "",
+    files: { ...Object.fromEntries(createContainer().files), "WORDS.TOK": new Uint8Array(52) },
+    words: [] as [string, number][],
+    provider: "stub",
+    model: "stub",
+    transcript: [{ role: "user", content: "Add a lighthouse by the sea. ".repeat(4000) }],
+  };
+  const packed = await buildProjectZip(data);
+  t.mock.method(globalThis, "CompressionStream", function unsupported() {
+    throw new TypeError("Unsupported compression format: 'deflate-raw'");
+  });
+  const stored = await buildProjectZip(data);
+  const entries = await readZipEntries(packed);
+  assert.deepEqual(entries, await readZipEntries(stored));
+  assert.match(new TextDecoder().decode(entries.get("PROJECT.JSON")), /lighthouse/);
+  assert.ok(packed.length < stored.length / 10, `${packed.length} of ${stored.length} bytes`);
+});
+
 test("a Project backup reopens a pending review with a native picture in both workspaces", async () => {
   const { data, chat, review } = reviewArchiveFixture();
   const withoutReview = await readGameZip(await buildProjectZip(data));
@@ -585,7 +607,10 @@ test("Project imports validate review bytes and count workspace lookalikes outsi
     );
 
   chat.pendingReview = review;
-  await assert.rejects(importProject({ authoringState: { extra: workspace } }), /node count limit/);
+  await assert.rejects(
+    importProject({ authoringState: { extra: new Array(10).fill(workspace) } }),
+    /node count limit/,
+  );
 
   chat.pendingReview = {
     ...review,
@@ -843,6 +868,25 @@ test("project archives carry the world map; published games never do", async () 
   assert.deepEqual(opened.map, map);
   const publicGame = await readGameZip(buildPublicGameZip(data));
   assert.equal(publicGame.map, undefined);
+});
+
+test("a project file that claims creative data is refused by name", async () => {
+  const container = createContainer();
+  container.putResource("logic", 0, assembleLogic("return;", { dictionary: new Map() }).payload);
+  const open = (claim: object) =>
+    readGameZip(
+      buildZip([
+        ...[...container.files].map(([name, bytes]) => ({ name, data: bytes })),
+        { name: "WORDS.TOK", data: new Uint8Array(52) },
+        {
+          name: "PROJECT.JSON",
+          data: JSON.stringify({ format: "monotio.agi.project", version: 1, ...claim }),
+        },
+      ]),
+    );
+  assert.ok((await open({})).project);
+  for (const field of ["creative", "creativeWork"])
+    await assert.rejects(open({ [field]: { version: 1 } }), /cannot carry creative data/);
 });
 
 test("an unreadable MAP.JSON is left out with a warning instead of refusing the import", async () => {

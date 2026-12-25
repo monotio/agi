@@ -90,7 +90,7 @@ test("rename refuses unresolved names, collisions, register spellings and incomp
 test("strict diagnostics include semantic errors which tolerant syntax alone cannot detect", () => {
   const source = "not.a.command(); return;";
   const language = createLogicLanguageSnapshot({ source, ...context });
-  assert.ok(language.diagnostics.some((entry) => /unknown action/.test(entry.message)));
+  assert.ok(language.diagnostics.some((entry) => /There is no action/.test(entry.message)));
   assert.equal(language.diagnostics[0]?.start, 0);
 });
 

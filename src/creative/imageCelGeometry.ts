@@ -56,63 +56,6 @@ export function moveCelRegion(region: Rect, dx: number, dy: number, sheet: Size)
     y: clamp(region.y + dy, 0, sheet.height - region.height),
   };
 }
-export function resizeCelRegion(
-  region: Rect,
-  handle: CelHandle,
-  dx: number,
-  dy: number,
-  sheet: Size,
-  peers: readonly ImageCel[],
-): Rect {
-  let { x, y, width, height } = region;
-  const right = x + width,
-    bottom = y + height;
-  if (handle.includes("w")) {
-    width = snapSize(
-      right - clamp(x + dx, 0, right - 1),
-      peers.map((f) => f.region.width),
-      right,
-    );
-    x = right - width;
-  }
-  if (handle.includes("e"))
-    width = snapSize(
-      width + dx,
-      peers.map((f) => f.region.width),
-      sheet.width - x,
-    );
-  if (handle.includes("n")) {
-    height = snapSize(
-      bottom - clamp(y + dy, 0, bottom - 1),
-      peers.map((f) => f.region.height),
-      bottom,
-    );
-    y = bottom - height;
-  }
-  if (handle.includes("s"))
-    height = snapSize(
-      height + dy,
-      peers.map((f) => f.region.height),
-      sheet.height - y,
-    );
-  return { x, y, width, height };
-}
-export function lockFrameSizes(boxes: readonly CelBox[], size: Size, sheet: Size): CelBox[] {
-  const width = clamp(size.width, 1, sheet.width),
-    height = clamp(size.height, 1, sheet.height);
-  return boxes.map((f) => ({
-    ...f,
-    edited: true,
-    width: Math.min(160, width),
-    height: Math.min(168, height),
-    region: {
-      width,
-      height,
-      x: Math.min(f.region.x, sheet.width - width),
-      y: Math.min(f.region.y, sheet.height - height),
-    },
-  }));
-}
 /** Give found figures the smallest shared crop that contains every figure. */
 export function linkFoundCels(boxes: readonly CelBox[], sheet: Size): CelBox[] {
   if (!boxes.length) return [];

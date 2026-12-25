@@ -19,6 +19,8 @@ export interface ShellBridge {
   startPlaytest(): void;
   /** Open the create-adventure section (registered by CreatePanel). */
   openCreateSection(updateHash?: boolean): void;
+  /** Save and leave the game, as the arrow in the top bar does (registered by GameHeader). */
+  leaveGame(): void;
   /** Close the header's open nav menus (registered by GameHeader). */
   closeNavMenus(restoreFocus?: boolean): void;
   /** Start the recorded walkthrough for a game alias (registered by App.vue). */
@@ -63,6 +65,7 @@ export function createShellBridge(): ShellBridge {
     openAsk: () => {},
     startPlaytest: () => {},
     openCreateSection: () => {},
+    leaveGame: () => {},
     closeNavMenus: () => {},
     startWalkthrough: () => {},
     createButtonEl: () => null,

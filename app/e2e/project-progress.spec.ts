@@ -14,7 +14,7 @@ import {
   gameHint,
   isolateStorage,
   openDeveloperActivity,
-  openLibraryActions,
+  editFromCard,
   progressStorageKey,
   savedGameCard,
   storedAutosave,
@@ -82,8 +82,7 @@ for (const size of [
       await expect(card).toContainText("Updated · starts fresh");
       await expect(card.getByTestId("btn-resume-cached")).toHaveText("Play");
       if (destination === "Create") {
-        await openLibraryActions(page, card);
-        await page.getByTestId("edit-library-game").click();
+        await editFromCard(page, card);
       } else await card.getByTestId("btn-resume-cached").click();
       await expect
         .poll(async () => (await textHook(page)).rows.join(" "))

@@ -1,6 +1,8 @@
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
+  configureAi,
   enterPlayMode,
   isolateStorage,
   openAiSettings,
@@ -11,6 +13,23 @@ import {
 
 /** Everything a provider bills for; saving a new key asks for the model list, which is not. */
 const MODEL_REQUESTS = /\/api\/(openai|anthropic)\/(?!v1\/models\?)/;
+
+/** A saved key leaves its field empty and is named there by its last four characters. */
+async function expectSavedKey(field: Locator, key: string): Promise<void> {
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAttribute("placeholder", `Saved key ends in ${key.slice(-4)}`);
+}
+
+/** The keys this browser has stored. */
+const storedKeys = (page: Page) =>
+  page.evaluate(() => {
+    const { profiles } = JSON.parse(localStorage.getItem("monotio_agi.aiSettings")!) as {
+      profiles: Record<string, { apiKey: string }>;
+    };
+    return Object.fromEntries(
+      Object.entries(profiles).flatMap(([name, { apiKey }]) => (apiKey ? [[name, apiKey]] : [])),
+    );
+  });
 
 test("one shared AI setup preserves the brief and keeps provider keys separate @phone", async ({
   page,
@@ -29,7 +48,7 @@ test("one shared AI setup preserves the brief and keeps provider keys separate @
   await page.getByTestId("shelf-template-custom").click();
   await page.getByTestId("local-create-kind-ai").click();
   await page.getByTestId("template-custom").click();
-  await expect(page.getByTestId("template-custom")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("template-custom")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("local-create-title").fill("The Quiet Observatory");
   await page.getByTestId("custom-adventure-input").fill("Find the missing moon chart.");
   await page.getByTestId("connect-create-ai").click();
@@ -39,7 +58,7 @@ test("one shared AI setup preserves the brief and keeps provider keys separate @
   await dialog.getByTestId("provider-select").selectOption("openai");
   await dialog.getByTestId("model-select").selectOption("gpt-6.2-sol");
   await expect(dialog.getByTestId("effort-select")).toHaveValue("medium");
-  await dialog.getByTestId("api-key-input").fill("test-openai-key");
+  await dialog.getByTestId("api-key-input").fill("test-openai-key-for-1111");
   await dialog.getByTestId("effort-select").selectOption("low");
   await dialog.getByTestId("task-budget").fill("1.23");
   await dialog.getByTestId("ai-settings-save").click();
@@ -53,7 +72,8 @@ test("one shared AI setup preserves the brief and keeps provider keys separate @
   await openAiSettings(page);
   await dialog.getByTestId("provider-select").selectOption("anthropic");
   await expect(dialog.getByTestId("api-key-input")).toHaveValue("");
-  await dialog.getByTestId("api-key-input").fill("test-anthropic-key");
+  await expect(dialog.getByTestId("api-key-input")).not.toHaveAttribute("placeholder");
+  await dialog.getByTestId("api-key-input").fill("test-anthropic-key-for-2222");
   await dialog.getByTestId("effort-select").selectOption("medium");
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog).toBeHidden();
@@ -61,19 +81,23 @@ test("one shared AI setup preserves the brief and keeps provider keys separate @
   await page.getByTestId("create-adventure-close").click();
   await openAiSettings(page);
   await expect(dialog.getByTestId("provider-select")).toHaveValue("anthropic");
-  await expect(dialog.getByTestId("api-key-input")).toHaveValue("test-anthropic-key");
+  await expectSavedKey(dialog.getByTestId("api-key-input"), "test-anthropic-key-for-2222");
   await expect(dialog.getByTestId("effort-select")).toHaveValue("medium");
   await expect(dialog.getByTestId("task-budget")).toHaveValue("1.23");
   await dialog.getByTestId("provider-select").selectOption("openai");
-  await expect(dialog.getByTestId("api-key-input")).toHaveValue("test-openai-key");
+  await expectSavedKey(dialog.getByTestId("api-key-input"), "test-openai-key-for-1111");
   await expect(dialog.getByTestId("effort-select")).toHaveValue("low");
   await dialog.getByTestId("api-key-input").fill("discard-this-edit");
   await dialog.getByTestId("ai-settings-cancel").click();
   await openAiSettings(page);
   await expect(dialog.getByTestId("provider-select")).toHaveValue("anthropic");
   await dialog.getByTestId("provider-select").selectOption("openai");
-  await expect(dialog.getByTestId("api-key-input")).toHaveValue("test-openai-key");
+  await expectSavedKey(dialog.getByTestId("api-key-input"), "test-openai-key-for-1111");
   await expect(dialog.getByTestId("effort-select")).toHaveValue("low");
+  expect(await storedKeys(page)).toEqual({
+    openai: "test-openai-key-for-1111",
+    anthropic: "test-anthropic-key-for-2222",
+  });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(dialog.getByTestId("ai-settings-save")).toBeInViewport();
@@ -199,7 +223,7 @@ test("AI settings settle a pending Agent attachment before saving @webkit-deskto
     await openAiSettings(page);
     const dialog = page.getByTestId("ai-settings-dialog");
     await dialog.getByTestId("provider-select").selectOption("openai");
-    await dialog.getByTestId("api-key-input").fill("test-attachment-key");
+    await dialog.getByTestId("api-key-input").fill("test-attachment-key-for-3333");
     await dialog.getByTestId("effort-select").selectOption("low");
     controller.resolve();
     await attachmentRequested.promise;
@@ -212,7 +236,7 @@ test("AI settings settle a pending Agent attachment before saving @webkit-deskto
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId("agent-message")).toBeEnabled();
     await openAiSettings(page);
-    await expect(dialog.getByTestId("api-key-input")).toHaveValue("test-attachment-key");
+    await expectSavedKey(dialog.getByTestId("api-key-input"), "test-attachment-key-for-3333");
     expect(providerCalls).toBe(0);
   } finally {
     controller.resolve();
@@ -249,7 +273,7 @@ test("a running Agent task refuses settings without publishing the draft @webkit
     await openAiSettings(page);
     const dialog = page.getByTestId("ai-settings-dialog");
     await dialog.getByTestId("provider-select").selectOption("openai");
-    await dialog.getByTestId("api-key-input").fill("test-original-key");
+    await dialog.getByTestId("api-key-input").fill("test-original-key-for-3333");
     await dialog.getByTestId("effort-select").selectOption("low");
     await dialog.getByTestId("ai-settings-save").click();
     await expect(dialog).toBeHidden();
@@ -273,12 +297,14 @@ test("a running Agent task refuses settings without publishing the draft @webkit
     await expect(page.getByTestId("agent-conversation")).toContainText("Read the mural.");
     await expect(page.getByTestId("agent-task-controls")).toBeHidden();
     await openAiSettings(page);
-    await expect(dialog.getByTestId("api-key-input")).toHaveValue("test-original-key");
+    await expectSavedKey(dialog.getByTestId("api-key-input"), "test-original-key-for-3333");
     await dialog.getByTestId("ai-settings-cancel").click();
     await page.getByTestId("agent-message").fill("What else?");
     await page.getByTestId("agent-send").click();
     await expect.poll(() => authorizations.length).toBeGreaterThan(1);
-    expect(authorizations.every((value) => value === "Bearer test-original-key")).toBe(true);
+    expect(authorizations.every((value) => value === "Bearer test-original-key-for-3333")).toBe(
+      true,
+    );
   } finally {
     answer.resolve();
   }
@@ -308,7 +334,7 @@ test("a rejected settings write preserves the next Agent request @webkit-desktop
   await openAiSettings(page);
   const dialog = page.getByTestId("ai-settings-dialog");
   await dialog.getByTestId("provider-select").selectOption("openai");
-  await dialog.getByTestId("api-key-input").fill("test-stored-key");
+  await dialog.getByTestId("api-key-input").fill("test-stored-key-for-3333");
   await dialog.getByTestId("effort-select").selectOption("low");
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog).toBeHidden();
@@ -332,16 +358,16 @@ test("a rejected settings write preserves the next Agent request @webkit-desktop
   });
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog.getByRole("alert")).toBeVisible();
-  await expect(dialog.getByRole("alert")).toContainText("Settings storage refused the write.");
+  await expect(dialog.getByRole("alert")).toContainText("Your browser has no space left.");
   expect(await page.evaluate(() => localStorage.getItem("monotio_agi.aiSettings"))).toBe(saved);
   await dialog.getByTestId("ai-settings-cancel").click();
   await openAiSettings(page);
-  await expect(dialog.getByTestId("api-key-input")).toHaveValue("test-stored-key");
+  await expectSavedKey(dialog.getByTestId("api-key-input"), "test-stored-key-for-3333");
   await dialog.getByTestId("ai-settings-cancel").click();
   await page.getByTestId("agent-message").fill("Where next?");
   await page.getByTestId("agent-send").click();
   await expect.poll(() => authorizations.length).toBeGreaterThan(0);
-  expect(authorizations.every((value) => value === "Bearer test-stored-key")).toBe(true);
+  expect(authorizations.every((value) => value === "Bearer test-stored-key-for-3333")).toBe(true);
 });
 
 test("changing the shared provider affects the next agent request without losing the conversation @phone", async ({
@@ -572,6 +598,36 @@ test("Google Gemini settings persist and stream an agent reply via x-goog-api-ke
   expect(capturedThinking).toEqual({ thinkingLevel: "XHIGH" });
 });
 
+test("a model that a newer one replaced stays with the player who chose it", async ({ page }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  const models = dialog.getByTestId("model-select");
+  const labels = () => models.locator("option").allInnerTexts();
+  expect(await labels()).toEqual(["GPT-6.2 Sol", "GPT-6.3 Astra", "GPT-6.1 Terra", "GPT-6 Luna"]);
+  await models.selectOption("gpt-6.3-astra");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+
+  // The choice an earlier release saved.
+  await page.evaluate(() => {
+    const key = "monotio_agi.aiSettings";
+    localStorage.setItem(key, localStorage.getItem(key)!.replace("gpt-6.3-astra", "gpt-6.2-astra"));
+  });
+  await page.reload();
+  await openAiSettings(page);
+  await expect(models).toHaveValue("gpt-6.2-astra");
+  await models.selectOption("gpt-6.3-astra");
+  expect(await labels()).toContain("GPT-6.2 Astra");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await openAiSettings(page);
+  await expect(models).toHaveValue("gpt-6.3-astra");
+  expect(await labels()).not.toContain("GPT-6.2 Astra");
+});
+
 test("AI settings lets you choose an image provider and model separately from the agent", async ({
   page,
 }) => {
@@ -603,7 +659,7 @@ test("AI settings lets you choose an image provider and model separately from th
     "href",
     "https://aistudio.google.com/apikey",
   );
-  await dialog.getByTestId("image-api-key-input").fill("test-gemini-image-key");
+  await dialog.getByTestId("image-api-key-input").fill("test-gemini-image-key-4444");
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog).toBeHidden();
 
@@ -619,7 +675,7 @@ test("AI settings lets you choose an image provider and model separately from th
   await expect(dialog.getByTestId("provider-select")).toHaveValue("openai");
   await expect(dialog.getByTestId("image-provider-select")).toHaveValue("gemini");
   await expect(dialog.getByTestId("image-model-select")).toHaveValue("gemini-nano-banana-3");
-  await expect(dialog.getByTestId("image-api-key-input")).toHaveValue("test-gemini-image-key");
+  await expectSavedKey(dialog.getByTestId("image-api-key-input"), "test-gemini-image-key-4444");
   await dialog.getByTestId("image-model-select").selectOption("gemini-3-pro-image");
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog).toBeHidden();
@@ -683,14 +739,14 @@ test("a wrong key for one provider does not stop the right key for another", asy
   const provider = dialog.getByTestId("provider-select");
   const key = dialog.getByTestId("api-key-input");
   await provider.selectOption("openai");
-  await key.fill("a-google-key");
+  await key.fill("a-google-key-of-length-5555");
   await dialog.getByTestId("ai-settings-save").click();
   await expect(dialog.getByRole("alert")).toHaveText(
     "OpenAI did not accept this key. Copy it again and save.",
   );
 
   await provider.selectOption("gemini");
-  await key.fill("a-google-key");
+  await key.fill("a-google-key-of-length-5555");
   await dialog.getByTestId("ai-settings-save").click();
   const note = dialog.getByTestId("ai-settings-note");
   await expect(note).toHaveText("Saved. OpenAI did not accept its key, so that key was left out.");
@@ -702,13 +758,14 @@ test("a wrong key for one provider does not stop the right key for another", asy
 
   // What was typed stays in its field until the dialog closes.
   await provider.selectOption("openai");
-  await expect(key).toHaveValue("a-google-key");
+  await expect(key).toHaveValue("a-google-key-of-length-5555");
   await dialog.getByTestId("ai-settings-cancel").click();
   await openAiSettings(page);
   await expect(provider).toHaveValue("gemini");
-  await expect(key).toHaveValue("a-google-key");
+  await expectSavedKey(key, "a-google-key-of-length-5555");
   await provider.selectOption("openai");
   await expect(key).toHaveValue("");
+  await expect(key).not.toHaveAttribute("placeholder");
 });
 
 test("a key that cannot be checked is saved, and the dialog says so until Done @webkit-desktop @phone", async ({
@@ -746,4 +803,297 @@ test("a key that cannot be checked is saved, and the dialog says so until Done @
   await expect(dialog).toBeHidden();
   await openAiSettings(page);
   await expect(dialog.getByTestId("effort-select")).toHaveValue("low");
+});
+
+test("a saved key is never shown, and Remove key forgets it at once @phone", async ({
+  page,
+}, testInfo) => {
+  const phone = testInfo.project.name.includes("iphone");
+  await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  const key = dialog.getByTestId("api-key-input");
+  const image = dialog.getByTestId("image-api-key-input");
+  const openAiKey = "test-openai-key-for-1a2B";
+  const geminiKey = "test-gemini-key-for-3c4D";
+
+  // Show works for what is typed.
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  await dialog.getByTestId("image-provider-select").selectOption("gemini");
+  await key.fill(openAiKey);
+  await expect(key).toHaveAttribute("type", "password");
+  await dialog.getByRole("button", { name: "Show API key" }).click();
+  await expect(key).toHaveAttribute("type", "text");
+  await image.fill(geminiKey);
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+
+  // A saved key is named by its ending, and nothing in the page holds the rest of it.
+  await openAiSettings(page);
+  await expectSavedKey(key, openAiKey);
+  await expectSavedKey(image, geminiKey);
+  await expect(dialog.getByTestId("api-key-toggle")).toHaveCount(0);
+  await expect(dialog.getByTestId("image-api-key-toggle")).toHaveCount(0);
+  const held = () =>
+    page.evaluate(() =>
+      [
+        document.documentElement.outerHTML,
+        ...[...document.querySelectorAll("input")].map((input) => input.value),
+      ].join("\n"),
+    );
+  expect(await held()).not.toMatch(/test-(openai|gemini)-key/);
+  for (const field of [key, image]) {
+    await field.scrollIntoViewIfNeeded();
+    await expect(field).toBeInViewport({ ratio: 1 });
+  }
+  await image.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("image-key-saved.png") });
+  await key.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("key-saved.png") });
+
+  // Typing another key brings Show back, for that key.
+  await key.fill("another");
+  await expect(dialog.getByTestId("api-key-remove")).toHaveCount(0);
+  await expect(key).toHaveAttribute("type", "password");
+  await dialog.getByTestId("api-key-toggle").click();
+  await expect(key).toHaveAttribute("type", "text");
+  await key.fill("");
+
+  // Removing needs no Save, and an unsaved choice beside it stays unsaved.
+  await dialog.getByTestId("effort-select").selectOption("max");
+  await dialog.getByRole("button", { name: "Remove key for OpenAI" }).click();
+  await expect(dialog.getByTestId("api-key-note")).toHaveText(
+    "The key is removed from this browser. To turn it off everywhere, delete it at OpenAI.",
+  );
+  await expect(key).toBeFocused();
+  await expect(key).not.toHaveAttribute("placeholder");
+  await expect(key).toHaveAttribute("type", "password");
+  expect(await storedKeys(page)).toEqual({ gemini: geminiKey });
+  await expect(dialog.getByTestId("effort-select")).toHaveValue("max");
+  expect(await page.evaluate(() => localStorage.getItem("monotio_agi.aiSettings"))).not.toContain(
+    '"max"',
+  );
+  await expect(dialog.getByTestId("ai-settings-save")).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByTestId("api-key-note")).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("key-removed.png") });
+
+  await dialog.getByRole("button", { name: "Remove key for Google Gemini" }).click();
+  await expect(image).toBeFocused();
+  expect(await storedKeys(page)).toEqual({});
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await openAiSettings(page);
+  await expect(key).not.toHaveAttribute("placeholder");
+  await expect(dialog.getByTestId("api-key-note")).toHaveText(
+    "Saved in this browser and sent only to OpenAI with each request. OpenAI bills your account for each request.",
+  );
+});
+
+test("a key removed in one tab is not put back by saving in another", async ({ page, context }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  await dialog.getByTestId("api-key-input").fill("test-openai-key-for-1a2B");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await openAiSettings(page);
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("api-key-remove").click();
+  await expect.poll(() => storedKeys(other)).toEqual({});
+
+  await dialog.getByTestId("effort-select").selectOption("low");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  expect(await storedKeys(page)).toEqual({});
+  await openAiSettings(page);
+  await expect(dialog.getByTestId("effort-select")).toHaveValue("low");
+  await expect(dialog.getByTestId("api-key-input")).not.toHaveAttribute("placeholder");
+});
+
+test("a key removed in one tab stays removed when a save in another ends later", async ({
+  page,
+  context,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-openai-key-for-1a2B" });
+  const asked = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  await page.route("**/api/gemini/v1beta/models?*", async (route) => {
+    asked.resolve();
+    await answer.promise;
+    await route.fulfill({ json: {} });
+  });
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("image-provider-select").selectOption("gemini");
+  await dialog.getByTestId("image-api-key-input").fill("test-gemini-key-for-3c4D");
+  await dialog.getByTestId("ai-settings-save").click();
+  await asked.promise;
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("api-key-remove").click();
+  await expect.poll(() => storedKeys(other)).toEqual({});
+  // The first tab shows it at once, while its own save still waits.
+  await expect(dialog.getByTestId("api-key-input")).not.toHaveAttribute("placeholder");
+
+  answer.resolve();
+  await expect(dialog).toBeHidden();
+  expect(await storedKeys(page)).toEqual({ gemini: "test-gemini-key-for-3c4D" });
+});
+
+test("a task stops when another tab removes its key, and goes on with the key saved there", async ({
+  page,
+  context,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await configureAi(page, { provider: "anthropic", key: "test-first-key-for-1a2B" });
+  await openWorkspaceAgent(page);
+  const keys: (string | undefined)[] = [];
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/anthropic/v1/messages*", async (route) => {
+    if (keys.push(route.request().headers()["authorization"]) === 1) await release.promise;
+    await route
+      .fulfill(
+        providerReply("anthropic", {
+          id: `reply-${keys.length}`,
+          type: "message",
+          role: "assistant",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "A lamp needs a room first." }],
+          usage: { input_tokens: 0, output_tokens: 1 },
+        }),
+      )
+      .catch(() => {}); // The first request was stopped.
+  });
+  await page.getByTestId("agent-message").fill("Add a lamp");
+  await page.getByTestId("agent-send").click();
+  await expect.poll(() => keys.length).toBe(1);
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("api-key-remove").click();
+  const reason = page.getByTestId("agent-pause-reason");
+  await expect(reason).toContainText("Stopped");
+  release.resolve();
+  await page.screenshot({ path: testInfo.outputPath("key-removed-elsewhere.png") });
+  await page.getByTestId("agent-continue").click();
+  await expect(reason).toHaveText(
+    "The Anthropic API key is missing. Add it in AI settings, then try again.",
+  );
+  expect(keys).toHaveLength(1);
+
+  await other.getByTestId("api-key-input").fill("test-second-key-for-5e6F");
+  await other.getByTestId("ai-settings-save").click();
+  await expect(other.getByTestId("ai-settings-dialog")).toBeHidden();
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByText("A lamp needs a room first.")).toBeVisible();
+  expect(keys).toEqual(["Bearer test-first-key-for-1a2B", "Bearer test-second-key-for-5e6F"]);
+});
+
+test("Create with AI stops when another tab removes its key", async ({ page, context }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-openai-key-for-1a2B" });
+  let requests = 0;
+  // No answer comes; the request ends when the task stops.
+  await page.route("**/api/openai/v1/responses", () => void requests++);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-ai").click();
+  await page.getByTestId("template-custom").click();
+  await page.getByRole("textbox", { name: "Your idea" }).fill("Find a blue lantern.");
+  await page.getByTestId("boot-game").click();
+  await expect.poll(() => requests).toBe(1);
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("api-key-remove").click();
+  await expect(page.getByTestId("agent-pause-reason")).toContainText("Stopped");
+  // Nothing was made yet, so there is nothing to wait with.
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByTestId("error-panel")).toContainText(
+    "The OpenAI API key is missing. Add it in AI settings, then try again.",
+  );
+  expect(requests).toBe(1);
+});
+
+test("a waiting task whose key is removed says so and goes on with the next key", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await configureAi(page, { provider: "anthropic", key: "test-first-key-for-1a2B" });
+  await openWorkspaceAgent(page);
+  const keys: (string | undefined)[] = [];
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/anthropic/v1/messages*", async (route) => {
+    if (keys.push(route.request().headers()["authorization"]) === 1) await release.promise;
+    await route
+      .fulfill(
+        providerReply("anthropic", {
+          id: `reply-${keys.length}`,
+          type: "message",
+          role: "assistant",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "A lamp needs a room first." }],
+          usage: { input_tokens: 0, output_tokens: 1 },
+        }),
+      )
+      .catch(() => {}); // The first request was stopped.
+  });
+  await page.getByTestId("agent-message").fill("Add a lamp");
+  await page.getByTestId("agent-send").click();
+  await expect.poll(() => keys.length).toBe(1);
+  await page.getByTestId("agent-stop").click();
+  const reason = page.getByTestId("agent-pause-reason");
+  await expect(reason).toContainText("Stopped");
+  release.resolve();
+
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("api-key-remove").click();
+  await expect(dialog.getByTestId("api-key-note")).toContainText("The key is removed");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(reason).toContainText("Stopped");
+  await expect(page.getByTestId("agent-open-ai-settings")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("waiting-task-key-removed.png") });
+
+  await page.getByTestId("agent-continue").click();
+  await expect(reason).toHaveText(
+    "The Anthropic API key is missing. Add it in AI settings, then try again.",
+  );
+  await expect(page.getByTestId("agent-error")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("waiting-task-key-missing.png") });
+  expect(keys).toHaveLength(1);
+
+  await page.getByTestId("agent-pause-settings").click();
+  await dialog.getByTestId("api-key-input").fill("test-second-key-for-5e6F");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByText("A lamp needs a room first.")).toBeVisible();
+  expect(keys).toEqual(["Bearer test-first-key-for-1a2B", "Bearer test-second-key-for-5e6F"]);
 });

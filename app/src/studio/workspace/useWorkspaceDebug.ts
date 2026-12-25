@@ -82,6 +82,17 @@ export function useWorkspaceDebug(input: {
       remember,
       snapshot: () => snapshot.value,
       profile: input.profile,
+      waits: (logic) =>
+        // An attached debugger ends the recording of a game test.
+        engine.state.recording.active ||
+        !!engine
+          .getProjectSession()
+          ?.drafts()
+          .changes()
+          .some(
+            ({ key, content }) =>
+              key === `logic:${logic}` && content !== snapshot.value?.read(key)?.content,
+          ),
       current: () => !retired && input.creating(),
       reveal: (at) => {
         void reveal(at.logic, at.line);
@@ -91,18 +102,25 @@ export function useWorkspaceDebug(input: {
       },
     }));
   }
+  /** For what goes on without the debugger; the app's own notice says that a part is missing. */
+  function loadQuietly(current?: () => boolean): Promise<WorkspaceDebug | undefined> {
+    return load(current).catch(() => undefined);
+  }
   async function toggleBreakpoint(key: string, line: number, column?: number): Promise<void> {
     const controller = await load();
     if (!controller) return;
-    if (
-      controller.state.epoch &&
-      logicEditors.get(key)?.displayedSource() !== controller.sources.value[key.slice(6)]
-    ) {
-      controller.state.error = "Show running source to set a breakpoint in this build.";
-      editor.open("debug:breakpoints");
-      return;
+    const logic = Number(key.slice(6));
+    const running = controller.state.epoch ? controller.runningSource(logic) : undefined;
+    if (running !== undefined && logicEditors.get(key)?.displayedSource() !== running) {
+      if (controller.stopped.value) {
+        controller.state.error = "Show running source to set a breakpoint in this build.";
+        editor.open("debug:breakpoints");
+        return;
+      }
+      // The lines on screen reach the game with the next Update, and the breakpoints with them.
+      await controller.runNext(controller.stop);
     }
-    await controller.run(() => controller.toggle(Number(key.slice(6)), line, column));
+    await controller.runNext(() => controller.toggle(logic, line, column));
   }
   editor.debugCommand.value = async (action) => {
     if (!input.creating()) return;
@@ -125,12 +143,13 @@ export function useWorkspaceDebug(input: {
     if (debug.value) await debug.value.run(() => debug.value!.setDisabled(disabled));
     else remember(points, disabled);
   };
+  /** Without the debugger's files the game still updates; its breakpoints wait for a reload. */
   async function armRun(current: () => boolean): Promise<void> {
-    if (loading) await loading;
+    if (loading) await loading.catch(() => {});
     if (retired || !current()) return;
     const breakpoints = debug.value?.state.breakpoints ?? points;
     if (!editor.breakpointsDisabled.value && breakpoints.some((point) => point.enabled)) {
-      const controller = await load(current);
+      const controller = await loadQuietly(current);
       if (controller && !retired && current()) await controller.start();
     } else if (debug.value?.state.epoch) await debug.value.stop();
   }
@@ -148,11 +167,13 @@ export function useWorkspaceDebug(input: {
   );
   // On reload the workspace can mount before its project session is attached.
   // Start loading saved breakpoints with that session as their owner.
+  // An edit that goes away counts too: a breakpoint may wait for it.
   watch(
-    snapshot,
-    (current) => {
+    [snapshot, editor.changeCount],
+    ([current]) => {
       if (debug.value) debug.value.refresh();
-      else if (current && points.length && engine.currentGame()?.projectId === project) void load();
+      else if (current && points.length && engine.currentGame()?.projectId === project)
+        void loadQuietly();
     },
     { immediate: true },
   );
@@ -168,7 +189,7 @@ export function useWorkspaceDebug(input: {
   watch(
     editor.selected,
     (key) => {
-      if (key === "problems" || key?.startsWith("debug:")) void load();
+      if (key === "problems" || key?.startsWith("debug:")) void loadQuietly();
     },
     { immediate: true },
   );

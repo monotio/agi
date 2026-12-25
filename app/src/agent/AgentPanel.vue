@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { documentLabel, numberedLabel } from "../../../src/logic/numberedLabels.ts";
-import { STALE_SAVE_MESSAGE, PROJECT_REMOVED_MESSAGE } from "../project/projectTransaction.ts";
+import { STALE_SAVE_MESSAGE } from "../project/projectTransaction.ts";
 import { useProjectLabels } from "../shell/useProjectLabels.ts";
 import UiIcon from "../ui/UiIcon.vue";
 import {
@@ -22,11 +22,11 @@ import AdventureOutline from "../home/AdventureOutline.vue";
 import AgentResult from "./AgentResult.vue";
 import AgentReviewActions from "./AgentReviewActions.vue";
 import { blankAgentOpen } from "./openAgent.ts";
+import { keepDraft, takeDraft } from "./agentDraft.ts";
 import {
   AgentTestReviewChanged,
   borrowWorkspaceAgent,
   type AgentTurnContext,
-  type ReplyFormatter,
 } from "./workspaceAgent.ts";
 import { useReadingPosition } from "../shell/useReadingPosition.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
@@ -53,18 +53,21 @@ import {
   type ReviewOwner,
 } from "./agentRequestOwner.ts";
 import { personWords, type AgentChat } from "../../../src/agent/chats.ts";
+import { withWholeSentence } from "./requestSentence.ts";
 import UiChip from "../ui/UiChip.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import UiKbd from "../ui/UiKbd.vue";
-import UiSegmented from "../ui/UiSegmented.vue";
+import { keyLabel } from "../ui/keyLabel.ts";
 import UiSelect from "../ui/UiSelect.vue";
+import UiSwitch from "../ui/UiSwitch.vue";
 import AgentTaskControls from "../authoring/AgentTaskControls.vue";
 import "./agentPanel.css";
 import { ProviderRequestError, providerFailureDetail } from "./providerFailure.ts";
 import { AgentCancelledError } from "./agentRun.ts";
 import { LlmRefusalError } from "./llmShared.ts";
 import { pauseActions, type PauseActions } from "./agentTaskPresentation.ts";
+import { PROJECT_GIVEN_UP } from "../project/projectOwner.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 /**
@@ -106,10 +109,10 @@ watch(
 );
 const agent = shallowRef<ReturnType<typeof borrowWorkspaceAgent>>();
 const tick = ref(0);
-const input = ref("");
-const readOnly = ref(false);
-const taskContext = ref("");
-const formatReply = shallowRef<ReplyFormatter>();
+/** The game that the unsent message belongs to. */
+let draftProject = engine.getBootedGame()?.projectId;
+const draft = takeDraft(draftProject);
+const { input, readOnly, taskContext, formatReply, contexts } = draft;
 const composer = useTemplateRef("composer");
 let consumedFocusRequest: typeof props.focusRequest;
 watch(
@@ -160,7 +163,6 @@ const chatList = ref(false);
 const settingsOpen = ref(false);
 const addContext = ref(false);
 const pendingContext = ref("");
-const contexts = ref<string[]>([]);
 function appendSelectedContext(): void {
   const value = pendingContext.value;
   pendingContext.value = "";
@@ -198,8 +200,13 @@ const resultReviewReply = computed(() => {
     .filter((line) => !testLines.has(line.trim()))
     .join("\n")
     .trim();
-  return reply === proposal.label ? "" : reply;
+  return [reply, `AI: ${reply}`].includes(proposal.label) ? "" : wholeSentence(message, reply);
 });
+/** The words of a message, with the request behind it no longer cut short. */
+function wholeSentence({ taskId }: { taskId?: string }, text: string): string {
+  const asked = current.value?.messages.find((entry) => entry.request?.id === taskId);
+  return withWholeSentence(text, asked?.text);
+}
 function openResult(message: AgentChat["messages"][number], resource?: string): void {
   resultMessageId.value = message.id;
   resultResource.value = resource;
@@ -497,6 +504,7 @@ async function attach() {
     }
     attachedSession = acquiredSession;
     attachedGame = engine.getBootedGame();
+    draftProject = attachedGame?.projectId;
     off = attached.subscribe(() => {
       tick.value++;
     });
@@ -534,6 +542,10 @@ watch(
   },
   { immediate: true },
 );
+// Another tab removed the key that this task uses.
+watch(settings.aiConfigured, (configured) => {
+  if (!configured && agent.value?.task?.status === "running") agent.value.stop();
+});
 watch(
   () => editor.selected.value,
   (key) => {
@@ -544,6 +556,11 @@ watch(
 const review = computed(() => {
   void tick.value;
   return agent.value?.autoApprove && agent.value.busy ? null : agent.value?.pending();
+});
+/** The message that says its change waits, unless the open review says so itself. */
+const waitingMessageId = computed(() => {
+  const id = review.value?.messageId;
+  return id === resultMessageId.value ? undefined : id;
 });
 watch(review, (value) => {
   selected.value = value?.changes().map((change) => change.key) ?? [];
@@ -559,7 +576,8 @@ const current = computed(() => {
 /** Older versions stored what the app said to the model while it built a game. */
 const visibleMessages = computed(() =>
   current.value?.messages.flatMap((message) => {
-    const text = message.role === "user" ? personWords(message.text) : message.text;
+    const text =
+      message.role === "user" ? personWords(message.text) : wholeSentence(message, message.text);
     return text === message.text ? [message] : text ? [{ ...message, text }] : [];
   }),
 );
@@ -591,12 +609,10 @@ const busy = computed(() => {
   void tick.value;
   return agent.value?.busy ?? false;
 });
-const recoveryError = computed(() =>
-  engine.state.projectRemoved
-    ? PROJECT_REMOVED_MESSAGE
-    : engine.state.staleTab
-      ? STALE_SAVE_MESSAGE
-      : engine.state.powerUp.error,
+const recoveryError = computed(
+  () =>
+    engine.state.projectRemoved ||
+    (engine.state.staleTab ? STALE_SAVE_MESSAGE : engine.state.powerUp.error),
 );
 const canSend = computed(() => {
   void tick.value;
@@ -639,33 +655,36 @@ const autoApprove = computed({
     if (agent.value) agent.value.autoApprove = value;
   },
 });
-const approvalMode = computed({
-  get: () => (autoApprove.value ? "auto" : "review"),
-  set: (value: string) => {
-    autoApprove.value = value === "auto";
-  },
-});
-const approvalModes = computed(() => [
-  {
-    disabled: !agent.value || editor.readOnly.value,
-    value: "review",
-    label: VOCABULARY.review.label,
-    title: VOCABULARY.review.help,
-    testid: "agent-review-mode",
-  },
-  {
-    disabled: !agent.value || editor.readOnly.value,
-    value: "auto",
-    label: VOCABULARY.autoApprove.label,
-    title: VOCABULARY.autoApprove.help,
-    testid: "agent-auto-approve",
-  },
-]);
 const roomName = computed(() => {
   if (engine.state.phase !== "running") return null;
   const room = engine.roomMap.currentRoom.value ?? 0;
   return numberedLabel("room", room, labels.value);
 });
+/** Requests that fit the open game, for a chat that has nothing in it yet. */
+const examples = computed(() => {
+  if (!agent.value || !settings.aiConfigured.value || busy.value || task.value) return [];
+  if (visibleMessages.value?.length) return [];
+  const room = roomName.value;
+  const offered = !room
+    ? [
+        "Build the first room: a beach with a lighthouse.",
+        "Draw a hero with a red hat.",
+        "Plan a small mystery in three rooms.",
+      ]
+    : creating.value && !editor.readOnly.value
+      ? [
+          `Make it night in ${room}.`,
+          `Add a key to ${room} that the player can pick up.`,
+          "Give the hero a red hat.",
+        ]
+      : [`What can I do in ${room}?`, "Where can I go from here?", "Give me a small hint."];
+  // An example takes the place of another one, and never of the creator's own words.
+  return !input.value.trim() || offered.includes(input.value) ? offered : [];
+});
+function useExample(example: string): void {
+  input.value = example;
+  composer.value?.focus();
+}
 /** The selection the agent is looking at; × dismisses it until it changes. */
 const dismissedChip = ref<string>();
 const chip = computed(() => {
@@ -696,7 +715,7 @@ const changedParts = computed(() => {
  */
 function showFailure(cause: unknown) {
   if (cause instanceof AgentCancelledError) return; // Discard has its own notice.
-  const waiting = agent.value?.task?.status === "paused";
+  const waiting = agent.value?.task?.status === "paused" && !openElsewhere();
   error.value = waiting ? "" : cause instanceof Error ? cause.message : String(cause);
   errorOffers.value =
     cause instanceof ProviderRequestError
@@ -707,6 +726,8 @@ function showFailure(cause: unknown) {
   if (waiting || cause instanceof ProviderRequestError)
     engine.logAgent("error", providerFailureDetail(cause));
 }
+/** Another tab that opened the game has its chats and tasks too. */
+const openElsewhere = () => (props.session ?? engine.getProjectSession())?.closed === true;
 async function action(work: () => unknown) {
   error.value = "";
   errorOffers.value = undefined;
@@ -717,11 +738,21 @@ async function action(work: () => unknown) {
     showFailure(cause);
   }
 }
+function assertOpen(): void {
+  if (!openElsewhere()) return;
+  // The blank stage has no Take back.
+  throw new Error(
+    props.session
+      ? "This game is open in another tab. Open it here again to continue."
+      : PROJECT_GIVEN_UP,
+  );
+}
 /** Save the edits in progress and hand the Agent the game as it runs now. */
 async function openTurn(
   referenceIds: readonly string[] = [],
   profileId = runningProfile.value,
 ): Promise<AgentTurnContext> {
+  assertOpen();
   const owner = agent.value;
   const session = props.session ?? engine.getProjectSession();
   const game = engine.getBootedGame();
@@ -1012,6 +1043,7 @@ const offNewChat = commands?.register({
 });
 onBeforeUnmount(() => {
   retired = true;
+  keepDraft(draftProject, draft);
   off?.();
   offApprove?.();
   offSend?.();
@@ -1040,19 +1072,14 @@ onBeforeUnmount(() => {
         class="agent-panel__status"
         data-testid="agent-header-status"
         :title="
-          creating
-            ? `${settings.aiModelLabel.value} · ${autoApprove ? VOCABULARY.autoApprove.label : VOCABULARY.review.label}`
+          creating && autoApprove
+            ? `${settings.aiModelLabel.value} · ${VOCABULARY.autoApprove.label}`
             : settings.aiModelLabel.value
         "
         @click="toggleSettings"
       >
         <span class="agent-panel__status-model">{{ settings.aiModelLabel.value }}</span>
-        <span
-          v-if="creating"
-          class="agent-panel__status-mode"
-          :class="{ 'agent-panel__status-mode--auto': autoApprove }"
-          >{{ autoApprove ? "Auto" : "Review" }}</span
-        >
+        <span v-if="creating && autoApprove" class="agent-panel__status-mode">Auto-apply</span>
       </button>
       <UiIconButton
         icon="history"
@@ -1077,13 +1104,15 @@ onBeforeUnmount(() => {
       />
     </header>
     <div v-if="settingsOpen" class="agent-panel__mode">
-      <UiSegmented
+      <UiSwitch
         v-if="creating"
-        v-model="approvalMode"
+        v-model="autoApprove"
         size="sm"
-        label="Agent changes"
-        :options="approvalModes"
-      />
+        :disabled="!agent || editor.readOnly.value"
+        data-testid="agent-auto-approve"
+      >
+        {{ VOCABULARY.autoApprove.label }}<small>{{ VOCABULARY.autoApprove.help }}</small>
+      </UiSwitch>
       <button
         @click="settings.openAiSettings($event, 'agent')"
         class="agent-panel__model"
@@ -1112,13 +1141,7 @@ onBeforeUnmount(() => {
       >
     </div>
     <nav v-if="chatList" class="agent-panel__chats" aria-label="Chats">
-      <UiButton
-        size="sm"
-        variant="secondary"
-        block
-        :disabled="busy"
-        title="New chat (⌘N)"
-        @click="newChat"
+      <UiButton size="sm" variant="secondary" block :disabled="busy" @click="newChat"
         >New chat</UiButton
       >
       <div
@@ -1144,7 +1167,12 @@ onBeforeUnmount(() => {
           size="sm"
           :disabled="busy"
           :label="`Delete ${chat.title}`"
-          @click="action(() => withoutTask((owner) => owner.deleteChat(chat.id)))"
+          @click="
+            action(() => {
+              assertOpen();
+              return withoutTask((owner) => owner.deleteChat(chat.id));
+            })
+          "
         />
       </div>
     </nav>
@@ -1162,6 +1190,12 @@ onBeforeUnmount(() => {
       @reject="reject"
       @create="shell.setMode('create')"
     />
+    <section v-if="examples.length" class="agent-panel__examples" data-testid="agent-examples">
+      <h3>Try one of these</h3>
+      <button v-for="example in examples" :key="example" type="button" @click="useExample(example)">
+        {{ example }}
+      </button>
+    </section>
     <div
       ref="feed"
       class="agent-panel__feed"
@@ -1201,8 +1235,7 @@ onBeforeUnmount(() => {
           <div v-if="message.id === unanswered" class="agent-panel__checkpoints">
             <UiButton
               size="sm"
-              variant="ghost"
-              class="agent-panel__checkpoint-btn"
+              variant="secondary"
               data-testid="agent-ask-again"
               @click="action(async () => agent?.askAgain(await openTurn()))"
               >Ask again</UiButton
@@ -1211,6 +1244,7 @@ onBeforeUnmount(() => {
           <div
             v-if="
               agent?.reviewOutcome(message.id) ||
+              message.id === waitingMessageId ||
               (message.spend &&
                 (!taskControlsVisible || !message.taskId || message.taskId !== taskRequestId))
             "
@@ -1223,6 +1257,12 @@ onBeforeUnmount(() => {
               "
               data-testid="agent-review-outcome"
               >{{ agent.reviewOutcome(message.id) }}</UiChip
+            >
+            <UiChip
+              v-else-if="message.id === waitingMessageId"
+              tone="warn"
+              data-testid="agent-review-waiting"
+              >Not applied yet</UiChip
             >
             <span
               v-if="
@@ -1250,8 +1290,7 @@ onBeforeUnmount(() => {
             <UiButton
               v-if="agent?.reviewOutcome(message.id) !== 'Undone'"
               size="sm"
-              variant="ghost"
-              class="agent-panel__checkpoint-btn"
+              variant="secondary"
               :disabled="busy || editor.readOnly.value"
               @click="action(() => agent?.undoMessage(message.id))"
               >Undo this</UiButton
@@ -1259,8 +1298,7 @@ onBeforeUnmount(() => {
             <UiButton
               v-else-if="agent.canRedo(message.id)"
               size="sm"
-              variant="ghost"
-              class="agent-panel__checkpoint-btn"
+              variant="secondary"
               data-testid="agent-redo"
               :disabled="busy || editor.readOnly.value"
               @click="action(() => agent?.redoMessage(message.id))"
@@ -1270,159 +1308,6 @@ onBeforeUnmount(() => {
         </article>
       </div>
     </div>
-    <UiButton
-      v-if="!following"
-      size="sm"
-      variant="ghost"
-      data-testid="agent-jump-latest"
-      @click="jumpToLatest"
-      >Jump to latest</UiButton
-    >
-    <p v-if="!settings.aiConfigured.value" class="agent-panel__intro agent-panel__setup">
-      <!-- A disabled button's title never reaches touch or keyboard players, so the sentence
-           itself says when Connect AI works again. -->
-      {{
-        settings.aiSettingsUnavailable.value
-          ? "Connect your AI provider when the Agent finishes."
-          : "Connect your AI provider in Settings to start a task."
-      }}
-      <UiButton
-        size="sm"
-        variant="ghost"
-        data-testid="agent-open-ai-settings"
-        :disabled="settings.aiSettingsUnavailable.value"
-        @click="settings.openAiSettings($event, 'agent')"
-        >Connect AI</UiButton
-      >
-    </p>
-    <div v-if="error || agent?.error || recoveryError" class="agent-panel__error-box">
-      <p class="agent-panel__error" data-testid="agent-error" role="alert">
-        {{ recoveryError || error || agent?.error }}
-      </p>
-      <UiButton
-        v-if="errorOffers?.settings"
-        size="sm"
-        variant="ghost"
-        class="agent-panel__error-action"
-        data-testid="agent-error-settings"
-        @click="settings.openAiSettings($event, 'agent')"
-        >AI settings</UiButton
-      >
-      <UiButton
-        v-if="errorOffers?.activity"
-        size="sm"
-        variant="ghost"
-        class="agent-panel__error-action"
-        data-testid="agent-error-activity"
-        @click="bridge.openDeveloperActivity()"
-        >Open Developer activity</UiButton
-      >
-    </div>
-    <p
-      v-if="agent?.notice.length"
-      class="agent-panel__notice"
-      data-testid="agent-notice"
-      role="status"
-    >
-      {{ agent.notice.join(" ") }}
-    </p>
-    <UiButton
-      v-if="engine.state.staleTab || engine.state.powerUp.offerReload"
-      data-testid="agent-reload"
-      @click="engine.reloadFromStorage()"
-      >Reload game</UiButton
-    >
-    <div v-if="agent?.chatSaveError" class="agent-panel__error" role="status">
-      <p>{{ agent.chatSaveError }}</p>
-      <details v-if="progress.at(-1)">
-        <summary>Details</summary>
-        <p>{{ progress.at(-1) }}</p>
-      </details>
-      <UiButton
-        size="sm"
-        :disabled="busy"
-        data-testid="agent-retry-save"
-        @click="action(() => agent?.retryChatSave())"
-        >Retry save</UiButton
-      >
-    </div>
-    <AgentTaskControls
-      v-if="task && taskControlsVisible"
-      :task="task"
-      :notes="progress"
-      :detail="changedParts"
-      @stop="agent?.stop()"
-      @resume="action(async () => agent?.continue(await openTurn()))"
-      @discard="action(() => agent?.cancel())"
-      @settings="settings.openAiSettings($event, 'agent')"
-      @activity="bridge.openDeveloperActivity()"
-    />
-    <form class="agent-panel__composer" @submit.prevent="send">
-      <PendingReferences
-        :busy
-        :room="engine.state.phase === 'running' ? (engine.roomMap.currentRoom.value ?? 0) : 0"
-        :allow-attach="creating && !readOnly"
-      />
-      <div class="agent-panel__context">
-        <span v-if="!creating || readOnly" data-testid="agent-read-only">Read only</span>
-        <span v-if="roomName" data-testid="agent-current-room">{{ roomName }}</span><span
-          v-if="chip"
-          class="agent-panel__context-selection"
-          data-testid="agent-context-chip"
-          >{{ chip.label
-          }}<button
-            type="button"
-            aria-label="Remove context"
-            title="Remove context"
-            @click="dismissedChip = chip.label"
-          >
-            <UiIcon name="x" :size="16" /></button></span
-        ><button
-          v-for="context in contexts"
-          :key="context"
-          type="button"
-          @click="contexts = contexts.filter((entry) => entry !== context)"
-        >
-          {{ contextName(context) }} <UiIcon name="x" :size="16" /></button
-        ><button type="button" @click="addContext = !addContext">+ Add context</button>
-      </div>
-      <UiSelect
-        v-if="addContext"
-        v-model="pendingContext"
-        size="sm"
-        block
-        class="agent-panel__context-picker"
-        aria-label="Add context"
-        @change="appendSelectedContext"
-      >
-        <option value="">Choose a part</option>
-        <option v-for="part in editor.parts.value" :key="part.id" :value="part.id">
-          {{ part.title }}
-        </option>
-        <option value="Current problems">Current problems</option>
-      </UiSelect>
-      <textarea
-        ref="composer"
-        v-model="input"
-        aria-label="Agent message"
-        :placeholder="creating ? 'Ask or describe a change…' : 'Ask about this game…'"
-        data-testid="agent-message"
-        :rows="review ? 1 : 3"
-        :disabled="!agent && !engine.state.conversationTransitioning"
-      ></textarea>
-      <div class="agent-panel__composer-footer">
-        <UiButton
-          type="submit"
-          size="sm"
-          variant="primary"
-          :disabled="!canSend || !input.trim() || !settings.aiConfigured.value"
-          data-testid="agent-send"
-          >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd
-          v-if="!canManualApprove || Boolean(input.trim())"
-          >⌘↵</UiKbd
-        >
-      </div>
-    </form>
     <section
       v-if="resultMessage"
       class="agent-panel__result"
@@ -1434,23 +1319,29 @@ onBeforeUnmount(() => {
           >Back to chat</UiButton
         >
         <UiChip v-if="resultEarlier" data-testid="agent-earlier-version">Earlier version</UiChip>
+        <UiChip
+          v-if="review?.messageId === resultMessage.id"
+          tone="warn"
+          data-testid="agent-review-waiting"
+          >Not applied yet</UiChip
+        >
+        <AgentReviewActions
+          v-if="review?.messageId === resultMessage.id"
+          :creating
+          :disabled="editor.readOnly.value || busy || !selected.length"
+          :stale="review.stale()"
+          :show-shortcut="canManualApprove && !input.trim()"
+          :clash="clashNames"
+          :held-back="reviewClash?.automatic ?? false"
+          @apply="approve()"
+          @apply-and-choose="approve(true)"
+          @cancel="cancelClash"
+          @reject="reject"
+          @create="shell.setMode('create')"
+        />
       </header>
-      <AgentReviewActions
-        v-if="review?.messageId === resultMessage.id"
-        :creating
-        :disabled="editor.readOnly.value || busy || !selected.length"
-        :stale="review.stale()"
-        :show-shortcut="canManualApprove && !input.trim()"
-        :clash="clashNames"
-        :held-back="reviewClash?.automatic ?? false"
-        @apply="approve()"
-        @apply-and-choose="approve(true)"
-        @cancel="cancelClash"
-        @reject="reject"
-        @create="shell.setMode('create')"
-      />
       <div class="agent-panel__result-content">
-        <h3>{{ resultReview?.label ?? "Result" }}</h3>
+        <h3>{{ resultReview ? wholeSentence(resultMessage, resultReview.label) : "Result" }}</h3>
         <AgentReply
           v-if="resultMessage.testReport"
           :text="resultMessage.testReport"
@@ -1515,5 +1406,165 @@ onBeforeUnmount(() => {
         <p v-else>Preview unavailable for this result.</p>
       </div>
     </section>
+    <UiButton
+      v-if="!following"
+      size="sm"
+      variant="ghost"
+      class="agent-panel__jump"
+      data-testid="agent-jump-latest"
+      @click="jumpToLatest"
+      >Jump to latest</UiButton
+    >
+    <p v-if="!settings.aiConfigured.value" class="agent-panel__intro agent-panel__setup">
+      <!-- A disabled button's title never reaches touch or keyboard players, so the sentence
+           itself says when Connect AI works again. -->
+      {{
+        settings.aiSettingsUnavailable.value
+          ? "Connect your AI provider when the Agent finishes."
+          : "Connect your AI provider in Settings to start a task."
+      }}
+      <UiButton
+        size="sm"
+        variant="primary"
+        data-testid="agent-open-ai-settings"
+        :disabled="settings.aiSettingsUnavailable.value"
+        @click="settings.openAiSettings($event, 'agent')"
+        >Connect AI</UiButton
+      >
+    </p>
+    <div v-if="error || agent?.error || recoveryError" class="agent-panel__error-box">
+      <p class="agent-panel__error" data-testid="agent-error" role="alert">
+        {{ recoveryError || error || agent?.error }}
+      </p>
+      <UiButton
+        v-if="errorOffers?.settings"
+        size="sm"
+        variant="ghost"
+        class="agent-panel__error-action"
+        data-testid="agent-error-settings"
+        @click="settings.openAiSettings($event, 'agent')"
+        >AI settings</UiButton
+      >
+      <UiButton
+        v-if="errorOffers?.activity"
+        size="sm"
+        variant="ghost"
+        class="agent-panel__error-action"
+        data-testid="agent-error-activity"
+        @click="bridge.openDeveloperActivity()"
+        >Open Developer activity</UiButton
+      >
+    </div>
+    <p
+      v-if="agent?.notice.length"
+      class="agent-panel__notice"
+      data-testid="agent-notice"
+      role="status"
+    >
+      {{ agent.notice.join(" ") }}
+    </p>
+    <UiButton
+      v-if="engine.state.staleTab || engine.state.powerUp.offerReload"
+      data-testid="agent-reload"
+      @click="engine.reloadFromStorage()"
+      >Reload game</UiButton
+    >
+    <div v-if="agent?.chatSaveError" class="agent-panel__error" role="status">
+      <p>{{ agent.chatSaveError }}</p>
+      <details v-if="progress.at(-1)">
+        <summary>Details</summary>
+        <p>{{ progress.at(-1) }}</p>
+      </details>
+      <UiButton
+        size="sm"
+        :disabled="busy"
+        data-testid="agent-retry-save"
+        @click="action(() => agent?.retryChatSave())"
+        >Retry save</UiButton
+      >
+    </div>
+    <AgentTaskControls
+      v-if="task && taskControlsVisible"
+      :task="task"
+      :notes="progress"
+      :detail="changedParts"
+      @stop="agent?.stop()"
+      @resume="action(async () => agent?.continue(await openTurn()))"
+      @discard="
+        action(() => {
+          assertOpen();
+          return agent?.cancel();
+        })
+      "
+      @settings="settings.openAiSettings($event, 'agent')"
+      @activity="bridge.openDeveloperActivity()"
+    />
+    <form class="agent-panel__composer" @submit.prevent="send">
+      <PendingReferences
+        :busy
+        :project="engine.getBootedGame()?.projectId"
+        :room="engine.state.phase === 'running' ? (engine.roomMap.currentRoom.value ?? 0) : 0"
+        :allow-attach="creating && !readOnly"
+      />
+      <div class="agent-panel__context">
+        <span v-if="!creating || readOnly" data-testid="agent-read-only">Read only</span>
+        <span v-if="roomName" data-testid="agent-current-room">{{ roomName }}</span><span
+          v-if="chip"
+          class="agent-panel__context-selection"
+          data-testid="agent-context-chip"
+          >{{ chip.label
+          }}<button
+            type="button"
+            aria-label="Remove context"
+            title="Remove context"
+            @click="dismissedChip = chip.label"
+          >
+            <UiIcon name="x" :size="16" /></button></span
+        ><button
+          v-for="context in contexts"
+          :key="context"
+          type="button"
+          @click="contexts = contexts.filter((entry) => entry !== context)"
+        >
+          {{ contextName(context) }} <UiIcon name="x" :size="16" /></button
+        ><button type="button" @click="addContext = !addContext">+ Add context</button>
+      </div>
+      <UiSelect
+        v-if="addContext"
+        v-model="pendingContext"
+        size="sm"
+        block
+        class="agent-panel__context-picker"
+        aria-label="Add context"
+        @change="appendSelectedContext"
+      >
+        <option value="">Choose a part</option>
+        <option v-for="part in editor.parts.value" :key="part.id" :value="part.id">
+          {{ part.title }}
+        </option>
+        <option value="Current problems">Current problems</option>
+      </UiSelect>
+      <textarea
+        ref="composer"
+        v-model="input"
+        aria-label="Agent message"
+        :placeholder="creating ? 'Ask or describe a change…' : 'Ask about this game…'"
+        data-testid="agent-message"
+        :rows="review ? 1 : 3"
+        :disabled="!agent && !engine.state.conversationTransitioning"
+      ></textarea>
+      <div class="agent-panel__composer-footer">
+        <UiButton
+          type="submit"
+          size="sm"
+          variant="primary"
+          :disabled="!canSend || !input.trim() || !settings.aiConfigured.value"
+          data-testid="agent-send"
+          >{{ busy ? "Send next step" : "Send" }}</UiButton><UiKbd
+          v-if="!canManualApprove || Boolean(input.trim())"
+          >{{ keyLabel("Mod+Enter") }}</UiKbd
+        >
+      </div>
+    </form>
   </section>
 </template>

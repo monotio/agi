@@ -32,10 +32,10 @@ export function reachedLengthLimit(error: unknown): boolean {
 }
 
 export const STOPPED = "Stopped. Your work is kept.";
-/** A page that closed or crashed while the task worked. */
+/** A page that closed, crashed or gave its game to another tab while the task worked. */
 export const CLOSED_PAUSE: TaskPause = {
   kind: "closed",
-  reason: "The page closed before this finished.",
+  reason: "This stopped before it finished. Your work is kept.",
 };
 export const LENGTH_PAUSE: TaskPause = {
   kind: "length",

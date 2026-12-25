@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /**
  * The one Download dialog: Project file (the private backup, including drafts)
- * first, Playable game (the standard Sierra AGI archive to share) second, plus a
- * conditional alert only when compiled LOGIC exits actually target unbuilt rooms.
+ * first, Playable game (the standard Sierra AGI archive to share) second, Source files
+ * (that game with its text, for other AGI tools) last, plus a conditional alert only
+ * when compiled LOGIC exits actually target unbuilt rooms.
  */
 import { computed, watch } from "vue";
 import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
+import type { DownloadKind } from "../library/downloadName.ts";
 import UiButton from "../ui/UiButton.vue";
 import UiBanner from "../ui/UiBanner.vue";
 import UiDialog from "../ui/UiDialog.vue";
@@ -22,7 +24,7 @@ const {
 } = defineProps<{
   /** The game's name, shown under the Download heading. */
   title: string;
-  /** A download is running: both choices disable until it finishes. */
+  /** A download is running: every choice disables until it finishes. */
   busy: boolean;
   /** Compiled LOGIC `new.room` exits targeting absent rooms. */
   unbuiltExits?: readonly UnbuiltRoomExit[];
@@ -36,13 +38,34 @@ const {
   testId?: string;
 }>();
 const emit = defineEmits<{
-  /** `project` picks the project file; otherwise the playable game. */
-  choose: [project: boolean];
+  choose: [kind: DownloadKind];
   /** Open the Agent with a targeted request to seal unbuilt room exits. */
   sealExits: [];
   closed: [];
 }>();
 const open = defineModel<boolean>("open", { required: true });
+
+const CHOICES: readonly { kind: DownloadKind; testId: string; name: string; about: string }[] = [
+  {
+    kind: "project",
+    testId: "download-library-game",
+    name: "Project file",
+    about: "Private backup with your drafts, saves, chats and history.",
+  },
+  {
+    kind: "game",
+    testId: "export-library-game",
+    name: "Playable game",
+    about:
+      "Share this one. Standard Sierra AGI files from your last update, for a Sierra interpreter or modern engine.",
+  },
+  {
+    kind: "source",
+    testId: "download-source-files",
+    name: "Source files",
+    about: "For other AGI tools. The playable game, with its LOGIC, words and objects as text.",
+  },
+];
 
 const missingRooms = computed(() => {
   const unique = [...new Set(unbuiltExits.map((exit) => exit.to))].sort((a, b) => a - b);
@@ -79,37 +102,21 @@ watch(
     <p class="download-subtitle">{{ title }}</p>
     <div class="download-choices">
       <button
-        type="button"
-        class="download-choice download-choice--primary"
-        data-testid="download-library-game"
-        :disabled="busy"
-        @click="emit('choose', true)"
-      >
-        <span class="download-choice__body">
-          <span class="download-choice__head">
-            <strong>Project file</strong>
-            <span class="download-choice__format">ZIP</span>
-          </span>
-          <small>Private backup with your drafts, saves, chats and history.</small>
-        </span>
-        <UiIcon name="download" :size="18" class="download-choice__icon" />
-      </button>
-      <button
+        v-for="choice in CHOICES"
+        :key="choice.kind"
         type="button"
         class="download-choice"
-        data-testid="export-library-game"
+        :class="{ 'download-choice--primary': choice.kind === 'project' }"
+        :data-testid="choice.testId"
         :disabled="busy"
-        @click="emit('choose', false)"
+        @click="emit('choose', choice.kind)"
       >
         <span class="download-choice__body">
           <span class="download-choice__head">
-            <strong>Playable game</strong>
+            <strong>{{ choice.name }}</strong>
             <span class="download-choice__format">ZIP</span>
           </span>
-          <small>
-            Share this one. Standard Sierra AGI files from your last update, for a Sierra
-            interpreter or modern engine.
-          </small>
+          <small>{{ choice.about }}</small>
         </span>
         <UiIcon name="download" :size="18" class="download-choice__icon" />
       </button>

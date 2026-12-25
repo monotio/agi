@@ -1,4 +1,5 @@
 import { waitUntil } from "./async.ts";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reactive } from "vue";
@@ -18,11 +19,7 @@ import { saveTests } from "../src/authoring/saveTests.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import * as authoringStack from "../src/agent/authoringStack.ts";
-import {
-  AUTHORING_LOAD_FAILED,
-  AuthoringLoadError,
-  type AuthoringLoader,
-} from "../src/agent/authoringLoader.ts";
+import { AUTHORING_LOAD_FAILED, type AuthoringLoader } from "../src/agent/authoringLoader.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
@@ -40,12 +37,10 @@ import {
   commitProject,
 } from "../src/project/gameStorage.ts";
 import { createContainer, openContainer } from "../../src/container/container.ts";
-import { createWorldDraft, draftAddRoom } from "../../src/agent/worldPlan.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
-import type { DecodedImage } from "../src/references/referenceArt.ts";
-import { base64ToBytes, bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../src/project/bytes.ts";
 import { resourceSetHint } from "../../src/agent/authoringState.ts";
 import type { HistoryBoot } from "../../src/agent/history.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
@@ -455,121 +450,7 @@ for (const reopened of [false, true]) {
   });
 }
 
-test("an old Ask result cannot publish into a new session after reset", async () => {
-  const pending = Promise.withResolvers<string>();
-  const ui = {
-    phase: "running" as const,
-    powerUp: createMockPowerUp(),
-    agentTask: null,
-    agentLog: [],
-    profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
-  };
-  ui.powerUp.mode = "ask";
-  const controller = useAuthoringController({
-    state: ui,
-    getWorker: () => null,
-    query: async <T>() => null as T,
-    logAgent: () => {},
-    readFrames: async () => [],
-    pauseEngine: () => {},
-    resumeEngine: () => {},
-    getBootedGame: () => null,
-    setBootedGame: () => {},
-    flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-    awaitPatched: ackPatch,
-  });
-  const author = AgentSession.fromAuthoredData(
-    mockConfig,
-    () => {},
-    Object.fromEntries(createContainer().files),
-    [],
-  );
-  author.runAsk = () => pending.promise;
-  controller.setSession(author);
-  const result = controller.submitPowerUp("Where next?");
-  controller.resetSession();
-  ui.powerUp.messages = [];
-  ui.powerUp.busy = true;
-  pending.resolve("An answer from the old game.");
-  await result;
-  assert.deepEqual(ui.powerUp.messages, []);
-  assert.equal(ui.powerUp.busy, true);
-  assert.equal(ui.powerUp.chatSaveError, "");
-});
-
-for (const outcome of ["saved", "rejected"] as const) {
-  test(`a retired Play Ask save cannot overwrite the next game's UI when ${outcome}`, async (t) => {
-    installLocalStorageMock(t);
-    const projectId = testProjectId(`ask-retired-save-${outcome}`);
-    const files = createTestFiles();
-    await saveAuthoredGame(projectId, { title: "Old game", files, words: [] });
-    const game: BootedGame = {
-      installed: false,
-      projectId,
-      title: "Old game",
-      files,
-      words: [],
-      revision: await gameRevision(files),
-    };
-    const ui = {
-      phase: "running" as const,
-      powerUp: createMockPowerUp(),
-      agentTask: null,
-      agentLog: [],
-      profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
-    };
-    ui.powerUp.mode = "ask";
-    const controller = useAuthoringController({
-      state: ui,
-      getWorker: () => null,
-      query: async <T>() => null as T,
-      logAgent: () => {},
-      readFrames: async () => [],
-      pauseEngine: () => {},
-      resumeEngine: () => {},
-      getBootedGame: () => game,
-      setBootedGame: () => {},
-      flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
-      awaitPatched: ackPatch,
-    });
-    const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
-    author.runAsk = async () => "Read the sign.";
-    controller.setSession(author);
-    let retired = false;
-    const set = records.set.bind(records);
-    const write = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
-      assert.equal(ui.powerUp.reply, "Read the sign.");
-      controller.resetSession();
-      retired = true;
-      ui.powerUp.chatSaveError = "The next conversation needs saving.";
-      ui.powerUp.error = "The next game's notice.";
-      ui.powerUp.busy = true;
-      if (outcome === "rejected") throw new ResourceCommitError("stale", "Old game changed.");
-      return set(key, value);
-    });
-    try {
-      await controller.submitPowerUp("Where next?");
-      assert.equal(retired, true);
-      assert.equal(ui.powerUp.chatSaveError, "The next conversation needs saving.");
-      assert.equal(ui.powerUp.error, "The next game's notice.");
-      assert.equal(ui.powerUp.offerReload, false);
-      assert.equal(ui.powerUp.busy, true);
-    } finally {
-      write.mock.restore();
-      await clearCachedGame(projectId);
-    }
-  });
-}
-
-test("openPowerUp enters remix mode, pauses engine, and queries room", async () => {
+test("opening the Agent pauses the game and names its room", async () => {
   const powerUp = createMockPowerUp();
   let paused = false;
 
@@ -737,7 +618,7 @@ for (const outcome of [
   });
 }
 
-test("remixNeedsSave flag transitions cleanly and resetSession cancels active task", () => {
+test("resetSession cancels the session's waiting task", async () => {
   const powerUp = createMockPowerUp();
   const controller = useAuthoringController({
     state: {
@@ -763,11 +644,16 @@ test("remixNeedsSave flag transitions cleanly and resetSession cancels active ta
     awaitPatched: ackPatch,
   });
 
-  assert.equal(controller.isRemixNeedsSave(), false);
-  controller.setRemixNeedsSave(true);
-  assert.equal(controller.isRemixNeedsSave(), true);
+  const author = AgentSession.fromAuthoredData(mockConfig, () => {}, createTestFiles(), []);
+  controller.setSession(author);
+  const task = author.task.run(async () => {
+    author.task.pause("Waiting.");
+    await author.task.checkpoint(false);
+  });
+  const cancelled = assert.rejects(task, /cancel/i);
+  await waitUntil(() => author.task.snapshot().status === "paused", "the task did not pause");
   controller.resetSession();
-  assert.equal(controller.isRemixNeedsSave(), false);
+  await cancelled;
   assert.equal(controller.getSession(), null);
 });
 
@@ -1380,6 +1266,94 @@ test("handleRoomAuthoring shows recovery and sets needsConfig when credentials a
   await clearCachedGame(projectId);
 });
 
+test("a room lives in this page only from its first request until it is saved, discarded or refused", async (t) => {
+  installLocalStorageMock(t);
+  const projectId = testProjectId("room-in-this-tab");
+  const files = createTestFiles();
+  await saveAuthoredGame(projectId, {
+    title: "Room in this tab",
+    provider: "stub",
+    model: "offline-stub",
+    files,
+    words: [],
+    roomGeneration: true,
+  });
+  const game: BootedGame = {
+    installed: false,
+    projectId,
+    title: "Room in this tab",
+    revision: await gameRevision(files),
+    files,
+    words: [],
+  };
+  const state = {
+    phase: "running" as const,
+    powerUp: createMockPowerUp(),
+    agentTask: null,
+    agentLog: [],
+    profile: "2.936",
+    worldTick: 0,
+    planDurableRev: "",
+    roomGeneration: null as { room: number; busy: boolean; error: string } | null,
+  };
+  const [replied, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const controller = useAuthoringController({
+    state,
+    getWorker: () => null,
+    async query<T>(): Promise<T> {
+      await answered.promise;
+      throw new Error("The game did not answer.");
+    },
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: () => {},
+    resumeEngine: () => {},
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+    configForGame: (_p, config) => config,
+    getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
+  });
+  assert.equal(controller.unsavedRoom(), null);
+
+  // The hero walks into it. The room that failed waits for Retry or Discard.
+  const agent = {
+    async handle(): Promise<string> {
+      await replied.promise;
+      throw new Error("The reply was cut off.");
+    },
+  };
+  const walked = controller.handleRoomAuthoring(
+    { op: "room", context: { room: 2 } },
+    agent,
+    () => {},
+  );
+  assert.equal(controller.unsavedRoom(), "building");
+  replied.resolve();
+  await waitUntil(() => !!state.roomGeneration?.error, "the room never waited for the player");
+  assert.equal(controller.unsavedRoom(), "waiting");
+  controller.stopRoomGeneration();
+  await walked;
+  assert.equal(controller.unsavedRoom(), null);
+
+  // The World map starts it. Discard ends the build, and that is no error.
+  const discarded = controller.buildRoomFromMap(2, 1, []);
+  assert.equal(state.roomGeneration?.room, 2, "the room's card shows it");
+  controller.stopRoomGeneration();
+  await discarded;
+  assert.equal(controller.unsavedRoom(), null);
+
+  const built = controller.buildRoomFromMap(2, 1, []);
+  assert.equal(controller.unsavedRoom(), "building");
+  answered.resolve();
+  await assert.rejects(built, /did not answer/);
+  assert.equal(controller.unsavedRoom(), null);
+  await clearCachedGame(projectId);
+});
+
 test("handleRoomAuthoring stops without authoring when roomGeneration is false", async (t) => {
   installLocalStorageMock(t);
   const projectId = testProjectId("imported-public-proj");
@@ -1519,7 +1493,6 @@ async function openReferenceProject(
   t: { after: (fn: () => void) => void },
   name: string,
   write?: Parameters<typeof openProjectSession>[0]["write"],
-  runtime?: ReturnType<typeof remixHarness>,
 ) {
   const projectId = testProjectId(name);
   // Registered before the storage mock, so cleanup runs while it is installed.
@@ -1574,9 +1547,9 @@ async function openReferenceProject(
       worldTick: 0,
       planDurableRev: "",
     },
-    getWorker: () => runtime?.worker ?? null,
+    getWorker: () => null,
     getProjectSession: () => project,
-    query: runtime?.query ?? (async <T>() => null as T),
+    query: async <T>() => null as T,
     logAgent: () => {},
     readFrames: async () => [],
     pauseEngine: () => {},
@@ -1677,311 +1650,6 @@ test("a reference attached after another tab saved the project refuses like othe
   assert.deepEqual((await loadAuthoredGame(projectId))!.references, []);
 });
 
-/** A decoded upload without DOM: 64x12, magenta key, one figure per cell. */
-function decodedSheet(): DecodedImage {
-  const width = 64;
-  const height = 12;
-  const rgba = new Uint8Array(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const cell = Math.floor(x / 16);
-      const lx = x - cell * 16;
-      const figure = lx >= 5 && lx < 11 && y >= 2;
-      rgba.set(figure ? [0xff, 0, 0, 0xff] : [0xff, 0, 0xff, 0xff], (y * width + x) * 4);
-    }
-  }
-  return { width, height, rgba, mime: "image/png", bytes: Uint8Array.of(1, 2, 3) };
-}
-
-test("commitStagedView refuses a busy turn and a moved durable base, then commits once", async (t) => {
-  installLocalStorageMock(t);
-  const projectId = testProjectId("keep-staged-view");
-  const files = createTestFiles();
-  await saveAuthoredGame(projectId, {
-    title: "Keep staged",
-    provider: "stub",
-    model: "offline-stub",
-    files,
-    words: [],
-  });
-  const revision = await gameRevision(files);
-  const game: BootedGame = {
-    installed: false,
-    projectId,
-    title: "Keep staged",
-    revision,
-    files,
-    words: [],
-  };
-  const powerUp = createMockPowerUp();
-  const patches: { type: string; resources?: { kind: string; num: number }[] }[] = [];
-  const worker = {
-    postMessage: (message: { type: string; resources?: { kind: string; num: number }[] }) =>
-      patches.push(message),
-  } as unknown as Worker;
-  const controller = useAuthoringController({
-    state: {
-      phase: "running",
-      powerUp,
-      agentTask: null,
-      agentLog: [],
-      profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
-    },
-    getWorker: () => worker,
-    query: async <T>(type: string): Promise<T> => {
-      if (type === "exportFiles") return files as T;
-      return null as T;
-    },
-    logAgent: () => {},
-    readFrames: async () => [],
-    pauseEngine: () => {},
-    resumeEngine: () => {},
-    getBootedGame: () => game,
-    setBootedGame: () => {},
-    flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-    awaitPatched: ackPatch,
-  });
-
-  const reference = await controller.attachCharacterReference(
-    [{ decoded: decodedSheet(), facing: "right" }],
-    { poses: 4 },
-    0,
-    "hero",
-  );
-  const stagedPayload = base64ToBytes(reference.staged!.payload);
-
-  // A running turn owns the session — the commit refuses and the offer survives.
-  powerUp.busy = true;
-  await assert.rejects(controller.commitStagedView(reference.id), /current agent turn/);
-  assert.equal(patches.length, 0);
-  powerUp.busy = false;
-
-  // A second writer moved the durable project since boot — the commit refuses and
-  // the offer survives for a reloaded game to take.
-  const moved = createTestFiles();
-  const movedContainer = openContainer(new Map(Object.entries(moved)));
-  movedContainer.putResource(
-    "logic",
-    2,
-    assembleLogic("return;", { dictionary: new Map() }).payload,
-  );
-  const movedFiles = Object.fromEntries(movedContainer.files);
-  assert.equal(await updateAuthoredGameFiles(projectId, movedFiles), true);
-  await assert.rejects(controller.commitStagedView(reference.id), /changed elsewhere/);
-  assert.equal(patches.length, 0);
-  assert.ok((await controller.listReferences())[0]?.staged, "staged offer must survive");
-
-  // Restore the booted base and keep: the staged view lands in the project,
-  // the worker gets the patch, and the stored offer is spent.
-  assert.equal(await updateAuthoredGameFiles(projectId, files), true);
-  await controller.commitStagedView(reference.id);
-  const stored = await loadAuthoredGame(projectId);
-  const storedContainer = openContainer(new Map(Object.entries(stored!.files)));
-  assert.deepEqual(storedContainer.getResource("view", 0), stagedPayload);
-  assert.equal(stored!.references?.[0]?.staged, undefined);
-  // The patch, then the tape's authoring checkpoint naming the kept source.
-  assert.deepEqual(
-    patches.map((p) => p.type),
-    ["patch", "authoring"],
-  );
-  assert.deepEqual(
-    patches[0]?.resources?.map(({ kind, num }) => [kind, num]),
-    [["view", 0]],
-  );
-  await clearCachedGame(projectId);
-});
-
-for (const withSession of [false, true]) {
-  test(`A commit owns its base through export and persistence (session: ${withSession})`, async (t) => {
-    installLocalStorageMock(t);
-    const projectId = testProjectId(`keep-race-${withSession}`);
-    const files = createTestFiles();
-    await saveAuthoredGame(projectId, {
-      title: "Keep race",
-      provider: "stub",
-      model: "offline-stub",
-      files,
-      words: [],
-    });
-    let game: BootedGame = {
-      installed: false,
-      projectId,
-      title: "Keep race",
-      revision: await gameRevision(files),
-      files,
-      words: [],
-    };
-    const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
-    const before = author.resourceSet();
-    const powerUp = createMockPowerUp();
-    const posts: { type: string }[] = [];
-    const worker = {
-      postMessage: (message: { type: string }) => posts.push(message),
-    } as unknown as Worker;
-    let duringExport: () => Promise<void> = async () => {};
-    const controller = useAuthoringController({
-      state: {
-        phase: "running",
-        powerUp,
-        agentTask: null,
-        agentLog: [],
-        profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
-      },
-      getWorker: () => worker,
-      query: async <T>(type: string): Promise<T> => {
-        assert.equal(type, "exportFiles");
-        await duringExport();
-        return game.files as T;
-      },
-      logAgent: () => {},
-      readFrames: async () => [],
-      pauseEngine: () => {},
-      resumeEngine: () => {},
-      getBootedGame: () => game,
-      setBootedGame: (next) => {
-        game = next!;
-      },
-      flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
-      awaitPatched: ackPatch,
-    });
-    if (withSession) controller.setSession(author);
-    const reference = await controller.attachCharacterReference(
-      [{ decoded: decodedSheet(), facing: "right" }],
-      { poses: 4 },
-      0,
-      "hero",
-    );
-    const moved = openContainer(new Map(Object.entries(files)));
-    moved.putResource("logic", 2, assembleLogic("return;", { dictionary: new Map() }).payload);
-    duringExport = async () => {
-      assert.equal(await updateAuthoredGameFiles(projectId, Object.fromEntries(moved.files)), true);
-    };
-    await assert.rejects(controller.commitStagedView(reference.id), /changed|save/i);
-    assert.equal(author.resourceSet(), before);
-    assert.equal(game.files, files);
-    assert.equal(posts.length, 0);
-    const stored = (await loadAuthoredGame(projectId))!;
-    assert.ok(openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2));
-    assert.ok(stored.references?.[0]?.staged);
-    assert.equal(powerUp.busy, false);
-
-    await updateAuthoredGameFiles(projectId, files);
-    const beforeRecreation = (await loadAuthoredGame(projectId))!;
-    game.historyLifetime = await readHistoryLifetime(projectId);
-    duringExport = async () => {
-      await clearCachedGame(projectId);
-      const replacement = {
-        ...beforeRecreation,
-        title: "Replacement project",
-        files: Object.fromEntries(moved.files),
-      };
-      for (let generation = 0; generation < beforeRecreation.generation!; generation++)
-        assert.equal(await saveAuthoredGame(projectId, replacement), true);
-      assert.equal((await loadAuthoredGame(projectId))!.generation, beforeRecreation.generation);
-      assert.notEqual(await readHistoryLifetime(projectId), game.historyLifetime);
-    };
-    await assert.rejects(controller.commitStagedView(reference.id), /changed|save/i);
-    const replacement = (await loadAuthoredGame(projectId))!;
-    assert.equal(replacement.title, "Replacement project");
-    assert.ok(openContainer(new Map(Object.entries(replacement.files))).getResource("logic", 2));
-    assert.ok(replacement.references?.[0]?.staged);
-    assert.equal(author.resourceSet(), before);
-    assert.equal(posts.length, 0);
-
-    // Even identical bytes in the replacement cannot revive the old boot's ownership.
-    await updateAuthoredGameFiles(projectId, files);
-    duringExport = async () => assert.fail("an obsolete boot must refuse before export");
-    await assert.rejects(controller.commitStagedView(reference.id), /changed|removed/i);
-    game.historyLifetime = await readHistoryLifetime(projectId);
-    duringExport = async () => {
-      assert.equal(powerUp.busy, true, "A commit reserves the controller before exporting");
-      await assert.rejects(controller.commitStagedView(reference.id), /current agent turn/);
-      if (withSession) {
-        await assert.rejects(author.runPowerUp("change it", 1), /keeping a staged view/i);
-        assert.throws(() => author.holdAdoption("rewind"), /keeping a staged view/i);
-        const draft = createWorldDraft(author.state.authoring.world);
-        assert.equal(draftAddRoom(draft, 99, "Concurrent room", ""), null);
-        assert.equal(author.commitPlanDraft(draft).status, "invalid");
-        assert.equal(author.state.authoring.world.rooms["99"], undefined);
-      }
-    };
-    const originalSet = records.set.bind(records);
-    t.mock.method(records, "set", (key: string, value: unknown) => {
-      if (key === projectId) throw new DOMException("Quota injected", "QuotaExceededError");
-      return originalSet(key, value);
-    });
-    await assert.rejects(controller.commitStagedView(reference.id), /save/i);
-    assert.equal(author.resourceSet(), before, "failed persistence cannot mutate the live session");
-    assert.equal(posts.length, 0);
-    assert.ok((await loadAuthoredGame(projectId))!.references?.[0]?.staged);
-    assert.equal(powerUp.busy, false);
-    assert.equal(author.adoptionHeld, null);
-    t.mock.restoreAll();
-
-    await controller.commitStagedView(reference.id);
-    const kept = (await loadAuthoredGame(projectId))!;
-    assert.equal(kept.references?.[0]?.staged, undefined);
-    const reopened = AgentSession.fromAuthoredData(
-      mockConfig,
-      () => {},
-      kept.files,
-      kept.words,
-      kept.transcript,
-      kept.sessionId,
-      kept.authoringState,
-    );
-    assert.deepEqual(reopened.state.sources.views.get(0), reference.staged!.input);
-    assert.deepEqual(
-      posts.map((post) => post.type),
-      ["patch", "authoring"],
-    );
-    if (withSession) {
-      assert.deepEqual(
-        author.state.container.getResource("view", 0),
-        base64ToBytes(reference.staged!.payload),
-      );
-      assert.deepEqual(author.state.sources.views.get(0), reference.staged!.input);
-      assert.deepEqual(kept.authoringState, author.getAuthoringState());
-    }
-    assert.equal(powerUp.busy, false);
-
-    // A catalog edit creates a separate remix, preserving its source and offer.
-    await saveAuthoredGame(projectId, {
-      ...kept,
-      library: { ...kept.library!, source: "catalog" },
-    });
-    const nextReference = await controller.attachCharacterReference(
-      [{ decoded: decodedSheet(), facing: "right" }],
-      { poses: 4 },
-      1,
-      "second hero",
-    );
-    const sourceBefore = (await loadAuthoredGame(projectId))!;
-    duringExport = async () => {};
-    await controller.commitStagedView(nextReference.id);
-    assert.notEqual(game.projectId, projectId);
-    assert.equal(game.historyLifetime, await readHistoryLifetime(game.projectId!));
-    const original = (await loadAuthoredGame(projectId))!;
-    assert.deepEqual(original.files, sourceBefore.files);
-    assert.ok(original.references?.find((r) => r.id === nextReference.id)?.staged);
-    const fork = (await loadAuthoredGame(game.projectId!))!;
-    assert.equal(fork.library?.source, "remix");
-    assert.equal(fork.library?.parent?.project, projectId);
-    assert.equal(fork.references?.find((r) => r.id === nextReference.id)?.staged, undefined);
-    assert.ok(openContainer(new Map(Object.entries(fork.files))).getResource("view", 1));
-    await clearCachedGame(game.projectId!);
-    await clearCachedGame(projectId);
-  });
-}
-
 const STALE_TURN_MESSAGE =
   "The game was changed elsewhere while the agent worked, so nothing was applied. Reload the game, then ask again.";
 
@@ -1990,178 +1658,6 @@ type WorkerPost = {
   resources?: { kind: "logic" | "picture" | "view" | "sound"; num: number; payload: Uint8Array }[];
   files?: Record<string, Uint8Array>;
 };
-
-/** A fake worker that applies patch traffic to a live container, as dispatch does. */
-function remixHarness(files: Record<string, Uint8Array>) {
-  const posts: WorkerPost[] = [];
-  const liveContainer = openContainer(new Map(Object.entries(files)));
-  const liveFiles = { ...files };
-  const worker = {
-    postMessage(message: WorkerPost) {
-      posts.push(message);
-      if (message.type === "patch")
-        for (const { kind, num, payload } of message.resources ?? [])
-          liveContainer.putResource(kind, num, payload);
-      if (message.type === "patchMetadata" && message.files)
-        Object.assign(liveFiles, message.files);
-    },
-  } as unknown as Worker;
-  const query = async <T>(type: string): Promise<T> => {
-    if (type === "exportFiles")
-      return { ...liveFiles, ...Object.fromEntries(liveContainer.files) } as T;
-    if (type === "state") return { room: 1, profile: "2.936" } as T;
-    return null as T;
-  };
-  return { posts, liveContainer, worker, query };
-}
-
-test("a remix turn is refused when the stored project moved mid-turn", async (t) => {
-  installLocalStorageMock(t);
-  const projectId = testProjectId("remix-stale");
-  const files = createTestFiles();
-  await saveAuthoredGame(projectId, {
-    title: "Remix stale",
-    provider: "stub",
-    model: "offline-stub",
-    files,
-    words: [],
-  });
-  const baseRevision = await gameRevision(files);
-  const game: BootedGame = {
-    installed: false,
-    projectId,
-    title: "Remix stale",
-    revision: baseRevision,
-    files,
-    words: [],
-  };
-  const powerUp = createMockPowerUp();
-  const { posts, worker, query } = remixHarness(files);
-  // A commit's bytes land while the remix turn is in flight — the running game
-  // still holds the pre-commit revision, so the turn's result is stale.
-  const moved = openContainer(new Map(Object.entries(files)));
-  moved.putResource("logic", 2, assembleLogic("return;", { dictionary: new Map() }).payload);
-  const movedFiles = Object.fromEntries(moved.files);
-  const controller = useAuthoringController({
-    state: {
-      phase: "running",
-      powerUp,
-      agentTask: null,
-      agentLog: [],
-      profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
-    },
-    getWorker: () => worker,
-    query,
-    logAgent: () => {},
-    readFrames: async () => {
-      assert.equal(await updateAuthoredGameFiles(projectId, movedFiles), true);
-      return [];
-    },
-    pauseEngine: () => {},
-    resumeEngine: () => {},
-    getBootedGame: () => game,
-    setBootedGame: () => {},
-    flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-    awaitPatched: ackPatch,
-  });
-  await controller.openPowerUp(mockConfig);
-  const session = controller.getSession()!;
-  const postsBefore = posts.length;
-  await controller.submitPowerUp("add a sign");
-
-  assert.equal(powerUp.error, STALE_TURN_MESSAGE);
-  assert.equal(powerUp.offerReload, true);
-  assert.equal(powerUp.busy, false);
-  assert.equal(posts.length, postsBefore, "a refused remix posts nothing to the worker");
-  assert.equal(controller.isRemixNeedsSave(), false);
-  assert.equal(
-    session.state.container.getResource("logic", 1),
-    null,
-    "the refused turn's patch never reaches the session's resources",
-  );
-  assert.equal(game.revision, baseRevision);
-  assert.equal(game.files, files);
-  const stored = (await loadAuthoredGame(projectId))!;
-  assert.equal(await gameRevision(stored.files), await gameRevision(movedFiles));
-  assert.ok(openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2));
-  await clearCachedGame(projectId);
-});
-
-test("an ordinary remix installs and persists when storage holds its base", async (t) => {
-  installLocalStorageMock(t);
-  const projectId = testProjectId("remix-ordinary");
-  const files = createTestFiles();
-  await saveAuthoredGame(projectId, {
-    title: "Remix ok",
-    provider: "stub",
-    model: "offline-stub",
-    files,
-    words: [],
-  });
-  const game: BootedGame = {
-    installed: false,
-    projectId,
-    title: "Remix ok",
-    revision: await gameRevision(files),
-    files,
-    words: [],
-  };
-  const powerUp = createMockPowerUp();
-  const { posts, liveContainer, worker, query } = remixHarness(files);
-  let resumed = false;
-  const controller = useAuthoringController({
-    state: {
-      phase: "running",
-      powerUp,
-      agentTask: null,
-      agentLog: [],
-      profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
-    },
-    getWorker: () => worker,
-    query,
-    logAgent: () => {},
-    readFrames: async () => [],
-    pauseEngine: () => {},
-    resumeEngine: () => {
-      resumed = true;
-    },
-    getBootedGame: () => game,
-    setBootedGame: () => {},
-    flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-    awaitPatched: ackPatch,
-  });
-  await controller.openPowerUp(mockConfig);
-  const session = controller.getSession()!;
-  const postsBefore = posts.length;
-  await controller.submitPowerUp("add a sign");
-
-  assert.equal(powerUp.error, "");
-  assert.equal(powerUp.open, false);
-  assert.equal(powerUp.busy, false);
-  assert.equal(resumed, true);
-  assert.equal(powerUp.messages.at(-1)?.text, "A weathered sign now stands in room 1.");
-  // The stored bytes are exactly what the worker and the session installed.
-  const stored = (await loadAuthoredGame(projectId))!;
-  const remixed = openContainer(new Map(Object.entries(stored.files))).getResource("logic", 1);
-  assert.ok(remixed);
-  assert.deepEqual(liveContainer.getResource("logic", 1), remixed);
-  assert.deepEqual(session.state.container.getResource("logic", 1), remixed);
-  assert.equal(game.revision, await gameRevision(stored.files));
-  assert.equal(controller.isRemixNeedsSave(), false);
-  assert.deepEqual(
-    posts.slice(postsBefore).map((post) => post.type),
-    ["patch", "authoring", "reenter"],
-  );
-  await clearCachedGame(projectId);
-});
 
 test("buildRoomFromMap refuses when the stored project moved mid-build", async (t) => {
   installLocalStorageMock(t);
@@ -2441,12 +1937,28 @@ for (const stopped of [false, true]) {
   );
 }
 
-test("a failed authoring load reads plainly in Ask and leaves Play running", async () => {
-  let loads = 0;
+test("an Agent that did not download says so plainly, and opens on the next try", async (t) => {
+  installLocalStorageMock(t);
+  let offline = true;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (offline && specifier.endsWith("/installedConversation.ts"))
+        throw new TypeError("Failed to fetch dynamically imported module");
+      return next(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
   const powerUp = createMockPowerUp();
-  powerUp.mode = "ask";
-  let resumed = false;
+  let paused = false;
   const files = createTestFiles();
+  const game: BootedGame = {
+    installed: true,
+    alias: "demo",
+    title: "Demo",
+    revision: await gameRevision(files),
+    files,
+    words: [],
+  };
   const controller = useAuthoringController({
     state: {
       phase: "running",
@@ -2457,43 +1969,98 @@ test("a failed authoring load reads plainly in Ask and leaves Play running", asy
       worldTick: 0,
       planDurableRev: "",
     },
+    getConversationMode: () => "play",
+    getLlmConfig: () => mockConfig,
     getWorker: () => null,
     query: async <T>(type: string) => (type === "state" ? ({ room: 3 } as T) : (null as T)),
     logAgent: () => {},
     readFrames: async () => [],
-    pauseEngine: () => {},
-    resumeEngine: () => {
-      resumed = true;
+    pauseEngine: () => {
+      paused = true;
     },
-    getBootedGame: () => ({
-      installed: true,
-      alias: "demo",
-      title: "Demo",
-      revision: testRevision("lazy-load-failure"),
-      files,
-      words: [],
-    }),
+    resumeEngine: () => {
+      paused = false;
+    },
+    getBootedGame: () => game,
     setBootedGame: () => {},
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
     awaitPatched: ackPatch,
-    loadAuthoring: async () => {
-      loads++;
-      throw new AuthoringLoadError({ cause: new TypeError("Failed to fetch") });
-    },
   });
 
   await controller.openPowerUp(mockConfig);
-  assert.equal(loads, 1);
   assert.equal(powerUp.error, AUTHORING_LOAD_FAILED);
   assert.equal(powerUp.busy, false);
-  assert.equal(controller.getSession(), null);
-  // The drawer closes like any other; the next agent request tries the load again.
   controller.closePowerUp();
-  assert.equal(resumed, true);
+  assert.equal(paused, false, "the game goes on");
+
+  offline = false;
   await controller.openPowerUp(mockConfig);
-  assert.equal(loads, 2);
+  assert.equal(powerUp.error, "");
+  assert.ok(await controller.getConversationAgent());
+  controller.resetSession();
+});
+
+test("a request left behind with its game changes nothing in the next game", async (t) => {
+  installLocalStorageMock(t);
+  const reached = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, "fetch", () => {
+    reached.resolve();
+    return answer.promise;
+  });
+  const config = { provider: "openai", apiKey: "placeholder", model: "gpt-6-sol" } as const;
+  const files = createTestFiles();
+  const installed = (alias: string, revision: BootedGame["revision"]): BootedGame => ({
+    installed: true,
+    alias,
+    title: alias,
+    revision,
+    files,
+    words: [],
+  });
+  let game = installed("first", await gameRevision(files));
+  const ui = {
+    phase: "running" as const,
+    powerUp: createMockPowerUp(),
+    agentTask: null,
+    agentLog: [],
+    profile: "2.936",
+    worldTick: 0,
+    planDurableRev: "",
+  };
+  const controller = useAuthoringController({
+    state: ui,
+    getConversationMode: () => "play",
+    getLlmConfig: () => config,
+    getWorker: () => null,
+    query: async <T>(type: string) => (type === "state" ? ({ room: 1 } as T) : (null as T)),
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: () => {},
+    resumeEngine: () => {},
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+  });
+  const asked = controller.submitPowerUp("Where next?");
+  await reached.promise;
+  assert.equal(ui.powerUp.busy, true);
+
+  game = installed("second", testRevision("second game"));
+  controller.resetSession();
+  ui.powerUp.busy = false;
+  ui.agentTask = null;
+  answer.resolve(new Response("{}", { status: 400 }));
+  await asked;
+  assert.deepEqual(
+    { busy: ui.powerUp.busy, error: ui.powerUp.error, task: ui.agentTask },
+    { busy: false, error: "", task: null },
+  );
 });
 
 test("Agent opens on Connect AI at once when no model is connected, before the engine answers", async () => {
@@ -2636,16 +2203,6 @@ const staleSave = (error: unknown) =>
   error.code === "stale" &&
   error.behindStorage &&
   error.message === STALE_SAVE_MESSAGE;
-
-test("a stale tab's Ask says the game changed elsewhere and never saves over the newer project", async (t) => {
-  const { ui, controller, untouched } = await staleTab(t, "two-tab-ask");
-  ui.powerUp.mode = "ask";
-  await controller.submitPowerUp("Where am I?");
-  assert.equal(ui.powerUp.messages.at(-1)?.role, "assistant", "the answer is shown");
-  assert.equal(ui.powerUp.error, STALE_SAVE_MESSAGE);
-  assert.equal(ui.powerUp.offerReload, true);
-  await untouched();
-});
 
 test("a stale tab's world-plan save refuses as stale and never saves over the newer project", async (t) => {
   const { controller, untouched } = await staleTab(t, "two-tab-plan");
@@ -3495,135 +3052,3 @@ for (const turn of ["room", "map"] as const) {
     }
   });
 }
-
-test("Every Agent path starts from committed tests: power-up preserves a creator's saved Intro", async (t) => {
-  const { project, controller, powerUp } = await openReferenceProject(
-    t,
-    "powerup-tests",
-    undefined,
-    remixHarness(createTestFiles()),
-  );
-  await controller.openPowerUp(mockConfig);
-  const author = controller.getSession()!;
-  author.runPowerUp = async () => {
-    const payload = assembleLogic("return;", { dictionary: new Map() }).payload;
-    author.state.container.putResource("logic", 1, payload);
-    return { text: "Added logic", patched: [{ kind: "logic", num: 1, payload }] };
-  };
-  await saveTests(project, {
-    kind: "merge",
-    tests: [{ name: "Intro", room: 1, steps: [], expect: null }],
-  });
-  await project.flush();
-  await controller.submitPowerUp("Add a sign");
-  assert.equal(powerUp.error, "", "power-up completes");
-  assert.match(String(project.model.capture().read("tests")?.content), /Intro/);
-  assert.ok(project.model.capture().read("logic:1"), "the power-up edits the game");
-  assert.match(new TextDecoder().decode(author.state.testsPayload), /Intro/);
-  controller.resetSession();
-});
-
-test("An Agent power-up that commits nothing has no Undo message for the creator's earlier tests", async (t) => {
-  const { project, controller, powerUp } = await openReferenceProject(
-    t,
-    "powerup-noop",
-    undefined,
-    remixHarness(createTestFiles()),
-  );
-  await controller.openPowerUp(mockConfig);
-  const author = controller.getSession()!;
-  await saveTests(project, {
-    kind: "merge",
-    tests: [{ name: "Intro", room: 1, steps: [], expect: null }],
-  });
-  await project.flush();
-  const task: ReturnType<AgentSession["getBackgroundChats"]>[number] = {
-    id: "noop-task",
-    title: "Echo tests",
-    provider: "stub",
-    model: "stub",
-    transcript: [],
-    messages: [],
-    background: true,
-  };
-  author.getBackgroundChats = () => [task];
-  author.runPowerUp = async () => {
-    const tests = JSON.parse(new TextDecoder().decode(author.state.testsPayload));
-    author.state.testsPayload = new TextEncoder().encode(JSON.stringify(tests, null, 2));
-    return { text: "Echo tests", patched: [] };
-  };
-  const before = project.history.capture().cursor;
-  await controller.submitPowerUp("Echo tests");
-  assert.equal(powerUp.error, "");
-  assert.equal(project.history.capture().cursor, before);
-  const message = project
-    .chats()
-    .chats.find((chat) => chat.id === task.id)!
-    .messages.at(-1)!;
-  assert.equal(message.beforeCommit, undefined);
-  assert.equal(message.commit, undefined);
-  controller.resetSession();
-});
-
-test("Undo message for a power-up belongs to its own commit when a creator test lands before its receipt", async (t) => {
-  const { project, controller, powerUp } = await openReferenceProject(
-    t,
-    "powerup-own-commit",
-    undefined,
-    remixHarness(createTestFiles()),
-  );
-  await controller.openPowerUp(mockConfig);
-  const author = controller.getSession()!;
-  await saveTests(project, {
-    kind: "merge",
-    tests: [{ name: "Intro", room: 1, steps: [], expect: null }],
-  });
-  await project.flush();
-  const task: ReturnType<AgentSession["getBackgroundChats"]>[number] = {
-    id: "own-task",
-    title: "Changed logic",
-    provider: "stub",
-    model: "stub",
-    transcript: [],
-    messages: [],
-    background: true,
-  };
-  author.getBackgroundChats = () => [task];
-  author.runPowerUp = async () => {
-    const payload = assembleLogic("return;", { dictionary: new Map() }).payload;
-    author.state.container.putResource("logic", 1, payload);
-    return { text: "Added logic", patched: [{ kind: "logic", num: 1, payload }] };
-  };
-  const submit = project.submit;
-  project.submit = async (edit) => {
-    const outcome = await submit(edit);
-    if (edit.author === "agent")
-      await submit({
-        proposal: project.model.propose(project.model.capture(), "Creator later tests", [
-          {
-            key: "tests",
-            content: JSON.stringify({
-              format: "monotio.agi.tests.v2",
-              tests: [{ name: "Intro", room: 5, steps: [] }],
-            }),
-          },
-        ]),
-        label: "Creator later tests",
-        author: "creator",
-        origin: "guided",
-      });
-    return outcome;
-  };
-  await controller.submitPowerUp("Edit logic");
-  assert.equal(powerUp.error, "");
-  const message = project
-    .chats()
-    .chats.find((chat) => chat.id === task.id)!
-    .messages.at(-1)!;
-  const own = project.history.capture().commits.find((commit) => commit.messageId === message.id)!;
-  assert.equal(message.commit, own.id);
-  assert.equal(message.beforeCommit, own.parent);
-  assert.notEqual(message.commit, project.history.capture().cursor);
-  assert.match(String(project.model.capture().read("tests")?.content), /"room":5/);
-  controller.resetSession();
-});

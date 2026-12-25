@@ -3,7 +3,7 @@ import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
   enterCreateMode,
   isolateStorage,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
   textHook,
   workspaceSaved,
@@ -141,13 +141,9 @@ test("library Edit opens LOGIC: completion, hover, definition, diagnostics and a
   const projectId = await seedLocalProject(page, "Edit me", "starter");
   await page.reload();
 
-  // The card's Game actions menu carries the Edit verb; no engine boots.
+  // The card carries the Edit verb; no engine boots.
   const card = savedGameCard(page, "Edit me");
-  await openLibraryActions(page, card);
-  await page
-    .getByRole("menu", { name: "Game actions", exact: true })
-    .getByTestId("edit-library-game")
-    .click();
+  await editFromCard(page, card);
   const studio = page.getByTestId("workspace-editor");
   await expect(studio).toBeVisible();
   await expect(page.getByTestId("workspace-saved")).toBeVisible();
@@ -229,7 +225,7 @@ test("library Edit opens LOGIC: completion, hover, definition, diagnostics and a
   await page.keyboard.press("Enter");
   await page.keyboard.type("if broken");
   await page.keyboard.press("ControlOrMeta+j");
-  await expect(page.getByTestId("workspace-problems")).toContainText("broken", {
+  await expect(page.getByTestId("workspace-problems")).toContainText("Add ( after if.", {
     timeout: 15_000,
   });
   await reviewShot(page, "logic-studio-problems");

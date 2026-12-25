@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { effectScope, ref } from "vue";
+import { effectScope, nextTick, ref } from "vue";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { commandTimeline } from "../../src/studio/pictureQuery.ts";
 import { defaultValues, type StudioTool } from "../src/studio/studioTools.ts";
@@ -51,6 +51,8 @@ function setup(lens: StudioLens, ids: string[]) {
       },
     });
     const current = ref(defaultValues(lens));
+    const busy = ref(false);
+    const drew = ref(ids.length > 0);
     const palette = useStudioPalette({
       tool,
       lens: view,
@@ -61,9 +63,11 @@ function setup(lens: StudioLens, ids: string[]) {
       setValues: (patch) => {
         current.value = { ...current.value, ...patch };
       },
+      busy: () => busy.value,
+      drew: () => drew.value,
       frozen: () => false,
     });
-    return { palette, draft, editing, current, tool };
+    return { palette, draft, editing, current, tool, busy, drew };
   })!;
   return { ...result, stop: () => scope.stop() };
 }
@@ -71,14 +75,15 @@ describe("palette context", () => {
   for (const lens of ["visual", "priority"] as const) {
     for (const selected of [false, true]) {
       it(`${lens}, selection ${selected}: each tool exposes its usable values`, () => {
-        for (const tool of ["line", "rect", "polygon", "fill", "brush"] as const)
+        // Drawing, and picking up a colour to draw with, are about the next shape.
+        for (const tool of ["line", "rect", "polygon", "fill", "brush", "pipette"] as const)
           assert.deepEqual(paletteContext(tool, lens, selected), { action: "draw", lens });
-        assert.deepEqual(paletteContext("select", lens, selected), {
-          action: selected ? "recolour" : "hint",
-          lens,
-        });
-        for (const tool of ["point", "pipette", "hand", "walk", "door", "edge"] as const)
-          assert.deepEqual(paletteContext(tool, lens, selected), { action: "hint", lens });
+        // Every other tool works on the selection while there is one.
+        for (const tool of ["select", "point", "hand", "walk", "door", "edge"] as const)
+          assert.deepEqual(paletteContext(tool, lens, selected), {
+            action: selected ? "recolour" : "draw",
+            lens,
+          });
       });
     }
   }
@@ -114,6 +119,54 @@ for (const [lens, ids, patch] of [
     }
   });
 }
+it("a colour chosen with the drawn shape still selected says it is for the next one", async () => {
+  const s = setup("visual", ["a"]);
+  const said = () => s.editing.notice.value?.text;
+  try {
+    s.tool.value = "line";
+    const before = s.draft.source.value;
+    s.palette.choose({ visual: 14 });
+    assert.equal(s.draft.source.value, before);
+    assert.equal(said(), "Your next line is yellow. Press Select to change the one you drew.");
+    s.palette.choose({ visual: null });
+    assert.equal(
+      said(),
+      "Your next line draws no colour. Press Select to change the one you drew.",
+    );
+    // Once the next line begins, its tool's hint is due, and the line takes the colour itself.
+    s.busy.value = true;
+    await nextTick();
+    assert.equal(said(), undefined);
+    s.palette.choose({ visual: 4 });
+    assert.equal(said(), undefined);
+    s.busy.value = false;
+    s.palette.choose({ visual: 2 });
+    assert.match(said() ?? "", /^Your next line is green\./);
+    // The selected shape is another tool's work: there is no fill to speak of.
+    s.tool.value = "fill";
+    s.drew.value = false;
+    await nextTick();
+    s.palette.choose({ visual: 9 });
+    assert.equal(said(), undefined);
+    assert.equal(s.current.value.visual, 9);
+    s.tool.value = "line";
+    s.drew.value = true;
+    s.palette.choose({ visual: 2 });
+    s.tool.value = "select";
+    await nextTick();
+    assert.equal(said(), undefined);
+  } finally {
+    s.stop();
+  }
+  const alone = setup("priority", []);
+  try {
+    alone.tool.value = "rect";
+    alone.palette.choose({ priority: 10 });
+    assert.equal(alone.editing.notice.value, null, "nothing is selected to change");
+  } finally {
+    alone.stop();
+  }
+});
 it("recolours a combined group as one step", () => {
   const s = setup("visual", ["a", "b"]);
   try {
@@ -131,17 +184,12 @@ it("recolours a combined group as one step", () => {
   }
 });
 for (const [lens, ids, patch, message] of [
-  [
-    "visual",
-    ["a", "w"],
-    { visual: 4 },
-    "Wall has no visual colour. Select a shape with visual colour to recolour it.",
-  ],
+  ["visual", ["a", "w"], { visual: 4 }, "Wall has no colour yet. Select it alone to give it one."],
   [
     "priority",
-    ["a"],
+    ["a", "b"],
     { priority: 10 },
-    "Art has no priority. Give it a Priority pen in the Inspector, or select a shape with one.",
+    "Art has no priority yet. Select it alone to give it one.",
   ],
 ] as const) {
   it(`${lens}: refuses the whole selection when an item lacks that kind of colour`, () => {
@@ -157,20 +205,50 @@ for (const [lens, ids, patch, message] of [
     }
   });
 }
-it("a drawing tool changes future drawing, while an idle tool leaves it alone", () => {
+it("with nothing selected a colour is the next shape's, whichever tool is held", () => {
   const s = setup("visual", []);
   try {
     s.palette.choose({ visual: 4 });
-    assert.equal(s.current.value.visual, 0);
-    s.tool.value = "brush";
-    s.palette.choose({ visual: 4 });
     assert.equal(s.current.value.visual, 4);
+    s.tool.value = "brush";
+    s.palette.choose({ visual: 2 });
+    assert.equal(s.current.value.visual, 2);
     assert.equal(s.draft.history.value.past.length, 0);
   } finally {
     s.stop();
   }
 });
 
+it("one shape loses its colour to Off and takes the next colour picked", () => {
+  const s = setup("visual", ["a"]);
+  try {
+    s.palette.choose({ visual: null });
+    assert.equal(s.draft.compiled.value.visual[20 * 160 + 10], 15);
+    assert.equal(s.palette.values.value.visual, null);
+    s.palette.choose({ visual: 4 });
+    assert.equal(s.draft.compiled.value.visual[20 * 160 + 10], 4);
+    assert.equal(s.draft.history.value.past.length, 2);
+  } finally {
+    s.stop();
+  }
+});
+it("one shape takes its first priority, or its first colour, from the row", () => {
+  for (const [lens, id, patch, at] of [
+    ["priority", "a", { priority: 10 }, 20 * 160 + 10],
+    ["visual", "w", { visual: 4 }, 130 * 160 + 70],
+  ] as const) {
+    const s = setup(lens, [id]);
+    try {
+      assert.equal(s.palette.values.value[lens], null);
+      s.palette.choose(patch);
+      assert.equal(s.draft.compiled.value[lens][at], Object.values(patch)[0]);
+      assert.equal(s.draft.history.value.past.length, 1);
+      assert.equal(s.editing.notice.value, null);
+    } finally {
+      s.stop();
+    }
+  }
+});
 it("the current selection colour creates no extra History step", () => {
   const s = setup("visual", ["a"]);
   try {

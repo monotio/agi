@@ -62,7 +62,7 @@ test("project diagnostics preserve authored lines and distinguish invalid genera
   const language = createProjectLogicLanguageSnapshot({ source, ...context });
   assert.equal(language.diagnostics[0]?.line, 2);
   assert.equal(language.diagnostics[0]?.start, 8);
-  assert.match(language.diagnostics[0]?.message ?? "", /^2:1: unknown action/);
+  assert.match(language.diagnostics[0]?.message ?? "", /^Line 2: There is no action/);
   const invalid = createProjectLogicLanguageSnapshot({
     source: "return;",
     ...context,
@@ -70,5 +70,5 @@ test("project diagnostics preserve authored lines and distinguish invalid genera
   });
   assert.deepEqual(invalid.diagnostics, []);
   assert.equal(invalid.generatedDiagnostics[0]?.binding, "door");
-  assert.match(invalid.generatedDiagnostics[0]?.message ?? "", /0\.\.255/);
+  assert.match(invalid.generatedDiagnostics[0]?.message ?? "", /Use 0 to 255/);
 });

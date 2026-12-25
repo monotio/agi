@@ -305,7 +305,8 @@ export type WorkerInbound =
   /** Choosing Play restores the moment captured on entry to Create. */
   | { type: "projectPlay"; id?: number; restart?: boolean }
   | BootMessage
-  | { type: "pause"; paused: boolean }
+  /** `agent`: the open Agent pauses Play, once a game at its start has shown its first cycle. */
+  | { type: "pause"; paused: boolean; agent?: boolean }
   | { type: "key"; code: number; sessionId?: number; pointer?: boolean }
   | { type: "click"; x: number; y: number; sessionId?: number }
   /**
@@ -652,7 +653,8 @@ export type WorkerControl =
       id: number | null;
       observation: ReplayObservation;
     }
-  | { type: "error"; message: string; id?: number }
+  /** `unbuiltRoom`: the game stopped because it moved to this room, which has no LOGIC. */
+  | { type: "error"; message: string; id?: number; unbuiltRoom?: number }
   | { type: "frames"; id: number; source: "history" | "recent"; frames: RingFrame[] }
   | { type: "engineState"; id: number; state: WorkerStateReport | null }
   | { type: "objects"; id: number; objects: ScreenObjectState[] }
@@ -936,6 +938,8 @@ export type WorkerControl =
       reason?: string;
       /** The room Play re-entered because a change touched what it had in use. */
       restartedRoom?: number;
+      /** The refusal's cause: Play's game stands in this room, which has no LOGIC. */
+      unbuiltRoom?: number;
     }
   | {
       type: "projectCreated";

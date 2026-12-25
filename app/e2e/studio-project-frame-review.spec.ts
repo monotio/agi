@@ -1,4 +1,4 @@
-import { openLibraryActions, savedGameCard } from "./engineProbe.ts";
+import { editFromCard, savedGameCard } from "./engineProbe.ts";
 import { blockProviders, createProjectViaUi, prepareIsolatedPage } from "./logicDebugShared.ts";
 import { expect, reviewShot, test } from "./test.ts";
 
@@ -14,11 +14,7 @@ test("gallery Edit opens the running workspace and its resource parts", async ({
     .filter({ has: page.getByTestId("local-create-title") });
   if (await createDialog.isVisible())
     await createDialog.getByRole("button", { name: "Close", exact: true }).click();
-  await openLibraryActions(page, savedGameCard(page, title));
-  await page
-    .getByRole("menu", { name: "Game actions", exact: true })
-    .getByTestId("edit-library-game")
-    .click();
+  await editFromCard(page, savedGameCard(page, title));
   const overview = page.getByTestId("parts-list");
   await expect(overview).toBeVisible();
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();

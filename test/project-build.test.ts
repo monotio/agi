@@ -185,7 +185,7 @@ test("captureProjectBuild verifies untouched v1.2.x untyped LOGIC payloads with 
         sources: { 0: "door_open = 2;\nreturn;" },
         bindings,
       }),
-    /cannot assign to 'door_open'/,
+    /door_open is a flag\./,
   );
   assert.throws(
     () =>

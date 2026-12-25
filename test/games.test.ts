@@ -292,11 +292,11 @@ for (const game of GAMES) {
       const stubs: string[] = [];
       for (const code of [...actions].sort((a, b) => a - b)) {
         const hex = code.toString(16).padStart(2, "0");
-        const lines = ENGINE_SOURCE.split("\n").filter((l) => l.includes(`case 0x${hex}:`));
-        assert.ok(
-          lines.length > 0,
-          `engine has a case 0x${hex} (${ACTION_BY_CODE.get(code)!.name})`,
-        );
+        // call and call.v push their frame in the LOGIC runner, outside the switch.
+        const handler =
+          code === 0x16 || code === 0x17 ? "if (op === 0x16 || op === 0x17) {" : `case 0x${hex}:`;
+        const lines = ENGINE_SOURCE.split("\n").filter((l) => l.includes(handler));
+        assert.ok(lines.length > 0, `engine handles 0x${hex} (${ACTION_BY_CODE.get(code)!.name})`);
         for (const line of lines) {
           if (STUB_WORDS.test(line))
             stubs.push(`0x${hex} ${ACTION_BY_CODE.get(code)!.name}: ${line.trim()}`);

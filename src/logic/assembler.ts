@@ -25,6 +25,10 @@
  * the compiler normalizes to CNF (AND of OR-clauses), which is what the AGI
  * condition-list bytecode encodes (0xfc OR-groups, 0xfd NOT per predicate).
  *
+ * That form can ask one written test twice, or before its turn. said() and
+ * have.key() consume the input they answer, so a condition where it would do so
+ * to them becomes one `if` per part, joined by jumps, and asks left to right.
+ *
  * ONE-TERM OR GROUPS. Parentheses around a *single* literal are not redundant:
  * they ask for the 0xfc markers around that one predicate, which real Sierra
  * logics contain and which must survive a disassemble/re-assemble round trip.
@@ -60,22 +64,31 @@
 
 import {
   actionSpec,
-  CONDITION_BY_NAME,
   conditionSpec,
   GOTO,
   IF,
   NOT,
   OR,
+  OPERANDS,
+  readableSignature,
   RETURN,
   SAID_ANY_WORD,
   SAID_REST,
+  type ActionSpec,
+  type OperandKind,
 } from "./opcodes.ts";
+import { closestSpelling } from "./spelling.ts";
 import type { SystemBinding } from "./systemNames.ts";
 import { buildLogicResource } from "./resource.ts";
 import { DEFAULT_V2_PROFILE, type AgiProfile } from "../runtime/profile.ts";
 import {
+  type analyzeLogicSyntax,
   AssemblerError,
+  BYTE_RANGE,
   MAX_DEPTH,
+  MAX_DIAGNOSTICS,
+  MESSAGE_RANGE,
+  mistake,
   parseLogicSyntax,
   type Ref,
   type Stmt,
@@ -107,7 +120,7 @@ export interface LogicSourceMap {
 }
 
 export interface AssembleDiagnostic {
-  readonly code: "condition-effects" | "builtin-shadow";
+  readonly code: "builtin-shadow" | "divide-by-zero" | "include";
   readonly message: string;
   readonly start: number;
   readonly end: number;
@@ -128,6 +141,8 @@ export interface AssembleOptions {
   readonly profile?: AgiProfile;
   /** Lowercase word -> dictionary id, for said() resolution. */
   readonly dictionary: ReadonlyMap<string, number>;
+  /** Ask one said() twice where earlier releases did, for bytes that are already out. */
+  readonly repeatTests?: boolean;
 }
 
 export interface AssembleResult {
@@ -157,11 +172,7 @@ class LoweringBudget {
 
   charge(units = 1, depth = 0): void {
     if (depth > MAX_DEPTH || units > this.remaining) {
-      throw new AssemblerError(
-        "condition lowering work limit exceeded",
-        this.tok.line,
-        this.tok.col,
-      );
+      throw new AssemblerError("condition lowering work limit exceeded", this.tok);
     }
     this.remaining -= units;
   }
@@ -188,29 +199,31 @@ function nnf(t: TestExpr, negate: boolean, budget: LoweringBudget, depth = 0): T
   }
 }
 
-/** Distribute OR over AND until the root is an AND of clauses of ORs of literals. */
-function distribute(t: TestExpr, budget: LoweringBudget, depth = 0): TestExpr {
+/**
+ * Distribute OR over AND until the root is an AND of clauses of ORs of literals. `written`
+ * keeps the literals of a clause in the order they were written.
+ */
+function distribute(t: TestExpr, budget: LoweringBudget, written: boolean, depth = 0): TestExpr {
   budget.charge(1, depth);
+  const inside = (part: TestExpr) => distribute(part, budget, written, depth + 1);
   if (t.type !== "or") {
-    if (t.type === "and")
-      return { type: "and", parts: t.parts.map((part) => distribute(part, budget, depth + 1)) };
+    if (t.type === "and") return { type: "and", parts: t.parts.map(inside) };
     return t;
   }
-  const parts = t.parts.map((part) => distribute(part, budget, depth + 1));
+  const parts = t.parts.map(inside);
   const andIdx = parts.findIndex((p) => p.type === "and");
   if (andIdx === -1) return { type: "or", parts };
   const andPart = parts[andIdx] as { type: "and"; parts: TestExpr[] };
   const rest = parts.filter((_, i) => i !== andIdx);
   // (A && B) || rest  =>  (A || rest) && (B || rest)
   budget.charge(andPart.parts.length * (rest.length + 1), depth);
-  return distribute(
-    {
-      type: "and",
-      parts: andPart.parts.map((p) => ({ type: "or", parts: [p, ...rest] })),
-    },
-    budget,
-    depth + 1,
-  );
+  return inside({
+    type: "and",
+    parts: andPart.parts.map((p) => ({
+      type: "or",
+      parts: written ? parts.map((part, i) => (i === andIdx ? p : part)) : [p, ...rest],
+    })),
+  });
 }
 
 interface Literal {
@@ -230,12 +243,12 @@ function literalOf(expr: TestExpr): Literal {
     return { cond: expr.inner, negated: true };
   }
   if (expr.type === "cond") return { cond: expr, negated: false };
-  throw new AssemblerError("internal: non-literal in CNF clause", 0, 0);
+  throw new Error("internal: non-literal in CNF clause");
 }
 
-function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget): Clause[] {
-  budget.locate(tok);
-  const normalized = distribute(nnf(test, false, budget), budget);
+/** `test` is in negation normal form. */
+function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget, written: boolean): Clause[] {
+  const normalized = distribute(test, budget, written);
   const clauses: Clause[] = [];
   let units = 0;
   const append = (part: TestExpr): void => {
@@ -251,14 +264,14 @@ function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget): Clause[]
         for (const child of expr.parts) collect(child);
       } else {
         if (++units > MAX_CLAUSE_UNITS) {
-          throw new AssemblerError("condition clause/literal limit exceeded", tok.line, tok.col);
+          throw new AssemblerError("condition clause/literal limit exceeded", tok);
         }
         lits.push(literalOf(expr));
       }
     };
     collect(part);
     if (++units > MAX_CLAUSE_UNITS) {
-      throw new AssemblerError("condition clause/literal limit exceeded", tok.line, tok.col);
+      throw new AssemblerError("condition clause/literal limit exceeded", tok);
     }
     clauses.push({ lits, group: part.type === "group" || lits.length > 1 });
   };
@@ -271,19 +284,33 @@ function toClauses(test: TestExpr, tok: Token, budget: LoweringBudget): Clause[]
 class Emitter {
   private buf: number[] = [];
   readonly entries: LogicSourceEntry[] = [];
-  readonly diagnostics: AssembleDiagnostic[] = [];
+  readonly warnings: AssembleDiagnostic[] = [];
   readonly lowering: LoweringBudget;
+  repeatTests = false;
   private readonly mapping: boolean;
   private location: Token;
+  /** Present only when every mistake is wanted; the bytes are then discarded. */
+  private readonly errors: AssemblerError[] | undefined;
 
-  constructor(mapping: boolean, location: Token) {
+  constructor(mapping: boolean, location: Token, errors?: AssemblerError[]) {
     this.mapping = mapping;
+    this.errors = errors;
     this.location = location;
     this.lowering = new LoweringBudget(location);
   }
 
   locate(tok: Token): void {
     this.location = tok;
+  }
+
+  /** Emit one part, or note its mistake and go on when all of them are wanted. */
+  attempt(emit: () => void): void {
+    try {
+      emit();
+    } catch (error) {
+      if (!this.errors || !(error instanceof AssemblerError)) throw error;
+      if (this.errors.length < MAX_DIAGNOSTICS) this.errors.push(error);
+    }
   }
 
   record(
@@ -308,11 +335,7 @@ class Emitter {
   checkCapacity(count: number): void {
     // Even a LOGIC without messages needs five framing bytes in its u16 record.
     if (this.buf.length + count > 65530) {
-      throw new AssemblerError(
-        "logic code length limit exceeded",
-        this.location.line,
-        this.location.col,
-      );
+      throw new AssemblerError("logic code length limit exceeded", this.location);
     }
   }
   private readonly fixups: { at: number; label: string; tok: Token }[] = [];
@@ -332,8 +355,7 @@ class Emitter {
     if (value < -32768 || value > 32767) {
       throw new AssemblerError(
         "jump displacement out of s16 range (logic too large)",
-        this.location.line,
-        this.location.col,
+        this.location,
       );
     }
     this.checkCapacity(2);
@@ -344,12 +366,25 @@ class Emitter {
     if (value < -32768 || value > 32767) {
       throw new AssemblerError(
         "jump displacement out of s16 range (logic too large)",
-        this.location.line,
-        this.location.col,
+        this.location,
       );
     }
     this.buf[at] = value & 0xff;
     this.buf[at + 1] = (value >> 8) & 0xff;
+  }
+
+  /** Emit a jump the author did not write; `land` gives it its target. */
+  jump(stmt: Stmt): number {
+    const pc = this.position;
+    this.byte(GOTO);
+    this.s16(0);
+    this.record("generated-jump", stmt, pc, this.position);
+    return pc + 1;
+  }
+
+  /** Make the displacement at `at` lead here. It counts from the byte after it. */
+  land(at: number): void {
+    this.patchS16(at, this.position - (at + 2));
   }
 
   markLabel(name: string): void {
@@ -363,14 +398,19 @@ class Emitter {
   }
 
   resolveFixups(): void {
-    for (const f of this.fixups) {
-      const target = this.labelPos.get(f.label);
-      if (target === undefined) {
-        throw new AssemblerError(`goto of undefined label '${f.label}'`, f.tok.line, f.tok.col);
-      }
-      // Delta is relative to the position immediately after the 2 delta bytes.
-      this.patchS16(f.at, target - (f.at + 2));
-    }
+    for (const f of this.fixups)
+      this.attempt(() => {
+        const target = this.labelPos.get(f.label);
+        if (target === undefined) {
+          const near = closestSpelling(f.label, this.labelPos.keys());
+          throw new AssemblerError(
+            `No label is named ${f.label}. ${near ? `Did you mean ${near}?` : `Add ${f.label}: where the jump lands.`}`,
+            f.tok,
+          );
+        }
+        // Delta is relative to the position immediately after the 2 delta bytes.
+        this.patchS16(f.at, target - (f.at + 2));
+      });
   }
 
   bytes(): Uint8Array {
@@ -380,15 +420,22 @@ class Emitter {
 
 // ---------- Condition/action validation & emission ----------
 
-function refByte(ref: Ref, allowString: false, tok: Token, what: string): number {
-  if (ref.kind === "str") {
-    throw new AssemblerError(`string not allowed as ${what} operand`, tok.line, tok.col);
-  }
-  if ((ref.kind === "num" ? ref.value : ref.index) > 255) {
-    const at = ref.kind === "num" ? (ref.tok ?? tok) : tok;
-    throw new AssemblerError(`byte value out of range 0..255 in ${what}`, at.line, at.col);
-  }
-  return ref.kind === "num" ? ref.value : ref.index;
+function checkCount(kind: "action" | "condition", spec: ActionSpec, count: number, tok: Token) {
+  const wanted = spec.operands.length;
+  if (count === wanted) return;
+  throw new AssemblerError(
+    `The ${kind} '${spec.name}' needs ${wanted || "no"} ${wanted === 1 ? "value" : "values"}, and this has ${count || "none"}: ${readableSignature(spec)}.`,
+    tok,
+  );
+}
+
+function refByte(ref: Ref, operand: OperandKind, tok: Token): number {
+  const at = ref.tok ?? tok;
+  const [noun, example] = OPERANDS[operand];
+  if (ref.kind === "str") throw new AssemblerError(`Write ${noun} here, such as ${example}.`, at);
+  const value = ref.kind === "num" ? ref.value : ref.index;
+  if (value > 255) throw new AssemblerError(BYTE_RANGE, at);
+  return value;
 }
 
 function emitCondition(
@@ -397,41 +444,13 @@ function emitCondition(
   dictionary: ReadonlyMap<string, number>,
   profile: AgiProfile,
 ): void {
-  const spec = conditionSpec(lit.cond.name);
-  if (!spec) {
-    throw new AssemblerError(
-      `unknown condition '${lit.cond.name}' (known: ${[...Object.keys(CONDITION_BY_NAME)].join(", ")})`,
-      lit.cond.tok.line,
-      lit.cond.tok.col,
-    );
-  }
-  // The IIgs evaluator admits 0x13, but the slot overruns its handler table
-  // (docs/fidelity.md "Apple IIgs interpreter"): no condition exists there.
-  if (
-    spec.code > profile.maxCondition ||
-    (spec.code === 0x13 && profile.condition0x13 === "wild-dispatch")
-  ) {
-    throw new AssemblerError(
-      `condition '${spec.name}' is not available in profile ${profile.id}`,
-      lit.cond.tok.line,
-      lit.cond.tok.col,
-    );
-  }
+  // The parser admits only this interpreter's commands.
+  const spec = conditionSpec(lit.cond.name, profile)!;
   if (spec.name === "said") {
-    if (lit.cond.args.length > 255) {
-      throw new AssemblerError(
-        "said() supports at most 255 words",
-        lit.cond.tok.line,
-        lit.cond.tok.col,
-      );
-    }
-    if (lit.cond.args.length === 0) {
-      throw new AssemblerError(
-        "said() needs at least one word",
-        lit.cond.tok.line,
-        lit.cond.tok.col,
-      );
-    }
+    if (lit.cond.args.length > 255)
+      throw new AssemblerError("said() supports at most 255 words", lit.cond.tok);
+    if (lit.cond.args.length === 0)
+      throw new AssemblerError('Put a word in said, such as said("look").', lit.cond.tok);
     if (lit.negated) e.byte(NOT);
     e.byte(spec.code);
     e.byte(lit.cond.args.length);
@@ -444,84 +463,78 @@ function emitCondition(
         else if (w === "..." || (w === "rol" && found === undefined)) id = SAID_REST;
         else {
           if (found === undefined) {
+            const near = closestSpelling(w, dictionary.keys());
             throw new AssemblerError(
-              `word '${arg.text}' is not in the dictionary`,
-              (arg.tok ?? lit.cond.tok).line,
-              (arg.tok ?? lit.cond.tok).col,
+              `The word '${arg.text}' is not in the dictionary. Add it to WORDS${near ? `, or use ${near}` : ""}.`,
+              arg.tok ?? lit.cond.tok,
             );
           }
           id = found;
         }
+        // A dictionary comes from the caller, so its ids are checked here.
+        if (!Number.isInteger(id) || id < 0 || id > 65535)
+          throw new AssemblerError("said dictionary id must be 0..65535", lit.cond.tok);
       } else {
         id = arg.kind === "num" ? arg.value : arg.index;
-      }
-      if (!Number.isInteger(id) || id < 0 || id > 65535) {
-        throw new AssemblerError(
-          "said dictionary id must be 0..65535",
-          lit.cond.tok.line,
-          lit.cond.tok.col,
-        );
       }
       e.byte(id & 0xff);
       e.byte((id >> 8) & 0xff);
     }
     return;
   }
-  if (lit.cond.args.length !== spec.operands.length) {
-    throw new AssemblerError(
-      `condition '${spec.name}' takes ${spec.operands.length} operand(s), got ${lit.cond.args.length}`,
-      lit.cond.tok.line,
-      lit.cond.tok.col,
-    );
-  }
+  checkCount("condition", spec, lit.cond.args.length, lit.cond.tok);
   if (lit.negated) e.byte(NOT);
   e.byte(spec.code);
-  for (const arg of lit.cond.args) {
-    e.byte(refByte(arg, false, lit.cond.tok, `condition '${spec.name}'`));
-  }
+  lit.cond.args.forEach((arg, i) => e.byte(refByte(arg, spec.operands[i]!, lit.cond.tok)));
 }
 
+const ZERO_DIVISOR = "Dividing by zero gives 0 here. Original interpreters may do something else.";
+
+/** said() answers a line once, and have.key() takes the key. The other tests only look. */
+const CONSUMING: Record<string, true> = { said: true, "have.key": true };
+
+function consumes(test: TestExpr): boolean {
+  if (test.type === "cond") return CONSUMING[test.name] === true;
+  return "parts" in test ? test.parts.some(consumes) : consumes(test.inner);
+}
+
+/** Falls through when the test holds. `no` collects the jumps to take when it fails. */
 function emitTest(
   e: Emitter,
   stmt: Extract<Stmt, { type: "if" }>,
+  test: TestExpr,
+  no: number[],
   dictionary: ReadonlyMap<string, number>,
   profile: AgiProfile,
+  start = e.position,
+  budget = e.lowering,
 ): void {
-  const clauses = toClauses(stmt.test, stmt.tok, e.lowering);
-  const literals = clauses.flatMap((clause) => clause.lits);
-  const minimumAfter: number[] = [];
-  let minimum = Infinity;
-  for (let i = literals.length - 1; i >= 0; i--) {
-    minimumAfter[i] = minimum;
-    minimum = Math.min(minimum, literals[i]!.cond.tok.start);
+  const once = !e.repeatTests && consumes(test);
+  const clauses = toClauses(test, stmt.tok, budget, once);
+  const asked = clauses.flatMap(({ lits }) => lits.map(({ cond }) => cond));
+  // One that would be asked again, or after a test written behind it, needs an if of its own.
+  let furthest = -1;
+  const outOfTurn = asked.some(({ name, tok }) => {
+    const passed = tok.start <= furthest;
+    furthest = Math.max(furthest, tok.start);
+    return passed && CONSUMING[name];
+  });
+  if ((test.type === "and" || test.type === "or") && once && outOfTurn) {
+    const yes: number[] = [];
+    test.parts.forEach((part, i) => {
+      const settles = test.type === "or" && i < test.parts.length - 1;
+      const next = settles ? [] : no;
+      // The whole test has paid for its parts, so a LOGIC may hold as many rules as it could before.
+      const paid = new LoweringBudget(stmt.tok);
+      emitTest(e, stmt, part, next, dictionary, profile, start, paid);
+      if (!settles) return;
+      yes.push(e.jump(stmt));
+      for (const at of next) e.land(at);
+    });
+    for (const at of yes) e.land(at);
+    return;
   }
-  const counts = new Map<number, number>();
-  for (const { cond } of literals)
-    counts.set(cond.tok.start, (counts.get(cond.tok.start) ?? 0) + 1);
-  const warned = new Set<number>();
-  let maximumBefore = -1;
-  for (let i = 0; i < literals.length; i++) {
-    const { cond } = literals[i]!;
-    const at = cond.tok.start;
-    if (
-      (cond.name === "said" || cond.name === "have.key") &&
-      ((counts.get(at) ?? 0) > 1 || maximumBefore > at || minimumAfter[i]! < at) &&
-      !warned.has(at) &&
-      e.diagnostics.length < 200
-    ) {
-      warned.add(at);
-      e.diagnostics.push({
-        code: "condition-effects",
-        start: at,
-        end: cond.end ?? cond.tok.end,
-        line: cond.tok.line,
-        col: cond.tok.col,
-        message:
-          "Condition lowering repeats or reorders this stateful test; emitted AGI order is preserved.",
-      });
-    }
-    maximumBefore = Math.max(maximumBefore, at);
-  }
+  const at = e.position;
   e.byte(IF);
   for (const clause of clauses) {
     if (clause.group) e.byte(OR);
@@ -535,6 +548,10 @@ function emitTest(
   }
   e.locate(stmt.tok);
   e.byte(IF);
+  no.push(e.position);
+  e.s16(0);
+  // A written `if` is one place to stop, however many the game needs for it.
+  e.record(at === start ? "if" : "generated-jump", stmt, at, e.position);
 }
 
 // ---------- Messages ----------
@@ -555,7 +572,10 @@ class MessageTable {
     if (existing !== undefined) return existing;
     for (const [n, t] of this.byNumber) if (t === text) return n;
     if (this.nextInline > 255) {
-      throw new AssemblerError("message table full (255 messages)", tok.line, tok.col);
+      throw new AssemblerError(
+        "This LOGIC has 255 messages, the most it can hold. Move some of them to another LOGIC.",
+        tok,
+      );
     }
     const n = this.nextInline++;
     this.byNumber.set(n, text);
@@ -567,9 +587,7 @@ class MessageTable {
     tok = ref.tok ?? tok;
     if (ref.kind === "str") return this.intern(ref.text, tok);
     const n = ref.kind === "num" ? ref.value : ref.index;
-    if (n === 0)
-      throw new AssemblerError("message numbers are 1-based (m0 invalid)", tok.line, tok.col);
-    if (n > 255) throw new AssemblerError("byte value out of range 0..255", tok.line, tok.col);
+    if (n < 1 || n > 255) throw new AssemblerError(MESSAGE_RANGE, tok);
     return n;
   }
 
@@ -610,50 +628,35 @@ function emitStmt(
       e.record("goto", stmt, pc, e.position);
       return;
     case "if": {
-      emitTest(e, stmt, dictionary, profile);
-      const falseDeltaAt = e.position;
-      e.s16(0);
-      e.record("if", stmt, pc, e.position);
-      for (const s of stmt.then) emitStmt(e, s, messages, dictionary, profile);
+      const no: number[] = [];
+      e.attempt(() => {
+        e.lowering.locate(stmt.tok);
+        emitTest(e, stmt, nnf(stmt.test, false, e.lowering), no, dictionary, profile);
+      });
+      for (const s of stmt.then) e.attempt(() => emitStmt(e, s, messages, dictionary, profile));
       if (stmt.else_ !== null) {
-        const endGotoFixup = e.position;
         e.locate(stmt.tok);
-        e.byte(GOTO);
-        e.s16(0);
-        e.record("generated-jump", stmt, endGotoFixup, e.position);
-        // False path: skip the 2-byte goto+delta... i.e. land after the goto's delta.
-        e.patchS16(falseDeltaAt, e.position - (falseDeltaAt + 2));
-        for (const s of stmt.else_) emitStmt(e, s, messages, dictionary, profile);
-        e.patchS16(endGotoFixup + 1, e.position - (endGotoFixup + 3));
-      } else {
-        e.patchS16(falseDeltaAt, e.position - (falseDeltaAt + 2));
-      }
+        const end = e.jump(stmt);
+        for (const at of no) e.land(at);
+        for (const s of stmt.else_) e.attempt(() => emitStmt(e, s, messages, dictionary, profile));
+        e.land(end);
+      } else for (const at of no) e.land(at);
       return;
     }
     case "action": {
-      const spec = actionSpec(stmt.name, profile);
-      if (!spec) {
-        throw new AssemblerError(
-          `unknown action '${stmt.name}' or action not available in profile ${profile.id} (check spelling and the selected profile)`,
-          stmt.tok.line,
-          stmt.tok.col,
-        );
-      }
-      if (stmt.args.length !== spec.operands.length) {
-        throw new AssemblerError(
-          `action '${spec.name}' takes ${spec.operands.length} operand(s), got ${stmt.args.length}`,
-          stmt.tok.line,
-          stmt.tok.col,
-        );
-      }
+      const spec = actionSpec(stmt.name, profile)!;
+      checkCount("action", spec, stmt.args.length, stmt.tok);
       e.byte(spec.code);
       spec.operands.forEach((kind, i) => {
         const arg = stmt.args[i]!;
-        if (kind === "message") {
-          e.byte(messages.resolve(arg, stmt.tok));
-        } else {
-          e.byte(refByte(arg, false, stmt.tok, `action '${spec.name}'`));
-        }
+        const value =
+          kind === "message" ? messages.resolve(arg, stmt.tok) : refByte(arg, kind, stmt.tok);
+        e.byte(value);
+        if (spec.name === "divn" && i === 1 && value === 0 && e.warnings.length < MAX_DIAGNOSTICS)
+          e.warnings.push({
+            ...mistake(new AssemblerError(ZERO_DIVISOR, arg.tok ?? stmt.tok)),
+            code: "divide-by-zero",
+          });
       });
       e.record("action", stmt, pc, e.position);
       return;
@@ -663,13 +666,60 @@ function emitStmt(
 
 // ---------- Public entry ----------
 
+/**
+ * Every mistake in a source, in reading order, so an author can fix them in
+ * one pass. `syntax` is an analysis of the source under the same profile.
+ */
+export function logicMistakes(
+  syntax: ReturnType<typeof analyzeLogicSyntax>,
+  { profile = DEFAULT_V2_PROFILE, dictionary }: AssembleOptions,
+): ReturnType<typeof mistake>[] {
+  const last = syntax.tokens.at(-1);
+  // A source past the input limits was never read.
+  if (!last) return [...syntax.diagnostics];
+  const errors: AssemblerError[] = [];
+  const e = new Emitter(false, last, errors);
+  const messages = new MessageTable(new Map());
+  for (const stmt of syntax.program)
+    e.attempt(() => emitStmt(e, stmt, messages, dictionary, profile));
+  // An unread statement may hold the label, so a missing one is certain only without them.
+  if (!syntax.diagnostics.length) e.resolveFixups();
+  const mistakes = [...syntax.diagnostics, ...errors.map(mistake)];
+  // An unknown name probably came from the file that was never read.
+  if (mistakes.some((entry) => entry.unknown)) mistakes.push(...syntax.includes);
+  return mistakes.sort((a, b) => a.start - b.start);
+}
+
 export function assembleLogic(source: string, opts: AssembleOptions): AssembleResult {
-  const { tokens, program, explicitMessages } = parseLogicSyntax(source, opts.builtins);
+  const includes: AssemblerError[] = [];
+  let result: AssembleResult;
+  try {
+    result = compile(source, opts, includes);
+  } catch (error) {
+    throw error instanceof AssemblerError && error.help.unknown ? (includes[0] ?? error) : error;
+  }
+  if (!includes.length) return result;
+  const skipped = includes.map((line) => ({ ...mistake(line), code: "include" as const }));
+  return { ...result, diagnostics: [...skipped, ...result.diagnostics] };
+}
+
+function compile(
+  source: string,
+  opts: AssembleOptions,
+  includes: AssemblerError[],
+): AssembleResult {
+  const profile = opts.profile ?? DEFAULT_V2_PROFILE;
+  const { tokens, program, explicitMessages } = parseLogicSyntax(
+    source,
+    opts.builtins,
+    profile,
+    includes,
+  );
 
   const messages = new MessageTable(explicitMessages);
   const e = new Emitter(opts.sourceMap === true, tokens[0]!);
-  for (const stmt of program)
-    emitStmt(e, stmt, messages, opts.dictionary, opts.profile ?? DEFAULT_V2_PROFILE);
+  e.repeatTests = opts.repeatTests === true;
+  for (const stmt of program) emitStmt(e, stmt, messages, opts.dictionary, profile);
   // A final label names the implicit return, even after an explicit early exit.
   if (program.at(-1)?.type !== "return") e.byte(RETURN);
   e.resolveFixups();
@@ -682,17 +732,13 @@ export function assembleLogic(source: string, opts: AssembleOptions): AssembleRe
     payload = buildLogicResource(code, messageList.slice(1));
   } catch (error) {
     const at = tokens.find((token) => token.type === "string") ?? tokens[0]!;
-    throw new AssemblerError(
-      error instanceof Error ? error.message : String(error),
-      at.line,
-      at.col,
-    );
+    throw new AssemblerError(error instanceof Error ? error.message : String(error), at);
   }
   const result: AssembleResult = {
     payload,
     code,
     messages: messageList,
-    diagnostics: e.diagnostics,
+    diagnostics: e.warnings,
   };
   if (!opts.sourceMap) return result;
   return {
@@ -700,7 +746,7 @@ export function assembleLogic(source: string, opts: AssembleOptions): AssembleRe
     sourceMap: {
       version: 1,
       source,
-      profileId: (opts.profile ?? DEFAULT_V2_PROFILE).id,
+      profileId: profile.id,
       codeLength: code.length,
       entries: e.entries
         .sort((a, b) => a.pc - b.pc)

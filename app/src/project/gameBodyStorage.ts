@@ -42,7 +42,7 @@ export function openDatabase(): Promise<IDBDatabase> {
           ? new Error(
               "Your projects were saved by a newer version of this app. Reload the page to update it.",
             )
-          : request.error,
+          : storageError(request.error),
       );
     };
   });
@@ -51,6 +51,33 @@ export function openDatabase(): Promise<IDBDatabase> {
     throw error;
   });
 }
+
+/**
+ * The browser's refusal for want of space, in words a person can act on. It stays a DOMException
+ * under the browser's own name, which tells a full browser from a damaged record.
+ */
+export class StorageFullError extends DOMException {
+  constructor(
+    message = "Your browser has no space left. Free some space on this device, or remove a game you are done with, and try again.",
+  ) {
+    super(message, "QuotaExceededError");
+  }
+  override toString(): string {
+    return this.message;
+  }
+}
+
+/**
+ * Opening and every write reject with this, so no reader has to know the browser's error names.
+ * Transactions answer in `onabort` alone: WebKit calls `onerror` first, while `transaction.error`
+ * is still empty, and an abort always follows.
+ */
+export function storageError<T>(error: T): T | StorageFullError {
+  return error instanceof DOMException && error.name === "QuotaExceededError"
+    ? new StorageFullError()
+    : error;
+}
+
 export async function bodyTransaction<T>(
   mode: IDBTransactionMode,
   operation: (store: IDBObjectStore) => IDBRequest<T>,
@@ -60,9 +87,8 @@ export async function bodyTransaction<T>(
     const transaction = db.transaction("projects", mode);
     const request = operation(transaction.objectStore("projects"));
     transaction.oncomplete = () => resolve(request.result);
-    transaction.onerror = () => reject(transaction.error ?? request.error);
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Project storage transaction aborted."));
+      reject(storageError(transaction.error) ?? new Error("Project storage transaction aborted."));
   });
 }
 
@@ -180,10 +206,11 @@ export async function updateBodyRecords<T>(
       if (outcome === undefined) reject(new Error("Project storage transaction closed early."));
       else resolve(outcome.result);
     };
-    transaction.onerror = () => reject(contractError ?? transaction.error ?? request.error);
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          storageError(transaction.error) ??
+          new Error("Project storage transaction aborted."),
       );
   });
 }
@@ -265,7 +292,6 @@ export async function readBodyRecords(
       if (head !== undefined) queue(() => follow(head));
     };
     transaction.oncomplete = () => resolve({ head, records });
-    transaction.onerror = () => reject(contractError ?? transaction.error ?? request.error);
     transaction.onabort = () =>
       reject(
         contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
@@ -292,7 +318,6 @@ export async function readBodyRecordSet(keys: readonly string[]): Promise<Map<st
       };
     }
     transaction.oncomplete = () => resolve(records);
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Project storage transaction aborted."));
   });

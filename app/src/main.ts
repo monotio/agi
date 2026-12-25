@@ -23,9 +23,19 @@ const staleVersion = createStaleVersion({
   save: saveBeforeReload,
 });
 // Vite reports every part the built app fails to load on demand.
-window.addEventListener("vite:preloadError", () => void staleVersion.partFailed());
-
-createApp(App).mount("#app");
-createApp(StaleVersionNotice, { notice: staleVersion }).mount(
-  document.body.appendChild(document.createElement("div")),
+window.addEventListener(
+  "vite:preloadError",
+  (event) => void staleVersion.partFailed(event.payload),
 );
+
+if (window.isSecureContext) {
+  createApp(App).mount("#app");
+  createApp(StaleVersionNotice, { notice: staleVersion }).mount(
+    document.body.appendChild(document.createElement("div")),
+  );
+} else {
+  // On plain http a browser withholds what names and checks a stored game (crypto.randomUUID and
+  // crypto.subtle), so the page says why there is no game.
+  document.querySelector(".first-words")!.textContent =
+    "AGI IS HERE needs a secure page to make and keep games. Open this address with https, or at localhost on the computer that runs it.";
+}

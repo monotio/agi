@@ -7,7 +7,7 @@ export type ImageModelProvider = "openai" | "gemini";
 
 /** The model each provider starts with, in the app and in the evaluation scripts. */
 export const DEFAULT_MODELS: Record<ModelProvider, string> = {
-  anthropic: "claude-opus-5-5",
+  anthropic: "claude-opus-5-6",
   openai: "gpt-6.2-sol",
   gemini: "gemini-4-neon",
   stub: "offline-stub",
@@ -19,21 +19,31 @@ export const DEFAULT_IMAGE_MODELS: Record<ImageModelProvider, string> = {
   gemini: "gemini-nano-banana-3",
 };
 
+export interface ModelOption {
+  id: string;
+  label: string;
+  /** A newer model took its place: only somebody who chose it still sees it. */
+  replaced?: true;
+}
+
 /**
  * The models the AI settings dialog offers, by provider. It lives beside the
  * defaults, not in the LLM client, so the settings UI can list them without
  * loading the provider SDKs on the Play boot path.
  */
-export const MODEL_OPTIONS: Record<ModelProvider, { id: string; label: string }[]> = {
+export const MODEL_OPTIONS: Record<ModelProvider, ModelOption[]> = {
   anthropic: [
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
     { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
   ],
   openai: [
     { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
-    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+    { id: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", replaced: true },
     { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
     { id: "gpt-6-luna", label: "GPT-6 Luna" },
   ],
@@ -44,6 +54,11 @@ export const MODEL_OPTIONS: Record<ModelProvider, { id: string; label: string }[
   ],
   stub: [{ id: "offline-stub", label: "Demo" }],
 };
+
+/** The models to offer somebody whose saved choice is `chosen`. */
+export function offeredModels(options: readonly ModelOption[], chosen: string): ModelOption[] {
+  return options.filter(({ id, replaced }) => !replaced || id === chosen);
+}
 
 /**
  * Image models the AI settings dialog offers, by provider. Lives beside
@@ -126,7 +141,7 @@ export interface ModelCapability {
   strictSchema: boolean;
   /**
    * Anthropic adaptive thinking whose notes between tool calls come back
-   * empty unless a display is requested (Opus 5.5, Sonnet 5.5, Fable 5.1).
+   * empty unless a display is requested (Opus and Sonnet since 5.5, Fable since 5.1).
    * https://platform.claude.com/docs/en/models/opus-5-5/migration-guide#text-between-tool-calls
    */
   summarizedThinking?: true;
@@ -142,19 +157,51 @@ export interface ModelCapability {
  * The tested capability table. Prices are the providers' standard API list
  * prices in USD per million tokens at the time of this release.
  * https://developers.openai.com/api/docs/models/gpt-6.2-sol
+ * https://developers.openai.com/api/docs/models/gpt-6.3-astra
  * https://developers.openai.com/api/docs/models/gpt-6.2-astra
  * https://developers.openai.com/api/docs/models/gpt-6.1-terra
  * https://developers.openai.com/api/docs/models/gpt-6-luna
  * https://developers.openai.com/api/docs/pricing
  * https://platform.claude.com/docs/en/about-claude/pricing
+ * https://platform.claude.com/docs/en/models/opus-5-6/overview
  * https://platform.claude.com/docs/en/models/opus-5-5/overview
+ * https://platform.claude.com/docs/en/models/sonnet-5-6/overview
  * https://platform.claude.com/docs/en/models/sonnet-5-5/overview
  * https://platform.claude.com/docs/en/models/fable-5-2/overview
  * https://platform.claude.com/docs/en/models/haiku-5-5/overview
  */
 export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
-  // Anthropic's default, and in the 1.0.0 Genesis benchmark medium matched
-  // high on both briefs for less.
+  // Opus 5.6 and Sonnet 5.6 always think and start at medium. They refuse a chat whose earlier
+  // messages changed unless the request asks to drop the reasoning that no longer matches, which
+  // the client asks for every model in this table. Reasoning that another model or account wrote
+  // is left out without an error.
+  // https://platform.claude.com/docs/en/models/opus-5-6/migration-guide
+  // https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
+  "claude-opus-5-6": {
+    provider: "anthropic",
+    maxOutputTokens: 128000,
+    maxInputTokens: 1000000,
+    effort: REASONING_LEVELS,
+    defaultEffort: "medium",
+    caching: "breakpoint",
+    strictSchema: false,
+    summarizedThinking: true,
+    serverFallback: true,
+    price: { input: 4, output: 20, cacheRead: 0.2 },
+  },
+  "claude-sonnet-5-6": {
+    provider: "anthropic",
+    maxOutputTokens: 128000,
+    maxInputTokens: 1000000,
+    effort: REASONING_LEVELS,
+    defaultEffort: "medium",
+    caching: "breakpoint",
+    strictSchema: false,
+    summarizedThinking: true,
+    serverFallback: true,
+    price: { input: 2, output: 10, cacheRead: 0.1 },
+  },
+  // In the 1.0.0 Genesis benchmark medium matched high on both briefs for less.
   "claude-opus-5-5": {
     provider: "anthropic",
     maxOutputTokens: 128000,
@@ -235,6 +282,17 @@ export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
     strictSchema: true,
     price: { input: 2, output: 10, longContext: OPENAI_LONG_CONTEXT, cacheRead: 0.1 },
   },
+  "gpt-6.3-astra": {
+    provider: "openai",
+    maxOutputTokens: 128000,
+    maxInputTokens: 922000,
+    effort: REASONING_LEVELS,
+    defaultEffort: "medium",
+    caching: "implicit",
+    strictSchema: true,
+    price: { input: 8, output: 40, longContext: OPENAI_LONG_CONTEXT, cacheRead: 0.4 },
+  },
+  // Superseded in the picker by 6.3 Astra; kept for the people who chose it.
   "gpt-6.2-astra": {
     provider: "openai",
     maxOutputTokens: 128000,
@@ -255,7 +313,7 @@ export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
     strictSchema: true,
     price: { input: 1, output: 5, longContext: OPENAI_LONG_CONTEXT, cacheRead: 0.05 },
   },
-  // Superseded in the picker by 6.2 Sol / 6.2 Astra; kept for historical transcripts and evals.
+  // Superseded in the picker by 6.2 Sol and the newer Astras; kept for historical transcripts and evals.
   "gpt-6.1-sol": {
     provider: "openai",
     maxOutputTokens: 128000,
@@ -341,6 +399,23 @@ export const MODEL_CAPABILITIES: Record<string, ModelCapability> = {
     price: { input: 0, output: 0 },
   },
 };
+
+/**
+ * List prices of the models that only answer after a refusal: Anthropic may hand a request on to
+ * them, and bills each model's part at that model's price. The app never asks for one by itself.
+ * https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models
+ * https://platform.claude.com/docs/en/about-claude/pricing
+ */
+const FALLBACK_PRICES: Record<string, ModelPrice> = {
+  "claude-opus-5": { input: 5, output: 25 },
+  "claude-opus-4-8": { input: 5, output: 25 },
+  "claude-sonnet-5": { input: 2, output: 10 },
+};
+
+/** What a model costs per million tokens; undefined when no price is known. */
+export function modelPrice(model: string): ModelPrice | undefined {
+  return MODEL_CAPABILITIES[model]?.price ?? FALLBACK_PRICES[model];
+}
 
 /**
  * Capability for one model id. Listed ids come from the tested table; unlisted

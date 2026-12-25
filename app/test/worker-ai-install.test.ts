@@ -1,12 +1,13 @@
 import { scheduler as testScheduler } from "node:timers/promises";
 /**
- * An AI turn's install, end to end over fake ports: the real authoring
- * controller saves the turn, then installs it through the real worker link
- * into the real worker dispatch and Engine. A remix whose batch the worker
- * refuses, whose acknowledgement never comes, or whose worker is replaced
- * before it answers — and a room written mid-play that the worker declines —
- * is saved, never reported installed, and leaves the game behind storage:
- * no old-engine autosave or checkpoint lands under the saved revision.
+ * How saved resources reach the running game, end to end over fake ports: the
+ * real authoring controller saves a room, then installs it through the real
+ * worker link into the real worker dispatch and Engine. A room built from the
+ * map whose batch the worker refuses, whose acknowledgement never comes, or
+ * whose worker is replaced before it answers — and a room written mid-play
+ * that the worker declines — is saved, never reported installed, and leaves
+ * the game behind storage: no old-engine autosave or checkpoint lands under
+ * the saved revision.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -28,7 +29,9 @@ import {
   loadAuthoredGame,
   readHistoryLifetime,
   saveAuthoredGame,
+  updateAuthoredGameFiles,
 } from "../src/project/gameStorage.ts";
+import { ResourceCommitError } from "../src/project/projectTransaction.ts";
 import type { BootedGame, ProjectId } from "../src/project/gameTypes.ts";
 import type { EngineState, TextHook } from "../src/engine/useEngineTypes.ts";
 import type { AgiAudio } from "../src/audio/AgiAudio.ts";
@@ -36,7 +39,10 @@ import type { WorkerInbound, WorkerPresentation } from "../src/worker/workerProt
 import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 import type { AgentHandler } from "../src/agent/hostRequests.ts";
+import { resourceCacheHint } from "../../src/agent/authoringState.ts";
+import { openContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 
@@ -68,7 +74,10 @@ function gameFiles(writesRoom2 = false): Record<string, Uint8Array> {
         "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;",
         `if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); } ${writesRoom2 ? "if (!isset(f200)) { set(f200); new.room(2); }" : ""} return;`,
       ],
-      (c) => c.putResource("picture", 1, picture(1)),
+      (c) => {
+        c.putResource("picture", 1, picture(1));
+        c.putFile("WORDS.TOK", buildWordsTok([]));
+      },
     ).files,
   );
 }
@@ -156,6 +165,10 @@ async function rig(
   let behindNotices = 0;
   let noticeBehind!: () => void;
   const behindStorageNotice = new Promise<void>((resolve) => (noticeBehind = resolve));
+  const onBehindStorage = () => {
+    behindNotices++;
+    noticeBehind();
+  };
   const link = useWorkerLink({
     state: linkState,
     hook: { rows: [] } as unknown as TextHook,
@@ -199,12 +212,10 @@ async function rig(
     clearAutosave: () => {},
     configForGame: (_project, config) => config,
     getLlmConfig: () => STUB,
-    onBehindStorage: () => {
-      behindNotices++;
-      noticeBehind();
-    },
+    onBehindStorage,
   });
   const autosave = useAutosaveController({
+    onBehindStorage,
     state: { resumed: false },
     getBootedGame: () => game,
     getWorker: link.getWorker,
@@ -285,32 +296,26 @@ async function rig(
   };
 }
 
-/** The model's remix: PIC 1 turns red and logic 2 appears — one batch. */
-function remixTurn(t: TestContext, r: Awaited<ReturnType<typeof rig>>) {
-  const session = r.controller.getSession()!;
-  t.mock.method(
-    session,
-    "runPowerUp",
-    async (_i: string, _room: number, _images: unknown, beforeAdopt?: () => Promise<void>) => {
-      await beforeAdopt?.();
-      return {
-        text: "The sky is red now.",
-        patched: [
-          { kind: "picture" as const, num: 1, payload: picture(4) },
-          { kind: "logic" as const, num: 2, payload: logic("return;") },
-        ],
-      };
-    },
+/** Build room 2 from the map; the refusal the map shows. */
+async function buildRoom2(r: Awaited<ReturnType<typeof rig>>): Promise<ResourceCommitError> {
+  const failure = await r.controller.buildRoomFromMap(2, 1, []).then(
+    () => null,
+    (error: unknown) => error,
   );
+  assert.ok(failure instanceof ResourceCommitError, String(failure));
+  return failure;
 }
 
-/** The remix is in storage, the game never took it, and the old engine writes nothing over it. */
-async function savedNotInstalled(r: Awaited<ReturnType<typeof rig>>, pattern: RegExp) {
-  assert.match(r.ui.powerUp.error, pattern);
-  assert.equal(r.ui.powerUp.offerReload, true, "the panel offers the reload");
+/** The room is in storage, the game never took it, and the old engine writes nothing over it. */
+async function savedNotInstalled(
+  r: Awaited<ReturnType<typeof rig>>,
+  failure: ResourceCommitError,
+  pattern: RegExp,
+) {
+  assert.match(failure.message, pattern);
   const saved = (await loadAuthoredGame(r.projectId))!;
   const savedRevision = await gameRevision(saved.files);
-  assert.notEqual(savedRevision, r.revision, "the remix was saved");
+  assert.notEqual(savedRevision, r.revision, "the room was saved");
   assert.equal(r.game().revision, r.revision, "the booted game stays on what it confirmed");
   assert.equal(r.game().behindStorage, true);
 
@@ -324,14 +329,12 @@ async function savedNotInstalled(r: Awaited<ReturnType<typeof rig>>, pattern: Re
   assert.notEqual(
     checkpoint?.game.identity.revision,
     savedRevision,
-    "no progress entry names the remix",
+    "no progress entry names the saved room",
   );
 }
 
-test("a remix batch the worker refuses is saved, never installed, and stays safe from the old engine", async (t) => {
+test("a room built from the map that the worker refuses is saved, never installed, and stays safe from the old engine", async (t) => {
   const r = await rig(t, "ai-install-refused");
-  await r.controller.openPowerUp(STUB);
-  remixTurn(t, r);
   // The container refuses to pack the batch's logic: the worker installs none of it.
   const container = (r.ctx.run.engine as unknown as { container: { pack(arg: unknown): void } })
     .container;
@@ -341,23 +344,25 @@ test("a remix batch the worker refuses is saved, never installed, and stays safe
       throw new Error("VOL.0 is full");
     pack(arg);
   });
-  await r.controller.submitPowerUp("make the sky red");
+  const failure = await buildRoom2(r);
   t.mock.restoreAll();
-  await savedNotInstalled(r, /remix was saved.*VOL\.0 is full.*Reload/);
+  await savedNotInstalled(r, failure, /Room 2 was saved.*VOL\.0 is full.*Reload/);
 });
 
-test("a remix whose acknowledgement never arrives is saved, never installed, and stays safe from the old engine", async (t) => {
+test("a room built from the map whose acknowledgement never arrives stays safe from the old engine, even when it installs late", async (t) => {
+  const held: WorkerInbound[] = [];
   const r = await rig(t, "ai-install-silent", {
-    drop: (msg) => msg.type === "patch",
+    drop: (msg) => msg.type === "patch" && held.push(msg) > 0,
     awaitPatched: (link) => (resources) => link(resources, 1),
   });
-  await r.controller.openPowerUp(STUB);
-  remixTurn(t, r);
-  await r.controller.submitPowerUp("make the sky red");
-  await savedNotInstalled(r, /remix was saved.*did not acknowledge.*Reload/);
+  const failure = await buildRoom2(r);
+  assert.equal(held.length, 1);
+  onWorkerMessage(r.ctx, held[0]!);
+  await r.settle();
+  await savedNotInstalled(r, failure, /Room 2 was saved.*did not acknowledge.*Reload/);
 });
 
-test("a remix whose worker is replaced before it answers is saved, never installed, and stays safe from the old engine", async (t) => {
+test("a room built from the map whose worker is replaced before it answers is saved, never installed, and stays safe from the old engine", async (t) => {
   let replace: () => void = () => {};
   const r = await rig(t, "ai-install-replaced", {
     // The patch is posted; before the worker answers, the link replaces it.
@@ -367,10 +372,79 @@ test("a remix whose worker is replaced before it answers is saved, never install
     },
   });
   replace = () => r.link.drainPendingQueries(new Error("engine worker replaced"));
-  await r.controller.openPowerUp(STUB);
-  remixTurn(t, r);
-  await r.controller.submitPowerUp("make the sky red");
-  await savedNotInstalled(r, /remix was saved.*engine worker replaced.*Reload/);
+  await savedNotInstalled(
+    r,
+    await buildRoom2(r),
+    /Room 2 was saved.*engine worker replaced.*Reload/,
+  );
+});
+
+test("a patch is acked with the hint of the bytes the engine now holds", async (t) => {
+  const r = await rig(t, "ai-install-ack");
+  const red = picture(4);
+  const before = r.ctx.run.engine!.patchGeneration;
+  const post = () =>
+    r.link.getWorker()!.postMessage({
+      type: "patch",
+      resources: [{ kind: "picture", num: 1, payload: red }],
+    } satisfies WorkerInbound);
+  const expected = [{ kind: "picture" as const, num: 1, hint: resourceCacheHint(red) }];
+  const acked = r.link.awaitPatched(expected, 500);
+  post();
+  assert.deepEqual(await acked, { resources: expected, patchGen: before + 1 });
+  // An ack naming other bytes never confirms a waiter's install.
+  const wrong = r.link.awaitPatched(
+    [{ kind: "picture", num: 1, hint: resourceCacheHint(picture(1)) }],
+    500,
+  );
+  post();
+  await assert.rejects(wrong, /different picture 1 bytes/);
+});
+
+test("a patch whose second resource is refused leaves every resource on its old bytes", async (t) => {
+  const r = await rig(t, "ai-install-batch-refused");
+  const engine = r.ctx.run.engine!;
+  const before = engine.patchGeneration;
+  const files = () => Object.fromEntries(engine.containerFiles);
+  const old = files();
+  const acked = r.link.awaitPatched(
+    [
+      { kind: "picture", num: 1, hint: resourceCacheHint(picture(4)) },
+      { kind: "logic", num: 1, hint: "" },
+    ],
+    500,
+  );
+  r.link.getWorker()!.postMessage({
+    type: "patch",
+    resources: [
+      { kind: "picture", num: 1, payload: picture(4) },
+      // Over the u16 record length: the container refuses it.
+      { kind: "logic", num: 1, payload: new Uint8Array(0x10000) },
+    ],
+  } satisfies WorkerInbound);
+  await assert.rejects(acked, /exceeds the u16le record length limit/);
+  assert.deepEqual(files(), old);
+  assert.equal(engine.patchGeneration, before, "a refused patch is not a patch");
+});
+
+test("an autosave carrying files never writes over another tab's newer save, and says so once", async (t) => {
+  const r = await rig(t, "ai-install-autosave-behind");
+  // Another tab keeps an edit: storage moves past this tab's booted revision.
+  const elsewhere = openContainer(new Map(Object.entries(gameFiles())));
+  elsewhere.putResource("picture", 1, picture(4));
+  assert.equal(
+    await updateAuthoredGameFiles(r.projectId, Object.fromEntries(elsewhere.files)),
+    true,
+  );
+  const newer = (await loadAuthoredGame(r.projectId))!;
+  for (let i = 0; i < 2; i++) {
+    await r.oldEngineAutosave();
+    const stored = (await loadAuthoredGame(r.projectId))!;
+    assert.equal(stored.generation, newer.generation, "nothing was written");
+    assert.deepEqual(stored.files, newer.files, "the other tab's save stays");
+  }
+  assert.equal(r.behindNotices(), 1, "the reload is offered once, not on every autosave");
+  assert.equal(r.game().behindStorage, true);
 });
 
 test("a room written mid-play that the worker declines is saved, never installed, and stays safe from the old engine", async (t) => {
@@ -391,8 +465,7 @@ test("a room written mid-play that the worker declines is saved, never installed
       },
     },
   });
-  await r.controller.openPowerUp(STUB);
-  r.controller.closePowerUp();
+  await r.controller.getOrCreateSession(r.game(), STUB);
   // Room 1 walks on into room 2: the worker asks for it, and waits.
   for (let i = 0; i < 20 && r.ctx.run.hostRequests.hostRequestOutstanding === null; i++) r.tick();
   assert.equal(r.ctx.run.hostRequests.hostRequestOutstanding?.op, "room");

@@ -8,9 +8,35 @@ import {
   savePlayProgress,
   workspaceUpdated,
 } from "./engineProbe.ts";
+import { replaceWorkspaceDocument, workspaceDocument } from "./workspaceShared.ts";
 
 test("WORDS shortcut opens the shared agent at 1440 @webkit-desktop", async ({ page }) => {
   await checkWordsAgentHandoff(page, 1440, 900);
+});
+
+test("Suggest sentences names the room and sends its PICTURE before the room analysis answers", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.Worker = new Proxy(Worker, {
+      construct(Target, args: ConstructorParameters<typeof Worker>) {
+        const worker = new Target(...args);
+        // This room analysis never answers.
+        if (String(args[0]).includes("roomAnalysis.worker"))
+          Object.defineProperty(worker, "onmessage", { set() {} });
+        return worker;
+      },
+    });
+  });
+  await checkWordsAgentHandoff(page, 1440, 900);
+  await expect(page.getByTestId("parts-list")).toHaveAttribute("data-analysis", "pending");
+  await expect(page.getByTestId("play-room")).toHaveText("Meadow · Room 1");
+  const panel = page.getByTestId("workspace-agent-panel");
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await panel.getByText("Request details").first().click();
+  await expect(panel.locator(".agent-panel__task-context").first()).toContainText(
+    "PICTURE picture:1",
+  );
 });
 
 test("Words sentence, local playtest miss and Same as at 1440 @webkit-desktop", async ({
@@ -331,4 +357,33 @@ test("Create keeps a missed sentence across reload before WORDS first opens @web
   await expect(page.getByTestId("parts-list")).toBeVisible();
   await page.getByTestId("part-words").click();
   await expect(page.getByTestId("player-sentence")).toContainText("inspect around");
+});
+
+test("a word with many uses says how many and lists the lines when asked", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  await workspaceUpdated(page);
+  const boot = await workspaceDocument(page, "logic:1");
+  const answers = Array.from({ length: 20 }, (_, n) => `if (said("look")) { print("${n}"); }\n`);
+  await replaceWorkspaceDocument(page, "logic:1", `${boot}\n${answers.join("")}`);
+  await page.getByTestId("part-words").click();
+  const words = page.getByTestId("workspace-words-editor");
+  const row = words.locator('[data-word-group="100"]');
+  const uses = row.getByRole("button", { name: /^2\d uses in 1 LOGIC$/ });
+  await expect(uses).toHaveAttribute("aria-expanded", "false");
+  await expect(row.getByRole("link")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("words-many.png") });
+  // A word with a few uses keeps its lines in sight.
+  await expect(
+    words.locator('[data-word-group="101"] .meaning-uses').getByRole("link"),
+  ).toHaveCount(1);
+  await uses.click();
+  await expect(uses).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => row.getByRole("link").count()).toBeGreaterThanOrEqual(20);
+  await row.getByRole("link").last().click();
+  await expect(page.getByTestId("workspace-logic-editor").filter({ visible: true })).toBeVisible();
 });

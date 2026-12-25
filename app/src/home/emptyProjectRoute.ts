@@ -2,7 +2,7 @@ import { shallowRef } from "vue";
 import { loadAuthoredGame } from "../project/gameStorage.ts";
 import type { CachedGameData } from "../project/gameTypes.ts";
 import { projectId, type ProjectId } from "../../../src/gameIdentity.ts";
-import { parseGameHash } from "../shell/shellRoute.ts";
+import { parseGameHash, showRoute } from "../shell/shellRoute.ts";
 
 /** Temporary stage for stored projects whose boot LOGIC has yet to be authored. */
 export const emptyProject = shallowRef<CachedGameData | null>(null);
@@ -20,8 +20,7 @@ export async function openEmptyProject(
   if (expectedHash !== undefined && location.hash !== expectedHash) return false;
   if (isCurrent && !isCurrent()) return false;
   emptyProject.value = project;
-  const hash = `#create/${encodeURIComponent(projectId)}`;
-  if (location.hash !== hash) history.pushState(null, "", hash);
+  showRoute(`#create/${encodeURIComponent(projectId)}`);
   return true;
 }
 

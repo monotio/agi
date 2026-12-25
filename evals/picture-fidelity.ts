@@ -61,8 +61,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  createAnthropicConversation,
-  createOpenAiConversation,
+  createLlmConversation,
   LlmResponseError,
   type LlmUsage,
   type UnifiedConversation,
@@ -105,7 +104,7 @@ import {
   type ModelEffort,
 } from "../src/agent/modelEffort.ts";
 import { assertLiveRun } from "./lib/live-guard.ts";
-import { requestCost } from "./lib/usage.ts";
+import { PaidReplies } from "./lib/usage.ts";
 import { loadGame } from "../test/game-fixture.ts";
 import { fixtureSkip } from "../test/fixtures.ts";
 import { cropSideBySidePng, sideBySidePng, surfaceToPng } from "../scripts/png.ts";
@@ -205,10 +204,12 @@ export interface Provider {
   model: string;
   judgeModel: string;
   usage: Usage;
-  /** USD the requests so far cost, each priced by requestCost at the model it used. */
-  spentUsd: number;
+  /** USD the replies so far cost, each at the price of the model that wrote it. */
+  readonly spentUsd: number;
   /** The run's cap: once spentUsd reaches it, no further request starts. */
   budgetUsd?: number | undefined;
+  /** The longest reply to ask for, in tokens; the model's own limit when absent. */
+  longestReply?: number;
   /** One-shot vision completion. */
   complete(system: string, user: ContentPart[], model: string): Promise<string>;
   /**
@@ -246,9 +247,10 @@ class ConversationProvider implements Provider {
   model: string;
   judgeModel: string;
   usage: Usage = { input: 0, output: 0, cachedInput: 0, calls: 0 };
-  spentUsd = 0;
   budgetUsd: number | undefined;
+  longestReply = Infinity;
   effort: ModelEffort | undefined;
+  readonly #replies = new Map<string, PaidReplies>();
 
   constructor(
     name: "anthropic" | "openai",
@@ -268,7 +270,13 @@ class ConversationProvider implements Provider {
     }
   }
 
+  get spentUsd(): number {
+    return [...this.#replies.values()].reduce((sum, { spentUsd }) => sum + spentUsd, 0);
+  }
+
   #conversation(system: string, model: string, withTools = true): UnifiedConversation {
+    const run = this.#replies.get(model) ?? new PaidReplies(model, () => this.longestReply);
+    this.#replies.set(model, run);
     const config = {
       provider: this.name,
       model,
@@ -276,29 +284,19 @@ class ConversationProvider implements Provider {
       systemPrompt: system,
       ...(this.effort === undefined ? {} : { effort: this.effort }),
     };
-    return this.name === "anthropic"
-      ? createAnthropicConversation(config, undefined, undefined, withTools ? undefined : [])
-      : createOpenAiConversation(
-          config,
-          undefined,
-          undefined,
-          undefined,
-          withTools ? undefined : [],
-        );
+    return createLlmConversation({ config, run, ...(withTools ? {} : { catalog: [] }) });
   }
 
-  #track(usage: LlmUsage | undefined, model: string): void {
+  #track(usage: LlmUsage | undefined): void {
     this.usage.calls++;
     if (!usage) return;
     this.usage.input += usage.input;
     this.usage.output += usage.output;
     this.usage.cachedInput += usage.cachedInput;
-    this.spentUsd += requestCost(model, usage) ?? 0;
   }
 
   async #request(
     conversation: UnifiedConversation,
-    model: string,
     text?: string,
     images?: readonly AgentToolImage[],
   ) {
@@ -308,10 +306,10 @@ class ConversationProvider implements Provider {
         text === undefined
           ? await conversation.complete()
           : await conversation.sendUserMessage(text, images);
-      this.#track(turn.usage, model);
+      this.#track(turn.usage);
       return turn;
     } catch (error) {
-      if (error instanceof LlmResponseError) this.#track(error.usage, model);
+      if (error instanceof LlmResponseError) this.#track(error.usage);
       throw error;
     }
   }
@@ -327,7 +325,7 @@ class ConversationProvider implements Provider {
         text = "";
       }
     }
-    const turn = await this.#request(conversation, model, text, images);
+    const turn = await this.#request(conversation, text, images);
     if (turn.toolCalls.length)
       throw new Error("The brief or judge returned tool calls instead of text.");
     return turn.text ?? "";
@@ -343,7 +341,7 @@ class ConversationProvider implements Provider {
     let message: string | undefined = user;
     let rounds = 0;
     while (rounds < maxRounds) {
-      const turn = await this.#request(conversation, this.model, message);
+      const turn = await this.#request(conversation, message);
       message = undefined;
       if (turn.toolCalls.length === 0) {
         if (rounds === 0) {

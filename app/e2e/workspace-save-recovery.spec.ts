@@ -7,6 +7,7 @@ import type * as ProjectContentModule from "../../src/authoring/projectContent.t
 import type * as ResourceRevisionModule from "../../src/authoring/resourceRevision.ts";
 import type * as GameIdentityModule from "../../src/gameIdentity.ts";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type { Page, Download } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { releasedTemplates } from "../../test/released-template-fixtures.ts";
@@ -20,7 +21,12 @@ import {
   workspaceUpdated,
   refuseDraftWrites,
 } from "./engineProbe.ts";
-import { clickContextAction, openWorkspaceLogic, openStoredWorkspace } from "./workspaceShared.ts";
+import {
+  clickContextAction,
+  heardFrom,
+  openWorkspaceLogic,
+  openStoredWorkspace,
+} from "./workspaceShared.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 
 async function starter(page: Page): Promise<void> {
@@ -36,10 +42,18 @@ async function starter(page: Page): Promise<void> {
   await workspaceSaved(page);
 }
 
-async function moveStorage(page: Page, other: Page, removed: boolean): Promise<void> {
+/**
+ * Another tab opens the game, then updates or removes it. This tab offers only Take back, unless
+ * its text could not be saved ("stale-tab-note") or the game is gone.
+ */
+async function moveStorage(
+  page: Page,
+  other: Page,
+  notice: "other-tab-notice" | "stale-tab-note" | "removed-tab-note",
+): Promise<void> {
   await other.goto("/");
   await openStoredWorkspace(other, "Recovery proof");
-  if (removed) {
+  if (notice === "removed-tab-note") {
     await other.evaluate(async () => {
       const { clearCachedGame } = await import("/src/project/gameStorage.ts");
       const { listCachedGames } = await import("/src/project/gameStorage.ts");
@@ -52,8 +66,10 @@ async function moveStorage(page: Page, other: Page, removed: boolean): Promise<v
     await other.getByLabel("Game notes", { exact: true }).fill("From the other tab");
     await workspaceUpdated(other);
   }
+  await heardFrom(page, other);
   await page.bringToFront();
-  await expect(page.getByTestId(removed ? "removed-tab-note" : "stale-tab-note")).toBeVisible();
+  await expect(page.getByTestId(notice)).toBeVisible();
+  await expect(page.getByTestId("stale-tab-note")).toHaveCount(notice === "stale-tab-note" ? 1 : 0);
 }
 
 for (const mode of ["refusal", "storage", "stale", "removed"] as const) {
@@ -74,7 +90,7 @@ for (const mode of ["refusal", "storage", "stale", "removed"] as const) {
       await page.getByLabel("Game notes", { exact: true }).fill("LOCAL_TYPED_SENTINEL");
       await expect(page.getByTestId("workspace-saved")).toContainText("Could not save");
       const other = await context.newPage();
-      await moveStorage(page, other, mode === "removed");
+      await moveStorage(page, other, mode === "removed" ? "removed-tab-note" : "stale-tab-note");
       await expect(page.getByLabel("Game notes", { exact: true })).toHaveAttribute("readonly", "");
       await expect(page.getByLabel("Game notes", { exact: true })).toHaveValue(
         "LOCAL_TYPED_SENTINEL",
@@ -173,59 +189,62 @@ for (const mode of ["refusal", "storage", "stale", "removed"] as const) {
   });
 }
 
-for (const removed of [false, true]) {
-  for (const action of ["reload", "exit"] as const) {
-    if (removed && action !== "exit") continue;
-    test(`${removed ? "removed" : "stale"} tab can ${action} without a save attempt`, async ({
-      page,
-      context,
-    }) => {
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      await starter(page);
-      const other = await context.newPage();
-      await moveStorage(page, other, removed);
-      await page.evaluate(() => {
-        const put = IDBObjectStore.prototype.put;
-        IDBObjectStore.prototype.put = function (...args) {
-          if (
-            this.name === "projects" &&
-            !(args[0] as { projectId?: string }).projectId?.includes("/")
-          )
-            throw new Error("Stale tab tried to save");
-          return put.apply(this, args);
-        };
-      });
-      if (action === "exit") {
-        await openGameOptions(page, "settings-menu");
-        await page.getByTestId("btn-exit").click();
-        await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
-        await expect(page.getByTestId("eject-refusal")).toBeHidden();
-      } else {
-        if (action === "reload")
-          await page
-            .getByTestId("stale-tab-note")
-            .getByRole("button", { name: "Reload", exact: true })
-            .click();
-        await expect
-          .poll(() =>
-            page.evaluate(
-              () =>
-                (
-                  window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
-                ).__AGI_PROJECT__
-                  .getSession()
-                  ?.model.capture()
-                  .read("notes")?.content,
-            ),
-          )
-          .toBe("From the other tab");
-        await workspaceSaved(page);
-        await expect(page.getByTestId("stale-tab-note")).toBeHidden();
-      }
-      expect(errors).toEqual([]);
+for (const [tab, notice, action] of [
+  ["a tab whose game another tab updated", "other-tab-notice", "Take back"],
+  ["a tab whose game another tab updated", "other-tab-notice", "Exit"],
+  ["a tab whose text could not be saved", "stale-tab-note", "Reload"],
+  ["a tab whose game was removed", "removed-tab-note", "Exit"],
+] as const) {
+  test(`${tab} can ${action} without a save attempt`, async ({ page, context }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await starter(page);
+    if (notice === "stale-tab-note") {
+      await refuseDraftWrites(page, "Storage refused the draft");
+      await page.getByTestId("part-notes").click();
+      await page.getByLabel("Game notes", { exact: true }).fill("Only in this tab");
+      await expect(page.getByTestId("workspace-saved")).toContainText("Could not save");
+    }
+    const other = await context.newPage();
+    await moveStorage(page, other, notice);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (
+          this.name === "projects" &&
+          !(args[0] as { projectId?: string }).projectId?.includes("/")
+        )
+          throw new Error("Stale tab tried to save");
+        return put.apply(this, args);
+      };
     });
-  }
+    if (action === "Exit") {
+      await openGameOptions(page, "settings-menu");
+      await page.getByTestId("btn-exit").click();
+      await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+      await expect(page.getByTestId("eject-refusal")).toBeHidden();
+    } else {
+      await page.getByTestId(notice).getByRole("button", { name: action, exact: true }).click();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+              ).__AGI_PROJECT__
+                .getSession()
+                ?.model.capture()
+                .read("notes")?.content,
+          ),
+        )
+        .toBe("From the other tab");
+      // After Reload the text that could not be saved is offered beside the other tab's.
+      if (notice === "other-tab-notice") await workspaceSaved(page);
+      else await expect(page.getByRole("button", { name: "Keep my edit" })).toBeVisible();
+      await expect(page.getByTestId(notice)).toBeHidden();
+    }
+    expect(errors).toEqual([]);
+  });
 }
 
 test("Discard and exit stays disabled through Retry's save barrier", async ({ page }) => {
@@ -505,7 +524,7 @@ test("closing before the queued write commits recovers the exact editor changes"
   await recovered.screenshot({ path: test.info().outputPath("close-before-commit-recovered.png") });
 });
 
-for (const mode of ["stale", "removed", "refusal"] as const) {
+for (const mode of ["an update in another tab", "removal", "refusal"] as const) {
   test(`History actions preserve pending work after ${mode}`, async ({ page, context }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -530,7 +549,11 @@ for (const mode of ["stale", "removed", "refusal"] as const) {
       await page.getByLabel("Game notes", { exact: true }).fill("FAILED_HISTORY_DRAFT");
       await expect(page.getByTestId("workspace-saved")).toContainText("Could not save");
     } else {
-      await moveStorage(page, await context.newPage(), mode === "removed");
+      await moveStorage(
+        page,
+        await context.newPage(),
+        mode === "removal" ? "removed-tab-note" : "other-tab-notice",
+      );
     }
     if (!(await history.isVisible())) await page.getByTestId("workspace-saved").click();
     const restore = history
@@ -909,7 +932,7 @@ test("an older JSON VIEW journal opens its saved game with an edits download and
     {
       oldView,
       logic0: releasedTemplates.at(-1)!.source,
-      engineRoot: `/@fs${new URL("../../src/", import.meta.url).pathname}`,
+      engineRoot: `/@fs${fileURLToPath(new URL("../../src/", import.meta.url))}`,
     },
   );
   // A full navigation reloads Home's index after the test seeds browser storage.
@@ -959,7 +982,7 @@ test("an older JSON VIEW journal opens its saved game with an edits download and
         raw: localStorage.getItem(key),
       };
     },
-    { ...retained, engineRoot: `/@fs${new URL("../../src/", import.meta.url).pathname}` },
+    { ...retained, engineRoot: `/@fs${fileURLToPath(new URL("../../src/", import.meta.url))}` },
   );
   expect(saved).toEqual({ updates: 1, logic: "accept.input(); return;", raw: retained.raw });
 });

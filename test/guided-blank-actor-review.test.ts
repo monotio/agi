@@ -137,6 +137,30 @@ test("Place hero installs an existing drawn VIEW into an actor-free room as one 
   assert.equal(draft.capture().read("logic:1")!.content, roomAfter);
 });
 
+test("a placed hero moves its legs while walking and stands still otherwise", () => {
+  const { ctx, draft } = boilerplateWorkspace();
+  installExistingView(draft);
+  const operation = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x: 20, y: 120 });
+  assert.ok(operation.ok);
+  operation.apply();
+  const { engine, host } = play(ctx);
+  const cels = () => {
+    const seen = new Set<number>();
+    for (let cycle = 0; cycle < 12; cycle++) {
+      engine.tick();
+      seen.add(engine.readObjects().find(({ num }) => num === 0)!.cel);
+    }
+    return [...seen];
+  };
+  assert.deepEqual(cels(), [0], "standing");
+  host.keys.push(0x4d00);
+  assert.ok(cels().length > 1, "walking");
+  host.keys.push(0x4d00);
+  engine.tick();
+  engine.tick();
+  assert.deepEqual(cels(), [0], "standing again");
+});
+
 test("partial hand-written hero setup stays intact when guided placement refuses", () => {
   const { ctx, draft } = boilerplateWorkspace();
   installExistingView(draft);

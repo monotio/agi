@@ -19,30 +19,33 @@ co-author, see [Building with AI](ai.md).
 Choose **Start building** to open the project in Create. **Add a room** can supply its first room.
 Every part of these starting games is editable.
 
-In a new Starter or Boilerplate game, press **Esc** for the menu, **Tab** for Inventory
-and **F2** for sound. **F3** brings back the last command and **Ctrl+X** clears the line.
+In a new Starter or Boilerplate game, press **Esc** for the menu, **Tab** for the inventory and
+**F2** for sound. **F3** brings back the last command and **Ctrl+X** clears the line.
 When a room calls the shared game-over code, the room freezes. Press **F7** to restore,
 **F9** to restart or **Esc** to open the menu. You can also type `restore`, `restart` or
 `quit`. Saving becomes available again when you return to play.
 
-To edit a saved game, open its library card's **Game actions → Create**. Games from the shared
-catalog need a personal copy before editing.
+To go on with a game you made, choose **Edit** on its card. A game you added has **Edit in Create**
+in its ⋯ menu, and [Open an existing game](existing-games.md) shows how to work with it.
 
 ## The workspace
 
 A running game has two modes, switched in the top bar. **Play** is the game as its players see it,
-with the rewind timeline. **Create** shows the parts list on the left and the same running game on
-the stage.
+with the rewind timeline. **Create** shows the parts list on the left and the same running game
+beside it.
 
-- Open a PICTURE, LOGIC or VIEW to edit it beside the game. Opening another room's part opens its
-  editor.
-- Editors sit beside the stage, or below it with **Stacked**. Phones switch between **Edit** and
-  **Game**.
-- **Focus** gives an editor the whole workspace while the game keeps running. Toggle it again, or
-  press Escape twice, to return. Focus is remembered for each editor type.
+- Open a PICTURE, LOGIC or VIEW to edit it beside the game. The parts list then stands under the
+  game.
+- **Stacked** puts the editor below the game. A narrow window starts that way, and so does a tablet
+  held upright.
+- A phone switches between **Edit** and **Game**. Parts, Undo, Redo and the Agent are at the bottom
+  of the screen, and **Keyboard shortcuts** is in the editor's ⋯ menu.
+- **Focus**, on a tablet or computer, gives an editor the whole workspace while the game keeps
+  running. Toggle it again, or press Escape twice, to return. A PICTURE opens the way you last chose
+  for one, until you close the game.
 - **Play** enters the room using its selected Launch. An unused PICTURE opens with **Make it a room**.
 - **Game state** in the parts list names the game's flags and variables, with Rename.
-- **Explainers** sit beside resource headings and editor terms. Hover, focus or click a **?** for
+- **Explainers** sit beside resource headings and editor terms. Hover, focus or click the ⓘ for
   its help line; editor explainers link to their Help topic.
 
 Create works best on a larger screen. Games play on phones too.
@@ -63,7 +66,7 @@ game's part, and Undo brings your edit back. Every other part stays editable whi
 
 When an Agent change clashes with a pending edit, **Apply** asks first. **Apply and choose** applies
 the change and shows both versions; **Cancel** leaves the review and your edit as they were.
-Auto-approve waits for the same answer.
+With **Apply changes automatically** on, the change waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
@@ -73,6 +76,12 @@ shows both versions stays in this browser: the download names its part, and **Do
 edits** in Create holds it. If the backup reports missing edits, keep the original project and follow
 the message before you switch browsers. Choose **Playable game** to share the updated game without
 your drafts.
+
+**Source files** is the playable game with a `src` folder of text, for git and other AGI tools: each
+LOGIC with your comments and names, and lists of the words, objects and room names. AGI Studio
+[opens those LOGIC files](https://agistudio.sourceforge.net/help/logic_editor_main.html), and its
+compiler may ask for small changes, such as `goto(done);` for `goto done;`. Keep a Project file as
+your backup: opened here, the source ZIP is the playable game without its text.
 
 If pending edits cannot be restored automatically, **Download pending edits** keeps a copy before
 **Discard edits** removes them from this browser. To put the download back, choose
@@ -86,8 +95,8 @@ entry LOGIC. Until then the game keeps running your last update. A source error 
 its last working build, and **Saved** confirms the updated project.
 
 **Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
-right after it. **Saved** opens **History**, where you can
-name a checkpoint or restore an earlier one. **Discard changes…** returns parts to the last update.
+right after it. **Saved** opens **History**, which shows the parts each version changed and when. You
+can name a version or restore it. **Discard changes…** returns parts to the last update.
 
 ## Launches
 
@@ -105,11 +114,20 @@ applying drafts. Restart runs a Launch again, so a death can be tuned over and o
 ![The action menu lists Carry over, From my game, From the beginning and the room's Launches above the Launch editor](media/launch-menu-1.2.png)
 
 **Update and keep playing** preserves the game's moment; a waiting message finishes before its
-changed LOGIC runs. Create uses temporary progress and save slots. With two tabs open, the newest
-tab plays, and **Take back** returns control to the older tab. Take back first saves the older
-tab's unsaved edits, then opens the game as it was last saved, so that tab shows what the other one
-changed. If its edits cannot be saved, the tab stays as it is and offers **Download unsaved edits**
-and **Retry**.
+changed LOGIC runs. Create uses temporary progress and save slots.
+
+One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
+edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat
+pauses, and **Continue** goes on with it in the new tab. The first tab still shows its text and
+cannot change it. **Take back** opens the game in that tab again, as it was last saved. If the first
+tab cannot save an edit, it keeps showing it. **Take back** then offers **Download unsaved edits**
+and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
+other tab has it open.
+
+A game stays open in its tab while AI makes a room there, also when the room waits for
+**Continue**. The arrow in the bar and the browser's Back say what to do first. Another tab that
+opens the game asks you to close that tab, then try again. It can also open the game once the room
+is finished or discarded.
 
 When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
 read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
@@ -131,7 +149,7 @@ steer the hero.
   before it.
 - The tool rail draws lines, rectangles, polygons, fills and brush strokes at the selected point in
   the draw order. A stand-in shows whether a character would stand in front of the scene or behind
-  it.
+  it, and the **Views** tab names what its feet touch.
 - Click an item to select it, or drag a box to select the items wholly inside it. Drag the
   selection, or its points with the Point tool, and nudge it with the arrow keys. Change its colour,
   priority or draw order, duplicate it or delete it.
@@ -176,9 +194,17 @@ keeps mirrored loops together; editing one gives it its own cels.
 ### LOGIC
 
 LOGIC has code completion, hover documentation, definition navigation and a Problems panel. Resource
-names open their editors, and flags and variables show where they are set and checked. **Add**
-guides **Place hero** (with Start here or a drag), a drawn **Door**, **Answer a sentence** and
-**Sound when…**. The **+** beside **Rooms** in the parts list adds a room.
+names open their editors, and flags and variables show where they are set and checked. The **+**
+beside **ROOMS** in the parts list adds a room, and **Add** writes common pieces of its LOGIC:
+
+- **Place hero** puts the hero where you point. The hero stands still until the player walks.
+- **Answer a sentence** replies to what the player types.
+- **Door** is a box you draw. The hero who walks into it goes to another room.
+- **Thing to pick up** adds an object with its drawing. It lies where you put it until the player
+  takes it.
+- **Sound when…** plays a sound when the player types something.
+
+The new lines are green until your next edit. Change them as you like.
 
 The [LOGIC language reference](logic-language.md) lists every command. The same code intelligence
 runs in other editors through the [LOGIC language server](editor-setup.md).
@@ -204,7 +230,12 @@ Edits save to History and play the next time the game uses the sound.
 ### WORDS and OBJECTS
 
 WORDS groups words by meaning, tests sentences with the game's parser and keeps a local list of
-commands that missed during playtests. OBJECTS has a table editor for the inventory.
+commands that missed during playtests.
+
+OBJECTS lists what the player can carry and the room each object starts in. A new object starts
+**Nowhere**. If you give it a room whose LOGIC never names it, **Show it in the room…** opens
+**Thing to pick up** for it. A moved object shows in its new room when the game starts from the
+beginning.
 
 ### Tests
 
@@ -228,7 +259,8 @@ the room exists again.
 The debugger has Variables, Watch, Call stack and Breakpoints panels. The top action runs the
 selected room and Launch; **F5** runs the same action, or continues while paused.
 
-- **F9**, or a click in the LOGIC gutter, toggles a breakpoint.
+- **F9**, or a click in the LOGIC gutter, toggles a breakpoint. It works at once in the running game.
+  In a LOGIC with unsaved edits, it works from the next update.
 - **F10**, **F11** and **Shift+F11** step over, into and out.
 - **Shift+F5** stops debugging and leaves the game running.
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both
@@ -260,5 +292,5 @@ registered command and key.
 | Ctrl+backtick     | Focus the game                                          |
 | Escape            | Close the chooser and return focus                      |
 
-The game takes keys while its zone has focus. With the game focused, **F5** saves and **F6** belongs
-to the game.
+The game takes keys while its zone has focus. **F5** then saves, and **Tab** and **F6** belong to the
+game. **Shift+Tab** leaves it.

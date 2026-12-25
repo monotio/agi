@@ -164,33 +164,48 @@ for (const [name, state, message] of [
 }
 
 for (const [name, source, operand, message] of [
-  ["SOUND", "sound(s5, f180); return;", "s5", "SOUND 5 is absent."],
-  ["SOUND zero", "sound(s0, f180); return;", "s0", "SOUND 0 is absent."],
-  ["VIEW", "set.view(o0, 253); return;", "253", "VIEW 253 is absent."],
-  ["LOGIC", "call(253); return;", "253", "LOGIC 253 is absent."],
-  ["sealed room", "new.room(253); return;", "253", "LOGIC 253 is absent."],
   [
-    "word group",
-    "if (said(12345)) { return; } return;",
-    "12345",
-    "Word group 12345 has no dictionary entry.",
+    "SOUND",
+    "sound(s5, f180); return;",
+    "s5",
+    "There is no SOUND 5. Add it, or change this number.",
   ],
-  ["object", "get(i253); return;", "i253", "Inventory item 253 is absent."],
-  ["operand bounds", "sound(256, f180); return;", "256", "byte value out of range"],
-  ["message", "print(m0); return;", "m0", "message numbers are 1-based"],
-  ["syntax", "sound(s5 f180); return;", "f180", "expected"],
+  [
+    "SOUND zero",
+    "sound(s0, f180); return;",
+    "s0",
+    "There is no SOUND 0. Add it, or change this number.",
+  ],
+  [
+    "VIEW",
+    "set.view(o0, 253); return;",
+    "253",
+    "There is no VIEW 253. Add it, or change this number.",
+  ],
+  ["LOGIC", "call(253); return;", "253", "There is no LOGIC 253. Add it, or change this number."],
+  [
+    "sealed room",
+    "new.room(253); return;",
+    "253",
+    "There is no LOGIC 253. Add it, or change this number.",
+  ],
+  ["word group", "if (said(12345)) { return; } return;", "12345", "WORDS has no group 12345."],
+  ["object", "get(i253); return;", "i253", "There is no object 253."],
+  ["operand bounds", "sound(256, f180); return;", "256", "Use 0 to 255."],
+  ["message", "print(m0); return;", "m0", "Message numbers go from 1 to 255."],
+  ["syntax", "sound(s5 f180); return;", "f180", "Add , before f180."],
   [
     "quoted word",
     'if (said("missingword")) { return; } return;',
     '"missingword"',
     "is not in the dictionary",
   ],
-  ["object bounds", "animate.obj(o256); return;", "o256", "index out of range"],
+  ["object bounds", "animate.obj(o256); return;", "o256", "o256 is too high."],
   [
     "second said group",
     "if (said(1,12345)) { return; } return;",
     "12345",
-    "Word group 12345 has no dictionary entry.",
+    "WORDS has no group 12345.",
   ],
 ] as const) {
   test(`project ${name} diagnostic retains its authored operand range`, () => {
@@ -229,7 +244,10 @@ test("prepared missing-flag markers and quick fixes share the callback operand r
   assert.equal(prepared.status, "diagnostics");
   assert.equal(prepared.diagnostics.length, 1);
   const finding = prepared.diagnostics[0]!;
-  assert.equal(finding.message, "2:11: No flag is named door_done.");
+  assert.equal(
+    finding.message,
+    "Line 2: No flag is named door_done. Check the spelling, or give a flag this name.",
+  );
   assert.equal(source.slice(finding.start, finding.end), "door_done");
   const uri = "agi-project:///logic.1.lgc";
   const server = createLogicLspServer({
@@ -249,7 +267,12 @@ test("prepared missing-flag markers and quick fixes share the callback operand r
     params: { textDocument: { uri } },
   })!.result as LspOperations["textDocument/diagnostic"];
   assert.deepEqual(diagnostics.items, [
-    { range, message: "2:11: No flag is named door_done.", severity: 1, source: "agi-logic" },
+    {
+      range,
+      message: "Line 2: No flag is named door_done. Check the spelling, or give a flag this name.",
+      severity: 1,
+      source: "agi-logic",
+    },
   ]);
   const actions = server.handle({
     jsonrpc: "2.0",
@@ -653,7 +676,7 @@ test("future rooms and computed dispatch stay out of Problems, with literal call
   assert.equal(off.status, "diagnostics");
   assert.deepEqual(
     off.diagnostics.map(({ message, severity }) => ({ message, severity })),
-    [{ message: "LOGIC 3 is absent.", severity: "error" }],
+    [{ message: "There is no LOGIC 3. Add it, or change this number.", severity: "error" }],
   );
   const call = prepareProjectEdit({
     model,
@@ -845,6 +868,6 @@ test("a room exit the base already had to a missing room warns; an unrelated cha
       severity,
       preExisting,
     ]),
-    [["LOGIC 253 is absent.", "warning", true]],
+    [["There is no LOGIC 253. Add it, or change this number.", "warning", true]],
   );
 });

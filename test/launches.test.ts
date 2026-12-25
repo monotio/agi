@@ -8,7 +8,6 @@ import {
 } from "../src/authoring/authoringState.ts";
 import {
   addLaunch,
-  moveLaunch,
   newLaunchId,
   pruneRoomLaunches,
   pruneWorldLaunches,
@@ -159,7 +158,7 @@ test("the authoring state carries world launches and rejects invalid ones", () =
   );
 });
 
-test("edit helpers add, update, move, select and remove launches", () => {
+test("edit helpers add, update, select and remove launches", () => {
   let next = addLaunch(world(), 3, {
     name: "Vacuum death",
     cameFrom: { room: 8, edge: 3 },
@@ -182,13 +181,6 @@ test("edit helpers add, update, move, select and remove launches", () => {
   next = selectLaunch(next, 3, "carry");
   assert.equal(Object.hasOwn(next.launches!["3"]!, "selected"), false);
   assert.throws(() => selectLaunch(next, 3, "missing"), /launch|selected/i);
-
-  next = moveLaunch(next, 3, "from-door", 0);
-  assert.deepEqual(
-    next.launches!["3"]!.entries.map((entry) => entry.id),
-    ["from-door", "launch-1"],
-  );
-  assert.throws(() => moveLaunch(next, 3, "from-door", 5), /index|position/i);
 
   next = selectLaunch(next, 3, "launch-1");
   next = removeLaunch(next, 3, "launch-1");

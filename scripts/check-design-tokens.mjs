@@ -13,8 +13,9 @@
 // bare `.a`, so the rule styles the ancestor instead of `.b`.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const TOKENS_FILE = "app/src/styles/tokens.css";
 
 if (process.argv.includes("--update")) {
@@ -32,12 +33,15 @@ const RULES = [
 const vueStyles = (text) =>
   [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
 
+/** Only the line breaks of `text`, so what follows a removal keeps its line number. */
+const lineBreaks = (text) => text.replace(/[^\n]+/g, "");
+
 /** `text` with `pattern` removed until none is left: a removal can join two halves into a new match. */
 const removeAll = (text, pattern) => {
   let before;
   do {
     before = text;
-    text = text.replace(pattern, "");
+    text = text.replace(pattern, lineBreaks);
   } while (text !== before);
   return text;
 };
@@ -63,7 +67,9 @@ function withoutTokenFallbacks(text, values) {
   return text.replace(
     /var\(\s*(--[\w-]+)\s*,\s*([^()]*(?:\([^()]*\))?[^()]*)\)/g,
     (all, name, fallback) =>
-      values[name] !== undefined && values[name] === fallback.trim() ? `var(${name})` : all,
+      values[name] !== undefined && values[name] === fallback.trim()
+        ? `var(${name})${lineBreaks(all)}`
+        : all,
   );
 }
 
@@ -85,8 +91,7 @@ const htmlPages = () =>
 /** A `:global(...)` with more selector after it, which Vue drops. */
 const GLOBAL_PREFIX = /:global\([^()]*\)(?!\s*[,{])[^,{]*/g;
 
-const counts = {};
-const details = {};
+const failures = [];
 const globalPrefixes = [];
 const legacyCustomProperties = [];
 const tokens = tokenValues();
@@ -102,13 +107,12 @@ for (const path of [...walk(join(root, "app/src")), ...htmlPages()]) {
   const text = rel.endsWith(".html")
     ? withoutTokenFallbacks(uncommented(raw), tokens)
     : uncommented(raw);
-  let total = 0;
-  for (const [label, pattern] of RULES) {
-    const hits = text.match(pattern) ?? [];
-    total += hits.length;
-    if (hits.length) (details[rel] ??= []).push(`${hits.length} ${label}`);
-  }
-  if (total) counts[rel] = total;
+  for (const [label, pattern] of RULES)
+    for (const { 0: hit, index } of text.matchAll(pattern)) {
+      const line = text.slice(0, index).split("\n").length;
+      const token = Object.keys(tokens).find((name) => tokens[name] === hit);
+      failures.push(`${rel}:${line}: ${label} ${hit}${token ? `, which is var(${token})` : ""}`);
+    }
 }
 
 if (legacyCustomProperties.length) {
@@ -125,12 +129,8 @@ if (globalPrefixes.length) {
   process.exit(1);
 }
 
-const failures = [];
-for (const [file, count] of Object.entries(counts))
-  failures.push(`${file}: ${count} raw values: ${details[file].join(", ")}`);
-
 if (failures.length) {
-  console.error("Raw style values outside app/src/styles/tokens.css; use a token:");
+  console.error(`Raw style values. Use a token from ${TOKENS_FILE}, such as var(--text-sm):`);
   for (const line of failures) console.error(`  ${line}`);
   process.exit(1);
 }

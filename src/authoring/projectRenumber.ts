@@ -6,10 +6,10 @@ import { renumberTestSetup } from "./renumberTestSetup.ts";
 import { GAME_TESTS_MAX_BYTES, parseGameTests } from "../agent/gameTestFormat.ts";
 import type { GameTestSetup } from "../agent/gameTestSteps.ts";
 import { collectLogicResourceUses } from "../logic/resourceUses.ts";
-import { disassembleLogic } from "../logic/disassembler.ts";
 import { analyzeLogicSyntax } from "../logic/syntax.ts";
 import { compileProjectLogic, expandProjectLogic } from "./projectLogic.ts";
 import { readBindingsDocument } from "./projectDocuments.ts";
+import { projectLogicReader } from "./projectLogicText.ts";
 import {
   copyProjectDocuments,
   sameProjectContent,
@@ -68,12 +68,10 @@ export function occupiedProjectNumbers(
     typeof documents["bindings"] === "string" ? documents["bindings"] : "{}",
   );
   for (const binding of Object.values(bindings)) if (binding.kind === kind) used.add(binding.num);
-  for (const [key, content] of Object.entries(documents))
+  const logics = projectLogicReader(documents, profile);
+  for (const key of Object.keys(documents))
     if (key.startsWith("logic:")) {
-      const source =
-        typeof content === "string"
-          ? content
-          : disassembleLogic(content, { profile, dictionary: new Map() });
+      const source = logics.text(key)!;
       const expanded = expandProjectLogic(source, bindings, true);
       for (const use of collectLogicResourceUses(expanded.prelude + source, profile))
         if (use.kind === kind && use.number !== undefined) used.add(use.number);
@@ -155,12 +153,11 @@ export function prepareProjectRenumber(input: {
     typeof documents["bindings"] === "string" ? documents["bindings"] : "{}",
   );
   const computed: ComputedResourceUse[] = [];
+  const logics = projectLogicReader(input.documents, input.profile);
   for (const [key, content] of Object.entries(documents))
     if (key.startsWith("logic:")) {
       const native = typeof content !== "string";
-      const source = native
-        ? disassembleLogic(content, { profile: input.profile, dictionary: new Map() })
-        : content;
+      const source = logics.text(key)!;
       const expansion = expandProjectLogic(source, bindings, true);
       const locallyDefined = new Set(
         analyzeLogicSyntax(source).definitions.map((definition) => definition.name),
@@ -200,7 +197,7 @@ export function prepareProjectRenumber(input: {
         documents[key] = native
           ? compileProjectLogic(rewritten, {
               profile: input.profile,
-              dictionary: new Map(),
+              dictionary: logics.dictionary(),
               bindings,
             }).assembly.payload
           : rewritten;
@@ -277,6 +274,7 @@ export function prepareProjectRenumber(input: {
               from: old,
               to: next,
               profile: input.profile,
+              before: input.documents,
               documents,
             });
           if (kind === "logic") {

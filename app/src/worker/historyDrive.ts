@@ -528,17 +528,16 @@ export function openHistoryDrive(
       // digest separately, plus room, score, patchGeneration, modal and
       // cycle.
       if (mark.state === undefined || mark.text === undefined) continue;
-      const actual = computeSyncMark(
-        engine!,
-        mark.seq,
-        mark.tick,
-        mark.cycle,
-        mark.pixelText === true,
-      );
+      const read = () =>
+        computeSyncMark(engine!, mark.seq, mark.tick, mark.cycle, mark.pixelText === true);
+      let actual = read();
+      // A recording from before the item window was centered holds only if its text is the same
+      // with the window where it stood then.
+      if (actual.text !== mark.text) actual = engine!.withReleasedItemWindow(read);
       const detail =
         actual.state !== mark.state
           ? "state digest"
-          : actual.text !== mark.text
+          : actual.text !== mark.text && !engine!.showsEscapedText
             ? "text digest"
             : null;
       if (
@@ -579,9 +578,11 @@ export function openHistoryDrive(
       case "joystick":
         ctx.fns.onJoystick({ type: "joystick", sample: cause.sample });
         return;
-      case "click":
-        ctx.fns.onClick({ type: "click", x: cause.x, y: cause.y });
+      case "click": {
+        const [x, y] = engine!.recordedClick(cause.x, cause.y);
+        ctx.fns.onClick({ type: "click", x, y });
         return;
+      }
       case "menu":
         ctx.fns.onMenu({
           type: "menu",

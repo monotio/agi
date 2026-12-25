@@ -814,7 +814,7 @@ p {
   gap: var(--space-2);
 }
 .sound-row--main {
-  row-gap: var(--space-1);
+  gap: var(--space-1);
 }
 .sound-row--secondary {
   justify-content: space-between;
@@ -979,5 +979,19 @@ p {
 }
 .sound-details p {
   margin-top: var(--space-3);
+}
+/* On a phone the notes come first, then the voices, then what is set once. */
+@media (max-width: 600px), (max-width: 959px) and (max-height: 440px) {
+  .workspace-sound {
+    padding: var(--space-2);
+  }
+  .workspace-sound > :not(.sound-tabpanel) {
+    order: 1;
+  }
+  .sound-heading {
+    display: flex;
+    flex-direction: column-reverse;
+    margin: var(--space-2) 0 0;
+  }
 }
 </style>

@@ -332,8 +332,19 @@ function ownSpec<T>(table: Readonly<Record<string, T>>, name: string): T | undef
   return Object.hasOwn(table, name) ? table[name] : undefined;
 }
 
-export function conditionSpec(name: string): ConditionSpec | undefined {
-  return ownSpec(CONDITION_BY_NAME, name);
+/** A test by name; with a profile, only when that interpreter has it. */
+export function conditionSpec(name: string, profile?: AgiProfile): ConditionSpec | undefined {
+  const spec = ownSpec(CONDITION_BY_NAME, name);
+  // The IIgs evaluator admits 0x13, but the slot overruns its handler table
+  // (docs/fidelity.md "Apple IIgs interpreter"): no condition exists there.
+  if (
+    spec &&
+    profile &&
+    (spec.code > profile.maxCondition ||
+      (spec.code === 0x13 && profile.condition0x13 === "wild-dispatch"))
+  )
+    return undefined;
+  return spec;
 }
 
 export function actionSpec(
@@ -369,4 +380,44 @@ export function actionSpec(
   if (spec.code === 0xaf && profile.extraActions === "amiga-2.31x")
     return { ...spec, operands: ["imm"] };
   return spec;
+}
+
+/** Every action and condition name this interpreter accepts. */
+export function commandNames(kind: "action" | "condition", profile: AgiProfile): string[] {
+  if (kind === "condition")
+    return CONDITIONS.filter((spec) => conditionSpec(spec.name, profile)).map((spec) => spec.name);
+  return [...ACTIONS, ...V3_ACTIONS, ...IIGS_ACTIONS, ...AMIGA_ACTIONS]
+    .filter((spec) => actionSpec(spec.name, profile))
+    .map((spec) => spec.name);
+}
+
+/** A command by name in any interpreter, for hints about where it belongs. */
+export function knownCommand(
+  kind: "action" | "condition",
+  name: string,
+): ActionSpec | ConditionSpec | undefined {
+  if (kind === "condition") return conditionSpec(name);
+  return [ACTION_BY_NAME, V3_BY_NAME, IIGS_BY_NAME, AMIGA_BY_NAME]
+    .map((table) => ownSpec(table, ownSpec(ACTION_ALIASES, name) ?? name))
+    .find(Boolean);
+}
+
+/** What people call each kind of operand, and an example to write. */
+export const OPERANDS: Readonly<Record<OperandKind, readonly [noun: string, example: string]>> = {
+  imm: ["a number", "5"],
+  var: ["a variable", "v30"],
+  flag: ["a flag", "f30"],
+  item: ["an object", "i1"],
+  object: ["an actor", "o1"],
+  resource: ["a resource", "1"],
+  controller: ["a number", "5"],
+  message: ["a message", '"Hello"'],
+  string: ["a string", "s1"],
+};
+
+/** `position(actor, number, number)`: the form people read in hints. */
+export function readableSignature(spec: Pick<ActionSpec, "name" | "operands">): string {
+  if (spec.name === "said") return "said(word, ...)";
+  const names = spec.operands.map((kind) => OPERANDS[kind][0].replace(/^an? /, ""));
+  return `${spec.name}(${names.join(", ")})`;
 }

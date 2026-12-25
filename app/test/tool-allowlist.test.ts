@@ -125,8 +125,9 @@ test("read_reference_image is listed for the reference tasks and offered only wh
     (JSON.parse(bodies[index]!) as { tool_choice: { tools: { name: string }[] } }).tool_choice.tools
       .map((tool) => tool.name)
       .includes("read_reference_image");
+  const room = { op: "room", context: { room: 2, from: 1 } } as const;
   const session = modelSession();
-  await session.runAsk("What is here?", 1);
+  await assert.rejects(endAtPause(session, session.handle(room)));
   assert.equal(offered(0), false, "no art, not offered");
   const art = {
     id: "art-0123456789",
@@ -139,18 +140,12 @@ test("read_reference_image is listed for the reference tasks and offered only wh
   const withArt = modelSession();
   withArt.setRuntime({ referenceArt: async () => ({ art: [art] }) });
   bodies.length = 0;
-  await withArt.runAsk("What is here?", 1);
-  assert.equal(offered(0), true, "a turn with art offers it");
+  await assert.rejects(endAtPause(withArt, withArt.handle(room)));
+  assert.equal(offered(0), true, "a build with art offers it");
   // Genesis carries no art: its turn never offers the tool.
   bodies.length = 0;
   await assert.rejects(endAtPause(withArt, withArt.startGenesis("A quiet courtyard.")));
   assert.equal(offered(0), false);
-});
-
-test("Remix refuses a tool outside its list by its allowlist", async (t) => {
-  const bodies = scriptProvider(t, "read_edit_context", { images: null });
-  await modelSession().runPowerUp("change the lamp", 1);
-  assert.match(toolResult(bodies), PHASE_REFUSAL);
 });
 
 test("genesis refuses a tool outside its list by its allowlist", async (t) => {
@@ -169,10 +164,14 @@ test("room writing refuses a tool outside its list by its allowlist", async (t) 
   assert.match(toolResult(bodies), PHASE_REFUSAL);
 });
 
-test("Ask refuses a writer by its read-only list", async (t) => {
-  const bodies = scriptProvider(t, "write_words", { words: ["lamp"], groups: null });
-  await modelSession().runAsk("What is here?", 1);
-  assert.match(toolResult(bodies), /Ask mode is read-only/);
+test("Ask refuses a writer by its read-only list", async () => {
+  const refused = await executeAgentToolAsync(
+    createAgentSessionState(),
+    "write_words",
+    { words: ["lamp"], groups: null },
+    { readOnly: true, allowedTools: ASK_TOOLS },
+  );
+  assert.match(refused.error ?? "", /Ask mode is read-only/);
   // The player sees the editing mode as Create; the internal name never reaches them.
-  assert.match(toolResult(bodies), /switch to Create/);
+  assert.match(refused.error ?? "", /switch to Create/);
 });

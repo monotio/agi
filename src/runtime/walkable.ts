@@ -61,6 +61,45 @@ export function walkableBounds(input: Pick<WalkableInput, "egoWidth" | "egoHeigh
   };
 }
 
+/**
+ * A door box as the feet can get into it. They stop a cel's width before the right edge, and at a
+ * cel's height or the horizon below the top, so a box beyond those lines grows to them.
+ */
+export function doorWithinReach<T extends { readonly x1: number; readonly y2: number }>(
+  box: T,
+  input: Pick<WalkableInput, "egoWidth" | "egoHeight" | "horizon">,
+): T {
+  const { minY, maxX } = walkableBounds(input);
+  return { ...box, x1: Math.min(box.x1, maxX), y2: Math.max(box.y2, minY) };
+}
+
+/** 160x168: 1 where whole movement steps from the start cells lead over the cells `open` allows. */
+export function reachableCells(
+  starts: readonly number[],
+  step: number,
+  open: (cell: number) => boolean,
+): Uint8Array {
+  const seen = new Uint8Array(SCREEN_WIDTH * SCREEN_HEIGHT);
+  const queue = [...starts];
+  for (const start of starts) seen[start] = 1;
+  while (queue.length) {
+    const at = queue.pop()!;
+    const x = at % SCREEN_WIDTH;
+    const y = Math.floor(at / SCREEN_WIDTH);
+    for (const dy of [-step, 0, step])
+      for (const dx of [-step, 0, step]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= SCREEN_WIDTH || ny < 0 || ny >= SCREEN_HEIGHT) continue;
+        const next = ny * SCREEN_WIDTH + nx;
+        if (seen[next] || !open(next)) continue;
+        seen[next] = 1;
+        queue.push(next);
+      }
+  }
+  return seen;
+}
+
 /** The engine's verdict on a screen object standing with its left baseline cell at (x, y). */
 export function standVerdict(input: WalkableInput, x: number, y: number): StandVerdict {
   const { minY, maxX } = walkableBounds(input);

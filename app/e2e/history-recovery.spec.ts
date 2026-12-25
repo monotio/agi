@@ -3,7 +3,7 @@ import { PROFILES } from "../../src/runtime/profile.ts";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import { readFile } from "node:fs/promises";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { promptGame } from "./promptGame.ts";
 import {
   downloadFromSettings,
@@ -14,23 +14,6 @@ import {
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
-
-function entries(bytes: Uint8Array): Map<string, Uint8Array> {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const result = new Map<string, Uint8Array>();
-  for (let offset = 0; view.getUint32(offset, true) === 0x04034b50;) {
-    const size = view.getUint32(offset + 18, true);
-    const nameLength = view.getUint16(offset + 26, true);
-    const extraLength = view.getUint16(offset + 28, true);
-    const dataStart = offset + 30 + nameLength + extraLength;
-    result.set(
-      new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + nameLength)),
-      bytes.slice(dataStart, dataStart + size),
-    );
-    offset = dataStart + size;
-  }
-  return result;
-}
 
 async function boot(page: Page): Promise<void> {
   await isolateStorage(page);
@@ -74,7 +57,7 @@ async function download(page: Page) {
   await downloadFromSettings(page, true);
   const path = (await (await pending).path())!;
   const bytes = new Uint8Array(await readFile(path));
-  return { path, opened: await readGameZip(bytes), files: entries(bytes) };
+  return { path, opened: await readGameZip(bytes), files: await readZipEntries(bytes) };
 }
 
 test("healthy development backup contains replay history and a complete report", async ({
@@ -280,10 +263,8 @@ test("Reload for a new version stays while play history cannot be stored, and le
   await expect(page.getByTestId("stale-version-notice")).toBeHidden();
 });
 
-// Rule: Reload leaves only when the game's position or its play history holds the latest play.
-test("Reload for a new version stays while neither the position nor the timeline can be stored", async ({
-  page,
-}) => {
+/** A game that waits for an answer, so its position cannot be saved, beside a timeline it cannot extend. */
+async function askBesideAnOldTimeline(page: Page): Promise<void> {
   await isolateStorage(page);
   await page.goto("/");
   await page.getByTestId("game-zip-input").setInputFiles({
@@ -303,6 +284,39 @@ test("Reload for a new version stays while neither the position nor the timeline
   await page.getByTestId("input-line").fill("look");
   await page.getByTestId("input-line").press("Enter");
   await expect(await gameHint(page, "prompt-hint")).toBeVisible();
+}
+
+// Rule: Exit asks before it leaves when neither the position nor the play history holds the latest play.
+test("Exit asks while neither the position nor the timeline can be stored", async ({ page }) => {
+  await askBesideAnOldTimeline(page);
+  const exit = async () => {
+    await openGameOptions(page, "settings-menu");
+    await page.getByTestId("btn-exit").click();
+  };
+  await exit();
+  await expect(page.getByTestId("eject-history")).toContainText(
+    "This session's rewind timeline is not saved yet.",
+    { timeout: 15_000 },
+  );
+  await page.screenshot({
+    path: test.info().outputPath("exit-neither-saved.png"),
+    animations: "disabled",
+  });
+  await page.getByTestId("eject-stay").click();
+  await expect(await gameHint(page, "prompt-hint")).toBeVisible();
+
+  await exit();
+  await page.getByTestId("eject-leave-without-timeline").click();
+  await expect(savedGameCard(page, "prompt").getByTestId("btn-resume-cached")).toBeVisible({
+    timeout: 15_000,
+  });
+});
+
+// Rule: Reload leaves only when the game's position or its play history holds the latest play.
+test("Reload for a new version stays while neither the position nor the timeline can be stored", async ({
+  page,
+}) => {
+  await askBesideAnOldTimeline(page);
   await page.evaluate(() => {
     (window as unknown as { stayed: boolean }).stayed = true;
     window.dispatchEvent(new Event("vite:preloadError"));

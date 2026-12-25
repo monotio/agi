@@ -12,6 +12,7 @@ import {
 } from "../src/project/progressTarget.ts";
 import { bindProgressTarget } from "../src/project/progressBinding.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
+import { ProjectKeptError } from "../src/project/projectOwner.ts";
 import {
   clearCachedGame,
   loadAuthoredGameWithHistoryLifetime,
@@ -442,6 +443,60 @@ test("a start-over still owner through the body bind clears its own progress ent
   assert.equal(bootedProject, id);
   assert.equal(checkpointAt(target), null, "its own progress entry is gone");
 });
+
+for (const answer of ["hands over", "keeps"] as const)
+  test(`Start over while another tab ${answer} the game ${answer === "keeps" ? "deletes nothing" : "deletes the place that tab stored last"}`, async (t) => {
+    installLocalStorage(t);
+    const id = testProjectId("start-over-two-tabs");
+    const files = { "WORDS.TOK": Uint8Array.of(0, 0) };
+    await saveAuthoredGame(id, {
+      title: "Two tabs",
+      provider: "stub",
+      model: "offline-stub",
+      files,
+      words: [],
+    });
+    t.after(() => clearCachedGame(id));
+    const epoch = await readHistoryLifetime(id);
+    const revision = await gameRevision(files);
+    const target = projectProgressTarget(id, revision, epoch)!;
+    checkpoint(target, "kept-checkpoint");
+    const game: BootedGame = {
+      installed: false,
+      projectId: id,
+      title: "Two tabs",
+      revision,
+      files,
+      words: [],
+      historyLifetime: epoch,
+      progressTarget: target,
+    };
+    const asked: string[] = [];
+    const autosave = useAutosaveController({
+      state: { resumed: false, installedGames: [] },
+      getBootedGame: () => game,
+      getWorker: () => null,
+      logAgent: () => {},
+      isInstalledGame: () => false,
+      bootGame: async () => assert.fail("a project never boots as an edition"),
+      bootAuthoredGame: async (_p, _c, options) => {
+        asked.push(`boot ${options?.projectId}`);
+      },
+      // The other tab stores its place before it answers.
+      takeProject: async (project) => {
+        asked.push(`take ${project}`);
+        checkpoint(target, "last-place");
+        if (answer === "keeps") throw new ProjectKeptError();
+      },
+      configForGame: (_project, config) => config,
+      // No resume intent is armed by a start-over; retirement is unreachable.
+      retireFailedRecovery: () => {},
+    });
+    await autosave.startOver(target.locator, CONFIG);
+    // The boot asks again, and says that the game is open in another tab when it is kept.
+    assert.deepEqual(asked, [`take ${id}`, `boot ${id}`]);
+    assert.equal(checkpointAt(target)?.image, answer === "keeps" ? "last-place" : undefined);
+  });
 
 test("a start-over refused on a recreated body retracts its intent and shows no note", async (t) => {
   installLocalStorage(t);

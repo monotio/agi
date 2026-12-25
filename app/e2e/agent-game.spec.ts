@@ -372,7 +372,7 @@ test("template picker displays built-in templates and allows selection", async (
   await expect(page.getByTestId("template-custom")).toBeVisible();
 
   await page.getByTestId("template-mop-jockey").click();
-  await expect(page.getByTestId("template-mop-jockey")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("template-mop-jockey")).toHaveAttribute("aria-pressed", "true");
 
   await page.getByTestId("template-custom").click();
   await expect(page.getByTestId("custom-adventure-input")).toBeVisible();
@@ -396,6 +396,7 @@ test("provider and model configuration adapts options and persists choices", asy
   await expect(modelSelect).toContainText("Gemini 4 Hydrogen");
 
   await providerSelect.selectOption("anthropic");
+  await expect(modelSelect).toHaveValue("claude-opus-5-6");
   await expect(modelSelect).toContainText("Claude Opus 5.5");
   await expect(modelSelect).toContainText("Claude Fable 5.2");
   await expect(modelSelect).toContainText("Claude Haiku 5.5");

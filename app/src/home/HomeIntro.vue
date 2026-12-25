@@ -2,15 +2,23 @@
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 /**
  * The top of the Home screen: the wordmark, one line about the app and two
- * calls to action, beside a "Continue" card. With an autosave for the last
- * game played, the primary action continues it and the card shows its
- * current screen from the autosave's preview; otherwise the primary action
- * plays the tutorial and the card shows the tutorial's opening screen.
+ * calls to action, beside a "Continue" card. The primary action continues the
+ * game used last: one that was played, from its autosave, whose preview the
+ * card shows, or one that was made here and never played, in Create. Without
+ * either it plays the tutorial and the card shows the tutorial's opening screen.
  * When the last game ended by quitting, one line says so, with Play again and,
  * if it saved progress before the quit, Continue — which is the primary
  * action already when that game is the one the card shows.
  */
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  onMounted,
+  onUnmounted,
+  ref,
+  useTemplateRef,
+  watch,
+} from "vue";
 import BootCard from "../ui/BootCard.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiChip from "../ui/UiChip.vue";
@@ -23,9 +31,11 @@ import { gameStorageKey, type InstalledGameDescriptor } from "../project/gameTyp
 import type { CachedGameMeta } from "../project/gameStorage.ts";
 import { installedProgressTarget, type ProgressTarget } from "../project/progressTarget.ts";
 import { getKnownGameByRevision } from "../../../src/games/knownGames.ts";
+import { firstRoomPicture, isOwnGame } from "./ownGame.ts";
 import { catalogProjectId, useProjectRecovery } from "./projectRecovery.ts";
 import { shelfTitle } from "./shelfIdentity.ts";
 import { formatRelativeTime } from "./relativeTime.ts";
+import { useLazyThumbnail } from "./useLazyThumbnail.ts";
 import { useNow } from "./useNow.ts";
 
 const { createOpen } = defineProps<{ createOpen: boolean }>();
@@ -51,7 +61,7 @@ const {
   playCatalogGame,
 } = useGameLibrary();
 const bridge = useShellBridge();
-const { playGuarded } = useProjectRecovery();
+const { isUnreadable, playGuarded } = useProjectRecovery();
 const now = useNow();
 
 /**
@@ -82,6 +92,7 @@ const last = computed(() => {
   return {
     record,
     older,
+    usedAt: Math.max(record.savedAt, Date.parse(saved?.authoredAt ?? "") || 0),
     title:
       (saved ? shelfTitle(saved, catalogEntries.value) : undefined) ??
       installed?.title ??
@@ -91,6 +102,27 @@ const last = computed(() => {
       (older ? saved?.library?.preview : undefined) ?? record.preview ?? saved?.library?.preview,
   };
 });
+
+/** The newest game made here and never played, unless the last game played was used after it. */
+const made = computed(() => {
+  const game = savedGames.value.find((entry) => {
+    const progress = savedProgress(entry.projectId);
+    return (
+      isOwnGame(entry) &&
+      !isUnreadable(entry.projectId) &&
+      progress.status === "ready" &&
+      progress.autosave === null
+    );
+  });
+  if (!game) return undefined;
+  const editedAt = Date.parse(game.authoredAt);
+  if (last.value && !(editedAt > last.value.usedAt)) return undefined;
+  return { game, editedAt, title: shelfTitle(game, catalogEntries.value) };
+});
+const cardScreen = useTemplateRef("cardScreen");
+const firstRoom = useLazyThumbnail(cardScreen, () =>
+  made.value && !made.value.game.library?.preview ? firstRoomPicture(made.value.game) : undefined,
+);
 
 /**
  * The game that just quit, matched to its exact instance. A note carrying
@@ -150,7 +182,10 @@ const ended = computed(() => {
     binding,
     playable: game !== undefined || installed !== undefined,
     saved: progress?.status === "ready" && progress.autosave !== null,
-    continued: binding !== undefined && pendingProgressTarget.value?.locator === binding.locator,
+    continued:
+      made.value === undefined &&
+      binding !== undefined &&
+      pendingProgressTarget.value?.locator === binding.locator,
   };
 });
 
@@ -282,17 +317,50 @@ watch(whatsNewOpen, (isOpen) => {
   }
 });
 
+/** What the primary action and its card offer. */
+const offer = computed(() => {
+  if (made.value) {
+    const { game, title, editedAt } = made.value;
+    return {
+      title,
+      verb: "Continue",
+      meta: `Edited ${formatRelativeTime(editedAt, now.value)}`,
+      screen: game.library?.preview ?? firstRoom.src.value,
+      alt: `${title}, first room`,
+    };
+  }
+  if (last.value) {
+    const { title, older, record } = last.value;
+    const room = numberedLabel("room", record.room);
+    return {
+      title,
+      verb: older ? "Play" : "Continue",
+      meta: `${room} · played ${formatRelativeTime(record.savedAt, now.value)}`,
+      screen: last.value.screen,
+      alt: `${title}, current screen in room ${record.room}`,
+    };
+  }
+  return {
+    title: featuredCatalog.title,
+    verb: "Play",
+    meta: featuredCatalog.description,
+    screen: tutorialScreen.value,
+    alt: `${featuredCatalog.title} opening room`,
+  };
+});
+
 const primaryDisabled = computed(
   () =>
     libraryActionBusy.value ||
     importBusy.value ||
-    (!last.value && catalogBusy.value[featuredCatalog.id] === true),
+    (!made.value && !last.value && catalogBusy.value[featuredCatalog.id] === true),
 );
 
 function onPrimary(): void {
   if (primaryDisabled.value) return;
   const record = last.value?.record;
-  if (record) void playGuarded(record.game.identity.project, onResumeAutosave);
+  if (made.value) bridge.openLogicProject(made.value.game.projectId);
+  else if (record) void playGuarded(record.game.identity.project, onResumeAutosave);
   else
     void playGuarded(catalogProjectId(featuredCatalog), () => playCatalogGame(featuredCatalog.id));
 }
@@ -316,13 +384,7 @@ function onPrimary(): void {
           :disabled="primaryDisabled"
           @click="onPrimary"
         >
-          {{
-            last
-              ? last.older
-                ? `Play ${last.title}`
-                : `Continue ${last.title}`
-              : "Play the tutorial"
-          }}
+          {{ made || last ? `${offer.verb} ${offer.title}` : "Play the tutorial" }}
         </UiButton>
         <UiButton
           icon="sparkles"
@@ -383,39 +445,29 @@ function onPrimary(): void {
 
     <figure class="continue" data-testid="home-continue">
       <button
+        ref="cardScreen"
         type="button"
         class="continue-screen"
         :class="{ 'continue-screen--playable': !primaryDisabled }"
         :disabled="primaryDisabled"
-        :aria-label="`Open ${last ? last.title : featuredCatalog.title}`"
+        :aria-label="`Open ${offer.title}`"
         @click="onPrimary"
       >
-        <img
-          v-if="last?.screen"
-          :src="last.screen"
-          :alt="`${last.title}, current screen in room ${last.record.room}`"
-        />
-        <img
-          v-else-if="!last && tutorialScreen"
-          :src="tutorialScreen"
-          :alt="`${featuredCatalog.title} opening room`"
-        />
+        <img v-if="offer.screen" :src="offer.screen" :alt="offer.alt" />
         <div v-else class="continue-empty" aria-hidden="true"></div>
         <span v-if="!primaryDisabled" class="continue-pill" aria-hidden="true">
-          <UiIcon name="play" :size="16" />{{ last && !last.older ? "Continue" : "Play" }}
+          <UiIcon name="play" :size="16" />{{ offer.verb }}
         </span>
       </button>
       <figcaption class="continue-meta">
         <div class="continue-text">
-          <strong>{{ last ? last.title : featuredCatalog.title }}</strong>
-          <span v-if="last">
-            {{ numberedLabel("room", last.record.room) }} · played
-            {{ formatRelativeTime(last.record.savedAt, now) }}
-          </span>
-          <span v-else>{{ featuredCatalog.description }}</span>
+          <strong>{{ offer.title }}</strong>
+          <span>{{ offer.meta }}</span>
         </div>
-        <UiChip v-if="last" tone="ok" dot>Autosaved</UiChip>
-        <UiChip v-else>Tutorial</UiChip>
+        <template v-if="!made">
+          <UiChip v-if="last" tone="ok" dot>Autosaved</UiChip>
+          <UiChip v-else>Tutorial</UiChip>
+        </template>
       </figcaption>
     </figure>
   </section>

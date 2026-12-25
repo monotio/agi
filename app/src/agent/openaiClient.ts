@@ -19,6 +19,7 @@ import {
   brokenStreamError,
   classifyProviderFailure,
   cleanProviderText,
+  requireKey,
 } from "./providerFailure.ts";
 import { requestTextOnly } from "./textOnlyRequest.ts";
 import type {
@@ -135,11 +136,11 @@ export function createOpenAiConversation(
       maxTokens = modelCapability(config.model, config.provider).maxOutputTokens,
     ) => {
       const startedAt = performance.now();
+      const client = await getClient();
+      const key = (client.apiKey = requireKey("openai", config.apiKey));
       // Use typed SSE events for presentation; only a terminal response may enter history.
       // https://developers.openai.com/api/docs/guides/streaming-responses
-      const stream = await (
-        await getClient()
-      ).responses.create(
+      const stream = await client.responses.create(
         {
           stream: true,
           max_output_tokens: maxTokens,
@@ -218,7 +219,7 @@ export function createOpenAiConversation(
             throw new ProviderRequestError(
               classifyProviderFailure({ code: event.code }),
               "openai",
-              cleanProviderText(event.message, config.apiKey),
+              cleanProviderText(event.message, key),
             );
         }
         throw new Error(
@@ -228,7 +229,7 @@ export function createOpenAiConversation(
         usageIncomplete = true;
         responseMs = performance.now() - startedAt;
         run?.markUsageIncomplete();
-        throw brokenStreamError(error, "openai", config.apiKey);
+        throw brokenStreamError(error, "openai", key);
       }
     };
     const response = await withProviderErrors(

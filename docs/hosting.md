@@ -13,8 +13,8 @@ CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and
 `https://generativelanguage.googleapis.com` in
 CSP `connect-src` so browser provider requests can reach them. The CSP permits
 local workers, blob media and image previews, and restricts scripts to the app's
-origin. Configure the `/assets/*` immutable cache rule alongside the default
-`no-store` policy.
+origin. Configure the immutable cache rule for `/assets/*` and `/fonts/*` alongside
+the default `no-store` policy.
 
 `node --experimental-strip-types scripts/serve-production.ts` serves `app/dist`
 with those headers for local production checks (`AGI_E2E_PORT`, default 5299).
@@ -102,7 +102,7 @@ autosaves, save slots and visited-room maps into storage identities tied to the
 project lifetime or installed release, and retains the legacy records. Projects
 and private archives retain version 1 with optional workspace and History data;
 released recordings and recorded game tests remain readable through their
-version migrations. See [project storage and archives](../CONTRIBUTING.md#how-it-fits-together)
+version migrations. See [project storage and archives](architecture.md#how-it-fits-together)
 for the format boundaries.
 
 ## Production releases
@@ -147,11 +147,7 @@ The public site at [agi.monotio.com](https://agi.monotio.com/) deploys from
 
 Before opening the final `release/X.Y` → `main` pull request:
 
-- [ ] Complete a whole-change cross-vendor review covering failure paths,
-      second-tab concurrency and closing before writes commit, and prepare
-      bounded multi-angle outside-expert consultations with
-      [candidate-expert-review](../.claude/skills/candidate-expert-review/SKILL.md)
-      when requested by the maintainer.
+- [ ] Finish the [release review](#release-review).
 - [ ] Update dependencies and clear the open alerts
       ([dependency updates](#dependency-updates)).
 - [ ] Sync public docs and in-app help with shipped behavior:
@@ -160,9 +156,8 @@ Before opening the final `release/X.Y` → `main` pull request:
 - [ ] Update [CHANGELOG.md](../CHANGELOG.md) with the release date (`YYYY-MM-DD`)
       and contributor credits.
 - [ ] Bump `version` in both `package.json` and `app/package.json` to `X.Y.0`.
-- [ ] Run the full Linux WebKit suite (`npm run e2e:webkit:linux`),
-      `npm --prefix app run e2e:walkthrough-full`, and an original/fan game
-      playtest audit.
+- [ ] Run [the gate](testing.md#the-gate) (`npm run gate`) with your game
+      fixtures installed, and an original/fan game playtest audit.
 - [ ] Open and merge the release pull request into `main`, verify the deployed
       site (`scripts/verify-deploy.ts` and `e2e:production`), tag `vX.Y.0`,
       publish the GitHub Release, and delete `release/X.Y`.
@@ -204,6 +199,34 @@ check; the local production run and `npm run check:bundle` cover that build.
 Credentials, deployment identity and gateway configuration live outside this
 repository.
 
+#### Release review
+
+Freeze the commit first. Wait until every automated reviewer has reported on it,
+merge their findings and your own into one list without duplicates, fix them
+together and push once. This holds for patch releases too.
+
+The depth of a review follows what changed. A change to saves, formats, storage or
+the worker gets an independent reader for its failure paths, however small it is.
+Copy, guides and a change inside one editor need their own tests and a read of the
+diff.
+
+Before a release candidate is accepted, answer every automated review thread
+against the code, not necessarily with code. An answer that declines a finding
+names the file and line in the frozen commit that it rests on.
+[Done](../AGENTS.md#done) says which findings block a release and where a
+declined one is written down.
+
+Then have another vendor's reviewer read the whole change once for failure paths,
+a second tab, and closing before a write commits. Reviews of one push at a time
+miss properties of the whole system.
+
+When the maintainer asks for outside experts, prepare one consultation for each
+angle with [candidate-expert-review](../.claude/skills/candidate-expert-review/SKILL.md)
+and keep the packets local under `.local/expert-review/`.
+
+A passing build or permission to push does not settle a product question. Tell the
+owner directly which open choice blocks the merge.
+
 #### Dependency updates
 
 Dependencies are updated by hand as part of a release, patch releases included:
@@ -216,7 +239,7 @@ GitHub's vulnerability alerts stay on. Read the
 starts. An alert that affects the deployed site gets its own hotfix.
 
 Take a new TypeScript version only when `typescript-eslint` supports it. A
-Playwright update also moves its [container image](../CONTRIBUTING.md#ci-verification).
+Playwright update also moves its [container image](testing.md#ci-verification).
 
 npm 10, which comes with Node 22, drops the `libc` fields each time it writes a
 lockfile. Linux then installs two builds of every native package. Put the fields
@@ -235,3 +258,29 @@ the evidence and disclose any gaps. Resolve outstanding product questions
 with the maintainer before recommending a merge. When publishing the GitHub
 Release, copy only the release notes section. Omit verification, review
 history and automated badges.
+
+#### Posts
+
+Posts, release notes and other promotion may show a few frames of a commercial
+game as comparison or commentary, such as the original interpreter beside this
+engine on the same scene. Capture them from your own copies, credit the game and
+its rights holder on the image, and say the project is not affiliated with them.
+They never serve as a logo or the main image of a paid ad. Never share or point to
+game files, disk images or ROMs, and keep these images out of the repository.
+
+### Pull requests from forks
+
+1. **Provenance and release contract:** verify there are no commercial game
+   assets, copied interpreter code, or personal paths, and confirm any stored
+   or archive format changes follow the [release contract](../AGENTS.md#release-contract).
+2. **Cross-vendor review:** run an independent `--read-only` review (see
+   [Parallel agent lanes](agent-lanes.md#run-and-wait)) against the full PR
+   diff and check failure paths before running fork workflows.
+3. **Merge forward without rewriting history:** if the target branch moved on
+   and the contributor kept **Allow edits by maintainers** enabled, merge the
+   target branch forward into the PR branch rather than force-pushing, keeping
+   the contributor's commits intact.
+4. **Approve CI:** approve the fork's GitHub Actions workflow runs once the diff
+   is audited and wait for all required checks to pass.
+5. **Squash-merge and credit:** squash-merge with the contributor's authorship
+   preserved and credit the contributor in `CHANGELOG.md`.

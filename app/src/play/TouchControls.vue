@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { AGI_KEY, hasKeypadStop, translatePlatformKey } from "../../../src/runtime/keys.ts";
+import { AGI_KEY, translatePlatformKey } from "../../../src/runtime/keys.ts";
+import { DEFAULT_V2_PROFILE, profileById } from "../../../src/runtime/profile.ts";
 import { FUNCTION_KEYS } from "./gameControls.ts";
 import UiIcon from "../ui/UiIcon.vue";
 import UiSelect from "../ui/UiSelect.vue";
@@ -34,6 +35,7 @@ const active = ref<number>();
 const assistiveHeld = ref(false);
 let pointer: number | null = null;
 let heldKey: string | null = null;
+const build = computed(() => profileById(profile) ?? DEFAULT_V2_PROFILE);
 const directions = [
   { dir: 8, angle: -135, name: "northwest" },
   { dir: 1, angle: -90, name: "north" },
@@ -51,9 +53,9 @@ const directions = [
  * double-click) makes 0x0401, and none on the IIgs, whose buttons press Enter.
  */
 const fireKeys = computed<Record<string, number>>(() =>
-  profile === "iigs-1.014"
+  build.value.presentation === "iigs"
     ? {}
-    : profile?.startsWith("amiga-")
+    : build.value.presentation === "amiga"
       ? { Fire: 0x0101, "Fire twice": 0x0401 }
       : { "Fire 1": 0x0101, "Fire 2": 0x0201, "Fire 1 twice": 0x0301, "Fire 2 twice": 0x0401 },
 );
@@ -64,9 +66,9 @@ const extraKeys = computed<Record<string, number>>(() => ({
   Insert: AGI_KEY.INSERT,
   Delete: translatePlatformKey({ key: "Delete" }, profile) ?? AGI_KEY.DELETE,
   "Scroll Lock": 0x4600,
-  ...(hasKeypadStop(profile) ? { Stop: 0xf500 } : {}),
+  ...(build.value.keypadStop ? { Stop: 0xf500 } : {}),
   ...fireKeys.value,
-  ...(profile?.startsWith("amiga-") || profile === "iigs-1.014" ? { Sound: 0xff00 } : {}),
+  ...(build.value.presentation !== "pc" ? { Sound: 0xff00 } : {}),
 }));
 const modifier = ref<"none" | "ctrl" | "alt">("none");
 const letters = "abcdefghijklmnopqrstuvwxyz".split("");
@@ -161,7 +163,9 @@ onBeforeUnmount(() => {
             hold && !navigating && direction.dir ? active === direction.dir : undefined
           "
           :aria-label="
-            direction.dir ? `${navigating ? 'Navigate' : 'Walk'} ${direction.name}` : 'Keyboard'
+            direction.dir
+              ? `${navigating ? 'Navigate' : 'Walk'} ${direction.name}`
+              : 'Type on the keyboard'
           "
           @pointerdown.prevent="direction.dir ? press($event, direction.dir) : undefined"
           @pointerup="release"

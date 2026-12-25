@@ -2,8 +2,15 @@ import type { Page } from "@playwright/test";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { testProjectId } from "../test/identity.ts";
-import { cacheGame, enterCreateMode, textHook, waitForRoom } from "./engineProbe.ts";
+import {
+  cacheGame,
+  enterCreateMode,
+  textHook,
+  waitForRoom,
+  workspaceUpdated,
+} from "./engineProbe.ts";
 import { expect, reviewShot, test } from "./test.ts";
+import { focusWorkspaceGame } from "./workspaceShared.ts";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 async function boot(page: Page): Promise<void> {
@@ -127,6 +134,43 @@ test("palette and quick open work from the keyboard @webkit-desktop", async ({ p
   await expect(input).toHaveValue("");
 });
 
+test("Tab belongs to the game in Create too, and Shift+Tab leaves it @webkit-desktop", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-submit").click();
+  await waitForRoom(page, 1);
+  await workspaceUpdated(page);
+  await focusWorkspaceGame(page);
+  const input = page.getByTestId("input-line");
+  const keys = page.getByTestId("workspace-game-keys");
+  await expect(keys).toHaveText("Keys go to the game");
+  await expect(input).toHaveAccessibleDescription("Shift+Tab leaves the game");
+  await page.keyboard.press("Tab");
+  await expect.poll(async () => (await textHook(page)).modal).toBe("inventory");
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBeNull();
+  await page.keyboard.press("Shift+Tab");
+  await expect(input).not.toBeFocused();
+  await expect(keys).toHaveText("Click the game to play");
+  // Outside the game, Tab moves from control to control as on any page. The bar below the game
+  // is the last of them: going back past the first control leads there.
+  const run = page.getByRole("button", { name: "Test run", exact: true });
+  const reached = () => run.evaluate((button) => button === document.activeElement);
+  for (let press = 0; press < 100 && !(await reached()); press++)
+    await page.keyboard.press("Shift+Tab");
+  await expect(run).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(keys).toBeFocused();
+  expect((await textHook(page)).modal).toBeNull();
+
+  await page.getByRole("radio", { name: "Play", exact: true }).click();
+  await expect(input).toHaveAccessibleDescription("Shift+Tab leaves the game");
+});
+
 test("focus zones isolate game input and Help lists registered shortcuts @webkit-desktop", async ({
   page,
 }) => {
@@ -170,6 +214,12 @@ test("focus zones isolate game input and Help lists registered shortcuts @webkit
   await page.keyboard.press("Enter");
   await expect(page.getByRole("region", { name: "Keyboard shortcuts" })).toBeVisible();
   await expect(page.getByRole("row", { name: /Quick open/ })).toContainText("P");
+  const listed = await page
+    .getByRole("region", { name: "Keyboard shortcuts" })
+    .getByRole("rowheader")
+    .allTextContents();
+  expect(listed.map((name) => name.trim())).toContain("Run room");
+  expect(listed.join()).not.toContain("=>");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Help", exact: true })).toBeHidden();
   await page.getByTestId("help-menu").focus();

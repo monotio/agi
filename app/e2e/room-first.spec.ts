@@ -1,6 +1,13 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./test.ts";
-import { isolateStorage, textHook, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
+import {
+  enterCreateMode,
+  isolateStorage,
+  textHook,
+  waitForRoom,
+  workspaceSaved,
+  workspaceUpdated,
+} from "./engineProbe.ts";
 import { clickContextAction, workspaceDocument } from "./workspaceShared.ts";
 
 /** Desktop WebKit runs the 1063 variant and phone WebKit the 390 one; other widths run in Chromium only. */
@@ -22,6 +29,13 @@ async function blankGame(page: Page, title: string): Promise<void> {
   ).toBeVisible();
 }
 
+/** On a phone the list of parts goes once a new room has its name: open it to read the row. */
+async function reopenParts(page: Page): Promise<void> {
+  if (page.viewportSize()!.width > 600) return;
+  await expect(page.getByTestId("parts-list")).toBeHidden();
+  await page.getByTestId("workspace-parts").click();
+}
+
 async function firstRoom(page: Page, name: string): Promise<void> {
   await page.getByTestId("empty-add-room").click();
   const rename = page.getByTestId("room-rename-input");
@@ -39,6 +53,7 @@ async function firstRoom(page: Page, name: string): Promise<void> {
     .toEqual([0, 6]);
   await rename.fill(name);
   await rename.press("Enter");
+  await reopenParts(page);
   await expect(page.getByTestId("part-room:1")).toBeVisible();
   await expect(page.getByTestId("part-room:1")).toContainText(name);
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
@@ -71,6 +86,7 @@ test.describe("touch room naming", () => {
       await expect(rename).toBeFocused();
       await expect(rename).toHaveValue("Meadow");
       await page.keyboard.press("Enter");
+      await reopenParts(page);
       const room = page.getByTestId("part-room:1");
       await expect(room).toBeVisible();
       await expect(room).toContainText("Meadow");
@@ -82,6 +98,7 @@ test.describe("touch room naming", () => {
       ).toBeVisible();
       await expect(rename).toBeFocused();
       await page.keyboard.type("Garden");
+      await expect(rename).toHaveValue("Garden");
       await page.keyboard.press("Escape");
       const second = page.getByTestId("part-room:2");
       await expect(second).toBeVisible();
@@ -89,6 +106,38 @@ test.describe("touch room naming", () => {
       await expect(room).toBeVisible();
       await expect(room).toContainText("Meadow");
     });
+
+    if (width === 390)
+      test("a named room shows its picture on a phone, and a part tapped meanwhile opens @phone", async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height });
+        await blankGame(page, "Room pictures");
+        await firstRoom(page, "Meadow");
+        const parts = page.getByTestId("parts-list");
+        const rename = page.getByTestId("room-rename-input");
+        const addRoom = async (name: string) => {
+          await parts.getByRole("button", { name: "Add a room", exact: true }).tap();
+          await expect(rename).toBeVisible();
+          await rename.fill(name);
+        };
+        await addRoom("Garden");
+        await rename.press("Enter");
+        await expect(parts).toBeHidden();
+        await expect(page.getByTestId("project-tab-picture:2")).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        await expect(page.getByTestId("picture-studio").filter({ visible: true })).toBeInViewport();
+        await page.getByTestId("workspace-parts").tap();
+        await addRoom("Forest");
+        await parts.getByTestId("part-room:1:picture:1").tap();
+        await expect(parts).toBeHidden();
+        await expect(page.getByTestId("project-tab-picture:1")).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+      });
 
     test(`leaving a fresh room name commits it before the next edit at ${width}${suites(width)}`, async ({
       page,
@@ -138,6 +187,7 @@ test.describe("touch room naming", () => {
       await expect(rename).toBeVisible();
       await expect(rename).toHaveValue("Forest");
       await rename.dispatchEvent("keydown", { key: "Enter" });
+      await reopenParts(page);
       const third = page.getByTestId("part-room:3");
       await expect(third).toBeVisible();
       await expect(third).toContainText("Forest");
@@ -358,7 +408,7 @@ for (const [width, height] of [
       animations: "disabled",
       scale: "css",
     });
-    const gameRow = tab.locator(":scope > table tr").filter({ hasText: "chime_done" });
+    const gameRow = tab.locator(".editor-frame__body > table tr").filter({ hasText: "chime_done" });
     await expect(gameRow).toBeVisible();
     await expect(gameRow).toContainText("Flag 204");
     const builtIn = tab.getByTestId("state-builtin");
@@ -445,3 +495,27 @@ for (const [width, height] of [
     });
   });
 }
+
+test("typing names a room added beside others, and a part after a double click @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await enterCreateMode(page);
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  const room = page.getByTestId("room-rename-input");
+  await expect(room).toBeFocused();
+  await page.keyboard.type("Garden");
+  await expect(room).toHaveValue("Garden");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("part-room:2")).toContainText("Garden");
+  await page.getByTestId("part-view:0").dblclick();
+  const view = page.getByRole("textbox", { name: "New name for hero_view", exact: true });
+  await expect(view).toBeFocused();
+  await page.keyboard.type("hero");
+  await expect(view).toHaveValue("hero");
+});

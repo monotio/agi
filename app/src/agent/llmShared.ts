@@ -5,6 +5,7 @@ import {
   ProviderRequestError,
   classifyProviderFailure,
   cleanProviderText,
+  requireKey,
   toProviderError,
   type ProviderName,
   type SdkErrorClasses,
@@ -19,10 +20,11 @@ export async function withProviderErrors<T>(
   loadSdk: () => Promise<SdkErrorClasses>,
   work: () => Promise<T>,
 ): Promise<T> {
+  const current = requireKey(provider, key);
   try {
     return await work();
   } catch (error) {
-    throw toProviderError(error, provider, await loadSdk(), key);
+    throw toProviderError(error, provider, await loadSdk(), current);
   }
 }
 

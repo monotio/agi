@@ -261,7 +261,8 @@ export class Simulation {
         while (this.recordedCalls[0]?.[0] === "clock")
           this.advanceRecordedClock(this.recordedCalls.shift()![1] as number);
         if (this.recordedCalls[0]?.[0] !== "clicks") return [];
-        return this.recordedCalls.shift()![1] as [number, number][];
+        const clicks = this.recordedCalls.shift()![1] as [number, number][];
+        return clicks.map(([x, y]) => this.engine.recordedClick(x, y));
       },
       sampleJoystick: () => {
         while (this.recordedCalls?.[0]?.[0] === "clock")

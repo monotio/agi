@@ -1,5 +1,5 @@
 import { test, expect } from "./test.ts";
-import { isolateStorage, waitForRoom, openWorkspaceView } from "./engineProbe.ts";
+import { enterCreateMode, isolateStorage, openWorkspaceView, waitForRoom } from "./engineProbe.ts";
 import { buildTutorial } from "../../games/adventure-department/game.ts";
 import { openContainer } from "../../src/container/container.ts";
 
@@ -11,7 +11,6 @@ test("VIEW context is reachable in Focus with room preview and game pacing", asy
   await waitForRoom(page, 1, { coldBoot: true });
   const studio = await openWorkspaceView(page, 0, false);
   await expect(studio.getByTestId("view-usage")).toBeVisible();
-  await studio.getByRole("button", { name: "Preview", exact: true }).click();
   const preview = studio.getByTestId("view-preview");
   await expect(preview).toBeVisible();
   await preview.scrollIntoViewIfNeeded();
@@ -23,6 +22,59 @@ test("VIEW context is reachable in Focus with room preview and game pacing", asy
   await expect(studio.getByTestId("view-room-preview")).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("view-context.png") });
 });
+
+test("Focus never makes a VIEW's cel smaller or hides its preview", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  const studio = await openWorkspaceView(page, 0);
+  const cel = studio.locator(".view-studio__canvas canvas").first();
+  const beside = (await cel.boundingBox())!;
+  const focus = page.getByTestId("workspace-focus");
+  await focus.click();
+  await expect(focus).toHaveAttribute("aria-pressed", "true");
+  await expect(studio.getByTestId("view-preview")).toBeVisible();
+  await expect
+    .poll(async () => (await cel.boundingBox())!.height)
+    .toBeGreaterThanOrEqual(beside.height);
+});
+
+for (const [width, height] of [
+  [390, 844],
+  [844, 390],
+] as const)
+  test(`the first pixel on a ${width}×${height} phone leaves the cel large and still @phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await isolateStorage(page);
+    await page.goto("/");
+    await page.getByTestId("catalog-play-adventure-department").click();
+    await waitForRoom(page, 1, { coldBoot: true });
+    await enterCreateMode(page);
+    await page.getByTestId("workspace-parts").click();
+    await page.getByTestId("part-view:0").click();
+    const studio = page.getByTestId("view-studio").filter({ visible: true });
+    const cel = studio.locator(".view-studio__canvas canvas").first();
+    // The apprentice is 10 by 32 pixels, and large enough to aim at.
+    await expect(cel).toHaveAccessibleName(/10 by 32 pixels/);
+    await expect.poll(async () => (await cel.boundingBox())!.height).toBeGreaterThanOrEqual(72);
+    const before = (await cel.boundingBox())!;
+    expect(before.y + before.height).toBeLessThanOrEqual(height);
+    // The middle of column 5, row 16: a click on the line between two pixels takes either.
+    await page.mouse.click(
+      before.x + (before.width * 5.5) / 10,
+      before.y + (before.height * 16.5) / 32,
+    );
+    const notice = page.getByTestId("studio-notice");
+    await expect(notice).toBeVisible();
+    expect(await cel.boundingBox()).toEqual(before);
+    await page.getByTestId("studio-notice-close").click();
+    await expect(notice).toHaveCount(0);
+    expect(await cel.boundingBox()).toEqual(before);
+  });
 
 test("a cel sheet opens its staged changes in the workspace VIEW editor", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

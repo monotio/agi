@@ -19,21 +19,21 @@ body:
   - type: input
     id: words_hash
     attributes:
-      label: WORDS.TOK SHA-256
-      description: Run sha256sum WORDS.TOK or shasum -a 256 WORDS.TOK on your own copy.
-    validations:
-      required: true
+      label: WORDS.TOK SHA-256 (optional)
+      description: >-
+        This tells releases of the same game apart. Run shasum -a 256 WORDS.TOK on macOS,
+        sha256sum WORDS.TOK on Linux or certutil -hashfile WORDS.TOK SHA256 on Windows.
   - type: input
     id: profile
     attributes:
       label: Interpreter profile
-      description: The selected profile shown in the app's interpreter settings.
+      description: On Home, open the game's Details and read Interpreter.
     validations:
       required: true
   - type: textarea
     id: behavior
     attributes:
       label: Steps and behavior
-      description: Include room, commands, expected and actual behavior, app version and browser. Attach resources only when you have permission to share them.
+      description: Include room, commands, expected and actual behavior, and your browser. Attach resources only when you have permission to share them.
     validations:
       required: true

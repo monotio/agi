@@ -1,7 +1,11 @@
 import { test, expect, reviewShot } from "./test.ts";
 import { isolateStorage, waitForRoom, textHook } from "./engineProbe.ts";
 import type { Page } from "@playwright/test";
-import { findWorkspaceLogic } from "./workspaceShared.ts";
+import {
+  findWorkspaceLogic,
+  replaceWorkspaceDocument,
+  runningWorkspaceDocument,
+} from "./workspaceShared.ts";
 
 async function starterLogic(page: Page): Promise<void> {
   await isolateStorage(page);
@@ -168,4 +172,82 @@ test("Update and every built-in Launch keep breakpoints on the replacement run",
     }
     await runTop();
   }
+});
+
+test("a new breakpoint pauses the game that is running, without a restart", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starterLogic(page);
+  const editor = page.getByTestId("workspace-logic-editor");
+  const status = page.getByTestId("workspace-debug-status");
+  const cycles = async () => (await textHook(page)).cycle;
+  const closeMessage = async () => {
+    await expect.poll(async () => (await textHook(page)).modal).not.toBeNull();
+    await page.keyboard.press("Control+`");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await textHook(page)).modal).toBeNull();
+  };
+  await findWorkspaceLogic(page, 'print("You stand');
+  await page.keyboard.press("F9");
+  await expect(editor.locator(".workspace-breakpoint")).toHaveCount(1);
+  // The dot shows at once. The list says when the game has the breakpoint too.
+  await page.getByTestId("part-debug:breakpoints").click();
+  await expect(
+    page.getByTestId("workspace-debug-panel").filter({ visible: true }).getByText("Bound"),
+  ).toBeVisible();
+  await page.keyboard.press("Control+`");
+  await page.keyboard.type("look");
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("Paused at first_room · LOGIC 1");
+  await reviewShot(page, "breakpoint-running-game");
+  await page
+    .getByTestId("workspace-context")
+    .getByRole("button", { name: "Continue", exact: true })
+    .click();
+  await expect(status).toHaveCount(0);
+  await closeMessage();
+  // Typing in the LOGIC keeps the dot beside its line.
+  const source = await runningWorkspaceDocument(page, "logic:1");
+  await replaceWorkspaceDocument(page, "logic:1", `${source}// One more line.\n`, false);
+  await expect(page.getByTestId("workspace-pending")).toBeVisible();
+  await expect(editor.locator(".workspace-breakpoint")).toHaveCount(1);
+  const before = await cycles();
+  await expect.poll(cycles).toBeGreaterThan(before);
+  // One set in the edited LOGIC works from the Update that brings its lines.
+  await findWorkspaceLogic(page, "assignv(hero_previous_direction");
+  await page.keyboard.press("F9");
+  await expect(editor.locator(".workspace-breakpoint")).toHaveCount(2);
+  await page.getByTestId("workspace-update-menu").click();
+  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await expect(page.getByTestId("workspace-pending")).toBeHidden();
+  await expect(status).toContainText("Paused at first_room · LOGIC 1");
+});
+
+test("F9 anywhere on a line stops the game at it, or at the next line that runs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starterLogic(page);
+  const editor = page.getByTestId("workspace-logic-editor");
+  const status = page.getByTestId("workspace-debug-status");
+  const dots = editor.locator(".workspace-breakpoint");
+  const lines = (await runningWorkspaceDocument(page, "logic:1")).split("\n");
+  const lineOf = (text: string) => lines.findIndex((line) => line.includes(text)) + 1;
+  // This line runs in every cycle.
+  await findWorkspaceLogic(page, "get.posn(o0");
+  await page.keyboard.press("End");
+  await page.keyboard.press("F9");
+  await expect(status).toHaveText(`Paused at first_room · LOGIC 1, line ${lineOf("get.posn(o0")}`);
+  await findWorkspaceLogic(page, "get.posn(o0");
+  await page.keyboard.press("F9");
+  await expect(dots).toHaveCount(0);
+  await page.getByTestId("debug-stop").click();
+  await expect(status).toHaveCount(0);
+  // Nothing runs on a comment, so the dot goes to the line below it.
+  await findWorkspaceLogic(page, "// Reply to the commands");
+  await page.keyboard.press("F9");
+  await expect(status).toHaveText(
+    `Paused at first_room · LOGIC 1, line ${lineOf("// Reply to the commands") + 1}`,
+  );
+  await expect(dots).toHaveCount(1);
+  await reviewShot(page, "breakpoint-below-comment");
 });

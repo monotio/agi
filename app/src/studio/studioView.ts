@@ -180,31 +180,6 @@ export function paintLayer(
   }
 }
 
-export interface MaskBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** Bounding box of the set cells, or null for an empty mask. */
-export function maskBox(mask: Uint8Array): MaskBox | null {
-  let minX = SCREEN_WIDTH;
-  let minY = SCREEN_HEIGHT;
-  let maxX = -1;
-  let maxY = -1;
-  for (let i = 0; i < mask.length; i++) {
-    if (mask[i] !== 1) continue;
-    const x = i % SCREEN_WIDTH;
-    const y = (i - x) / SCREEN_WIDTH;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  return maxX < 0 ? null : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
-}
-
 const cell = (mask: Uint8Array, x: number, y: number): boolean =>
   x >= 0 && x < SCREEN_WIDTH && y >= 0 && y < SCREEN_HEIGHT && mask[y * SCREEN_WIDTH + x] === 1;
 

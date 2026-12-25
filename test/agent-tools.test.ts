@@ -79,6 +79,75 @@ describe("agent tools", () => {
     assert.ok(res.error?.includes("Assembler error in logic 1"));
   });
 
+  /** The problems one refused write_logic lists, as line, column and text. */
+  function logicProblems(source: string, words: string[] = ["look"]) {
+    const session = createAgentSessionState();
+    executeAgentTool(session, "write_words", { words });
+    const res = executeAgentTool(session, "write_logic", { room: 2, source });
+    assert.equal(res.success, false);
+    assert.equal(session.container.getResource("logic", 2), null);
+    const lines = (res.error ?? "")
+      .replace("Assembler error in logic 2. ", "")
+      .split("\n")
+      .slice(0, -1)
+      .map((line) => line.replace(/ \((?:known|check).*/, ""));
+    return { res, lines };
+  }
+
+  it("lists every mistake in a LOGIC, each at its own place", () => {
+    const { res, lines } = logicProblems(
+      [
+        'if (said("pick", "lock")) {',
+        "  ignore.objects(o1);",
+        '  print("Click.");',
+        "}",
+        'if (said("look", "lock") || said("swim")) { set(f5, f6); }',
+        "set(door_open);",
+        "position(o1, 300, 20);",
+        "return;",
+      ].join("\n"),
+    );
+    assert.deepEqual(lines, [
+      "Line 1: The word 'pick' is not in the dictionary. Add it to WORDS.",
+      "Line 1: The word 'lock' is not in the dictionary. Add it to WORDS, or use look.",
+      "Line 2: There is no action 'ignore.objects'. Did you mean ignore.objs?",
+      "Line 5: The word 'swim' is not in the dictionary. Add it to WORDS.",
+      "Line 5: The action 'set' needs 1 value, and this has 2: set(flag).",
+      "Line 6: No flag is named door_open. Check the spelling, or give a flag this name.",
+      "Line 7: This number is too high. Use 0 to 255.",
+    ]);
+    // Both kinds of repair are named, once each.
+    assert.equal(res.error?.match(/Use read_words/g)?.length, 1);
+    assert.equal(res.error?.match(/Use read_command_reference/g)?.length, 1);
+    assert.match(JSON.stringify(res.details), /"ignore\.objs"/);
+  });
+
+  it("stops at a mistake in the block structure instead of guessing what follows", () => {
+    assert.deepEqual(
+      logicProblems('if (isset(f5)) {\n  print("a");\n\nbad.command(o1);\nreturn;').lines,
+      [
+        "Line 1: This { has no matching }. Add } after its last command.",
+        "Line 4: There is no action 'bad.command'. Check the spelling.",
+      ],
+    );
+    assert.deepEqual(
+      logicProblems('if (isset(f5)) print("a");\nelse { print("b"); }\nreturn;').lines,
+      ["Line 1: Put the commands for this if between { and }."],
+    );
+  });
+
+  it("ends when a missing comma stands between two words", () => {
+    assert.deepEqual(
+      logicProblems(
+        'if (said("pick" "look")) { print("a"); }\nif (said("swim")) { set(f1); }\nreturn;',
+      ).lines,
+      [
+        'Line 1: Add , before "look".',
+        "Line 2: The word 'swim' is not in the dictionary. Add it to WORDS.",
+      ],
+    );
+  });
+
   it("completes full genesis authoring cycle through tool calls", () => {
     const session = createAgentSessionState();
 

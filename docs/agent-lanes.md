@@ -8,8 +8,8 @@ Tasks that depend on the same files usually belong in one lane or in sequence.
 
 ## Model roster
 
-Record what a model did in this repository here; a vendor benchmark is a lead, not
-evidence. Choose by task and the owner's current quota. Match reasoning effort to
+Any agent vendor or model may take a lane. Record what a model did in this
+repository here; a vendor benchmark is a lead, not evidence. Choose by task and the owner's current quota. Match reasoning effort to
 the task: low or medium for UI, copy, docs and well-specified fixes; high or xhigh for
 storage, save and sync, worker and engine internals, and complex architecture.
 `run-lane.sh` starts only the presets below.
@@ -30,8 +30,8 @@ storage, save and sync, worker and engine internals, and complex architecture.
 When a lane fails review or the gate, consider giving the fix to a stronger
 model: Devin → Sol high → Astra high. Sol low or medium goes to Sol high. The fix
 lane's report names the root cause (for example, only new tests were run) so the
-brief or the checks change too; a stronger model is never the diagnosis. After two fix rounds in the same mechanism — whether from lane failures or automated PR review
-threads — stop and check the design from the player's side with the owner before a third: reviews
+brief or the checks change too; a stronger model is never the diagnosis. Lane failures and automated
+review threads both count toward the [third round](../AGENTS.md#done) that goes to the owner: reviews
 that check code against its brief rarely question the design itself, and automated review loops can
 compound complexity fast. Keep briefs anchored to a concrete user failure rather than a theoretical
 permutation matrix.
@@ -127,7 +127,7 @@ Acceptance:
 Verification:
 
 - <affected tests; observe new tests fail first>
-- typecheck, lint and format for the touched files
+- typecheck, lint and format, each through `npm run turn --`
 - <build and bundle checks if imports move>
 - <browser checks and screenshot sizes for UI changes>
 - Commit on lane/<name>; do not push.
@@ -150,7 +150,9 @@ Every brief points here. A lane:
    failures and uncertainties.
 6. Backs every claim in the report with a tool result from its own session, and
    reports unverified work as unverified.
-7. Starts no other lane or agent unless the brief says so; reviews and extra lanes
+7. Runs heavy commands with `npm run turn -- <command>`, as [Share the computer](#share-the-computer)
+   describes.
+8. Starts no other lane or agent unless the brief says so; reviews and extra lanes
    are the orchestrator's choice, because they spend the owner's quota.
 
 Steps 3 and 4 apply to implementation lanes.
@@ -180,6 +182,26 @@ Steps 3 and 4 apply to implementation lanes.
   allowed where docs/testing.md needs it (Linux WebKit canvas captures). A headed
   browser on a shared workstation takes keyboard focus, so ask first or use a
   container.
+
+## Share the computer
+
+All checkouts on a computer share one queue. Run every type check, whole lint or format run,
+build, browser run and unit run of more than ten files through it, one command per turn:
+
+```sh
+npm run turn -- npm run typecheck:app
+npm run turn -- npm run test:changed -- <base>   # the unit tests your changes can reach
+npm run turn                                     # who runs and who waits
+```
+
+- Who comes first goes first, and the queue decides the number of workers, so leave out
+  `--workers`. One core is kept for static checks. The orchestrator's release work (`--release`)
+  and `npm run gate` start at once. The performance suite (or `--alone`) runs by itself, and says
+  at its end when others may have joined it.
+- A command that outlasts its kind's usual time, or your `--minutes=30`, runs on, but others stop
+  waiting for it and see it named. End a browser session before you stop to think.
+- `typecheck`, `typecheck:app`, `lint` and `lint:dead` recheck what an edit can reach; the gate
+  rechecks everything. Format only your files: `format:check` first reads the whole repository.
 
 ## Run and wait
 
@@ -304,27 +326,25 @@ or state-machine changes, probe these failure modes explicitly:
 ## Orchestrate
 
 The orchestrator chooses task boundaries, assigns ownership, tracks dependencies
-and keeps briefs consistent, and leaves implementation to the lanes, as
+and keeps briefs consistent. It does small jobs itself and gives large or
+independent ones to the lanes, as
 [Working together](../AGENTS.md#working-together) describes. For deep or
 cross-cutting changes, the independent plan review happens before any lane
 starts: a design problem costs far less to fix in a plan than in a pushed
 branch. It reads each report and the actual diff, examines
 test assertions and gate evidence, and resolves conflicts and cross-lane effects.
-A green report requires review before integration. Decline disproportionate review findings with a
-plain technical reason rather than layering speculative machinery; reproducible incorrect approval
-or lost work stays open until fixed.
+A green report requires review before integration. [Done](../AGENTS.md#done) says which review
+findings block a release and where a declined one is written down.
 
 Merge a lane's reviewed local branch into the shared
-integration branch, in the main checkout, resolve conflicts, and run the affected checks and the full
-gate (`npm run check`, build and bundle, the full browser suite) against the
-combined result; this is the only place the full gate runs locally, once per head. Run no more
-lanes at once than the machine can test without slowing them down; on a laptop
-that is about four. Spend the gate once per combined head, as
+integration branch, in the main checkout, resolve conflicts, and run the affected checks and
+[the gate](testing.md#the-gate) (`npm run gate`) against the
+combined result; this is the only place it runs locally, once per head. The
+[queue](#share-the-computer) limits what runs at once; start fewer lanes when `npm run turn` shows
+long waits. Spend the gate once per combined head, as
 [Done](../AGENTS.md#done) describes, including the ten repeats of each lane's
-new or changed browser specs. After merging several lanes, also run the
-complete browser suite, including Linux WebKit through the container, on the
-combined head before pushing; CI on that push is the final Linux verdict: lanes that pass on
-their own can collide, and the specs each lane touched will not show it. Review the whole change for failure paths,
+new or changed browser specs. Lanes that pass on their own can collide, and the
+specs each lane touched will not show it. CI on the push is the final Linux verdict. Review the whole change for failure paths,
 a second page sharing storage, and closing before a write commits where those
 behaviors apply. Verify browser changes in the real app and inspect screenshots.
 Run the deciding gate on a quiet machine, with lane and reviewer tests stopped,
@@ -335,7 +355,10 @@ required owner acceptance.
 
 At each release's end, measure main-thread steps from the session transcript, CI
 runs and post-merge failures with `gh run list` and failed-run logs, and local
-gate wall time from gate summary files. Keep the comparison in the private
+gate wall time from the results in `.local/gate/`. Keep the comparison in the private
 release report. Targets are under 200 main-thread steps, about two CI runs per
 release and zero post-merge failures; compare gate wall time under similar load
 to find workflow regressions.
+
+Then read the private notes in `.local/` once. Move what is still true into the
+repository or one short page, ask the owner, and delete the rest.

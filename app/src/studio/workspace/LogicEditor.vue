@@ -16,6 +16,7 @@ import {
 import type { WorkspaceDebug } from "./workspaceDebug.ts";
 import type { LogicDebugValue } from "../../../../src/logic/lspTypes.ts";
 import type { PausedLogicState } from "../logic/monacoLanguage.ts";
+import { CODE_THEME } from "../logic/monacoTheme.ts";
 import type { BindingInfo } from "../../../../src/logic/projectNames.ts";
 import BindingDetails from "../../shell/BindingDetails.vue";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -64,7 +65,8 @@ const props = defineProps<{
   stoppedLine?: number | undefined;
   debug?: WorkspaceDebug | undefined;
   runningSource?: string | undefined;
-  location?: { line: number; serial: number; start?: number; end?: number } | undefined;
+  location?:
+    { line: number; lines?: number; serial: number; start?: number; end?: number } | undefined;
 }>();
 const emit = defineEmits<{
   edit: [source: string];
@@ -312,6 +314,8 @@ let layoutFrame = 0;
 let decorations: monaco.editor.IEditorDecorationsCollection | undefined;
 /** The dot left of a line number under the pointer: where a click sets a breakpoint. */
 let breakpointHint: monaco.editor.IEditorDecorationsCollection | undefined;
+/** Marks the lines an action wrote until the first edit. */
+let addedLines: monaco.editor.IEditorDecorationsCollection | undefined;
 function hintBreakpoint(line: number | undefined): void {
   breakpointHint?.set(
     line === undefined || props.breakpoints?.includes(line)
@@ -332,15 +336,17 @@ let contextMenu: monaco.IDisposable | undefined;
 function decorate(): void {
   if (!editor || !model) return;
   const exact = props.runningSource === undefined || model.getValue() === props.runningSource;
-  const rows: monaco.editor.IModelDeltaDecoration[] = exact
-    ? (props.breakpoints ?? []).map((line) => ({
-        range: new monaco.Range(line, 1, line, 1),
-        options: {
-          glyphMarginClassName: "workspace-breakpoint",
-          glyphMarginHoverMessage: { value: VOCABULARY.breakpoint.help },
-        },
-      }))
-    : [];
+  // Line numbers of another build mislead only beside the line where the game is paused.
+  const rows: monaco.editor.IModelDeltaDecoration[] =
+    exact || !props.stoppedLine
+      ? (props.breakpoints ?? []).map((line) => ({
+          range: new monaco.Range(line, 1, line, 1),
+          options: {
+            glyphMarginClassName: "workspace-breakpoint",
+            glyphMarginHoverMessage: { value: VOCABULARY.breakpoint.help },
+          },
+        }))
+      : [];
   if (exact && props.stoppedLine)
     rows.push({
       range: new monaco.Range(props.stoppedLine, 1, props.stoppedLine, 1),
@@ -528,7 +534,7 @@ onMounted(() => {
     readOnly: props.readOnly,
     domReadOnly: props.readOnly,
     model,
-    theme: "vs-dark",
+    theme: CODE_THEME,
     // Suggestions and hovers draw above the tabs instead of being cut off at the editor's edge.
     fixedOverflowWidgets: true,
     "semanticHighlighting.enabled": true,
@@ -554,6 +560,8 @@ onMounted(() => {
   contextMenu = registerLogicContextMenu(editor, findReferences);
   decorations = editor.createDecorationsCollection();
   breakpointHint = editor.createDecorationsCollection();
+  addedLines = editor.createDecorationsCollection();
+  editor.onDidChangeModelContent(() => addedLines?.clear());
   editor.onMouseMove((event) =>
     hintBreakpoint(
       event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
@@ -645,7 +653,18 @@ watch(
 watch(() => [props.snapshot, props.profileId, props.diagnostics], analysis);
 async function revealLocation(): Promise<void> {
   await nextTick();
+  addedLines?.clear();
   if (!props.location || !editor || !props.active) return;
+  // A tab opened again takes its size now: a later change would hide the mistake's words.
+  editor.layout();
+  const { line, lines } = props.location;
+  if (lines)
+    addedLines?.set([
+      {
+        range: new monaco.Range(line, 1, line + lines - 1, 1),
+        options: { isWholeLine: true, className: "workspace-added-line" },
+      },
+    ]);
   if (model && props.location.start !== undefined && props.location.end !== undefined) {
     const start = model.getPositionAt(props.location.start);
     const end = model.getPositionAt(props.location.end);
@@ -657,7 +676,24 @@ async function revealLocation(): Promise<void> {
     });
   } else editor.setPosition({ lineNumber: props.location.line, column: 1 });
   editor.revealLineInCenter(props.location.line);
-  editor.focus();
+  if (!lines) editor.focus();
+  if (props.location.start === undefined || said === props.location) return;
+  said = props.location;
+  sayMistake();
+}
+/** The place whose mistake was said: coming back from Play says nothing twice. */
+let said: typeof props.location;
+let checked: monaco.IDisposable | undefined;
+/** The mistake's words stand at its place, as on hover, once this text has been checked. */
+function sayMistake(version = model?.getVersionId()): void {
+  checked?.dispose();
+  const line = editor?.getPosition()?.lineNumber;
+  if (!props.active || !model || !line || model.getVersionId() !== version) return;
+  const current = language?.checkedVersion() === version;
+  const marks = current ? monaco.editor.getModelMarkers({ resource: model.uri }) : [];
+  if (marks.some((mark) => mark.startLineNumber <= line && line <= mark.endLineNumber))
+    editor?.trigger("agi-logic", "editor.action.showHover", { focus: "noAutoFocus" });
+  else if (!marks.length) checked = monaco.editor.onDidChangeMarkers(() => sayMistake(version));
 }
 watch(() => [props.location, props.active], revealLocation, { flush: "post" });
 function revealName(): void {
@@ -683,6 +719,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", outsideValue, true);
   cancelAnimationFrame(layoutFrame);
   observer?.disconnect();
+  checked?.dispose();
   // Model-change listeners cancel their work before markers and providers retire.
   editor?.setModel(null);
   contextMenu?.dispose();
@@ -826,6 +863,9 @@ defineExpose({
   opacity: 0.45;
   transform: scale(0.55);
   cursor: pointer;
+}
+:deep(.workspace-added-line) {
+  background: var(--ok-soft);
 }
 :deep(.workspace-stopped-line) {
   background: color-mix(in srgb, var(--action) 20%, transparent);

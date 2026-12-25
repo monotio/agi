@@ -1,10 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { VOCABULARY } from "../../src/vocabulary.ts";
+import { PROJECT_CHANNEL } from "../src/project/projectBroadcast.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
   enterCreateMode,
   FIRST_LOAD_BUDGET_MS,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
   waitForGameInput,
   workspaceSaved,
@@ -23,8 +24,7 @@ export async function focusWorkspaceGame(page: Page): Promise<void> {
 }
 
 export async function openStoredWorkspace(page: Page, title: string): Promise<void> {
-  await openLibraryActions(page, savedGameCard(page, title));
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, savedGameCard(page, title));
   await expect(page.getByRole("heading", { name: title, exact: true, level: 1 })).toBeVisible();
   await expect(page.getByTestId("input-line")).toBeEnabled();
   const parts = page.getByTestId("parts-list");
@@ -97,6 +97,23 @@ export async function runningWorkspaceDocument(page: Page, key: string): Promise
     if (typeof content !== "string") throw new Error(`Missing text document ${key}`);
     return content;
   }, key);
+}
+
+/** Resolves once `page` has heard of every project write that `other` announced so far. */
+export async function heardFrom(page: Page, other: Page): Promise<void> {
+  await page.evaluate((name) => {
+    const heard = new Promise<void>((resolve) =>
+      new BroadcastChannel(name).addEventListener("message", ({ data }) => {
+        if (data === "all told") resolve();
+      }),
+    );
+    Object.assign(window, { heard });
+  }, PROJECT_CHANNEL);
+  await other.evaluate(
+    (name) => new BroadcastChannel(name).postMessage("all told"),
+    PROJECT_CHANNEL,
+  );
+  await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
 }
 
 export async function storedDocument(
@@ -229,7 +246,7 @@ export async function replaceWorkspaceDocument(
     // Table edits retain existing entries and append the requested vocabulary/objects.
     for (const [index, row] of rows.entries()) {
       if ((await table.locator("tbody tr").count()) <= index) {
-        await table.getByRole("button", { name: "+ Add object", exact: true }).click();
+        await table.getByRole("button", { name: "Add object", exact: true }).click();
         await workspaceSaved(page);
       }
       const name = table.locator("tbody tr").nth(index).getByRole("textbox");

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { expect, test } from "./test.ts";
 import { isolateStorage } from "./engineProbe.ts";
 import type * as ProjectDocumentsModule from "../../src/authoring/projectDocuments.ts";
@@ -402,7 +403,7 @@ test("a queued automatic update yields to another page's closing journal", async
       return initial.receipt.saved;
     },
     {
-      engineRoot: `/@fs${new URL("../../src/", import.meta.url).pathname}`,
+      engineRoot: `/@fs${fileURLToPath(new URL("../../src/", import.meta.url))}`,
       logic0: releasedTemplates.at(-1)!.source,
     },
   );

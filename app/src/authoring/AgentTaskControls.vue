@@ -152,6 +152,15 @@ watch(
         >
       </div>
     </details>
+    <p
+      v-if="task.status === 'paused'"
+      class="task-reason"
+      role="status"
+      data-testid="agent-pause-reason"
+    >
+      {{ task.reason }}
+    </p>
+    <p v-if="task.status === 'paused' && detail" data-testid="agent-pause-detail">{{ detail }}</p>
     <div class="task-row">
       <span class="task-spent" data-testid="agent-spent">{{ taskSpendLabel(task) }}</span>
       <UiButton v-if="task.status === 'running'" data-testid="agent-stop" @click="$emit('stop')">
@@ -185,10 +194,6 @@ watch(
         </UiButton>
       </div>
     </div>
-    <p v-if="task.status === 'paused'" role="status" data-testid="agent-pause-reason">
-      {{ task.reason }}
-    </p>
-    <p v-if="task.status === 'paused' && detail" data-testid="agent-pause-detail">{{ detail }}</p>
   </div>
 </template>
 
@@ -202,6 +207,10 @@ watch(
   background: var(--surface-2);
   color: var(--ink-2);
   font: var(--text-xs) / var(--leading) var(--font-sans);
+}
+.task-reason {
+  color: var(--ink);
+  font-size: var(--text-sm);
 }
 .task-paused-actions {
   display: flex;
@@ -308,6 +317,6 @@ watch(
   text-decoration: underline;
 }
 p {
-  margin: var(--space-2) 0;
+  margin: 0 0 var(--space-3);
 }
 </style>

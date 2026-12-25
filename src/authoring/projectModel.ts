@@ -48,13 +48,16 @@ interface ApplicationState {
   consumed: boolean;
 }
 
-function captureImage(build: ProjectDocumentsCompile, digest: ProjectDigest): ProjectImage {
+function captureImage(
+  build: ProjectDocumentsCompile,
+  identify: (documents: Readonly<Record<string, ProjectContent>>) => string,
+): ProjectImage {
   if (!isCompiledProjectDocuments(build))
     throw new Error("Project image must be an issued compiled result.");
   const documents = copyProjectDocuments(build.documents());
   const files = new Map([...build.files()].map(([key, value]) => [key, new Uint8Array(value)]));
   return Object.freeze({
-    documentId: projectDocumentId(documents, digest),
+    documentId: identify(documents),
     identity: Object.freeze({ ...build.build.identity }),
     documents: () => copyProjectDocuments(documents),
     files: () => new Map([...files].map(([key, value]) => [key, new Uint8Array(value)])),
@@ -70,7 +73,8 @@ export class ProjectModel {
   private readonly hashes: Record<string, { version: number; hash: string }> = {};
   private image: ProjectImage | undefined;
   private readonly snapshots = new WeakSet<ProjectSnapshot>();
-  private readonly proposals = new WeakSet<ProjectProposal>();
+  /** Issued proposals with the keys each one names. */
+  private readonly proposals = new WeakMap<ProjectProposal, ReadonlySet<string>>();
   private readonly appliedProposals = new WeakSet<ProjectProposal>();
   private readonly applications = new WeakMap<ProjectApplication, ApplicationState>();
 
@@ -82,26 +86,40 @@ export class ProjectModel {
     this.digest = input.digest;
     this.documents = copyProjectDocuments(input.documents);
     this.versions = Object.fromEntries(Object.keys(this.documents).map((key) => [key, 1]));
-    this.image = input.build === undefined ? undefined : captureImage(input.build, this.digest);
+    this.image =
+      input.build === undefined
+        ? undefined
+        : captureImage(input.build, (documents) => projectDocumentId(documents, this.digest));
+  }
+
+  /** projectDocumentId over documents that differ from the current ones only in `changed`. */
+  private identify(
+    documents: Readonly<Record<string, ProjectContent>>,
+    changed: ReadonlySet<string> = new Set(),
+  ): string {
+    const manifest = Object.keys(documents)
+      .sort()
+      .map((key) => {
+        const content = documents[key]!;
+        const type = typeof content === "string" ? "text" : "bytes";
+        if (changed.has(key)) return [key, type, projectContentHash(content, this.digest)];
+        let cached = this.hashes[key];
+        if (cached === undefined || cached.version !== this.versions[key]) {
+          cached = {
+            version: this.versions[key]!,
+            hash: projectContentHash(content, this.digest),
+          };
+          this.hashes[key] = cached;
+        }
+        return [key, type, cached.hash];
+      });
+    return projectContentHash(JSON.stringify(manifest), this.digest);
   }
 
   capture(): ProjectSnapshot {
     if (this.captured !== undefined) return this.captured;
     const documents = this.documents;
-    const manifest = Object.keys(documents)
-      .sort()
-      .map((key) => {
-        let cached = this.hashes[key];
-        if (cached === undefined || cached.version !== this.versions[key]) {
-          cached = {
-            version: this.versions[key]!,
-            hash: projectContentHash(documents[key]!, this.digest),
-          };
-          this.hashes[key] = cached;
-        }
-        return [key, typeof documents[key] === "string" ? "text" : "bytes", cached.hash];
-      });
-    const documentId = projectContentHash(JSON.stringify(manifest), this.digest);
+    const documentId = this.identify(documents);
     const versions = Object.freeze({ ...this.versions });
     const snapshot: ProjectSnapshot = Object.freeze({
       revision: this.revision,
@@ -158,18 +176,23 @@ export class ProjectModel {
       changes: () => diffProjectDocuments(base.documents(), owned),
       documents: () => copyProjectDocuments(owned),
     });
-    this.proposals.add(proposal);
+    this.proposals.set(proposal, seen);
     return proposal;
   }
 
   /** Preparation issues authority; source-only applications carry no replacement image. */
   issueApplication(proposal: ProjectProposal, build?: ProjectDocumentsCompile): ProjectApplication {
-    this.checkProposal(proposal);
+    const changed = this.checkProposal(proposal);
     const documents = proposal.documents();
-    const documentId = projectDocumentId(documents, this.digest);
-    const image = build === undefined ? undefined : captureImage(build, this.digest);
-    if (image !== undefined && image.documentId !== documentId)
-      throw new Error("Build documents differ from the project proposal.");
+    const documentId = this.identify(documents, changed);
+    const image =
+      build === undefined
+        ? undefined
+        : captureImage(build, (built) => {
+            if (diffProjectDocuments(documents, built).length > 0)
+              throw new Error("Build documents differ from the project proposal.");
+            return documentId;
+          });
     const application = Object.freeze({ proposal, documentId });
     this.applications.set(application, { proposal, documents, image, consumed: false });
     return application;
@@ -198,9 +221,11 @@ export class ProjectModel {
     return this.appliedProposals.has(proposal);
   }
 
-  private checkProposal(proposal: ProjectProposal): void {
-    if (!this.proposals.has(proposal))
-      throw new Error("Project proposal must be issued by this model.");
+  /** The keys a current proposal of this model names. */
+  private checkProposal(proposal: ProjectProposal): ReadonlySet<string> {
+    const changed = this.proposals.get(proposal);
+    if (!changed) throw new Error("Project proposal must be issued by this model.");
     if (proposal.baseRevision !== this.revision) throw new Error("Project changes are stale.");
+    return changed;
   }
 }

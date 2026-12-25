@@ -2,7 +2,7 @@
 
 Facts:
 
-- Every lane passed its playtest; the five runs cost $4.69 together. Opus at `high` made no failed tool call, Opus at `medium`, Astra and Sol one or two, Luna seven.
+- Every lane's game starts in a playable room; the five runs cost $4.69 together. Opus at `high` made no failed tool call, Opus at `medium`, Astra and Sol one or two, Luna seven.
 - Opus at `high` writes the richest parser (92 distinct said() patterns) and gives Sergeant Prakash an eight-frame idle loop; Astra covers all eight lexicon nouns.
 - Opus, Astra and Sol give Officer Reyes a four-direction walk. Luna's hero walks left and right only, and its sergeant is four one-cel loops with front and back identical.
 

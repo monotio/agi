@@ -1,109 +1,8 @@
 import { expect, test } from "./test.ts";
 import type { Page, Request } from "@playwright/test";
-import { AgentSession } from "../src/agent/agentSession.ts";
-import { buildProjectZip } from "../src/archive/projectArchive.ts";
-import { testProjectId } from "../test/identity.ts";
 import { providerReply } from "../../test/provider-stream.ts";
-import {
-  configureAi,
-  enterCreateMode,
-  isolateStorage,
-  textHook,
-  workspaceSaved,
-} from "./engineProbe.ts";
-
-async function openGame(page: Page, mode: "Play" | "Create") {
-  const session = new AgentSession({ provider: "stub", apiKey: "", model: "stub" }, () => {});
-  const resources = await session.startGenesis("A clearing and a hall.");
-  const zip = await buildProjectZip({
-    projectId: testProjectId("room-overlay"),
-    title: "Room overlay",
-    authoredAt: "",
-    provider: "openai",
-    model: "gpt-6-sol",
-    ...resources,
-    roomGeneration: true,
-    authoringState: session.getAuthoringState(),
-  });
-  await isolateStorage(page);
-  await page.goto("/");
-  await configureAi(page, {
-    provider: "openai",
-    model: "gpt-6.2-sol",
-    key: "test-placeholder",
-    budget: 5,
-  });
-  await page.getByTestId("game-zip-input").setInputFiles({
-    name: "room-overlay.zip",
-    mimeType: "application/zip",
-    buffer: Buffer.from(zip),
-  });
-  // An import arrives with AI rooms off; the notice's switch turns them on.
-  const rooms = page.getByRole("switch", {
-    name: "AI makes new rooms when the hero walks into one",
-    exact: true,
-  });
-  await rooms.click();
-  await expect(rooms).toHaveAttribute("aria-checked", "true");
-  await expect(rooms).toBeEnabled();
-  await page.getByTestId("btn-resume-cached").click();
-  await expect(page.locator(".game-surface:visible")).toBeVisible();
-  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
-  const input = page.getByTestId("input-line");
-  await input.focus();
-  await input.press("Enter");
-  await expect.poll(async () => (await textHook(page)).modal).toBe(null);
-  if (mode === "Create") {
-    await enterCreateMode(page);
-    if ((page.viewportSize()?.width ?? 0) > 900) {
-      await page.getByTestId("part-room:1:picture:1").click();
-      await expect(page.getByTestId("picture-studio")).toBeVisible();
-    }
-  }
-  await expect(page.getByTestId("workspace-agent-panel")).toBeHidden();
-  await expect(page.getByTestId("workspace-agent-panel")).toBeHidden();
-}
-
-const room = `if (isset(f5)) {
-  load.pic(v0); draw.pic(v0); show.pic(); set.horizon(40);
-  animate.obj(o0); set.view(o0,0); position(o0,20,120); draw(o0); accept.input();
-  print("The hall is ready.");
-}
-if (said("west")) { new.room(1); }
-if (said("north")) { new.room(3); }
-return;`;
-function roomReply(id: string) {
-  return providerReply("openai", {
-    id,
-    usage: { input_tokens: 0, output_tokens: 0 },
-    output: [
-      {
-        type: "function_call",
-        call_id: `${id}-pic`,
-        name: "write_picture",
-        arguments: JSON.stringify({ room: 2, source: "vis 3\nfill 0,0\nend\n" }),
-      },
-      {
-        type: "function_call",
-        call_id: `${id}-logic`,
-        name: "write_logic",
-        arguments: JSON.stringify({ room: 2, source: room }),
-      },
-      {
-        type: "function_call",
-        call_id: `${id}-finish`,
-        name: "finish",
-        arguments: '{"testReasons":null}',
-      },
-    ],
-  });
-}
-async function walkEast(page: Page) {
-  const input = page.getByTestId("input-line");
-  await input.focus();
-  await input.fill("east");
-  await input.press("Enter");
-}
+import { openWorldMap, openWorldRoom, textHook, workspaceSaved } from "./engineProbe.ts";
+import { openGame, roomReply, walkEast } from "./roomGenerationShared.ts";
 
 for (const size of [
   { width: 1063, height: 815 },
@@ -196,6 +95,14 @@ for (const mode of ["Play", "Create"] as const) {
       await expect(page.getByTestId("room-generation-continue")).toHaveText("Continue");
       await expect(stop).toBeHidden();
       await page.screenshot({ path: test.info().outputPath("room-stopped.png") });
+      // Only the player can end this wait, so Reload names it and what to do.
+      await page.evaluate(() => window.dispatchEvent(new Event("vite:preloadError")));
+      const update = page.getByTestId("stale-version-notice");
+      await update.getByRole("button", { name: "Reload", exact: true }).click();
+      await expect(page.getByTestId("stale-version-problem")).toHaveText(
+        "Your latest work isn't saved yet. The next room is waiting for you. Finish or discard it, then try Reload again.",
+      );
+      await update.getByRole("button", { name: "Close", exact: true }).click();
       await page.getByTestId("room-generation-discard").click();
       await expect(page.getByTestId("room-generation")).toBeHidden();
       release.resolve();
@@ -215,6 +122,194 @@ for (const mode of ["Play", "Create"] as const) {
     }
   });
 }
+
+for (const [width, height, tag] of [
+  [1280, 720, "@webkit-desktop"],
+  [390, 844, "@phone"],
+] as const)
+  test(`Back and the arrow stay in the game while a room is built or waits ${width} ${tag}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await openGame(page, "Play");
+    const address = new URL(page.url()).hash;
+    let requests = 0;
+    // The answer never comes, so the room is built until it is stopped.
+    await page.route("**/api/openai/v1/responses", () => {
+      requests++;
+    });
+    await walkEast(page);
+    await expect.poll(() => requests).toBe(1);
+    const stays = page.getByTestId("room-stays");
+    const staysFor = async (reason: string) => {
+      for (const leave of [
+        () => page.goBack(),
+        () => page.getByTestId("btn-exit").click(),
+      ] as const) {
+        await leave();
+        await expect(stays).toHaveText(reason);
+        await expect.poll(() => new URL(page.url()).hash).toBe(address);
+        await expect(page.getByTestId("room-generation")).toBeVisible();
+        await stays.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(stays).toHaveCount(0);
+      }
+    };
+    await staysFor("The Agent is still working. Try again when it finishes.");
+    await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+    await page.getByTestId("room-generation-stop").click();
+    await expect(page.getByTestId("room-generation-continue")).toBeVisible();
+    await staysFor("The next room is waiting for you. Finish or discard it, then leave.");
+    await page.goBack();
+    await expect(stays).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath(`room-stays-${width}.png`) });
+    await page.getByTestId("room-generation-discard").click();
+    await expect(page.getByTestId("room-generation")).toBeHidden();
+    await page.goBack();
+    await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+    await expect(stays).toHaveCount(0);
+    expect(requests).toBe(1);
+  });
+
+test("Back over the World map says that its room is still being built, and leaves the map open @webkit-desktop", async ({
+  page,
+}) => {
+  await openGame(page, "Play");
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/openai/v1/responses", (route) =>
+    release.promise.then(() => route.fulfill(roomReply("built"))),
+  );
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect(map.getByTestId("map-build-room")).toHaveText("Building…");
+  await page.goBack();
+  const stays = page.getByTestId("room-stays");
+  await expect(stays).toHaveText("The Agent is still working. Try again when it finishes.");
+  // On the top layer, or the map would cover it.
+  expect(await stays.evaluate((note) => note.matches(":popover-open"))).toBe(true);
+  await expect(map).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("room-stays-map.png") });
+  release.resolve();
+  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+  await expect(map).toBeHidden();
+});
+
+/** Build room 2 from the World map. The first reply uses the whole budget once `spend` is called. */
+async function buildFromMap(page: Page) {
+  const bodies: string[] = [];
+  const spend = Promise.withResolvers<void>();
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    if (bodies.push(route.request().postData() ?? "") > 1)
+      return route.fulfill(roomReply("finished"));
+    await spend.promise;
+    return route.fulfill(
+      providerReply("openai", {
+        id: "whole-budget",
+        usage: { input_tokens: 0, output_tokens: 520_000 },
+        output: [
+          {
+            type: "function_call",
+            call_id: "paid-pic",
+            name: "write_picture",
+            arguments: JSON.stringify({ room: 2, source: "vis 3\nfill 0,0\nend\n" }),
+          },
+        ],
+      }),
+    );
+  });
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect.poll(() => bodies.length).toBe(1);
+  return { map, bodies, spend: spend.resolve };
+}
+
+test("a World map room that reaches the budget waits over the map and over the game, and Continue finishes it @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  const { map, bodies, spend } = await buildFromMap(page);
+  await expect(map.getByTestId("room-generation")).toHaveCount(0);
+  spend();
+  await expect(map.getByTestId("room-generation-continue")).toBeVisible();
+  await expect(map.getByTestId("room-generation-discard")).toBeVisible();
+  await expect(map.getByTestId("room-generation-spent")).toHaveText("$5.20 of $5 spent");
+  await page.screenshot({ path: test.info().outputPath("map-room-waits.png") });
+
+  await map.getByTestId("map-close").click();
+  await expect(map).toBeHidden();
+  await expect(page.getByTestId("agent-drawer")).toBeHidden();
+  await expect(page.getByTestId("room-generation-discard")).toBeVisible();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("room-stays")).toHaveText(
+    "The next room is waiting for you. Finish or discard it, then leave.",
+  );
+  await page.screenshot({ path: test.info().outputPath("map-room-waits-closed.png") });
+  await page.getByTestId("room-generation-continue").click();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  // The picture that was paid for went along, and the room is there without another request.
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toContain("fill 0,0");
+  await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+  await walkEast(page);
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(bodies).toHaveLength(2);
+});
+
+test("a World map room that is still built when the map closes can be stopped over the game", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  const { map, bodies } = await buildFromMap(page);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("agent-drawer")).toBeVisible();
+  await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("map-room-closed-builds.png") });
+  await page.getByTestId("room-generation-stop").click();
+  await expect(page.getByTestId("room-generation-step")).toHaveText("Stopped. Your work is kept.");
+  await expect(page.getByTestId("agent-drawer")).toBeHidden();
+  await page.getByTestId("room-generation-discard").click();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+  expect(bodies).toHaveLength(1);
+});
+
+test("a World map room that waits behind an editor shows its card there, and Discard ends it @phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openGame(page, "Create");
+  await page.getByTestId("workspace-parts").click();
+  await page.getByTestId("part-notes").click();
+  const { map, bodies, spend } = await buildFromMap(page);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("agent-drawer")).toBeVisible();
+  spend();
+  // The stage is behind the notes, and the Agent makes room for the card.
+  await expect(page.getByTestId("agent-drawer")).toBeHidden();
+  await expect(page.locator(".game-surface:visible")).toHaveCount(0);
+  const card = page.getByTestId("room-generation").filter({ visible: true });
+  await expect(card.getByTestId("room-generation-continue")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("map-room-waits-phone.png") });
+
+  await card.getByTestId("room-generation-discard").click();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await openWorldMap(page, "create");
+  await openWorldRoom(map, 2);
+  await expect(map.getByTestId("map-build-room")).toHaveText("Build this room");
+  await expect(map.getByTestId("map-build-room")).toBeEnabled();
+  await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
+  await map.getByTestId("map-close").click();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+  expect(bodies).toHaveLength(1);
+});
 
 test("leaving the page while a room is built asks first", async ({ page }) => {
   await openGame(page, "Create");

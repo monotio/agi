@@ -119,7 +119,7 @@ test("Type accepts the first tap once the game command is ready @phone", async (
   await boot(page);
   const command = page.getByRole("textbox", { name: "Game command", exact: true });
   const pad = page.getByTestId("touch-controls");
-  const type = pad.getByRole("button", { name: "Keyboard", exact: true });
+  const type = pad.getByRole("button", { name: "Type on the keyboard", exact: true });
   await expect(command).toBeDisabled();
   await expect(pad.getByRole("button", { name: "Enter", exact: true })).toBeEnabled();
   await expect(type).toBeDisabled();

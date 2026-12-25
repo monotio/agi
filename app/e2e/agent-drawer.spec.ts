@@ -3,9 +3,11 @@ import { test, expect } from "./test.ts";
 import {
   configureAi,
   isolateStorage,
+  openLibraryActions,
   openWorkspaceAgent,
   openWorkspacePicture,
   playFromCreate,
+  savedGameCard,
   textHook,
   waitForRoom,
 } from "./engineProbe.ts";
@@ -353,6 +355,9 @@ test("a blank project has a working agent drawer @webkit-desktop", async ({ page
   // With a provider connected the blank project answers through the drawer.
   const composer = panel.getByTestId("agent-message");
   await expect(composer).toBeEnabled();
+  await expect(panel.getByTestId("agent-examples").getByRole("button").first()).toHaveText(
+    "Build the first room: a beach with a lighthouse.",
+  );
   await composer.fill("Build a meadow room");
   const send = panel.getByRole("button", { name: "Send", exact: true });
   await expect(send).toBeEnabled();
@@ -371,6 +376,68 @@ test("a blank project has a working agent drawer @webkit-desktop", async ({ page
   await expect(panel).toContainText("Build a meadow room");
   await panel.getByTestId("agent-panel-close").click();
   await expect(panel).toBeHidden();
+});
+
+test("a blank game that Back leaves is free for another tab, and its Agent goes on with Continue @webkit-desktop", async ({
+  page,
+  context,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-placeholder" });
+  await page.goto("/#create-adventure");
+  await page
+    .getByTestId("create-adventure-disclosure")
+    .getByLabel("Name", { exact: true })
+    .fill("Blank one");
+  await page.getByTestId("local-create-kind-blank").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  const stage = page.getByTestId("empty-project-stage");
+  await expect(stage).toBeVisible();
+  let requests = 0;
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    // The first answer never comes, so the Agent works until the game is left.
+    if (++requests === 1) return;
+    await route.fulfill(
+      providerReply("openai", {
+        id: "continued",
+        usage: { input_tokens: 0, output_tokens: 0 },
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "The cellar floods at night." }],
+          },
+        ],
+      }),
+    );
+  });
+  const stopped = page.waitForEvent("requestfailed", (request) =>
+    request.url().includes("/api/openai/"),
+  );
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await page.getByTestId("agent-message").fill("Tell me about the cellar");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => requests).toBe(1);
+  await page.goBack();
+  await expect(stage).toBeHidden();
+  await stopped;
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openLibraryActions(other, savedGameCard(other, "Blank one"));
+  await other.getByTestId("rename-game").click();
+  await other.getByRole("textbox", { name: "Game name", exact: true }).fill("The flooded cellar");
+  await other.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(savedGameCard(other, "The flooded cellar")).toBeVisible();
+
+  await page.goForward();
+  await expect(stage).toBeVisible();
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByTestId("workspace-agent-panel")).toContainText(
+    "The cellar floods at night.",
+  );
+  expect(requests).toBe(2);
 });
 
 for (const boundary of ["reopened", "closed", "departed"] as const) {
@@ -464,12 +531,21 @@ for (const boundary of ["reopened", "closed", "departed"] as const) {
 
 async function clickLogicLine(logic: ReturnType<Page["getByTestId"]>, line: number) {
   const number = logic.locator(".line-numbers", { hasText: new RegExp(`^${line}$`) }).first();
-  await expect(number).toBeVisible();
-  const [lineBox, linesBox] = await Promise.all([
-    number.boundingBox(),
-    logic.locator(".view-lines").boundingBox(),
-  ]);
-  await logic.page().mouse.click(linesBox!.x + 24, lineBox!.y + lineBox!.height / 2);
+  // The editor draws its lines anew while the Agent takes its place beside it.
+  let at = { x: 0, y: 0 };
+  await expect
+    .poll(async () => {
+      const [lineBox, linesBox] = await Promise.all([
+        number.boundingBox(),
+        logic.locator(".view-lines").boundingBox(),
+      ]);
+      if (!lineBox || !linesBox) return false;
+      const last = at;
+      at = { x: linesBox.x + 24, y: lineBox.y + lineBox.height / 2 };
+      return at.x === last.x && at.y === last.y;
+    })
+    .toBe(true);
+  await logic.page().mouse.click(at.x, at.y);
 }
 
 test("drawer initialization preserves a new editor focus @webkit-desktop", async ({ page }) => {

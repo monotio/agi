@@ -118,8 +118,8 @@ interface InputState {
   deferredMovement: number[];
   inputBuffer: string[];
   /**
-   * Typing behind an unread key, in arrival order; the first is always an edit.
-   * It enters the game and the recording once that key is read.
+   * Typing behind an unread key or command, in arrival order; the first is always an edit.
+   * It enters the game and the recording once that input is read.
    */
   waitingTyping: Inbound<"key" | "edit" | "input">[];
   /** Pointer clicks awaiting the next input phase's takePointerClicks drain. */
@@ -224,6 +224,8 @@ interface CycleState {
   pendingClock: { remainder: number; increments: number; paused: boolean } | null;
   /** A pass that never returns: since when, for which image, and what the page was told. */
   repeating: { since: number | null; patchGeneration: number; logic: number | null };
+  /** The room without LOGIC this run walked into: it neither runs nor saves from there. */
+  unbuiltRoom: number | null;
 }
 
 /** worker/autosave.ts */
@@ -695,6 +697,8 @@ export interface WorkerContext {
    * replacements; a replay keeps its recorded pause in its own run.
    */
   livePause: boolean;
+  /** The open Agent took that pause. */
+  agentPause: boolean;
   /** The `repeatingLogic` the page last received; a replaced run clears it. */
   reportedRepeatingLogic: number | null;
   projectLoader: {
@@ -798,6 +802,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
     },
     previewVisitSerial: 0,
     livePause: false,
+    agentPause: false,
     reportedRepeatingLogic: null,
     projectLoader: { loading: null, installed: false, queue: [] },
     debuggerLoader: newDebuggerLoaderState(),

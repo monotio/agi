@@ -258,10 +258,12 @@ export interface EngineState {
    * Take back in progress or held: `busy` while this tab saves its unsaved edits and opens the
    * project as storage holds it, `unsaved` when those edits could not be saved and nothing was
    * reopened. The other tab's notice shows both, and editing stays paused as it is for that
-   * notice.
+   * notice. "kept" says that the other tab is building a room and keeps the game.
    */
-  takeBack: "" | "busy" | "unsaved";
+  takeBack: "" | "busy" | "unsaved" | "kept";
   returnProblem: string;
+  /** The room without LOGIC that keeps the game from returning to Play; building it clears it. */
+  returnRoom: number | null;
   /** Play's note that its room started fresh to show changes made in Create. */
   returnNote: number | null;
   entryProblem: string;
@@ -269,11 +271,11 @@ export interface EngineState {
   conversationTransitioning: boolean;
   staleTab: boolean;
   /**
-   * The running game's project was removed in another tab: nothing is stored
-   * for it any more, and the stage's note offers Download game and Back to
-   * games until dismissed. A reload asked for says it again.
+   * The running game's project was removed in another tab, or a new game was
+   * never saved: nothing is stored for it, and the stage's note says this
+   * sentence and offers Download game. A reload asked for says it again.
    */
-  projectRemoved: boolean;
+  projectRemoved: string;
   /** Player-action recording for a stored game test. */
   recording: { active: boolean; starting: boolean; error: string };
   /** History batches committed-or-in-flight to storage; >0 means unsaved tape. */

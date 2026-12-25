@@ -183,6 +183,8 @@ export interface AutosaveControllerContext {
     resumed: boolean;
     checkpointProblem?: string;
     leaving?: boolean;
+    phase?: "idle" | "loading" | "running" | "error";
+    error?: string;
   };
   readonly getBootedGame: () => BootedGame | null;
   readonly getWorker: () => Worker | null;
@@ -232,6 +234,8 @@ export interface AutosaveControllerContext {
       resumeCarrier?: ResumeBootCarrier;
     },
   ) => Promise<void>;
+  /** Another tab that has the project saves and closes it before this one reads it. */
+  readonly takeProject?: (projectId: ProjectId) => Promise<void>;
   readonly configForGame: (projectId: ProjectId, config: LlmConfig) => LlmConfig;
   /**
    * A resume's armed worker answered `restored:false` — or its ack timed
@@ -1332,6 +1336,18 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       // delete-and-recreate under the same id mints a new epoch the old
       // address can never satisfy.
       if (locator?.kind !== "project" || locator.project !== project) return false;
+      try {
+        await ctx.takeProject?.(project);
+      } catch (cause) {
+        // Home says why, as after any opening that failed.
+        if (operation === resumeGeneration && (isCurrent === undefined || isCurrent())) {
+          ctx.state.phase = "error";
+          ctx.state.error = cause instanceof Error ? cause.message : String(cause);
+        }
+        return false;
+      }
+      // The tab that had the game open saved its place in it just now.
+      record = readAutosave(resumeLocator) ?? record;
       const bound = await bindSavedProgressTarget(project);
       if (operation !== resumeGeneration || (isCurrent !== undefined && !isCurrent())) return false;
       if (
@@ -1678,6 +1694,11 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
       );
       return { status: "refused" };
     }
+    // Another tab that keeps the project keeps its place too: nothing is
+    // deleted here, and the boot below says why.
+    let kept = false;
+    if (selected.kind === "project")
+      await ctx.takeProject?.(selected.project).catch(() => (kept = true));
     // Immediately after the last awaited binding step, before any clear or
     // boot: the operation that captured this selection must still own the
     // slot, and the incarnation that just resolved must be the one it named.
@@ -1709,7 +1730,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
         },
       });
     }
-    await discardCheckpoint(selected.locator);
+    if (!kept) await discardCheckpoint(selected.locator);
     await ctx.bootAuthoredGame("", ctx.configForGame(selected.project, config), {
       projectId: selected.project,
       useCached: true,
@@ -1732,6 +1753,7 @@ export function useAutosaveController(ctx: AutosaveControllerContext): AutosaveC
     const game = ctx.getBootedGame();
     const id = game?.installed ? undefined : game?.projectId;
     if (!game || !id) return false;
+    await ctx.takeProject?.(id);
     // Body and lifetime in one snapshot: the incarnation this answers is
     // the one the checkpoint probe and the fresh boot both see.
     const stored = getCachedGameMeta(id) ? await loadAuthoredGameWithHistoryLifetime(id) : null;

@@ -27,6 +27,7 @@ import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShellBridge } from "./shellBridge.ts";
 import { useShell } from "./useShell.ts";
 import { useStudioLauncher } from "./useStudioLauncher.ts";
+import type { DownloadKind } from "../library/downloadName.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 import { getCachedGameMeta } from "../project/gameStorage.ts";
 import { lessonCatalogId, lessonSetFor } from "../lessons/registry.ts";
@@ -65,7 +66,7 @@ const emit = defineEmits<{
   "update:originalAspect": [value: boolean];
   "update:debugOpen": [value: boolean];
   "trigger-key": [code: number];
-  "export-zip": [project: boolean];
+  "export-zip": [kind: DownloadKind];
   "start-walkthrough": [target: string];
   "developer-activity": [];
 }>();
@@ -232,24 +233,42 @@ function onStartWalkthrough(targetGame: string): void {
 }
 
 /** Live exports only; the shell owns the export path and the refusal banner. */
-function onExportAgiZip(project: boolean): void {
-  emit("export-zip", project);
+function onExportAgiZip(kind: DownloadKind): void {
+  emit("export-zip", kind);
 }
 
 const ejectBusy = ref(false);
+/** Why a room that AI makes keeps the player in the game (unsavedRoom). */
+const ROOM_STAYS = {
+  building: "The Agent is still working. Try again when it finishes.",
+  waiting: "The next room is waiting for you. Finish or discard it, then leave.",
+};
+const roomStays = ref("");
+const roomStaysNote = useTemplateRef("roomStaysNote");
+// On the top layer, so it also shows over the World map, whose build this may be about.
+watch(roomStays, () => (roomStaysNote.value?.$el as HTMLElement | undefined)?.togglePopover(true), {
+  flush: "post",
+});
 async function onEjectGame(
   leave: "save" | "abandonUnsaved" | "abandonHistory" = "save",
   retry = false,
 ): Promise<void> {
   if (ejectBusy.value) return;
+  const room = engine.unsavedRoom();
+  roomStays.value = room ? ROOM_STAYS[room] : "";
+  if (room) return;
   ejectBusy.value = true;
   if (!retry) ejectRefusal.value = "";
   historyExit.value = false;
-  closeNavMenus();
   try {
+    // A field stores what was typed as it loses focus, which the browser's Back does not cause.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (retry) await workspaceEditor.retry.value?.();
     if (leave === "abandonUnsaved") await workspaceEditor.discard.value?.();
     else await workspaceEditor.flush.value?.();
+    // An edit that cannot be saved keeps the game open, and then its dialogs stay too.
+    closeNavMenus();
+    for (const dialog of document.querySelectorAll("dialog")) dialog.close();
     await ejectGame(
       leave === "abandonUnsaved"
         ? { abandonUnsaved: true, abandonProject: true, abandonHistory: true }
@@ -265,6 +284,7 @@ async function onEjectGame(
     ejectBusy.value = false;
   }
 }
+bridge.leaveGame = () => void onEjectGame();
 const ejectRefusal = ref<string>("");
 watch(ejectRefusal, (message) => {
   workspaceEditor.exitRefusal.value = message.length > 0;
@@ -294,6 +314,7 @@ watch(
     if (phase !== "running") {
       historyStartOver.value = false;
       ejectRefusal.value = "";
+      roomStays.value = "";
     }
   },
 );
@@ -491,16 +512,42 @@ async function onRecordSave(): Promise<void> {
     @trigger-key="triggerKey"
     @start-walkthrough="onStartWalkthrough"
   />
-  <div v-if="state.copyCreated" class="copy-created-anchor">
-    <UiToast
-      dismissible
-      timed
-      class="copy-created-note"
-      data-testid="copy-created-note"
-      @dismiss="state.copyCreated = null"
-    >
-      Saved as your own copy of {{ state.copyCreated.originalTitle }}. The original stays unchanged.
-    </UiToast>
+  <UiToast
+    v-if="roomStays"
+    ref="roomStaysNote"
+    popover="manual"
+    dismissible
+    timed
+    class="room-stays"
+    data-testid="room-stays"
+    @dismiss="roomStays = ''"
+    >{{ roomStays }}</UiToast
+  >
+  <!-- Short notes stand over the workspace and take no room from it. -->
+  <div v-if="state.copyCreated || recordResult" class="short-notes-anchor">
+    <div class="short-notes">
+      <UiToast
+        v-if="state.copyCreated"
+        dismissible
+        timed
+        class="short-note"
+        data-testid="copy-created-note"
+        @dismiss="state.copyCreated = null"
+      >
+        Saved as your own copy of {{ state.copyCreated.originalTitle }}. The original stays
+        unchanged.
+      </UiToast>
+      <UiToast
+        v-if="recordResult"
+        :key="recordResult"
+        dismissible
+        timed
+        class="short-note"
+        data-testid="record-result"
+        @dismiss="recordResult = ''"
+        >{{ recordResult }}</UiToast
+      >
+    </div>
   </div>
   <div class="shell-notices" :class="{ 'shell-notices--asking': state.powerUp.open }">
     <StaleTabNote />
@@ -545,7 +592,7 @@ async function onRecordSave(): Promise<void> {
           size="sm"
           data-testid="eject-download-project"
           :disabled="exportBusy"
-          @click="onExportAgiZip(true)"
+          @click="onExportAgiZip('project')"
         >
           Download game
         </UiButton>
@@ -586,7 +633,7 @@ async function onRecordSave(): Promise<void> {
           size="sm"
           data-testid="eject-keep-backup"
           :disabled="exportBusy"
-          @click="onExportAgiZip(true)"
+          @click="onExportAgiZip('project')"
         >
           Download a backup
         </UiButton>
@@ -682,15 +729,6 @@ async function onRecordSave(): Promise<void> {
     <p v-if="state.recording.error" class="export-refusal" data-testid="record-error" role="alert">
       {{ state.recording.error }}
     </p>
-    <UiToast
-      v-if="recordResult"
-      :key="recordResult"
-      timed
-      dismissible
-      data-testid="record-result"
-      @dismiss="recordResult = ''"
-      >{{ recordResult }}</UiToast
-    >
   </div>
   <SettingsSheet
     ref="settingsSheet"
@@ -913,7 +951,13 @@ a.publisher:hover > span {
 .shell-notices:has(> :not(dialog)) {
   padding: var(--space-2) var(--space-4);
 }
-.copy-created-anchor {
+/* Under the bar, where the arrow is. */
+.room-stays {
+  inset: calc(var(--space-9) + var(--space-3)) var(--space-3) auto;
+  margin: 0 auto;
+  background: var(--surface-2);
+}
+.short-notes-anchor {
   position: relative;
   z-index: calc(var(--z-dock) + 1);
   flex: none;
@@ -921,12 +965,16 @@ a.publisher:hover > span {
   pointer-events: none;
 }
 /* Desktop notices fit over Parts to leave the editor controls clear. */
-.copy-created-note {
+.short-notes {
   position: absolute;
   top: var(--space-2);
   left: var(--space-2);
+  display: grid;
+  gap: var(--space-2);
   width: 236px;
   max-width: calc(100% - var(--space-4));
+}
+.short-note {
   box-sizing: border-box;
   margin: 0;
   align-items: flex-start;
@@ -934,13 +982,13 @@ a.publisher:hover > span {
   pointer-events: auto;
 }
 @media (max-width: 1280px) {
-  .copy-created-note {
+  .short-notes {
     width: 164px;
   }
 }
 /* Phones keep the toolbar and Edit/Game toggle clear: the note sits at the bottom. */
 @media (max-width: 600px) {
-  .copy-created-note {
+  .short-notes {
     position: fixed;
     top: auto;
     /* The workspace's thin status bar owns the bottom edge in Create. */
@@ -948,6 +996,11 @@ a.publisher:hover > span {
       var(--workspace-status-h, 0px) + var(--space-3) + env(safe-area-inset-bottom, 0px)
     );
     width: calc(100% - var(--space-4));
+  }
+  /* The Agent ends in its message box and Send: there the note sits under the Agent's own bar. */
+  :global(.shell:has(.agent-open) .short-notes) {
+    top: calc(var(--shell-bar-h) + var(--control-h-touch) + var(--space-4));
+    bottom: auto;
   }
 }
 .notice-actions {

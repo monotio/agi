@@ -125,6 +125,15 @@ test("forking the tutorial keeps each card’s own progress entry", async ({ pag
     await page.setViewportSize({ width, height });
     await expect(copyNote).toBeVisible();
     await expect(copyNote.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    const note = (await copyNote.boundingBox())!;
+    const box = (await page.getByTestId("agent-message").boundingBox())!;
+    const below = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
+    expect(
+      note.x + note.width <= box.x ||
+        note.y + note.height <= box.y ||
+        note.y >= below.y + below.height,
+      `the note leaves the message box and Send free at ${width}`,
+    ).toBe(true);
     await page.screenshot({
       path: test.info().outputPath(`agent-copy-${width}-after.png`),
       scale: "css",

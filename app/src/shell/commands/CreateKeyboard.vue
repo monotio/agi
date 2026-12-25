@@ -76,7 +76,6 @@ function context(): CommandContext {
 function blocksGame(event: KeyboardEvent): boolean {
   return (
     event.defaultPrevented ||
-    event.key === "Tab" ||
     context().dialogOpen ||
     zones.zoneFor(document.activeElement) !== "game"
   );
@@ -214,8 +213,18 @@ const offFocus = props.registry.register({
   when: (c) => !c.dialogOpen && editor.selected.value !== undefined,
   run: editor.toggleFocus,
 });
+/**
+ * Quick open takes the keyboard to the part it opens: left in the game, Tab would stay there.
+ * PICTURE and VIEW take it themselves, once they show.
+ */
 const provideParts = () => [
-  ...editor.parts.value,
+  ...editor.parts.value.map((part) => ({
+    ...part,
+    run: () => {
+      part.run?.();
+      if (!editor.studioFocusFor(part.id)) void nextTick().then(() => zones.focus("editor"));
+    },
+  })),
   {
     id: "map.open",
     title: "Open map",

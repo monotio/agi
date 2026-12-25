@@ -229,3 +229,49 @@ test("PICTURE review shows a changed tracing layer below native marks", async ()
   assert.deepEqual(imageReviewTargets({}, documents), ["picture:2"]);
   assert.deepEqual(imageReviewTargets(documents, documents), []);
 });
+
+test("a task's result says once when no image could be made", async () => {
+  const art = call("generate_picture_art", {
+    room: 2,
+    prompt: "A lighthouse at night",
+    includePriority: false,
+    quality: "medium",
+    priorityBase: null,
+  });
+  const drawn = call("write_picture", {
+    room: 2,
+    source: "vis 4\nfill 0,0\nend",
+  });
+  const notice = "GPT Image 2.6 Sunburst refused to draw an image.";
+  const imageGenerator = {
+    provider: "openai" as const,
+    model: "test-image",
+    supportsTransparency: true,
+    generate: async () => ({ ok: false as const, error: "blocked", notice }),
+  };
+  const offered = call("propose_changes", {
+    label: "Lighthouse",
+    changes: [{ key: "logic:0", content: 'print("Light"); return;' }],
+  });
+  for (const turns of [
+    [art, art, drawn, done],
+    [art, done],
+    [art, offered, done],
+  ]) {
+    const { agent, session } = fixture(turns);
+    agent.autoApprove = turns.includes(offered);
+    await agent.send("Draw the lighthouse", "", {
+      runtime: () => ({ imageGenerator }),
+    });
+    const replies = agent.current().messages.filter(({ role }) => role === "assistant");
+    assert.equal(
+      replies
+        .map(({ text }) => text)
+        .join("\n")
+        .split(notice).length - 1,
+      1,
+    );
+    assert.ok(replies.some(({ text }) => text.endsWith(`\n\n${notice}`)));
+    session.dispose();
+  }
+});

@@ -1,6 +1,11 @@
 import { expect, test } from "./test.ts";
 import { buildTutorial } from "../../games/adventure-department/game.ts";
-import { isolateStorage, openSavedGameDetails, textHook } from "./engineProbe.ts";
+import {
+  isolateStorage,
+  openDeveloperActivity,
+  openSavedGameDetails,
+  textHook,
+} from "./engineProbe.ts";
 import { buildPublicGameZip } from "../src/archive/projectArchive.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 
@@ -198,6 +203,36 @@ test("a hosted game's declared interpreter is the one its library entry and play
   await expect(details.getByTestId("interpreter-profile-menu-item")).toBeVisible();
   await expect(details).toContainText("2.917 (set for this game)");
   await page.keyboard.press("Escape");
+});
+
+test("a game list that cannot be fetched says so in plain words and loads on Retry", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.route("**/fixtures/", (route) => route.fulfill({ json: [] }));
+  let online = false;
+  await page.route("**/catalog.json", (route) =>
+    online ? route.fulfill({ json: manifest }) : route.abort("internetdisconnected"),
+  );
+  await page.goto("/");
+  const problem = page.getByTestId("hosted-catalog-error");
+  await expect(problem.getByRole("alert")).toHaveText(
+    "This site's game list did not load. Check your connection, then try again.",
+  );
+  await problem.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("game-list-not-loaded.png") });
+  // The browser's own words are kept for a report (production bundle runs this too).
+  await openDeveloperActivity(page);
+  const activity = page.getByTestId("developer-activity-sheet");
+  await expect(activity).toContainText(/did not load: TypeError: (Failed to fetch|Load failed)/);
+  await page.keyboard.press("Escape");
+  await expect(activity).toBeHidden();
+
+  online = true;
+  await problem.getByRole("button", { name: "Retry game list", exact: true }).click();
+  await expect(problem).toBeHidden();
+  await expect(page.getByTestId("hosted-game-card-constructor")).toBeVisible();
 });
 
 test("catalog and opening failures explain the problem before play and allow retry", async ({

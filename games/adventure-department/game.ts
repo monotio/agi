@@ -691,7 +691,8 @@ export function buildTutorial(): TutorialGame {
     container.putResource(
       "logic",
       Number(num),
-      assembleLogic(source, { dictionary: WORD_MAP }).payload,
+      // The released tutorial is known by its bytes.
+      assembleLogic(source, { dictionary: WORD_MAP, repeatTests: true }).payload,
     );
   }
   for (const [num, source] of Object.entries(TUTORIAL_PICTURE_SOURCES)) {

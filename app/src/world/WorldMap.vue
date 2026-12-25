@@ -14,7 +14,7 @@
  * The graph, list and details are shared with Create mode's World panel
  * (world/); this file is the window around them.
  */
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, defineAsyncComponent, ref, useTemplateRef, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import UiSegmented from "../ui/UiSegmented.vue";
@@ -27,6 +27,9 @@ import WorldRoomList from "./WorldRoomList.vue";
 import { useRoomDrill } from "./useRoomDrill.ts";
 import type { MapExperience } from "../../../src/agent/roomMap.ts";
 
+const RoomGenerationOverlay = defineAsyncComponent(
+  () => import("../authoring/RoomGenerationOverlay.vue"),
+);
 const engine = useEngineApi();
 const { state } = engine;
 const map = engine.roomMap;
@@ -231,6 +234,7 @@ function addStandaloneRoom(): void {
         </template>
       </section>
       <WorldGraph ref="graphView" @pick="openRoomPicture" />
+      <RoomGenerationOverlay v-if="map.buildWaits.value" />
     </div>
   </UiDialog>
 </template>
@@ -275,6 +279,7 @@ function addStandaloneRoom(): void {
   visibility: hidden;
 }
 .map-body {
+  position: relative;
   display: grid;
   flex: 1;
   grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);

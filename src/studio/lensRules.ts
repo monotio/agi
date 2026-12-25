@@ -8,8 +8,6 @@
  * (`editUnlocks`).
  */
 
-import type { EditOperation } from "./editOperations.ts";
-import { pictureItemAtLine, type PictureDocument } from "./pictureDocument.ts";
 import type { PicturePlane } from "./pictureQuery.ts";
 
 export type StudioLens = "visual" | "priority";
@@ -44,43 +42,6 @@ export const WHOLE_ITEM_OPERATIONS: readonly string[] = [
  */
 export function editUnlocks(unlocks: LensUnlocks, wholeItems: boolean): LensUnlocks {
   return wholeItems ? ALL_UNLOCKS : unlocks;
-}
-
-/**
- * Unlock priority accompanying an item's art reshape. Manual priority painting
- * keeps the lens's ordinary locks; art keeps its lock under Priority.
- * Hosts can use this in place of the whole-item boolean for edit batches.
- */
-export function editOperationUnlocks(
-  document: PictureDocument,
-  ops: readonly EditOperation[],
-  unlocks: LensUnlocks,
-): LensUnlocks {
-  if (ops.length === 0) return unlocks;
-  if (ops.every((op) => WHOLE_ITEM_OPERATIONS.includes(op.type))) return ALL_UNLOCKS;
-  const derived = ops.every((op) => {
-    if (WHOLE_ITEM_OPERATIONS.includes(op.type)) return true;
-    if (op.type === "setItemColor") {
-      return (
-        op.plane === "visual" &&
-        document.items.some((item) => item.id === op.itemId && item.priority)
-      );
-    }
-    if (op.type === "setStepColor" && op.plane !== "visual") return false;
-    if (
-      op.type !== "setPoint" &&
-      op.type !== "insertPoint" &&
-      op.type !== "removePoint" &&
-      op.type !== "setStepColor"
-    )
-      return false;
-    const item = pictureItemAtLine(document, op.line);
-    return (
-      item?.priority !== undefined &&
-      (op.line < item.priority.openLine || op.line > item.priority.closeLine)
-    );
-  });
-  return derived ? { ...unlocks, priority: true } : unlocks;
 }
 
 /** The planes `lens` keeps locked, less those unlocked. */

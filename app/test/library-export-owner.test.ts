@@ -34,7 +34,8 @@ import { readInventoryObjects } from "../../src/authoring/inventory.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { stampBoot, type HistoryBoot } from "../../src/agent/history.ts";
 import type { RoomMapSidecar } from "../../src/agent/roomMap.ts";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
+import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { gameRevision, updateBootedResources } from "../src/project/gameMetadata.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { bindSavedProgressTarget } from "../src/project/progressBinding.ts";
@@ -582,7 +583,7 @@ test("a stored project archive carries only the card's own physical sidecars", a
   });
   const lib = library(engine);
   mapReady = true;
-  await lib.onExportLibraryGame(meta, true);
+  await lib.onExportLibraryGame(meta, "project");
   assert.equal(lib.exportRefusal.value, "", "the private download completed without notes");
   assert.equal(downloads.length, 1);
   assert.equal(downloads[0]!.name, "Owner game-project.zip");
@@ -636,13 +637,15 @@ test("a project backup keeps unfinished edits separate, including across Undo an
     lifetime: target.bodyEpoch,
     currentImage: () => image,
     read: () => saved,
+    // The test flushes by itself; a slow download must not let the timer do it first.
+    delay: 60_000,
   });
   t.after(() => drafts.dispose());
   await drafts.ready;
   const lib = library(fakeEngine());
   drafts.stage([{ key: "notes", content: "Unsaved notes" }]);
   await drafts.flush();
-  await lib.onExportLibraryGame(meta, true);
+  await lib.onExportLibraryGame(meta, "project");
   const first = await readGameZip(await downloads[0]!.bytes());
   assert.deepEqual(first.project?.workspace?.documents, [
     { key: "notes", content: { type: "text", text: saved } },
@@ -658,7 +661,7 @@ test("a project backup keeps unfinished edits separate, including across Undo an
   const undoJournal = localStorage.getItem(journalKey);
   assert.ok(journalKey.startsWith(`monotio_agi.part-drafts/${id}/`));
   assert.ok(undoJournal);
-  await lib.onExportLibraryGame(meta, true);
+  await lib.onExportLibraryGame(meta, "project");
   assert.equal(lib.exportRefusal.value, "", "the Undo journal supersedes the older stored edit");
   assert.equal((await readGameZip(await downloads[1]!.bytes())).project?.recoveryDraft, undefined);
   assert.equal(
@@ -668,7 +671,7 @@ test("a project backup keeps unfinished edits separate, including across Undo an
   );
   await drafts.flush();
   assert.deepEqual(drafts.changes(), [{ key: "notes", content: saved }]);
-  await lib.onExportLibraryGame(meta, true);
+  await lib.onExportLibraryGame(meta, "project");
   assert.equal(lib.exportRefusal.value, "");
   assert.equal((await readGameZip(await downloads[2]!.bytes())).backupWarning, undefined);
 
@@ -686,7 +689,7 @@ test("a project backup keeps unfinished edits separate, including across Undo an
     }
     return snapshot;
   });
-  await lib.onExportLibraryGame(meta, true);
+  await lib.onExportLibraryGame(meta, "project");
   concurrentFlush.mock.restore();
   assert.equal(
     localStorage.getItem(journalKey),
@@ -701,7 +704,7 @@ test("a project backup keeps unfinished edits separate, including across Undo an
   assert.equal(flushed.backupWarning, undefined);
 
   localStorage.setItem(journalKey, JSON.stringify({ ...JSON.parse(undoJournal), version: 2 }));
-  await lib.onExportLibraryGame(meta, true);
+  await lib.onExportLibraryGame(meta, "project");
   assert.match(lib.exportRefusal.value, /Drafts could not be checked/);
 });
 
@@ -750,7 +753,7 @@ for (const from of ["Home", "Create"] as const)
     if (from === "Home") {
       const lib = library(fakeEngine());
       exportNote = () => lib.exportRefusal.value;
-      await lib.onExportLibraryGame(getCachedGameMeta(id)!, true);
+      await lib.onExportLibraryGame(getCachedGameMeta(id)!, "project");
     } else {
       // Create has the project open: Notes waits there, and LOGIC 0 shows as an unsaved edit.
       const stored = await loadAuthoredGameWithHistoryLifetime(id);
@@ -788,7 +791,7 @@ for (const from of ["Home", "Create"] as const)
       assert.deepEqual(session.drafts().changes(), [{ key: "logic:0", content: mine }]);
       const lib = library(engine);
       exportNote = () => lib.exportRefusal.value;
-      await lib.onExportAgiZip(true, true);
+      await lib.onExportAgiZip(true, "project");
     }
     assert.equal(downloads.length, 1, exportNote());
     const archive = await readGameZip(await downloads[0]!.bytes());
@@ -861,7 +864,7 @@ for (const duringArchive of [false, true])
     const meta = getCachedGameMeta(id)!;
     if (duringArchive) {
       const writer = holdArchiveWriter();
-      const exporting = lib.onExportLibraryGame(meta, true);
+      const exporting = lib.onExportLibraryGame(meta, "project");
       try {
         await writer.held();
         journalUpdate();
@@ -871,7 +874,7 @@ for (const duringArchive of [false, true])
       await exporting;
     } else {
       journalUpdate();
-      await lib.onExportLibraryGame(meta, true);
+      await lib.onExportLibraryGame(meta, "project");
     }
     assert.equal(downloads.length, 1, lib.exportRefusal.value);
     const incomplete = await readGameZip(await downloads[0]!.bytes());
@@ -889,7 +892,7 @@ for (const duringArchive of [false, true])
     );
 
     refuse.mock.restore();
-    await lib.onExportLibraryGame(meta, true);
+    await lib.onExportLibraryGame(meta, "project");
     assert.equal(downloads.length, 2, lib.exportRefusal.value);
     const complete = await readGameZip(await downloads[1]!.bytes());
     assert.deepEqual(complete.project?.workspace?.documents[0]?.content, {
@@ -944,7 +947,7 @@ for (const duringFinalRead of [false, true])
     try {
       if (duringFinalRead) {
         const archive = holdArchiveWriter();
-        const exporting = lib.onExportLibraryGame(meta, true);
+        const exporting = lib.onExportLibraryGame(meta, "project");
         try {
           await archive.held();
           const get = records.get.bind(records);
@@ -961,7 +964,7 @@ for (const duringFinalRead of [false, true])
       } else {
         openOtherTab();
         await entered.promise;
-        await lib.onExportLibraryGame(meta, true);
+        await lib.onExportLibraryGame(meta, "project");
       }
       assert.equal(downloads.length, 1, lib.exportRefusal.value);
       const incomplete = await readGameZip(await downloads[0]!.bytes());
@@ -973,7 +976,7 @@ for (const duringFinalRead of [false, true])
       release.resolve();
       await otherTab;
     }
-    await lib.onExportLibraryGame(meta, true);
+    await lib.onExportLibraryGame(meta, "project");
     const complete = await readGameZip(await downloads[1]!.bytes());
     assert.equal(complete.backupWarning, undefined);
     assert.deepEqual(complete.project?.recoveryDraft?.documents[0]?.content, {
@@ -1039,7 +1042,7 @@ for (const duringArchive of [false, true])
     };
     if (duringArchive) {
       const writer = holdArchiveWriter();
-      const exporting = lib.onExportLibraryGame(meta, true);
+      const exporting = lib.onExportLibraryGame(meta, "project");
       try {
         await writer.held();
         await compete();
@@ -1049,7 +1052,7 @@ for (const duringArchive of [false, true])
       await exporting;
     } else {
       await compete();
-      await lib.onExportLibraryGame(meta, true);
+      await lib.onExportLibraryGame(meta, "project");
     }
     assert.ok(journal);
     const archive = await readGameZip(await downloads[0]!.bytes());
@@ -1083,7 +1086,7 @@ test("a stored download refuses when the body is recreated while it prepares", a
   assert.ok(meta !== null);
 
   const lib = library(fakeEngine());
-  const running = lib.onExportLibraryGame(meta, true);
+  const running = lib.onExportLibraryGame(meta, "project");
   // Delete and recreate the same id with identical bytes while the export's
   // atomic body+lifetime read is still parked: the recreated body owns a new
   // epoch, and the in-flight download may never ship the removed body's
@@ -1132,7 +1135,7 @@ test("a stored download refuses when the native revision moves while it prepares
   assert.ok(meta !== null);
 
   const lib = library(fakeEngine());
-  const running = lib.onExportLibraryGame(meta, true);
+  const running = lib.onExportLibraryGame(meta, "project");
   // The same body epoch holds, but the playable bytes changed under it: an
   // archive assembled from the earlier read is not this body anymore.
   assert.equal(await updateAuthoredGameFiles(id, other), true);
@@ -1172,7 +1175,7 @@ test("a removed stored body refuses the private download instead of exporting a 
     { flush: "sync" },
   );
   t.after(stop);
-  await lib.onExportLibraryGame(meta, true);
+  await lib.onExportLibraryGame(meta, "project");
   assert.equal(downloads.length, 0);
   assert.match(lib.exportRefusal.value, /Download failed/);
   assert.deepEqual(errorsAtCompletion, [lib.exportRefusal.value]);
@@ -1203,7 +1206,7 @@ test("a stored public export stays a playable game archive — no private entrie
   assert.ok(meta !== null);
 
   const lib = library(fakeEngine());
-  await lib.onExportLibraryGame(meta, false);
+  await lib.onExportLibraryGame(meta, "game");
   assert.equal(lib.exportRefusal.value, "");
   assert.equal(downloads.length, 1);
   assert.equal(downloads[0]!.name, "Public game-game.zip");
@@ -1214,6 +1217,39 @@ test("a stored public export stays a playable game archive — no private entrie
   assert.equal(opened.map, undefined);
   assert.equal(opened.history, undefined);
   assert.deepEqual(opened.files["WORDS.TOK"], files["WORDS.TOK"]);
+});
+
+test("a source files download names the LOGIC it has no text for", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const id = testProjectId("export-source");
+  const files = Object.fromEntries(createStarterProject("starter").files());
+  // LOGIC 7 is listed at an address past the end of its volume.
+  files["LOGDIR"]!.set([0x0f, 0xff, 0xf0], 7 * 3);
+  assert.equal(
+    await saveAuthoredGame(id, {
+      title: "Open game",
+      provider: "stub",
+      model: "offline-stub",
+      files,
+      words: [],
+    }),
+    true,
+  );
+  const target = await bindSavedProgressTarget(id);
+  assert.ok(target !== null);
+  cleanup.later(() => removeProjectWithProgress(target, []));
+  const meta = getCachedGameMeta(id);
+  assert.ok(meta !== null);
+
+  const lib = library(fakeEngine());
+  await lib.onExportLibraryGame(meta, "source");
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0]!.name, "Open game-source.zip");
+  const entries = await readZipEntries(await downloads[0]!.bytes());
+  assert.ok(entries.has("SRC/LOGIC1.TXT"));
+  assert.match(lib.exportRefusal.value, /No text could be made for LOGIC 7\./);
 });
 
 test("selection moving during a held download never redirects it to another body", async (t) => {
@@ -1253,7 +1289,7 @@ test("selection moving during a held download never redirects it to another body
   assert.ok(metaA !== null);
 
   const lib = library(fakeEngine());
-  const running = lib.onExportLibraryGame(metaA, true);
+  const running = lib.onExportLibraryGame(metaA, "project");
   // The shelf moves to another card while the export's body read is parked.
   lib.selectedProjectId.value = idB;
   await running;
@@ -1291,7 +1327,10 @@ test("a second download while one is in flight refuses rather than doubling the 
   assert.ok(meta !== null);
 
   const lib = library(fakeEngine());
-  await Promise.all([lib.onExportLibraryGame(meta, true), lib.onExportLibraryGame(meta, true)]);
+  await Promise.all([
+    lib.onExportLibraryGame(meta, "project"),
+    lib.onExportLibraryGame(meta, "project"),
+  ]);
   assert.equal(downloads.length, 1, "the overlapping call produced no second archive");
   assert.equal(lib.libraryActionError.value, "", "the completed download clears the busy refusal");
   assert.equal(lib.exportRefusal.value, "");
@@ -1320,7 +1359,7 @@ test("a stored download refuses when the body is recreated during ZIP entry coll
 
   const lib = library(fakeEngine());
   const held = holdArchiveWriter();
-  const running = lib.onExportLibraryGame(meta, true);
+  const running = lib.onExportLibraryGame(meta, "project");
   await held.held();
   // The owner is replaced at the deepest real await the download crosses —
   // inside the ZIP writer itself, after every sidecar was already captured.
@@ -1402,7 +1441,7 @@ test("an installed game's download carries only its own locator's records and it
     room: 5,
   });
   const lib = library(engine);
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(lib.exportRefusal.value, "");
   assert.equal(downloads.length, 1);
 
@@ -1501,7 +1540,7 @@ test("Studio's private download carries edits held only in its owning editor and
     false,
   );
   const lib = library(engine);
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 1, lib.exportRefusal.value);
   const archive = await readGameZip(await downloads[0]!.bytes());
   assert.deepEqual(
@@ -1524,7 +1563,7 @@ test("Studio's private download carries edits held only in its owning editor and
 
   quota.mock.restore();
   await drafts.flush();
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 2);
   assert.equal(lib.exportRefusal.value, "");
   const retried = await readGameZip(await downloads[1]!.bytes());
@@ -1547,7 +1586,7 @@ test("a live download won't use a replacement runtime's sidecars after collectin
     return result;
   };
   const lib = library(engine);
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 0);
   assert.match(lib.exportRefusal.value, /game changed during download/i);
 });
@@ -1585,7 +1624,7 @@ test("a live download refuses when the runtime moves during ZIP entry collection
   const moved = game.booted;
   const lib = library(engine);
   const held = holdArchiveWriter();
-  const running = lib.onExportAgiZip(true, true);
+  const running = lib.onExportAgiZip(true, "project");
   await held.held();
   // The same binding fields on a fresh object is still a different runtime —
   // DTO equality never substitutes for the booted reference.
@@ -1627,7 +1666,7 @@ test("a live download refuses when the worker answers for another binding", asyn
 
   const { engine } = liveEngine({ files, image, target, projectId: id, exportTarget: other });
   const lib = library(engine);
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 0, "a rebound export offer is not this runtime's");
   assert.notEqual(lib.exportRefusal.value, "");
 });
@@ -1684,7 +1723,7 @@ test("a live download survives a storage wall with its worker progress entry and
   t.after(() => {
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);
   });
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 1, "the direct progress entry carries the download anyway");
   const opened = await readGameZip(await downloads[0]!.bytes());
   assert.equal(opened.progress?.autosave?.room, 5, "the worker progress entry is the autosave");
@@ -1714,7 +1753,7 @@ test("an unbound live export ships the in-memory game and says what it could not
     room: 8,
   });
   const lib = library(engine);
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 1);
   const opened = await readGameZip(await downloads[0]!.bytes());
   assert.deepEqual(opened.files["VOL.0"], files["VOL.0"]);
@@ -1772,7 +1811,7 @@ test("a live progress entry matches the authored vocabulary, not the container's
     room: 6,
   });
   const lib = library(engine);
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(lib.exportRefusal.value, "");
   assert.equal(downloads.length, 1);
   const opened = await readGameZip(await downloads[0]!.bytes());
@@ -1823,7 +1862,7 @@ test("a live progress entry is omitted with a named cause when the runtime boote
     generation: stored.data.generation ?? 0,
   });
   const lib = library(engine);
-  await lib.onExportAgiZip(true, true);
+  await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 1, "the game archive still ships");
   const opened = await readGameZip(await downloads[0]!.bytes());
   assert.equal(
@@ -1860,7 +1899,7 @@ for (const change of ["native revision", "interpreter profile"] as const) {
     const lib = library(engine);
     const held = holdArchiveWriter();
     t.after(held.release);
-    const running = lib.onExportAgiZip(true, true);
+    const running = lib.onExportAgiZip(true, "project");
     await held.held();
     if (change === "native revision") {
       const next = gameContainer("load.pic(v0); draw.pic(v0); show.pic(); v1 = 7; return;");
@@ -1914,7 +1953,7 @@ for (const project of [false, true]) {
       });
       engine.state.profile = "2.917";
       const lib = library(engine);
-      await lib.onExportAgiZip(true, project);
+      await lib.onExportAgiZip(true, project ? "project" : "game");
       assert.equal(downloads.length, 1);
       const opened = await readGameZip(await downloads[0]!.bytes());
       if (field === "profile") assert.equal(opened.profile, "2.917");
@@ -1982,7 +2021,7 @@ for (const scenario of ["removed stored owner", "blocked stored owner"] as const
         throw new Error("Injected database denial");
       };
     try {
-      await lib.onExportAgiZip(true, true);
+      await lib.onExportAgiZip(true, "project");
     } finally {
       records.get = get;
     }
@@ -2024,7 +2063,7 @@ for (const route of ["Resume here", "Undo rewind"] as const) {
     // The library's real checkpoint writer consumes the actual resumed worker reply.
     engine.recoverHistory = async () => recovery;
     const lib = library(engine);
-    await lib.onExportAgiZip(true, true);
+    await lib.onExportAgiZip(true, "project");
     assert.equal(downloads.length, 1);
     const opened = await readGameZip(await downloads[0]!.bytes());
     const checkpoint = opened.progress?.autosave;

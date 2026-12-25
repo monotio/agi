@@ -38,6 +38,22 @@ test("a missing part announces a new version only when the site serves another b
   assert.equal(portal.notice.state.kind, "not-loaded");
 });
 
+// Many screens add the cause of a failure to their own line, as its message or as the whole error.
+test("the cause of a missing part reads as a sentence, without the file's address", async () => {
+  const { notice } = setup();
+  for (const cause of [
+    new TypeError("Failed to fetch dynamically imported module: https://site.test/assets/a-1.js"),
+    new Error("Unable to preload CSS for /assets/a-1.css"),
+    new DOMException("https://site.test/assets/a-1.js was refused", "NetworkError"),
+  ]) {
+    const announced = notice.partFailed(cause);
+    // The screen that asked for the part reads its error next, before the site has answered.
+    assert.equal(cause.message, "Part of the app did not load.");
+    assert.equal(String(cause).replace(/^Error: /, ""), "Part of the app did not load.");
+    await announced;
+  }
+});
+
 test("a new version stays announced when a later failure is offline", async () => {
   let online = true;
   const { notice } = setup({ servedPage: async () => (online ? page("/b.js") : null) });

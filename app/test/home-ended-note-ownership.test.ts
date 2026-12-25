@@ -27,6 +27,7 @@ test("an ended action belongs to the exact quit note, including an unbound game"
     "shelfTitle",
     "catalogEntries",
     "pendingProgressTarget",
+    "made",
     stripTypeScriptTypes(source.slice(start, end)) + "; return { ended, ownsAction };",
   );
   const result = evaluate(
@@ -39,6 +40,7 @@ test("an ended action belongs to the exact quit note, including an unbound game"
     () => undefined,
     (game: { title: string }) => game.title,
     { value: [] },
+    { value: undefined },
     { value: undefined },
   );
   const owns = result.ownsAction(result.ended.value);

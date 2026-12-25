@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AGENT_TOOLS } from "../../src/agent/tools.ts";
 import { anthropicToolDefinitions } from "../../src/agent/toolTransport.ts";
+import { requestParts } from "../lib/agent-snapshot.ts";
 import { bodyText, requestWithBody, runGenesisSession } from "../providers/genesis-session.ts";
+import { readZipEntries } from "../../app/src/archive/gameZip.ts";
 
 test("captures and reconstructs a Request body without losing request metadata", async () => {
   const original = new Request("https://example.test/v1/responses", {
@@ -63,9 +66,9 @@ test("timeout cancels a production session and marks its usage incomplete", asyn
     assert.ok(captured.includes("Tiny template"));
     assert.ok(!captured.includes("test-placeholder"));
     // An unfinished run still keeps what it built, as a Project archive.
-    const project = readFileSync(report.artifacts.project!);
-    assert.ok(project.includes("PROJECT.JSON"));
-    assert.ok(project.includes("timeout"));
+    const entries = await readZipEntries(readFileSync(report.artifacts.project!));
+    assert.ok(entries.has("PROJECT.JSON"));
+    assert.match(new TextDecoder().decode(entries.get("GAME.JSON")), /"title":"timeout /);
   } finally {
     rmSync(outputRoot, { recursive: true, force: true });
   }
@@ -90,6 +93,12 @@ test("captures the actual Anthropic Genesis turn with the full tool catalog", as
         }),
     });
     const body = JSON.parse(readFileSync(report.artifacts.firstRequest, "utf8"));
+    // The report names the prompt and tools that this very request carried.
+    const { system, tools } = requestParts("anthropic", body);
+    assert.deepEqual(
+      [report.agents[0]!.sha256.system, report.agents[0]!.sha256.tools],
+      [system, tools].map((part) => createHash("sha256").update(part).digest("hex")),
+    );
     const catalog = anthropicToolDefinitions(AGENT_TOOLS);
     assert.deepEqual(
       body.tools.map((tool: { name: string }) => tool.name),

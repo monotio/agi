@@ -111,8 +111,26 @@ const PAUSED = "Drawing pauses while the actor is read-only or an AI change is o
   margin: var(--space-1) 0;
   background: var(--hairline);
 }
+/* On a phone the tools stand in one row under the cel, above the colours. */
+@media (max-width: 600px) {
+  .view-rail {
+    flex-direction: row;
+    gap: 0;
+    padding: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .view-rail :deep(.ui-icon-btn) {
+    flex: 1;
+    height: var(--control-h-touch);
+  }
+  .view-rail__colour,
+  .view-rail__sep {
+    display: none;
+  }
+}
 /* A short window (1280×720) keeps every tool in view with the small buttons. */
-@media (max-height: 800px) {
+@media (min-width: 601px) and (max-height: 800px) {
   .view-rail :deep(.ui-icon-btn) {
     width: var(--control-h-sm);
     height: var(--control-h-sm);

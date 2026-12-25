@@ -8,13 +8,16 @@ import {
   MODEL_CAPABILITIES,
   MODEL_OPTIONS,
   modelEffortOptions,
+  offeredModels,
 } from "../../src/agent/modelEffort.ts";
 import {
   AI_SETTINGS_KEY,
   copyAiSettings,
+  keyEnding,
   loadAiSettings,
   resolveImageSettings,
   saveAiSettings,
+  withStoredKeys,
   type AiSettings,
 } from "../src/settings/aiSettings.ts";
 import { OPENAI_IMAGE_MODELS } from "../src/studio/creative/openaiImageProvider.ts";
@@ -102,6 +105,31 @@ test("a stored model outside the allowed list falls back to the default model an
   assert.equal(catalog.profiles.anthropic.effort, defaultModelEffort(DEFAULT_MODELS.anthropic));
 });
 
+test("somebody who chose GPT-6.2 Astra keeps it, and nobody else is offered it", () => {
+  const storage = new MemoryStorage();
+  const settings = loadAiSettings(storage, DEFAULT_MODELS, true);
+  settings.profiles.openai = { model: "gpt-6.2-astra", apiKey: "openai-secret", effort: "high" };
+  saveAiSettings(storage, settings);
+  const chosen = loadAiSettings(storage, DEFAULT_MODELS, true).profiles.openai;
+  assert.deepEqual(chosen, settings.profiles.openai);
+  const offered = (model: string) => offeredModels(MODEL_OPTIONS.openai, model).map(({ id }) => id);
+  assert.ok(offered(chosen.model).includes("gpt-6.2-astra"));
+  assert.ok(offered(chosen.model).includes("gpt-6.3-astra"));
+  assert.ok(!offered("gpt-6.3-astra").includes("gpt-6.2-astra"));
+});
+
+test("Claude starts with Opus 5.6, and a saved Opus 5.5 stays", () => {
+  const storage = new MemoryStorage();
+  const settings = loadAiSettings(storage, DEFAULT_MODELS, true);
+  assert.equal(settings.profiles.anthropic.model, "claude-opus-5-6");
+  settings.profiles.anthropic = { model: "claude-opus-5-5", apiKey: "secret", effort: "high" };
+  saveAiSettings(storage, settings);
+  assert.deepEqual(
+    loadAiSettings(storage, DEFAULT_MODELS, true).profiles.anthropic,
+    settings.profiles.anthropic,
+  );
+});
+
 test("future AI settings are not interpreted or overwritten by an older app", () => {
   const storage = new MemoryStorage();
   const current = loadAiSettings(storage, defaults, true);
@@ -147,30 +175,31 @@ test("the app offers the current models, each with its published price and effor
   // Provider model pages and list prices at the time of this release.
   assert.deepEqual(
     MODEL_OPTIONS.anthropic.map((option) => option.id),
-    ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5"],
+    [
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+      "claude-sonnet-5-6",
+      "claude-sonnet-5-5",
+      "claude-fable-5-2",
+      "claude-haiku-5-5",
+    ],
   );
   assert.deepEqual(
-    MODEL_OPTIONS.openai.map((option) => option.id),
-    ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"],
+    offeredModels(MODEL_OPTIONS.openai, DEFAULT_MODELS.openai).map((option) => option.id),
+    ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
   );
   assert.deepEqual(
     MODEL_OPTIONS.gemini.map((option) => option.id),
     ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
   );
-  assert.equal(DEFAULT_MODELS.anthropic, "claude-opus-5-5");
+  assert.equal(DEFAULT_MODELS.anthropic, "claude-opus-5-6");
   assert.equal(DEFAULT_MODELS.openai, "gpt-6.2-sol");
   assert.equal(DEFAULT_MODELS.gemini, "gemini-4-neon");
-  assert.deepEqual(MODEL_CAPABILITIES["claude-opus-5-5"]?.price, {
-    input: 4,
-    output: 20,
-    cacheRead: 0.2,
-  });
-  // Sonnet 5.5 lists cache reads at 5% of input ($0.10/M).
-  assert.deepEqual(MODEL_CAPABILITIES["claude-sonnet-5-5"]?.price, {
-    input: 2,
-    output: 10,
-    cacheRead: 0.1,
-  });
+  for (const model of ["claude-opus-5-6", "claude-opus-5-5"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, { input: 4, output: 20, cacheRead: 0.2 });
+  // Sonnet lists cache reads at 5% of input ($0.10/M).
+  for (const model of ["claude-sonnet-5-6", "claude-sonnet-5-5"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, { input: 2, output: 10, cacheRead: 0.1 });
   assert.deepEqual(MODEL_CAPABILITIES["claude-fable-5-2"]?.price, {
     input: 8,
     output: 40,
@@ -189,12 +218,13 @@ test("the app offers the current models, each with its published price and effor
     longContext: { above: 272000, inputFactor: 2, outputFactor: 1.5 },
     cacheRead: 0.1,
   });
-  assert.deepEqual(MODEL_CAPABILITIES["gpt-6.2-astra"]?.price, {
-    input: 8,
-    output: 40,
-    longContext: { above: 272000, inputFactor: 2, outputFactor: 1.5 },
-    cacheRead: 0.4,
-  });
+  for (const model of ["gpt-6.3-astra", "gpt-6.2-astra"])
+    assert.deepEqual(MODEL_CAPABILITIES[model]?.price, {
+      input: 8,
+      output: 40,
+      longContext: { above: 272000, inputFactor: 2, outputFactor: 1.5 },
+      cacheRead: 0.4,
+    });
   assert.deepEqual(MODEL_CAPABILITIES["gpt-6.1-terra"]?.price, {
     input: 1,
     output: 5,
@@ -211,8 +241,8 @@ test("the app offers the current models, each with its published price and effor
     assert.deepEqual(modelEffortOptions(id), ["none", "low", "medium", "high", "xhigh", "max"]);
     assert.equal(defaultModelEffort(id), "medium");
   }
-  // GPT-6.2 Sol and Astra require reasoning: none is not offered.
-  for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+  // GPT-6.2 Sol and the Astras require reasoning: none is not offered.
+  for (const id of ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"]) {
     assert.deepEqual(modelEffortOptions(id), ["low", "medium", "high", "xhigh", "max"]);
     assert.equal(defaultModelEffort(id), "medium");
   }
@@ -364,4 +394,49 @@ test("legacy records without an image choice resolve defaults from the active pr
     provider: "gemini",
     model: "gemini-nano-banana-3",
   });
+});
+
+test("settings that a full browser refuses fail with words a person can act on", () => {
+  const storage = new MemoryStorage();
+  const settings = loadAiSettings(storage, defaults, true);
+  storage.setItem = () => {
+    throw new DOMException(
+      `Failed to execute 'setItem' on 'Storage': Setting the value of '${AI_SETTINGS_KEY}' exceeded the quota.`,
+      "QuotaExceededError",
+    );
+  };
+  assert.throws(
+    () => saveAiSettings(storage, settings),
+    (error) => String(error).startsWith("Your browser has no space left."),
+  );
+});
+
+test("a saved key is named by its last four characters, and a short one not at all", () => {
+  assert.equal(keyEnding("sk-placeholder-of-usual-length-1a2B"), "1a2B");
+  assert.equal(keyEnding("  sk-placeholder-of-usual-length-1a2B\n"), "1a2B");
+  assert.equal(keyEnding("a-short-placeholder"), "");
+  assert.equal(keyEnding(""), "");
+});
+
+test("a key that another tab removed or saved is not undone by saving here", () => {
+  const storage = new MemoryStorage();
+  const opened = loadAiSettings(storage, defaults, true);
+  opened.profiles.openai.apiKey = "removed elsewhere";
+  opened.profiles.anthropic.apiKey = "replaced here";
+  const elsewhere = copyAiSettings(opened);
+  elsewhere.profiles.openai.apiKey = "";
+  elsewhere.profiles.gemini.apiKey = "saved elsewhere";
+  elsewhere.profiles.gemini.effort = "low";
+  saveAiSettings(storage, elsewhere);
+
+  const edited = copyAiSettings(opened);
+  edited.profiles.anthropic.apiKey = "typed here";
+  const saved = withStoredKeys(storage, opened, edited);
+  assert.deepEqual(
+    [saved.profiles.openai, saved.profiles.anthropic, saved.profiles.gemini].map(
+      ({ apiKey }) => apiKey,
+    ),
+    ["", "typed here", "saved elsewhere"],
+  );
+  assert.equal(saved.profiles.gemini.effort, edited.profiles.gemini.effort, "only keys are merged");
 });

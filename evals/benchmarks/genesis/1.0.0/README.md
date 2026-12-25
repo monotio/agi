@@ -2,8 +2,14 @@
 
 Five models built the same adventure openings from the same two briefs
 through the app's production authoring session: the real `AgentSession`,
-provider adapters, tools, and boot validation. All ten runs completed and
-passed their playtests, for $10.11 together.
+provider adapters, tools, and boot validation. All ten runs completed for
+$10.11 together, and every game starts and shows a playable first room.
+
+The models wrote 30 tests for their own games, and today's engine passes 25.
+The other five walk into a second room: a run makes the opening room, and the
+app writes the next one when the player walks in. Passing its own tests says
+that a game does what its maker checked. Nobody has measured yet whether these
+games can be finished or are fun to play.
 
 - [`matrix/matrix.md`](matrix/matrix.md) compares cost, content, picture depth
   and control lines, sprites and animation, and brief coverage, with

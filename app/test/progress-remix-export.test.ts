@@ -22,7 +22,7 @@ import {
 import { AgentSession } from "../src/agent/agentSession.ts";
 import * as authoringStack from "../src/agent/authoringStack.ts";
 import { bindProgressTarget } from "../src/project/progressBinding.ts";
-import { gameRevision } from "../src/project/gameMetadata.ts";
+import { gameRevision, updateBootedResources } from "../src/project/gameMetadata.ts";
 import {
   installedProgressLocator,
   parseProgressLocator,
@@ -66,7 +66,6 @@ const SHARED_HASH = "sharedhash-sharedhash";
 
 // PICTURE editor's red picture and its same-bytes rename (the source-only edit).
 const BLUE = ["vis 1", "fill 80,80", "end"].join("\n");
-const NAMED_BLUE = ['# @item sky "Sky" art', "vis 1", "fill 80,80", "# @end", "end"].join("\n");
 const RED = ["vis 4", "fill 80,80", "end"].join("\n");
 const compile = (source: string) =>
   compilePictureSource(source, { profile: DEFAULT_V2_PROFILE }).bytes;
@@ -297,101 +296,6 @@ test("installed editions sharing a vocabulary hash read and write conversations 
   });
 });
 
-test("a native commit on an installed edition reads and writes under the locator, and forks to a bound owner", async (t) => {
-  const files = testFiles(compile(BLUE));
-  const gameA = await installedGame("Ember ünï Tale", files);
-  const locatorA = gameA.progressTarget!.locator;
-  const baseRevision = gameA.revision;
-  await saveGameConversation(locatorA, {
-    provider: "stub",
-    model: "earlier-model",
-    transcript: [{ turn: "alpha-talk" }],
-    authoringState: {},
-  });
-  await saveGameConversation(SHARED_HASH, {
-    provider: "stub",
-    model: "earlier-model",
-    transcript: [{ turn: "hash-decoy" }],
-    authoringState: {},
-  });
-
-  const rig = controllerRig(gameA);
-  // Byte-changing commit: the fork carries the locator's discussion, not the
-  // shared-hash decoy's, and the adopted owner binds the saved body's epoch.
-  const kept = await rig.controller.commitPictureEdit({
-    pictureNumber: 1,
-    bytes: compile(RED),
-    source: RED,
-    baseRevision,
-  });
-  assert.equal(kept.status, "committed");
-  const remixId = kept.projectId!;
-  t.after(() => clearCachedGame(remixId));
-  const fork = (await loadAuthoredGame(remixId))!;
-  assert.deepEqual(fork.transcript, [{ turn: "alpha-talk" }]);
-  assert.deepEqual(fork.library?.parent, {
-    project: gameA.progressTarget!.identity.project,
-    revision: baseRevision,
-  });
-  const owner = rig.current()!;
-  const epoch = await readHistoryLifetime(remixId);
-  assert.equal(owner.progressTarget?.locator, `project:${remixId}:${epoch}`);
-  assert.equal(owner.progressTarget?.identity.revision, kept.revision);
-  assert.deepEqual(rig.clearedAutosaves, []);
-
-  // Source-only commit on another installation: the record under its locator
-  // takes the new authoring content; the shared-hash record is untouched.
-  const gameB = await installedGame("ember-tale", files);
-  const locatorB = gameB.progressTarget!.locator;
-  const rigB = controllerRig(gameB);
-  const renamed = await rigB.controller.commitPictureEdit({
-    pictureNumber: 1,
-    bytes: compile(NAMED_BLUE),
-    source: NAMED_BLUE,
-    baseRevision,
-  });
-  assert.equal(renamed.status, "committed");
-  assert.equal(renamed.projectId, null, "a source-only edit on an edition forks nothing");
-  const record = (await loadGameConversation(locatorB))!;
-  assert.deepEqual(
-    (record.authoringState["sources"] as { pictures: [number, string][] }).pictures,
-    [[1, NAMED_BLUE]],
-    "the new source landed under the physical locator",
-  );
-  assert.deepEqual(
-    (await loadGameConversation(SHARED_HASH))?.transcript,
-    [{ turn: "hash-decoy" }],
-    "the released spelling's record is untouched",
-  );
-});
-
-test("a commit on an installation with no physical binding refuses rather than fall back", async () => {
-  const files = testFiles(compile(BLUE));
-  const unbound: BootedGame = {
-    installed: true,
-    folder: "unbound-folder",
-    hash: "unbound-hash",
-    alias: "unbound-edition",
-    title: "Unbound",
-    revision: await gameRevision(files),
-    files,
-    words: [],
-    // No progressTarget: the boot never bound this instance.
-  };
-  const rig = controllerRig(unbound);
-  await assert.rejects(
-    rig.controller.commitPictureEdit({
-      pictureNumber: 1,
-      bytes: compile(RED),
-      source: RED,
-      baseRevision: unbound.revision,
-    }),
-    /binding/i,
-  );
-  for (const spelling of ["unbound-folder", "unbound-hash", "unbound-edition", "installed"])
-    assert.equal(records.has(`conversation/${spelling}`), false, `no ${spelling} write`);
-});
-
 test("a remix saved after a newer boot took the slot installs no owner", async () => {
   const files = testFiles();
   const source = await installedGame("ember-tale", files);
@@ -505,7 +409,7 @@ test("a saved project's export returns its body-epoch binding; a removed body ex
   assert.equal(abandoned.data.projectId, projectId);
 });
 
-test("an export racing an in-place commit refuses rather than pair new files with a stale binding", async (t) => {
+test("an export racing a save refuses rather than pair new files with a stale binding", async (t) => {
   const files = testFiles(compile(BLUE));
   const projectId = testProjectId("export-keep-race");
   assert.equal(
@@ -530,9 +434,8 @@ test("an export racing an in-place commit refuses rather than pair new files wit
   };
   assert.ok(bindProgressTarget(game));
   const captured = game.progressTarget!;
-  const rig = controllerRig(game);
   // The export's worker query is the controlled await: it resolves only
-  // after the real in-place commit below has rebound the same owner.
+  // after the save below has moved the same game on.
   let release!: () => void;
   let reached!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -543,12 +446,11 @@ test("an export racing an in-place commit refuses rather than pair new files wit
   });
   const lifecycle = useGameLifecycle({
     state: { phase: "running", powerUp: { busy: false } },
-    authoring: rig.controller,
     link: {
       query: async () => {
         reached();
         await hold;
-        return rig.current()!.files;
+        return game.files;
       },
     },
     logAgent: () => {},
@@ -557,16 +459,10 @@ test("an export racing an in-place commit refuses rather than pair new files wit
   const exporting = lifecycle.exportCurrentGame();
   await waiting;
 
-  // A real native commit on the same saved owner: the same BootedGame object
-  // and the same body-epoch locator, under a new bound revision.
-  const committed = await rig.controller.commitPictureEdit({
-    pictureNumber: 1,
-    bytes: compile(RED),
-    source: RED,
-    baseRevision: game.revision,
-  });
-  assert.equal(committed.status, "committed");
-  assert.equal(rig.current(), game, "the commit updates the same saved owner object");
+  // The save the running game confirms: the same game object and the same
+  // body-epoch locator, under a new bound revision.
+  await updateBootedResources(game, testFiles(compile(RED)));
+  bindProgressTarget(game);
   assert.equal(game.progressTarget!.locator, captured.locator, "the body epoch keeps its locator");
   assert.notEqual(game.progressTarget!.identity.revision, captured.identity.revision);
   release();
@@ -606,7 +502,7 @@ function quitHarness() {
     audio: { stop: noop, setPaused: noop },
     hook: {},
     logAgent: noop,
-    authoring: { getSession: () => null, isRemixNeedsSave: () => false, resetSession: noop },
+    authoring: { getSession: () => null, resetSession: noop },
     autosave: {
       // The quit path invalidates any armed resume before it departs; no
       // intent exists here, so an ordinary departure proceeds and a foreign

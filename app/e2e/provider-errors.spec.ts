@@ -67,6 +67,51 @@ test("a rejected API key shows a plain sentence in the agent panel", async ({ pa
   expect(keys).toEqual(["Bearer another-placeholder"]);
 });
 
+test("a message that Claude declined stays in the chat and out of the next request", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await configureAi(page, { provider: "anthropic", key: "test-placeholder" });
+  await openWorkspaceAgent(page);
+  const sent: string[] = [];
+  await page.route("**/api/anthropic/v1/messages*", (route) => {
+    const request = sent.push(route.request().postData()!);
+    return route.fulfill(
+      providerReply("anthropic", {
+        id: `reply-${request}`,
+        type: "message",
+        role: "assistant",
+        stop_reason: request === 1 ? "refusal" : "end_turn",
+        content: [{ type: "text", text: request === 1 ? "Half a reply" : "The bridge is wooden." }],
+        usage: { input_tokens: 0, output_tokens: 1 },
+      }),
+    );
+  });
+  const message = page.getByTestId("agent-message");
+  await message.fill("Dig a pit");
+  await page.getByTestId("agent-send").click();
+  await expect(page.getByTestId("agent-pause-reason")).toHaveText(
+    "The model declined this request. Send a different message, or choose another model in AI settings.",
+  );
+  await message.fill("What is the bridge made of?");
+  await page.getByTestId("agent-send").click();
+  await expect(page.getByText("The bridge is wooden.")).toBeVisible();
+  await expect(page.getByTestId("agent-pause-reason")).toHaveCount(0);
+  await expect(page.getByText("Dig a pit", { exact: true })).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toContain("What is the bridge made of?");
+  expect(sent[1]).not.toMatch(/Dig a pit|Half a reply/);
+  await page.screenshot({ path: test.info().outputPath("agent-declined-1280.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText("Dig a pit", { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("agent-declined-390.png") });
+});
+
 test("a task that the model declined offers Continue once another model is chosen", async ({
   page,
 }) => {
@@ -196,6 +241,7 @@ test("Create with AI that waits for a key opens AI settings and goes on with the
   const dialog = page.getByRole("dialog", { name: "Make a new game" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Key proof");
   await dialog.getByRole("radio", { name: /Create with AI/i }).click();
+  await page.getByTestId("template-knights-trial").click();
   await dialog.getByRole("button", { name: "Create with AI", exact: true }).click();
   await expect(page.getByTestId("agent-pause-reason")).toHaveText(
     "OpenAI did not accept your API key. Check it in AI settings.",

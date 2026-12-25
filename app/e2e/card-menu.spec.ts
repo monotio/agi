@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "./test.ts";
+import { expect, reviewShot, test } from "./test.ts";
 import type { Page } from "@playwright/test";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { testProjectId } from "../test/identity.ts";
 import {
   cacheGame,
@@ -26,8 +26,9 @@ test.use({ keepDetectedProfileOption: false });
  * The game card's play split button and ⋯ menu (S6). The primary button
  * plays or resumes; a ▾ "More ways to play" menu appears only when the game
  * offers another way to play (Start over with a saved game, Watch
- * walkthrough with a recording). The ⋯ menu is flat: Edit in Create,
- * Rename…, Make a copy, then Download… and Details…, then Remove game….
+ * walkthrough with a recording). The ⋯ menu is flat: Edit in Create (on the
+ * card itself for a person's own game), Rename…, Make a copy, then Download…
+ * and Details…, then Remove game….
  */
 
 const ACTION_ITEMS = [
@@ -38,9 +39,16 @@ const ACTION_ITEMS = [
   "Details…",
   "Remove game…",
 ];
+/** Edit stands on the card of a person's own game. */
+const OWN_ACTION_ITEMS = ACTION_ITEMS.slice(1);
 
 /** A minimal owned game: no walkthrough recording, no catalog identity. */
-async function seedOwnedGame(page: Page, key: string, title: string): Promise<void> {
+async function seedOwnedGame(
+  page: Page,
+  key: string,
+  title: string,
+  imported = true,
+): Promise<void> {
   const game = createContainer();
   game.putResource("picture", 1, new Uint8Array([0xf0, 1, 0xf8, 0, 0, 0xff]));
   game.putResource(
@@ -59,7 +67,7 @@ async function seedOwnedGame(page: Page, key: string, title: string): Promise<vo
     title,
     provider: "stub",
     model: "offline-stub",
-    imported: true,
+    imported,
     files: { ...Object.fromEntries(game.files), "WORDS.TOK": new Uint8Array(52) },
     words: [],
   });
@@ -118,6 +126,67 @@ test("an owned game without progress has one Play button and the flat ⋯ menu",
   if (page.viewportSize()!.width <= 600 && !(await parts.isVisible()))
     await page.getByTestId("workspace-parts").click();
   await expect(parts).toBeVisible();
+});
+
+test("a person's own game shows its first room and Edit, which opens Create", async ({ page }) => {
+  await seedOwnedGame(page, "own-edit", "Own edit", false);
+  const card = savedGameCard(page, "Own edit");
+  await expect(card).toContainText("Yours");
+  const picture = card.getByRole("img", { name: "Own edit, first room", exact: true });
+  await expect(picture).toBeVisible();
+  const colours = await picture.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const seen = new Set<string>();
+    for (let at = 0; at < data.length; at += 4) seen.add(data.slice(at, at + 3).join());
+    return [...seen];
+  });
+  expect(colours, "blue is the room's own fill").toContain("0,0,170");
+
+  // Edit stands on the card, so the ⋯ menu does not repeat it.
+  await openLibraryActions(page, card);
+  expect(
+    await page
+      .getByRole("menu", { name: "Game actions", exact: true })
+      .getByRole("menuitem")
+      .allInnerTexts(),
+  ).toEqual(OWN_ACTION_ITEMS);
+  await page.keyboard.press("Escape");
+
+  // Saved progress adds the ▾ half; every control still sits inside the card on a phone.
+  await card.getByTestId("btn-resume-cached").click();
+  await expect(page.getByTestId("input-line")).toBeVisible();
+  await waitForAutosaveAfter(page, 0);
+  await page.getByTestId("btn-exit").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(card.getByTestId("btn-resume-cached")).toHaveText("Resume");
+  await expect(card.getByRole("button", { name: "More ways to play", exact: true })).toBeVisible();
+  const overflow = await card.evaluate((element) => {
+    const edge = element.getBoundingClientRect();
+    return [...element.querySelectorAll("button")]
+      .filter((button) => button.checkVisibility())
+      .filter((button) => {
+        const box = button.getBoundingClientRect();
+        return (
+          box.left < edge.left || box.right > edge.right || button.scrollWidth > button.clientWidth
+        );
+      })
+      .map((button) => button.textContent?.trim());
+  });
+  expect(overflow).toEqual([]);
+
+  await expect(
+    page.getByTestId("catalog-adventure-department").getByTestId("edit-own-game"),
+    "the tutorial is not the person's own game",
+  ).toHaveCount(0);
+  await card.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Create", exact: true })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 });
 
 test("a game with saved progress offers Start over under More ways to play", async ({ page }) => {
@@ -183,7 +252,7 @@ test("a remix keeps the walkthrough offer and the flat ⋯ menu", async ({ page 
   await openLibraryActions(page, remix);
   const menu = page.getByRole("menu", { name: "Game actions", exact: true });
   await expect(menu.getByRole("menuitem").first()).toBeVisible();
-  expect(await menu.getByRole("menuitem").allInnerTexts()).toEqual(ACTION_ITEMS);
+  expect(await menu.getByRole("menuitem").allInnerTexts()).toEqual(OWN_ACTION_ITEMS);
   await page.keyboard.press("Escape");
 });
 
@@ -222,7 +291,9 @@ test("Details checks an opening and changes the interpreter", async ({ page }) =
   await page.keyboard.press("Escape");
 });
 
-test("Download… offers the project file and the playable game", async ({ page }) => {
+test("Download… offers the project file, the playable game and the source files", async ({
+  page,
+}) => {
   await seedOwnedGame(page, "menu-download", "Menu download");
   const card = savedGameCard(page, "Menu download");
   await expect(card).toBeVisible();
@@ -265,8 +336,24 @@ test("Download… offers the project file and the playable game", async ({ page 
   expect(gameArchive.project).toBeUndefined();
 
   const third = await openGameDownload(page, card);
-  await page.keyboard.press("Escape");
+  const sourceButton = third.getByTestId("download-source-files");
+  await expect(sourceButton).toContainText("Source files");
+  await expect(sourceButton).toContainText(
+    "For other AGI tools. The playable game, with its LOGIC, words and objects as text.",
+  );
+  const sourcePending = page.waitForEvent("download");
+  await sourceButton.click();
+  const sourceDownload = await sourcePending;
+  expect(sourceDownload.suggestedFilename()).toBe("Menu download-source.zip");
   await expect(third).toBeHidden();
+  const source = await readZipEntries(
+    new Uint8Array(await readFile((await sourceDownload.path())!)),
+  );
+  expect(new TextDecoder().decode(source.get("SRC/LOGIC0.TXT"))).toContain("A quiet start.");
+
+  const fourth = await openGameDownload(page, card);
+  await page.keyboard.press("Escape");
+  await expect(fourth).toBeHidden();
   await expect(card.getByRole("button", { name: "Game actions", exact: true })).toBeFocused();
 });
 
@@ -312,6 +399,29 @@ test("a new game downloads under its own name, with no note about its starting c
   expect((await downloading).suggestedFilename()).toBe("Who Me the quest-game.zip");
 });
 
+test("the source files of a game in Create keep the creator's own LOGIC text", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-title").fill("Open quest");
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1);
+  await openGameOptions(page, "settings-menu");
+  await page.getByTestId("btn-download-game").click();
+  const dialog = page.getByTestId("settings-download-dialog");
+  const downloading = page.waitForEvent("download");
+  await dialog.getByTestId("download-source-files").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("Open quest-source.zip");
+  await expect(dialog).toBeHidden();
+  const entries = await readZipEntries(new Uint8Array(await readFile((await download.path())!)));
+  const logic = new TextDecoder().decode(entries.get("SRC/LOGIC1.TXT"));
+  expect(logic).toMatch(/^#include "globals\.txt"\n/);
+  expect(logic).toContain("// On room entry, draw the clearing and place the hero.");
+});
+
 test("the in-game Settings sheet has one Download… opening the same dialog", async ({ page }) => {
   await playTutorialOnce(page);
   await savedGameCard(page, "Adventure Department")
@@ -341,4 +451,49 @@ test("the in-game Settings sheet has one Download… opening the same dialog", a
   const download = await pending;
   expect(download.suggestedFilename()).toMatch(/\.zip$/);
   await expect(dialog).toBeHidden();
+});
+
+test("Home's main button continues the game used last, also one made but never played", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const button = page.getByTestId("intro-primary");
+  const card = page.getByTestId("home-continue");
+  await expect(button).toHaveText("Play the tutorial");
+
+  // A game somebody gave the player is on the shelf, but nobody has used it here.
+  await seedOwnedGame(page, "given", "Given");
+  await expect(savedGameCard(page, "Given")).toBeVisible();
+  await expect(button).toHaveText("Play the tutorial");
+
+  await seedOwnedGame(page, "first-made", "First made", false);
+  await expect(button).toHaveText("Continue First made");
+  await expect(card).toContainText("Edited just now");
+  await expect(card.getByRole("img", { name: "First made, first room" })).toBeVisible();
+  await expect(card.getByText("Autosaved")).toHaveCount(0);
+  await reviewShot(page, "home-continue-made-1280");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reviewShot(page, "home-continue-made-390");
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // It has no saved progress, so it goes on where it was made.
+  await button.click();
+  await expect(page.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
+  await expect(
+    page.getByRole("heading", { name: "First made", exact: true, level: 1 }),
+  ).toBeVisible();
+  await page.getByTestId("btn-exit").click();
+
+  // Playing another game makes that the last one; making one more takes it back.
+  await savedGameCard(page, "Given").getByTestId("btn-resume-cached").click();
+  await expect(page.getByTestId("input-line")).toBeVisible();
+  await waitForAutosaveAfter(page, 0);
+  await page.getByTestId("btn-exit").click();
+  await expect(button).toHaveText("Continue Given");
+  await expect(card.getByText("Autosaved")).toBeVisible();
+  await seedOwnedGame(page, "then-made", "Then made", false);
+  await expect(button).toHaveText("Continue Then made");
+  // A change to the played game is using it, too.
+  await seedOwnedGame(page, "given", "Given");
+  await expect(button).toHaveText("Continue Given");
 });

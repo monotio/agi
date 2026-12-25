@@ -11,11 +11,14 @@ import type { LlmConfig, ProviderType } from "../agent/llmClient.ts";
 import type { PauseKind } from "../agent/taskPause.ts";
 import { DEFAULT_MODELS, MODEL_OPTIONS } from "../../../src/agent/modelEffort.ts";
 import {
+  AI_SETTINGS_KEY,
   copyAiSettings,
   loadAiSettings,
   saveAiSettings,
   validateAiSettings,
+  withStoredKeys,
   type AiSettings,
+  type AiSettingsProvider,
 } from "./aiSettings.ts";
 import { DEFAULT_TASK_BUDGET_USD } from "./aiSettings.ts";
 
@@ -41,7 +44,7 @@ export interface AiSettingsDeps {
 }
 
 export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
-  const { state, pauseEngine, resumeEngine, updateAiConfig, openPowerUp } = engine;
+  const { state, pauseEngine, resumeEngine, updateAiConfig, openPowerUp, stopAgent } = engine;
   const testMode = import.meta.env.MODE === "test";
 
   const savedBudget = Number(
@@ -134,17 +137,18 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     };
   }
 
-  async function applyAiSettings(settings: AiSettings, budgetUsd: number): Promise<void> {
+  async function applyAiSettings(draft: AiSettings, budgetUsd: number): Promise<void> {
     aiSettingsSaving.value = true;
     aiSettingsError.value = "";
     aiSettingsNote.value = "";
+    const opened = aiSettings.value;
     try {
-      validateAiSettings(localStorage, settings);
+      validateAiSettings(localStorage, draft);
       const { checkChangedKeys } = await import("./keyCheck.ts");
-      const checked = await checkChangedKeys(aiSettings.value, settings);
+      const checked = await checkChangedKeys(opened, draft);
       if (checked.refusal) aiSettingsError.value = checked.refusal;
       else {
-        await storeAiSettings(checked.settings, budgetUsd);
+        await storeAiSettings(opened, checked.settings, budgetUsd);
         // The dialog stays open to say what the check could not settle or left out.
         if (checked.note) aiSettingsNote.value = checked.note;
         else aiSettingsDialog.value?.close();
@@ -156,7 +160,29 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     }
   }
 
-  async function storeAiSettings(settings: AiSettings, budgetUsd: number): Promise<void> {
+  /** Forget one provider's key at once, in storage and in the Agent; the rest stays as saved. */
+  async function removeAiKey(name: AiSettingsProvider): Promise<void> {
+    aiSettingsSaving.value = true;
+    aiSettingsError.value = "";
+    aiSettingsNote.value = "";
+    try {
+      const settings = copyAiSettings(aiSettings.value);
+      settings.profiles[name].apiKey = "";
+      await storeAiSettings(aiSettings.value, settings, taskBudget.value, true);
+    } catch (error) {
+      aiSettingsError.value = `Could not remove the key. Try again. (${String(error).replace(/^Error: /, "")})`;
+    } finally {
+      aiSettingsSaving.value = false;
+    }
+  }
+
+  /** Save the changes from `opened` to `settings`. */
+  async function storeAiSettings(
+    opened: AiSettings,
+    settings: AiSettings,
+    budgetUsd: number,
+    keyRemoved = false,
+  ): Promise<void> {
     const profile = settings.profiles[settings.provider];
     const config: LlmConfig = {
       provider: settings.provider,
@@ -165,24 +191,37 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       effort: profile.effort,
       budgetUsd,
     };
-    await updateAiConfig(config, () => {
-      saveAiSettings(localStorage, settings);
-      aiSettings.value = copyAiSettings(settings);
+    const commit = () => {
+      // Another tab can have removed or saved a key while this save waited.
+      const merged = withStoredKeys(localStorage, opened, settings);
+      saveAiSettings(localStorage, merged);
+      aiSettings.value = merged;
       taskBudget.value = budgetUsd;
-      provider.value = settings.provider;
-      model.value = settings.profiles[settings.provider].model;
-      apiKey.value = settings.profiles[settings.provider].apiKey;
-      effort.value = settings.profiles[settings.provider].effort;
-    });
+      provider.value = merged.provider;
+      model.value = merged.profiles[merged.provider].model;
+      apiKey.value = merged.profiles[merged.provider].apiKey;
+      effort.value = merged.profiles[merged.provider].effort;
+      config.apiKey = apiKey.value.trim();
+    };
+    await updateAiConfig(config, commit, keyRemoved);
     if (state.powerUp.open) await openPowerUp(llmConfig());
   }
+
+  // A key that another tab saves or removes counts here at once, and a task that would go on
+  // without one stops. Requests read the saved key themselves (requireKey).
+  window.addEventListener("storage", ({ key }) => {
+    if (key !== AI_SETTINGS_KEY) return;
+    aiSettings.value = withStoredKeys(localStorage, aiSettings.value, aiSettings.value);
+    apiKey.value = aiSettings.value.profiles[provider.value].apiKey;
+    if (!aiConfigured.value && state.agentTask?.status === "running") stopAgent();
+  });
 
   // Development only: fill missing keys from the dev server's environment
   // (devProviderKeys.ts). Builds and test mode drop this branch entirely.
   if (import.meta.env.MODE === "development")
     void import("./devProviderKeys.ts")
       .then(({ settingsWithDevKeys }) => settingsWithDevKeys(aiSettings.value))
-      .then((next) => next && storeAiSettings(next, taskBudget.value))
+      .then((next) => next && storeAiSettings(aiSettings.value, next, taskBudget.value))
       .catch((error: unknown) => console.warn("The dev server's keys were not saved.", error));
 
   function onAiSettingsClosed(): void {
@@ -219,6 +258,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     aiSettingsUnavailable,
     openAiSettings,
     applyAiSettings,
+    removeAiKey,
     onAiSettingsClosed,
     llmConfig,
   };

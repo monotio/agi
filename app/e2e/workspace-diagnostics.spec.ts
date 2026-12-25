@@ -1,5 +1,6 @@
 import { test, expect, reviewShot } from "./test.ts";
 import { isolateStorage, waitForRoom } from "./engineProbe.ts";
+import { open } from "./pictureWorkspaceShared.ts";
 import { openWorkspaceLogic, focusWorkspaceLogic } from "./workspaceShared.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 
@@ -20,7 +21,7 @@ test("project errors mark operands and both error links select their exact range
   await expect(surface.locator(".squiggly-error")).toBeVisible();
   await surface.locator(".view-lines span").filter({ hasText: /^s5$/ }).hover();
   await expect(surface.locator(".monaco-hover").filter({ visible: true })).toContainText(
-    "SOUND 5 is absent.",
+    "There is no SOUND 5. Add it, or change this number.",
   );
   await reviewShot(page, "workspace-sound-diagnostic");
   await page.getByTestId("workspace-update").click();
@@ -36,11 +37,50 @@ test("project errors mark operands and both error links select their exact range
   await expect.poll(selection).toBe("s5");
   await page.getByTestId("workspace-status-problems").click();
   const problems = page.getByTestId("workspace-problems");
-  await expect(problems).toContainText("SOUND 5 is absent.");
+  await expect(problems).toContainText("There is no SOUND 5. Add it, or change this number.");
   await reviewShot(page, "workspace-source-problems");
-  await problems.getByRole("button", { name: /SOUND 5 is absent\./ }).click();
+  await problems.getByRole("button", { name: /There is no SOUND 5\./ }).click();
   await expect.poll(selection).toBe("s5");
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test(`Go to error shows what is wrong at its place at ${width}${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await isolateStorage(page);
+    await page.goto("/#create-adventure");
+    await page.getByTestId("local-create-kind-starter").click();
+    await page.getByRole("button", { name: "Start building", exact: true }).click();
+    await waitForRoom(page, 1);
+    await open(page, "part-room:1:picture:1");
+    await openWorkspaceLogic(page);
+    await focusWorkspaceLogic(page);
+    const source = "// missing sound\nsound(s5, f180);\nreturn;";
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(source);
+    await page.getByTestId("workspace-update").click();
+    const go = page.getByRole("button", { name: "Go to error", exact: true });
+    const words = page
+      .locator(".monaco-hover")
+      .getByText("There is no SOUND 5. Add it, or change this number.", { exact: true });
+    await go.click();
+    await expect(words).toBeInViewport({ ratio: 1 });
+    await reviewShot(page, `go-to-error-${width}`);
+    // Typing puts them away.
+    await page.keyboard.type("s1");
+    await expect(words).toBeHidden();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(source);
+    // The LOGIC may be closed when its mistake is asked for.
+    await page.getByTestId("project-tab-close-logic:1").click();
+    await page.getByTestId("workspace-update").click();
+    await go.click();
+    await expect(words).toBeInViewport({ ratio: 1 });
+  });
 
 test("a refused Launch opens its inventory row", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -128,7 +168,7 @@ test("Problems selects a missing resource binding in Game state", async ({ page 
   await page.getByTestId("workspace-status-problems").click();
   await page
     .getByTestId("workspace-problems")
-    .getByRole("button", { name: /SOUND 253 is absent/ })
+    .getByRole("button", { name: /There is no SOUND 253/ })
     .click();
   const field = page.getByRole("textbox", { name: "Game state", exact: true });
   await expect(field).toBeFocused();

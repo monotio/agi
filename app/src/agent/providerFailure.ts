@@ -3,6 +3,8 @@
  * classified here, once, for every surface that shows a failed request; the
  * provider's own text stays on the error as `raw` for Activity and diagnostics.
  */
+import { savedKey } from "../settings/aiSettings.ts";
+
 export type ProviderName = "anthropic" | "openai" | "gemini";
 
 export type ProviderFailureKind =
@@ -158,6 +160,18 @@ export class ProviderRequestError extends Error {
     this.raw = raw;
     if (options?.cause !== undefined) this.cause = options.cause;
   }
+}
+
+/**
+ * The key for the next request: the saved one, as another tab can have changed or removed it since
+ * this conversation got `key`. No request leaves without one.
+ */
+export function requireKey(provider: ProviderName, key: string): string {
+  const current = savedKey(provider) ?? key.trim();
+  if (current) return current;
+  const missing = new ProviderRequestError("key", provider, "No API key is saved.");
+  missing.message = `The ${PROVIDER_LABEL[provider]} API key is missing. Add it in AI settings, then try again.`;
+  throw missing;
 }
 
 /** The error classes an SDK module exports. */

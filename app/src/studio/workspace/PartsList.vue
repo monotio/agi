@@ -192,6 +192,10 @@ const renameValue = ref("");
 const renameError = ref("");
 const renameBusy = ref(false);
 const nameInput = useTemplateRef("nameInput");
+/** Typing replaces the name. The field gets it at the end of the update that shows the field. */
+function selectName(field: { select(): void }): void {
+  void nextTick(() => field.select());
+}
 function startRename(row: string, name: string): void {
   clearTimeout(revealTimer);
   if (props.readOnly) return;
@@ -206,7 +210,7 @@ watch(
     const target = Array.isArray(element) ? element[0] : element;
     if (!target || current === previous) return;
     target.focus();
-    target.select();
+    selectName(target);
   },
   { flush: "post" },
 );
@@ -344,6 +348,13 @@ function roomLabel(room: number): string {
     .find((row) => row.id === `room:${room}`);
   return numberedLabel("room", room, { name: row?.title ?? "" });
 }
+/** A room opens its picture, as it does on the map; one without a picture opens its LOGIC. */
+function openRow(row: WorkspacePartGroup["entries"][number]): void {
+  const picture = props.groups
+    .find((group) => group.label === "ROOMS")
+    ?.entries.find((part) => part.id.startsWith(`${row.id}:picture:`));
+  emit("open", picture?.key ?? row.key, row.room);
+}
 function startRoomRename(room: number): void {
   roomTitle.value = roomLabel(room);
   editingRoomLocal.value = room;
@@ -365,7 +376,7 @@ watch(
     const target = Array.isArray(element) ? element[0] : element;
     if (!target) return;
     target.focus();
-    target.select();
+    selectName(target);
   },
   { flush: "post" },
 );
@@ -457,6 +468,41 @@ watch(
     if (active !== false) void restoreScroll();
   },
 );
+/** A double click names a part. When its first click moved the list from under the pointer, the
+    second still belongs to that row and never reaches the game that came there. */
+let secondClick: AbortController | undefined;
+function keepSecondClick({ target, clientX, clientY }: MouseEvent): void {
+  const done = (secondClick = new AbortController());
+  const keep = (event: Event): void => {
+    const second = event as MouseEvent;
+    if (Math.hypot(second.clientX - clientX, second.clientY - clientY) > 5) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "dblclick")
+      target?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  };
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"])
+    window.addEventListener(type, keep, { capture: true, signal: done.signal });
+  setTimeout(() => done.abort(), 500);
+}
+const lastClick = shallowRef<MouseEvent>();
+/** When the list moves under or beside the game, the first row in sight keeps its place, and the
+    selected part stays in sight. Rows differ in height between the two places. */
+watch(workspace.besideGame, async (beside) => {
+  secondClick?.abort();
+  const list = root.value;
+  if (!list?.clientHeight) return;
+  const click = lastClick.value;
+  if (beside && click?.detail && performance.now() - click.timeStamp < 500) keepSecondClick(click);
+  const fromTop = (row: Element): number =>
+    row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const first = [...list.querySelectorAll("[data-part-row]")].find((row) => fromTop(row) >= 0);
+  const before = first && fromTop(first);
+  await nextTick();
+  if (!list.clientHeight) return;
+  if (first && before !== undefined) list.scrollTop += fromTop(first) - before;
+  list.querySelector(".part--selected")?.scrollIntoView({ block: "nearest" });
+});
 const focused = ref("");
 const visibleRows = computed(() => {
   const result: { id: string; key?: string }[] = [];
@@ -519,6 +565,7 @@ function onKey(event: KeyboardEvent): void {
     data-testid="parts-list"
     @keydown="onKey"
     @scroll="rememberScroll"
+    @click.capture="lastClick = $event"
   >
     <button
       v-if="hasQuickOpen"
@@ -652,7 +699,7 @@ function onKey(event: KeyboardEvent): void {
             :data-part-row="row.id"
             :data-testid="`part-${row.id}`"
             @focus="focused = row.id"
-            @click="emit('open', row.key, row.room)"
+            @click="openRow(row)"
             @dblclick.stop.prevent="
               row.id === `room:${row.room}`
                 ? !readOnly && startRoomRename(row.room!)
@@ -893,8 +940,10 @@ function onKey(event: KeyboardEvent): void {
 .parts-toggle {
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: var(--control-h-xs);
+  height: var(--control-h-xs);
+  /* The arrow keeps its place beside the heading while the target around it is a full one. */
+  margin-inline: -3px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);

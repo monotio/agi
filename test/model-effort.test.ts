@@ -12,11 +12,14 @@ import {
 
 test("every model gets an explicit pinned default effort", () => {
   assert.equal(defaultModelEffort("gpt-6.2-sol"), "medium");
+  assert.equal(defaultModelEffort("gpt-6.3-astra"), "medium");
   assert.equal(defaultModelEffort("gpt-6.2-astra"), "medium");
   assert.equal(defaultModelEffort("gpt-6.1-terra"), "medium");
   assert.equal(defaultModelEffort("gpt-6.1-sol"), "medium");
   assert.equal(defaultModelEffort("gpt-6-sol"), "medium");
   // Medium supports multistep Opus/Sonnet work; Fable starts at high.
+  assert.equal(defaultModelEffort("claude-opus-5-6", "anthropic"), "medium");
+  assert.equal(defaultModelEffort("claude-sonnet-5-6", "anthropic"), "medium");
   assert.equal(defaultModelEffort("claude-opus-5-5"), "medium");
   assert.equal(defaultModelEffort("claude-sonnet-5-5"), "medium");
   assert.equal(defaultModelEffort("claude-fable-5-2"), "high");
@@ -43,6 +46,7 @@ test("effort none is offered only where the shipped OpenAI models accept it", ()
   // ones included), get the mandatory levels. GPT-6.2 Sol and Astra accept no none.
   for (const model of [
     "gpt-6.2-sol",
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.1-sol",
     "gpt-6-astra",

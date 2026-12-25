@@ -80,7 +80,9 @@ for (const [width, height] of [[1440, 900]] as const) {
     await expect(clockEntry).toHaveAttribute("aria-current", "true");
     await expect(clockEntry).toBeInViewport();
     await expect(state.getByTestId("state-builtin")).toHaveAttribute("open", "");
-    await expect.poll(() => state.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await expect
+      .poll(() => state.locator(".editor-frame__body").evaluate((node) => node.scrollTop))
+      .toBeGreaterThan(0);
     await page.screenshot({
       path: test.info().outputPath(`state-builtin-${width}.png`),
       animations: "disabled",

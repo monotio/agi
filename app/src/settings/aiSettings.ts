@@ -7,6 +7,7 @@ import {
   type ImageModelProvider,
   type ModelEffort,
 } from "../../../src/agent/modelEffort.ts";
+import { storageError } from "../project/gameBodyStorage.ts";
 
 export type AiSettingsProvider = "openai" | "anthropic" | "gemini" | "stub";
 
@@ -177,9 +178,46 @@ export function validateAiSettings(storage: SettingsStorage, settings: AiSetting
   }
 }
 
+/**
+ * The last characters of a saved key, as the providers' own key pages list it, or nothing for a
+ * key too short to give any of it away.
+ */
+export function keyEnding(apiKey: string): string {
+  const key = apiKey.trim();
+  return key.length < 20 ? "" : key.slice(-4);
+}
+
+/** The key this browser has saved for `name` now; undefined when there are no saved settings. */
+export function savedKey(name: AiSettingsProvider): string | undefined {
+  if (typeof localStorage === "undefined") return undefined;
+  const stored = storedRecord(localStorage)?.["profiles"] as AiSettings["profiles"] | undefined;
+  return stored && String(stored[name]?.apiKey ?? "").trim();
+}
+
+/**
+ * `next` with the keys the browser holds now, except those changed since `opened`: another tab
+ * can have removed or saved one.
+ */
+export function withStoredKeys(
+  storage: SettingsStorage,
+  opened: AiSettings,
+  next: AiSettings,
+): AiSettings {
+  const stored = storedRecord(storage)?.["profiles"] as AiSettings["profiles"] | undefined;
+  const settings = copyAiSettings(next);
+  for (const name of PROVIDERS)
+    if (stored && next.profiles[name].apiKey === opened.profiles[name].apiKey)
+      settings.profiles[name].apiKey = String(stored[name]?.apiKey ?? "");
+  return settings;
+}
+
 export function saveAiSettings(storage: SettingsStorage, settings: AiSettings): void {
   validateAiSettings(storage, settings);
-  storage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
+  try {
+    storage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings));
+  } catch (error) {
+    throw storageError(error);
+  }
 }
 
 export function copyAiSettings(settings: AiSettings): AiSettings {

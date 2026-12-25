@@ -285,6 +285,31 @@ test("journal survives a reload through storage", async () => {
   assert.equal(second.map.journal[0]?.session, 1);
 });
 
+test("a map that another page had is read again, and never stored over that page's notes", async () => {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  };
+  const [older, newer] = [makeHarness(storage), makeHarness(storage)];
+  await older.boot();
+  older.map.setNote(1, "A gate");
+  older.map.handOver();
+  await newer.boot();
+  assert.equal(newer.map.noteFor(1), "A gate");
+  newer.map.setNote(1, "A locked gate");
+  const kept = [...stored];
+  older.map.setNote(2, "typed too late");
+  assert.deepEqual([...stored], kept);
+  newer.map.handOver();
+  // Taken back, the older page boots the same game again.
+  older.state.phase = "loading";
+  await nextTick();
+  await older.boot();
+  assert.equal(older.map.noteFor(1), "A locked gate");
+  assert.equal(older.map.noteFor(2), "");
+});
+
 test("unloading the game releases the map without leaking into the next", async () => {
   const { map, state, notice, boot } = makeHarness();
   await boot();
@@ -768,6 +793,38 @@ test("the map may close while a room build is in flight; the bubble takes over i
   await building;
   assert.equal(state.powerUp.busy, false, "a landed build settles the bubble");
   assert.equal(state.powerUp.open, false);
+});
+
+test("a build that pauses hands the bubble's place to its card, also when the map closes later", async () => {
+  const session = fakeSession({
+    "1": { title: "Hall", description: "", exits: {} },
+    "2": { title: "Vault", description: "", exits: {} },
+  });
+  const build = Promise.withResolvers<void>();
+  const { map, state } = planHarness({ session, buildRoomFromMap: () => build.promise });
+  state.phase = "running";
+  map.openMap({ experience: "create" });
+  const building = map.buildPlannedRoom(2);
+  map.closeMap();
+  assert.equal(state.powerUp.open, true);
+  assert.equal(map.buildWaits.value, false);
+
+  state.agentTask = { status: "paused" } as EngineState["agentTask"];
+  await nextTick();
+  assert.equal(map.buildWaits.value, true);
+  assert.equal(state.powerUp.open, false);
+  assert.equal(state.powerUp.busy, false, "AI settings are free for a pause about the key");
+  map.openMap({ experience: "create" });
+  map.closeMap();
+  assert.equal(state.powerUp.open, false);
+
+  // Continue, and the room cannot be saved: the closed map leaves it to the bubble to say so.
+  state.agentTask = { status: "running" } as EngineState["agentTask"];
+  build.reject(new Error("Browser storage could not save the room."));
+  await building;
+  assert.equal(state.powerUp.open, true);
+  assert.equal(state.powerUp.busy, false);
+  assert.match(state.powerUp.error, /could not save the room/);
 });
 
 test("live edits commit through the session's revision check", async () => {

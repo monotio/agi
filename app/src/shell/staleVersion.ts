@@ -22,8 +22,11 @@ export interface StaleVersion {
     /** Why the last Reload stayed on the page. */
     problem: string;
   };
-  /** A part of the app failed to load. */
-  partFailed(): Promise<void>;
+  /**
+   * A part of the app failed to load. The screen that asked for it reads `cause` next and shows it
+   * in its own line, so the browser's text with the file's address gives way to a plain sentence.
+   */
+  partFailed(cause?: Error): Promise<void>;
   reload(): Promise<void>;
   /** Close the notice; a later failure raises it again. */
   dismiss(): void;
@@ -55,7 +58,12 @@ export function createStaleVersion(deps: StaleVersionDeps): StaleVersion {
       state.kind = null;
       state.problem = "";
     },
-    async partFailed() {
+    async partFailed(cause) {
+      if (cause)
+        Object.defineProperties(cause, {
+          name: { value: "Error" },
+          message: { value: "Part of the app did not load." },
+        });
       const served = await deps.servedPage();
       const entry = served === null ? null : entryScript(served);
       if (entry !== null && entry !== deps.entry) state.kind = "new-version";

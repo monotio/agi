@@ -3,6 +3,90 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
+## [1.3.5] - 2026-12-25
+
+This release makes Create easier to start with, easier to read and easier to use
+on a phone.
+
+### Added
+
+- **Thing to pick up** adds an object to a room from one form: its picture, its
+  words and what the game says. An object that nothing shows in its room offers
+  **Show it in the room…**.
+- LOGIC reads more of the spellings of AGI Studio and WinAGI, such as `v30 += 5;`
+  and `#define` names for actors, objects, messages and strings.
+- LOGIC says what to do about a mistake, on the line where it is, and warns when a
+  number is divided by zero.
+- **Source files** is a third download: your game with its LOGIC, words and
+  objects as text, for other AGI tools.
+- Claude Opus 5.6 and Claude Sonnet 5.6 are in AI settings, and GPT-6.3 Astra takes
+  the place of GPT-6.2 Astra. The model you chose stays yours.
+- **Remove** takes a saved AI key out of the browser, in every open tab at once.
+- A finger can draw in the PICTURE editor.
+- When a player walks to a room nobody has built, the game says so and offers
+  **Go back** and **Start over**.
+- Help covers the whole editor, and the first-game guide builds a whole game.
+
+### Changed
+
+- With a part open, the game and the parts list stand on one side and the editor
+  has the rest of the window, also on a tablet held sideways.
+- On a phone, Create has one row for the game and one for the tabs. Upright, a
+  PICTURE takes the whole width with the tools below it. Sideways, it stands
+  between its tools and its colours.
+- The PICTURE editor has one bar and one colour row with every colour and
+  priority. The picture stays still while you change tool, colour or item, and
+  Focus is remembered from one PICTURE to the next.
+- **Create with AI** starts on your own idea and gives the form back when a build
+  fails.
+- Claude starts with Claude Opus 5.6. A Claude model you saved before stays.
+- The Agent chat offers requests that fit the open game, says when a change waits
+  for **Apply**, and says what to do when a task stops.
+- A reply that crosses the budget is used before the Agent pauses.
+- With a game open in two tabs, the newest tab gets everything the older tab had,
+  also a task in the Agent chat. The older tab offers **Take back**. While AI
+  makes a room, the tab it is made in keeps the game.
+- Home’s main button continues a new game you have not played yet, and your own
+  games offer **Edit**.
+- The browser’s Back button leaves a game for Home and saves first. While AI makes
+  a room, Back and the arrow stay in the game and say why.
+- Tab goes to the game in Create, as in Play. Shift+Tab leaves the game.
+- A new object starts nowhere until you give it a place.
+- In PC games, a click closes the Inventory when it only lists what you carry.
+- A downloaded Project file is about a third of its former size.
+
+### Fixed
+
+- A condition that asks for the same sentence twice answers the first time. Your
+  LOGIC keeps its old behavior until you change it.
+- PC games no longer show stray backslashes, such as those in the newspaper of
+  Police Quest 1.
+- The window that shows an item stands in the middle of the screen.
+- Timelines recorded while an item window was open play again.
+- King’s Quest IV’s notes fade as slowly as in the original.
+- Breakpoints stop in games with many words and in a LOGIC nobody has edited, and
+  a new breakpoint works without a restart. They stay when the game is updated or
+  restarted, and an update can add a new word while one is set.
+- A **Door** drawn at the edge of the picture, or up at the horizon, opens for every
+  hero. A box behind a wall is refused with a sentence that says so.
+- A game can be removed when the browser is full, also in Safari.
+- A large project comes back whole from its download.
+- The first letters you type after a command are kept.
+- A SOUND made in the Sound editor can be deleted.
+- Words and art waiting in the Agent chat are still there after you leave the game
+  or open it in another tab and choose **Take back**.
+- Leaving a game asks first when neither your place nor the timeline can be saved.
+- A room that AI makes from the World map offers **Continue** and **Discard** when it
+  pauses.
+- With the Agent open, **Play** in a new game shows its first room at once, never an
+  empty stage.
+- A refused Update says why, also when no editor is on the screen. **Go to error**
+  shows what is wrong, right below the mistake.
+- On a phone, messages in the PICTURE and VIEW editors no longer cover the buttons.
+- Update still works when a part of the app cannot be loaded.
+- A new game that the browser could not save says so and offers **Download game**.
+- A task’s budget also pauses it when an older Claude model answers after a refusal.
+
 ## [1.3.4] - 2026-12-24
 
 This release is about not losing work.
@@ -721,6 +805,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.5]: https://github.com/monotio/agi/releases/tag/v1.3.5
 [1.3.4]: https://github.com/monotio/agi/releases/tag/v1.3.4
 [1.3.3]: https://github.com/monotio/agi/releases/tag/v1.3.3
 [1.3.2]: https://github.com/monotio/agi/releases/tag/v1.3.2

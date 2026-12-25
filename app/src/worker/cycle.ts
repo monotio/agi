@@ -1,4 +1,5 @@
 import { observeSentence } from "./missedSentences.ts";
+import { interpreterFailed } from "./unbuiltRoom.ts";
 /**
  * The worker's timers: the 60 Hz host-poll interval and the sound clock
  * interval, plus the functions a logic cycle is made of. Pure functions of
@@ -29,7 +30,7 @@ export function createCycle(ctx: WorkerContext) {
    */
   function runTickEntry(run: () => void): boolean {
     const engine = ctx.run.engine;
-    if (!engine || !ctx.run.owner.active) return false;
+    if (!engine || !ctx.run.owner.active || ctx.run.cycle.unbuiltRoom !== null) return false;
     // The debugger's stop latch freezes every entry: a parked or yielded
     // pass counts zero, never reaches the tape or the unarmed completion
     // branch below.
@@ -132,6 +133,7 @@ export function createCycle(ctx: WorkerContext) {
 
   function advanceSoundClock(authoring = false): void {
     if (ctx.replay.replay && !ctx.replay.historyReplay) return;
+    if (ctx.run.cycle.unbuiltRoom !== null) return;
     const frozen = authoring || ctx.run.cycle.paused || !ctx.run.owner.active;
     const ticks = ctx.run.clocks.sound.advance(ctx.ports.now(), frozen);
     for (let tick = 0; tick < ticks; tick++) {
@@ -177,9 +179,12 @@ export function createCycle(ctx: WorkerContext) {
         // a change shows, and Play's save has its room, while the game waits.
         // A recording whose poll ran no cycle replays it the same way; an armed
         // pass counts once when it completes and its yielded remainder runs on
-        // the next paused polls, as a cycle poll's would.
+        // the next paused polls, as a cycle poll's would. Behind the open Agent
+        // a game at its start owes its first cycle too, so the stage is not empty.
         const owed =
-          engine.roomEntryPending || (ctx.run.cycle.pausedEntry && engine.executionYieldPending);
+          engine.roomEntryPending ||
+          (engine.coldStart && (ctx.agentPause || obs?.cycle === true)) ||
+          (ctx.run.cycle.pausedEntry && engine.executionYieldPending);
         if (
           !owed ||
           obs?.cycle === false ||
@@ -294,7 +299,7 @@ export function createCycle(ctx: WorkerContext) {
    */
   function hostTick(): void {
     const now = ctx.ports.now();
-    if (!ctx.run.engine) return;
+    if (!ctx.run.engine || ctx.run.cycle.unbuiltRoom !== null) return;
     // The recorded tick axis is the host poll, not the sound tick: a poll
     // carries as many sound ticks as elapsed wall time discharges — the
     // post-pause backlog burst replays inside this one boundary.
@@ -327,11 +332,15 @@ export function createCycle(ctx: WorkerContext) {
       ctx.fns.autosave(false);
   }
 
-  /** The game cannot go on from here, so the autosave from before it stays the one to resume. */
+  /**
+   * The game cannot go on from here, so the autosave from before it stays the one to resume.
+   * The timers outlive an unbuilt room, so a Launch out of it runs.
+   */
   function stopOnError(error: unknown): void {
-    stopTimers();
+    const report = interpreterFailed(ctx, error);
+    if (report.unbuiltRoom === undefined) stopTimers();
     ctx.run.autosave.heldCycle = ctx.run.cycle.cycleCount;
-    ctx.ports.control({ type: "error", message: String(error) });
+    ctx.ports.control(report);
   }
 
   function startTimers(): void {
@@ -358,6 +367,7 @@ export function createCycle(ctx: WorkerContext) {
   function onPause(msg: Inbound<"pause">): void {
     if (msg.paused === true) ctx.fns.onJoystick({ type: "joystick", sample: null });
     ctx.livePause = msg.paused === true;
+    ctx.agentPause = ctx.livePause && msg.agent === true;
     ctx.run.cycle.paused = ctx.livePause;
     // An adopted session carries its recorded clock across the parked
     // interval: restoring it at adopt time would lose the accumulators to

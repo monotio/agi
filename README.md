@@ -9,7 +9,7 @@ This AGI is Sierra's
 behind King's Quest, Space Quest and Leisure Suit Larry, rebuilt from scratch. Play the classics
 from your own copies, build a game by hand, or describe an adventure and play it while an AI agent
 builds the world around you. Everything you make is a real AGI game that you can inspect, download
-and play again. The [feature list](docs/features.md) shows what's built, on one page.
+and play again.
 
 ![The same Knight's Trial brief drawn by five models, from Claude Opus 5.5 to GPT-6 Luna, with what each cost](docs/media/genesis-castles.png)
 
@@ -91,8 +91,8 @@ the late nineties. Find them on the
 
 **Make a new game** offers four starts. **Starter** is a sunny clearing with a hero. **Boilerplate**
 has the menus, saving and game-over code for your own rooms. **Blank** is empty, and **Create with
-AI** asks an agent to begin. The game opens in **Create**. It keeps running on the stage while you
-edit its pictures, characters, code, words and sounds beside it. Edits save as you go, **Update and
+AI** asks an agent to begin. The game opens in **Create**. It keeps running while you edit its
+pictures, characters, code, words and sounds beside it. Edits save as you go, **Update and
 restart** puts them in the game, and **Undo** works across every part.
 
 <p align="center">
@@ -105,14 +105,19 @@ restart** puts them in the game, and **Undo** works across every part.
 _PICTURE, LOGIC with Problems, Agent review, and VIEW with cels from an image. The
 [media gallery](docs/media/README.md) shows more._
 
-- [Build your first game](docs/first-game.md) walks through a first edit in each editor.
+- [Build your first game](docs/first-game.md) makes a small adventure by hand, with two rooms to walk
+  between, a key to find and a locked door.
+- [The LOGIC cookbook](docs/logic-cookbook.md) has recipes to paste, and what the original games teach
+  about pacing, puzzles and pictures.
+- [Open an existing game](docs/existing-games.md) to see how it was made, and find help when
+  something is wrong.
 - [The Create workspace](docs/create.md) covers every editor, Launches, the debugger and the
   keyboard shortcuts.
 
 ## Build with AI
 
 Connect an OpenAI, Anthropic or Google Gemini API key (including Gemini 4) and the agent becomes a
-co-author. **Create with AI** plans a world from a themed brief or your own idea and builds the
+co-author. **Create with AI** plans a world from your own idea or a ready-made one and builds the
 opening room while a live showreel paints the room, characters and soundtrack in real time. When you
 walk into a room that does not exist yet, play pauses while the agent writes it.
 
@@ -123,9 +128,10 @@ you, shows previews of each change, and applies them as one History step. When a
 Gemini key is configured under **Images** in **AI settings**, the agent can also generate and trace
 real AGI pictures with 2.5D depth priority and slice VIEW cels automatically, alongside reference art
 and cel-sheet tools in the editors. Requests go from your browser straight to your provider and are
-billed to your account; each task has a budget you can change. A task that stops, fails or is left
-by a closed page keeps its work, ready to continue. [Building with AI](docs/ai.md) covers
-templates, reviews, budgets and privacy.
+billed to your account; each task has a budget you can change. A task that stops or fails keeps its
+work, ready to continue, and a task in a game's Agent also survives a closed page. Keep the page open
+while **Create with AI** or a new room is being made; the browser asks before you leave it.
+[Building with AI](docs/ai.md) covers templates, reviews, budgets and privacy.
 
 ## Save and share
 
@@ -139,10 +145,10 @@ where you left off.
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Project file**                     | A private backup ZIP of your last update and editable drafts, with available chats, images, sources, world notes, tests, map, history, saves and autosave. Check the backup report for limitations.        |
 | **Playable game**                    | The one to share: a ZIP of standard Sierra AGI files to play in original Sierra interpreters or modern engines, with automatic detection and one-click Agent sealing if any exit leads to an unbuilt room. |
+| **Source files**                     | The playable game with its LOGIC, words and objects as text, for git and other AGI tools.                                                                                                                  |
 
-Downloads are named after the game. Either ZIP opens again with **Add game**, in any browser, with AI
-rooms off until you turn them on. The playable ZIP leaves out private drafts. Open a Project file to
-keep editing them before your next update.
+Downloads are named after the game. Each ZIP opens again with **Add game**, in any browser, with AI
+rooms off until you turn them on. Only the Project file holds your drafts, for you to go on with.
 
 ## Thirty years later
 
@@ -178,7 +184,9 @@ interpreters' machine code was read, and often run with controlled inputs. That 
 2.089 to 3.002.149, the Amiga and the Apple IIgs. Each finding is written down with its evidence and
 held in place by a test. Some gaps remain: the fidelity notes'
 [coverage table](docs/fidelity.md#coverage) lists the evidence behind each aspect and what is still
-missing. Full-game walkthroughs of thirteen games replay keystroke by keystroke.
+missing. The evidence so far comes from the original programs and from comparisons under the MAME
+emulator; nothing has been measured on the original machines yet. Full-game walkthroughs of thirteen
+games replay keystroke by keystroke.
 [Interpreter compatibility](docs/fidelity.md) tells the whole story.
 
 The engine is a TypeScript AGI interpreter with no runtime dependencies. It reads AGI v2 and v3
@@ -195,9 +203,10 @@ assembler and resource checks validate everything it writes. A model mistake tha
 every check.
 
 `npm run check` is the gate: typecheckers, linters, structural rules, the engine and app tests and
-the stored evals. CI adds Playwright in Chromium and WebKit. [Contributing](CONTRIBUTING.md) maps
-the code and explains each check. The [LOGIC language server](docs/editor-setup.md) gives any LSP
-editor the same code intelligence as the LOGIC editor.
+the stored evals. CI adds Playwright in Chromium and WebKit. [Architecture](docs/architecture.md)
+maps the code, and [Contributing](CONTRIBUTING.md) explains each check. The
+[LOGIC language server](docs/editor-setup.md) gives any LSP editor the same code intelligence as the
+LOGIC editor.
 
 ## Run it yourself
 

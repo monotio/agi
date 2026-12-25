@@ -198,6 +198,8 @@ export interface RoomMap {
   readonly layoutVersion: Ref<number>;
   openMap(options?: { experience?: MapExperience }): void;
   closeMap(): void;
+  /** Another page opens the game: store the map, and read it again when the game is back here. */
+  handOver(): void;
   select(room: number | undefined): void;
   positionFor(room: number): { x: number; y: number };
   /** Move during a drag: in-memory only; moveNode commits. */
@@ -230,6 +232,8 @@ export interface RoomMap {
   retryPlanSave(): Promise<void>;
   /** Room a map-triggered build is authoring, if any. */
   readonly buildingRoom: Ref<number | undefined>;
+  /** That build is paused: its card offers Continue and Discard, over the map or the workspace. */
+  readonly buildWaits: ComputedRef<boolean>;
   setBuilding(room: number | undefined): void;
   /** Author one planned room's resources just-in-time from the map. */
   buildPlannedRoom(room: number): Promise<void>;
@@ -284,6 +288,9 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   const layoutVersion = ref(0);
   const planError = ref("");
   const buildingRoom = ref<number>();
+  const buildWaits = computed(
+    () => buildingRoom.value !== undefined && state.agentTask?.status === "paused",
+  );
   /** Bumped when a map edit changes the plan — the graph re-merges intent. */
   const planVersion = ref(0);
   /**
@@ -803,6 +810,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     }
   }
 
+  function handOver(): void {
+    drainJournal();
+    flushLoaded();
+    // Without its target the map stores nothing more, and loadFor reads the record anew.
+    loadedKey = "";
+  }
+
   /** The game left the slot: persist, then release the in-memory map. */
   function unload(): void {
     drainJournal();
@@ -1174,22 +1188,24 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     deps.resumeEngine("map");
     if (walkthroughPauseOwned && state.walkthrough.status === "paused") deps.resumeWalkthrough();
     walkthroughPauseOwned = false;
-    if (buildingRoom.value !== undefined) {
-      buildBubble = true;
-      const feedStartSeq = state.agentLog[buildFeedStart]?.seq;
-      state.powerUp = {
-        mode: "room",
-        messages: deps.getSession()?.getMessages() ?? [],
-        open: true,
-        needsConfig: false,
-        busy: true,
-        feedStart: buildFeedStart,
-        ...(feedStartSeq !== undefined ? { feedStartSeq } : {}),
-        reply: "",
-        room: buildingRoom.value,
-        error: "",
-      };
-    }
+    if (buildingRoom.value !== undefined && !buildWaits.value) showBubble(buildingRoom.value);
+  }
+
+  function showBubble(room: number): void {
+    buildBubble = true;
+    const feedStartSeq = state.agentLog[buildFeedStart]?.seq;
+    state.powerUp = {
+      mode: "room",
+      messages: deps.getSession()?.getMessages() ?? [],
+      open: true,
+      needsConfig: false,
+      busy: true,
+      feedStart: buildFeedStart,
+      ...(feedStartSeq !== undefined ? { feedStartSeq } : {}),
+      reply: "",
+      room,
+      error: "",
+    };
   }
 
   function select(room: number | undefined): void {
@@ -1240,18 +1256,27 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       await deps.buildRoomFromMap(room, from, noteIntentFor(room), exitName);
     } catch (error) {
       planError.value = String(error);
+      // The card is gone with the build, and the closed map cannot say why.
+      if (!open.value && !buildBubble && buildingRoom.value === room) showBubble(room);
     } finally {
+      settleBubble(room);
       buildingRoom.value = undefined;
-      if (buildBubble && state.powerUp.mode === "room" && state.powerUp.room === room) {
-        // The bubble stood in for the closed map's progress: settle it —
-        // a landed build hands control back; a failed one keeps its error.
-        state.powerUp.busy = false;
-        if (planError.value) state.powerUp.error = planError.value;
-        else state.powerUp.open = false;
-      }
-      buildBubble = false;
     }
   }
+
+  /**
+   * The bubble stood in for the closed map's progress. A landed build hands control back, a failed
+   * one keeps its error, and the card of a paused one takes over.
+   */
+  function settleBubble(room: number): void {
+    if (buildBubble && state.powerUp.mode === "room" && state.powerUp.room === room) {
+      state.powerUp.busy = false;
+      if (planError.value) state.powerUp.error = planError.value;
+      else state.powerUp.open = false;
+    }
+    buildBubble = false;
+  }
+  watch(buildWaits, (waits) => waits && settleBubble(state.powerUp.room));
 
   /**
    * Apply a draft mutation through the shared validator. Edits fork the
@@ -1518,6 +1543,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     },
     observeFrame,
     exportSidecar,
+    handOver,
     retrySave,
     storedSidecar,
     planError,
@@ -1525,6 +1551,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     planSaveError,
     retryPlanSave,
     buildingRoom,
+    buildWaits,
     planAvailable,
     canPlan,
     setBuilding,

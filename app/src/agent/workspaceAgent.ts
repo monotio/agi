@@ -1,6 +1,7 @@
 import { gameTestsNeedCreatorReview } from "../../../src/agent/gameTestReview.ts";
 import { sameGameTestDefinition } from "../../../src/agent/gameTestComparison.ts";
 import { finishReport, withFinishReport } from "../../../src/agent/finishReport.ts";
+import { IMAGE_GEN_TOOL_NAMES } from "../../../src/agent/imageGenTools.ts";
 import {
   agentTestReview,
   mergeAgentTestChanges,
@@ -59,6 +60,7 @@ import { createProjectAgentDriver, PROJECT_AGENT_TOOLS } from "./projectAgentToo
 import {
   ASK_TOOLS,
   finishAfterFailures,
+  readDiagnostic,
   validateAgentHandover,
   validateAgentGameHandover,
   withImageGen,
@@ -88,7 +90,8 @@ import {
 } from "../../../src/authoring/projectWorkspace.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import { ProjectDraft } from "../../../src/authoring/projectDraft.ts";
-import { validateToolArguments } from "../../../src/agent/schemaValidate.ts";
+import { prepareToolArguments } from "../../../src/agent/schemaValidate.ts";
+import { projectToolResult } from "../../../src/agent/toolTransport.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import type { ImageCel } from "../../../src/creative/imageOperations.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
@@ -237,7 +240,9 @@ export type ConversationSession = Pick<
   | "undo"
   | "workingSnapshot"
 > &
-  Partial<Pick<ProjectSession, "draftClashes" | "projectId" | "lifetime" | "ready">>;
+  Partial<
+    Pick<ProjectSession, "beforeHandOver" | "draftClashes" | "projectId" | "lifetime" | "ready">
+  >;
 interface Options {
   readonly session: ConversationSession;
   /** Where unfinished tasks are stored; without it they last as long as the page. */
@@ -266,12 +271,23 @@ function conversation(
   if (config.provider === "stub") return stubConversation(transcript);
   return createLlmConversation({ config, transcript, run, catalog, sessionId });
 }
-/** Offline authoring uses real validation and admission, with a deterministic resource edit. */
+/** The numbers read_project_context names for one kind of document, as in "logic:0-3,7; words". */
+function namedNumbers(message: string, kind: "logic" | "picture"): number[] {
+  const ranges = new RegExp(`\\b${kind}:([\\d,-]+)`).exec(message)?.[1]?.split(",") ?? [];
+  return ranges.flatMap((range) => {
+    const [first = 0, last = first] = range.split("-").map(Number);
+    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  });
+}
+/**
+ * Offline authoring uses real validation and admission, with a deterministic resource edit. It
+ * reads the messages of its tools, as a model does: a long field in the details is only counted.
+ */
 function stubConversation(initial: unknown[]): UnifiedConversation {
   const transcript = [...initial];
   let step = 0;
   let prompt = "";
-  let context: Record<string, unknown> = {};
+  let projectContext = "";
   let selected: UnifiedConversation | undefined;
   return {
     setAvailableTools() {},
@@ -301,7 +317,7 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
       if (selected) return selected.appendToolResults(results);
       for (const entry of results) {
         transcript.push({ role: "assistant", text: JSON.stringify(entry) });
-        if (entry.result.details?.["documents"]) context = entry.result.details;
+        if (entry.result.details?.["documents"]) projectContext = entry.result.message ?? "";
       }
     },
     async complete() {
@@ -333,24 +349,23 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
         return { text, toolCalls: [] };
       }
       if (step++ === 0) {
-        const docs = context["documents"] as { key: string }[] | undefined;
-        const picture = docs?.find((d) => d.key.startsWith("picture:"))?.key;
-        const room = /Current room (\d+)/.exec(prompt)?.[1];
-        const logic =
-          docs?.find((d) => d.key === `logic:${room}`)?.key ??
-          docs?.find((d) => d.key.startsWith("logic:") && d.key !== "logic:0")?.key;
-        if (!picture || !logic) return { text: "The project is ready for a task.", toolCalls: [] };
+        const [picture] = namedNumbers(projectContext, "picture");
+        const logics = namedNumbers(projectContext, "logic");
+        const room = Number(/Current room (\d+)/.exec(prompt)?.[1]);
+        const logic = logics.includes(room) ? room : logics.find((num) => num !== 0);
+        if (picture === undefined || logic === undefined)
+          return { text: "The project is ready for a task.", toolCalls: [] };
         return {
           toolCalls: [
             {
               id: "logic",
               name: "read_document",
-              input: { key: logic, offset: null, limit: null },
+              input: { key: `logic:${logic}`, offset: null, limit: null },
             },
             {
               id: "picture",
               name: "read_document",
-              input: { key: picture, offset: null, limit: null },
+              input: { key: `picture:${picture}`, offset: null, limit: null },
             },
             ...(prompt.includes("look at sign")
               ? [
@@ -381,7 +396,9 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
           const key = String(r.details!["key"]);
           const bytes =
             r.details!["kind"] === "bytes"
-              ? Uint8Array.from(atob(String(r.details!["base64"])), (char) => char.charCodeAt(0))
+              ? Uint8Array.from(atob(/\): ([\w+/=]*)/.exec(r.message ?? "")![1]!), (char) =>
+                  char.charCodeAt(0),
+                )
               : undefined;
           const text =
             bytes && key.startsWith("logic:")
@@ -434,6 +451,10 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
       return selected?.getTranscript() ?? structuredClone(transcript);
     },
   };
+}
+function replyCount(transcript: readonly unknown[] | null): number {
+  return (transcript ?? []).filter((entry) => (entry as { role?: string }).role === "assistant")
+    .length;
 }
 /** `turnContext` is missing for a task from an earlier page; the panel then gives its own. */
 type WaitingTask = PausedTask & {
@@ -592,10 +613,19 @@ export function createWorkspaceAgent(options: Options) {
     for (const observer of observers) observer();
   };
   const id = () => `chat-${Date.now()}-${++sequence}`;
+  // A closed session saved its chats first, and a tab that opens the game has them from there.
   const save = async () => {
     syncTasks();
-    await session.saveChats(store);
+    if (!session.closed) await session.saveChats(store);
     notify();
+  };
+  const flush = async () => {
+    if (!session.closed) await session.flush();
+  };
+  const saveFailed = (cause: unknown) => {
+    if (session.closed) return;
+    chatSaveError = "Saving the conversation failed. Retry save.";
+    progress.push(cause instanceof Error ? cause.message : String(cause));
   };
   function syntheticUserEntry(provider: string, text: string) {
     if (provider === "stub") return { role: "user", text };
@@ -642,10 +672,9 @@ export function createWorkspaceAgent(options: Options) {
       notify();
     }
     void save()
-      .then(() => session.flush())
+      .then(flush)
       .catch((cause) => {
-        chatSaveError = "Saving the conversation failed. Retry save.";
-        progress.push(cause instanceof Error ? cause.message : String(cause));
+        saveFailed(cause);
         notify();
       });
     return chat;
@@ -662,23 +691,26 @@ export function createWorkspaceAgent(options: Options) {
   async function saveMessages(): Promise<void> {
     try {
       await save();
-      await session.flush();
+      await flush();
       chatSaveError = "";
     } catch (cause) {
-      chatSaveError = "Saving the conversation failed. Retry save.";
-      progress.push(cause instanceof Error ? cause.message : String(cause));
+      saveFailed(cause);
       notify();
     }
   }
+  /** Leaving the game ends the task here and keeps its record for the next visit. */
+  function leaveGame(keep = false): Promise<boolean> | undefined {
+    activeRun?.setAside();
+    return tasks?.close(driving, keep);
+  }
+  session.beforeHandOver?.(() => leaveGame(true));
   let closing = false;
   session.subscribe(() => {
     undone = undefined;
     if (session.closed) {
       if (closing) return;
       closing = true;
-      // Leaving the game ends the task here and keeps its record for the next visit.
-      activeRun?.setAside();
-      tasks?.close(driving);
+      void leaveGame();
     } else {
       syncTasks();
       tasks?.follow();
@@ -763,7 +795,7 @@ export function createWorkspaceAgent(options: Options) {
       const changes = approving
         .changes()
         .filter((change) => keys === undefined || keys.includes(change.key));
-      if (changes.length === 0) throw new Error("Select a change to approve.");
+      if (changes.length === 0) throw new Error("Select a change to apply.");
       // An unsaved edit that cannot be combined with a change would have to wait for a choice.
       // Apply asks first, and an automatic Apply leaves the review pending with the reason.
       const clashing = approval.chooseAfterwards ? [] : (session.draftClashes?.(changes) ?? []);
@@ -915,7 +947,7 @@ export function createWorkspaceAgent(options: Options) {
           );
         break;
       }
-      if (!result) throw new Error("The project changed again. Retry approval.");
+      if (!result) throw new Error("The project changed again. Choose Apply again.");
       const commit = ownedCommit;
       const chat = store.chats.find((chat) => chat.id === approving.chatId)!;
       chat.messages = chat.messages.map((message) =>
@@ -1027,7 +1059,13 @@ export function createWorkspaceAgent(options: Options) {
     action(chat, "interruption", {
       outcome: cause instanceof LlmRefusalError ? "refused" : "interrupted",
       ...(cause instanceof ProviderRequestError ? { kind: cause.kind } : {}),
-      error: cause instanceof Error ? cause.message : String(cause),
+      // A refusal can quote the half answer, which must not go back to the model.
+      error:
+        cause instanceof LlmRefusalError
+          ? "The model declined the request."
+          : cause instanceof Error
+            ? cause.message
+            : String(cause),
       ...outcome,
     });
   }
@@ -1065,6 +1103,9 @@ export function createWorkspaceAgent(options: Options) {
     if (workspace) notice = describeWorkspaceDefects(workspace.defects);
     let staged: ReturnType<ReturnType<typeof captureAgentWorkspace>["openToolState"]> | undefined;
     let inspection: ReturnType<typeof createProjectInspection> | undefined;
+    // What the task's tools remember between calls; every new tool state starts empty.
+    const diagnostics = new Map<string, AgentToolResult>();
+    const refusedViews = new Map<number, string>();
     function editWorkspace() {
       if (!workspace) throw new Error("Editing is unavailable during inspection.");
       return workspace;
@@ -1077,6 +1118,13 @@ export function createWorkspaceAgent(options: Options) {
     // the agent withdrew its changes after that failure.
     let stopFailure: string | undefined;
     let withdrew = false;
+    // Why a picture or view has no generated image, until a message has said it.
+    const imageNotices = new Map<string, string>();
+    function takeImageNotices(): string[] {
+      const lines = [...new Set(imageNotices.values())];
+      imageNotices.clear();
+      return lines;
+    }
     let scene: Awaited<ReturnType<typeof selectionScene>> = {};
     let selection = readOnly
       ? undefined
@@ -1453,6 +1501,14 @@ export function createWorkspaceAgent(options: Options) {
             withChanges(workspace.documents(), withStagedNotes([])),
           );
         }
+      // Claude's client takes back a declined request. Without one reply to the task, its
+      // conversation no longer holds what was asked, so another model gets the request anew.
+      if (
+        cause instanceof LlmRefusalError &&
+        config.provider === "anthropic" &&
+        replyCount(transcript) === replyCount(chat.transcript)
+      )
+        transcript = null;
       return taskAt(transcript, changes);
     }
     let handedOver = false;
@@ -1478,12 +1534,13 @@ export function createWorkspaceAgent(options: Options) {
       return validatedHandover.proposal;
     }
     function openNativeToolState(tool: string) {
-      if (driver.pending() && tool !== "read_diagnostic") {
+      if (driver.pending()) {
         const proposal = stagedProposal();
         if (ASK_TOOLS.includes(tool)) return handoverState(proposal);
         openWorkspace(proposal.documents(), proposal.label);
       }
       staged ??= editWorkspace().openToolState();
+      Object.assign(staged.state, { refusedViews });
       staged.state.readCommittedTests = () => session.model.capture().read("tests")?.content;
       staged.state.finishTestsBase = base.read("tests")?.content ?? null;
       return staged.state;
@@ -1529,6 +1586,7 @@ export function createWorkspaceAgent(options: Options) {
         },
         text: [
           withFinishReport(finishStatus, finishLines, text || proposal.label, "\n\n"),
+          ...takeImageNotices(),
           selectionReview,
         ]
           .filter(Boolean)
@@ -1690,7 +1748,7 @@ export function createWorkspaceAgent(options: Options) {
           ? (configuredImageModelLabel(readStoredAiSettings()) ?? "configured image model")
           : null;
         const imageNote = imageGenerationPromptNote(imageModelLabel);
-        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator. Include concise progress notes with your next tool call while work remains. Finish testReasons give each red test, and each existing test you changed or deleted, a reason. Never weaken or delete a test on your own to make it pass: fix the game, or leave it red and say why. When the creator asks to change or delete a test, make that change; review shows it on its own line and the creator's Apply approves it."}${imageNote ? ` ${imageNote}` : ""} Write concise progress notes between tools. ${gameNotesBlock(typeof currentNotes === "string" ? currentNotes : "")}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}${resumed}\nRequest:\n${[
+        const prompt = `${readOnly ? "Answer questions about this game using read-only tools and concise hints." : "You are the game's agent. Answer questions directly; edit when the user requests a change. Attached context identifies the current focus and does not restrict the resources you may inspect or change. Edit any resource through one coordinated change set. Read exact documents, retain existing ids and references, and use propose_changes for the final complete set. Whole-game tools stage edits. Call finish when the task is complete; repair a rejected handover before finishing. A successful finish ends the tool batch and hands the validated changes to the creator."}${imageNote ? ` ${imageNote}` : ""} While work remains, include concise progress notes with your next tool call. ${gameNotesBlock(typeof currentNotes === "string" ? currentNotes : "")}\nAttached context:\n${context}\n${sendReference ? reference.text : ""}${revised}${resumed}\nRequest:\n${[
           instruction,
           ...chat.messages.flatMap((message) =>
             message.taskId === request.id && message.delivery === "received" ? [message.text] : [],
@@ -1759,6 +1817,7 @@ export function createWorkspaceAgent(options: Options) {
             await run.checkpoint(false);
             assertLive();
             let result: AgentToolResult;
+            let input = call.input;
             let finishedProposal: ProjectProposal | undefined;
             let documentRead: Readonly<Record<string, ProjectContent>> | undefined;
             let nativeState: ReturnType<typeof openNativeToolState> | undefined;
@@ -1768,16 +1827,18 @@ export function createWorkspaceAgent(options: Options) {
               const definition = WORKSPACE_AGENT_TOOLS.find((tool) => tool.name === call.name);
               if (!definition || !allowedTools.includes(call.name))
                 throw new Error("This tool is unavailable.");
-              const problems = validateToolArguments(definition.parameters, call.input);
-              if (problems.length) throw new Error(problems.join(" "));
+              const prepared = prepareToolArguments(definition.parameters, call.input);
+              if (prepared.problems) throw new Error(prepared.problems);
+              input = prepared.args;
               const waiting = call.name === "finish" ? finishAfterFailures(failed) : undefined;
               if (waiting) throw new Error(waiting);
-              if (readOnly && PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
-                if (call.name === "read_document" && call.input["key"] === "world")
+              if (call.name === "read_diagnostic") result = readDiagnostic(diagnostics, input);
+              else if (readOnly && PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
+                if (call.name === "read_document" && input["key"] === "world")
                   throw new Error(
                     "Creator intent is unavailable in Ask. Inspect game resources instead.",
                   );
-                result = driver.execute(call.name, call.input);
+                result = driver.execute(call.name, input);
                 if (call.name === "read_document" || call.name === "read_project_context")
                   result = {
                     ...result,
@@ -1808,7 +1869,7 @@ export function createWorkspaceAgent(options: Options) {
                     );
                   }
                 }
-                result = await inspection!.execute(call.name, call.input, {
+                result = await inspection!.execute(call.name, input, {
                   ...runtime,
                   references,
                   allowedTools,
@@ -1831,14 +1892,14 @@ export function createWorkspaceAgent(options: Options) {
                 const changes = proposeNames({
                   documents: candidate.documents(),
                   profile: PROFILES[profileId]!,
-                  names: call.input["names"] as Parameters<typeof proposeNames>[0]["names"],
+                  names: input["names"] as Parameters<typeof proposeNames>[0]["names"],
                 });
                 stageChanges("Name game parts", candidate, changes);
                 forceReview = true;
                 result = {
                   success: true,
                   message: "Names and their evidence are ready for review.",
-                  details: { names: call.input["names"] },
+                  details: { names: input["names"] },
                 };
               } else if (SELECTION_TOOL_NAMES.includes(call.name)) {
                 const proposal = stagedProposal();
@@ -1849,7 +1910,7 @@ export function createWorkspaceAgent(options: Options) {
                   PROFILES[profileId]!,
                   scene,
                 );
-                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
+                result = await executeAgentToolAsync(nativeState, call.name, input, {
                   ...runtime,
                   references,
                   readOnly,
@@ -1878,7 +1939,7 @@ export function createWorkspaceAgent(options: Options) {
                 stagedNotes =
                   [
                     ...new Set(
-                      String(call.input["text"])
+                      String(input["text"])
                         .split("\n")
                         .map((line) => line.trim())
                         .filter(Boolean),
@@ -1896,23 +1957,23 @@ export function createWorkspaceAgent(options: Options) {
                 assertLive();
                 const candidate = stagedProposal();
                 const documents = candidate.documents();
-                const image = operations.readProjectImage(documents, String(call.input["image"]));
-                const target = String(call.input["target"]);
+                const image = operations.readProjectImage(documents, String(input["image"]));
+                const target = String(input["target"]);
                 const changes =
                   call.name === "trace_an_image"
                     ? operations.traceImageChanges(
                         documents,
                         target,
                         image,
-                        Number(call.input["opacity"]),
+                        Number(input["opacity"]),
                       )
                     : operations.makeCelsChanges(
                         documents,
                         target,
                         image,
-                        call.input["frames"] === null
+                        input["frames"] === null
                           ? operations.suggestImageCels(image)
-                          : (call.input["frames"] as ImageCel[]),
+                          : (input["frames"] as ImageCel[]),
                         PROFILES[profileId]!,
                         undefined,
                         undefined,
@@ -1927,7 +1988,7 @@ export function createWorkspaceAgent(options: Options) {
               } else if (PROJECT_AGENT_TOOLS.some((tool) => tool.name === call.name)) {
                 result = driver.execute(
                   call.name,
-                  call.input,
+                  input,
                   followupPhase !== "none" ||
                     staged ||
                     stagedNotes !== undefined ||
@@ -1961,14 +2022,13 @@ export function createWorkspaceAgent(options: Options) {
                     : undefined,
                 );
                 if (result.success && call.name === "propose_changes")
-                  for (const change of call.input["changes"] as ProjectChange[])
-                    touched.add(change.key);
+                  for (const change of input["changes"] as ProjectChange[]) touched.add(change.key);
               } else if (call.name === "finish" || call.name === "run_game_tests") {
                 const candidate = stagedProposal();
                 result =
                   call.name === "finish" && !hasHandoverDocuments(candidate)
                     ? { success: true, message: "Finished without document changes." }
-                    : await executeAgentToolAsync(handoverState(candidate), call.name, call.input, {
+                    : await executeAgentToolAsync(handoverState(candidate), call.name, input, {
                         ...runtime,
                         references,
                         readOnly,
@@ -1977,7 +2037,7 @@ export function createWorkspaceAgent(options: Options) {
                 if (call.name === "finish" && result.success) finishedProposal = candidate;
               } else {
                 nativeState = openNativeToolState(call.name);
-                result = await executeAgentToolAsync(nativeState, call.name, call.input, {
+                result = await executeAgentToolAsync(nativeState, call.name, input, {
                   ...runtime,
                   references,
                   imageGenerator,
@@ -2027,7 +2087,7 @@ export function createWorkspaceAgent(options: Options) {
                 acceptingSteps = false;
                 notify();
                 try {
-                  await offer(stagedProposal(), String(call.input["label"]));
+                  await offer(stagedProposal(), String(input["label"]));
                 } finally {
                   acceptingSteps = true;
                   notify();
@@ -2070,13 +2130,20 @@ export function createWorkspaceAgent(options: Options) {
               if (followupPhase === "reading") followupPhase = "editing";
               if (!result.success) hadFollowupFailure = true;
             }
+            if (IMAGE_GEN_TOOL_NAMES.includes(call.name)) {
+              const target = `${call.name}:${String(input["room"] ?? input["num"])}`;
+              const notice = result.details?.["imageNotice"];
+              if (typeof notice === "string") imageNotices.set(target, notice);
+              else if (result.success) imageNotices.delete(target);
+            }
             if (!result.success) {
               // A red test run is evidence for the model, not why the turn stopped.
               const redTests =
                 result.details?.["gameTestsFailed"] ||
                 (call.name === "run_game_tests" && result.details?.["gameTests"]);
               if (!redTests && !batchFailed) {
-                stopFailure = result.error;
+                // The first line names the mistake; the rest tells the model how to repair it.
+                stopFailure = result.error?.split("\n")[0];
                 withdrew = false;
                 batchFailed = true;
               }
@@ -2088,7 +2155,7 @@ export function createWorkspaceAgent(options: Options) {
               progress.push(result.message);
               notify();
             }
-            const resourceKeys = inspectedResourceKeys(call.name, call.input, result);
+            const resourceKeys = inspectedResourceKeys(call.name, input, result);
             if (resourceKeys.length) {
               let documents: Readonly<Record<string, ProjectContent>>;
               let dependencies: Readonly<Record<string, ProjectContent>>;
@@ -2119,7 +2186,7 @@ export function createWorkspaceAgent(options: Options) {
               }
             }
             run.recordTool(call.name, call.input, result, base.revision);
-            results.push({ toolCallId: call.id, result });
+            results.push({ toolCallId: call.id, result: projectToolResult(result, diagnostics) });
           }
           keepFollowupAnswer(turn, batchFailed);
           if (results.length) provider.appendToolResults(results);
@@ -2276,7 +2343,10 @@ export function createWorkspaceAgent(options: Options) {
                 }
               : {}),
             ...reply,
-            text: withFinishReport(finishStatus, finishLines, reply.text, "\n"),
+            text: [
+              withFinishReport(finishStatus, finishLines, reply.text, "\n"),
+              ...takeImageNotices(),
+            ].join("\n\n"),
           });
         }
       }, from?.spend);
@@ -2362,8 +2432,7 @@ export function createWorkspaceAgent(options: Options) {
         }
       } catch (cause) {
         if (!readOnly) failedSave = { cause };
-        chatSaveError = "Saving the conversation failed. Retry save.";
-        progress.push(cause instanceof Error ? cause.message : String(cause));
+        saveFailed(cause);
       } finally {
         activeRun = null;
         activeRequest = null;
@@ -2377,10 +2446,15 @@ export function createWorkspaceAgent(options: Options) {
     return store.chats.find((chat) => chat.id === store.active)!;
   }
   const isPaused = () => activeRun?.snapshot().status === "paused";
-  /** Whether a paused edit task would go on with AI settings that are no longer the saved ones. */
+  /**
+   * Whether a paused edit task would go on with AI settings that are no longer the saved ones.
+   * A question goes on as it began, unless its key was removed.
+   */
   function settingsChanged(): boolean {
-    if (!runConfig || activeRequest?.capability !== "edit") return false;
+    if (!runConfig) return false;
     const now = options.config();
+    if (activeRequest?.capability !== "edit")
+      return !!runConfig.apiKey.trim() && !now.apiKey.trim();
     return (["provider", "model", "apiKey", "effort"] as const).some(
       (name) => now[name] !== runConfig![name],
     );
@@ -2447,6 +2521,20 @@ export function createWorkspaceAgent(options: Options) {
     void tasks?.save(taskId, taskContent(chat.id, moved.task));
     return { chat, waiting: moved };
   }
+  /**
+   * The model in use declined the task before its first reply. It would decline that request
+   * again, so a different message is a task of its own.
+   */
+  function declinedAtOnce({ pause, task }: WaitingTask): boolean {
+    const { provider, model } = options.config();
+    return (
+      pause.kind === "refused" &&
+      !task.transcript &&
+      !task.changes.length &&
+      task.provider === provider &&
+      task.model === model
+    );
+  }
   /** Start a task, or let a message join the one that waits in this chat. */
   async function begin(start: TaskStart): Promise<string> {
     if (restoring) await restoring;
@@ -2463,6 +2551,9 @@ export function createWorkspaceAgent(options: Options) {
       // A question changes nothing, so it leaves the task alone and gets a chat of its own.
       chat = newChat();
       await drive(chat, start);
+    } else if (declinedAtOnce(waiting)) {
+      await discardWaiting(chat, waiting);
+      if (!unfinished.has(chat.id)) await drive(chat, start);
     } else {
       queueStep(chat, waiting.task.request.id, start.instruction);
       // At the budget the message waits too: only Continue spends more.
@@ -2508,11 +2599,10 @@ export function createWorkspaceAgent(options: Options) {
         ),
       );
       await save();
-      await session.flush();
+      await flush();
       chatSaveError = "";
     } catch (cause) {
-      chatSaveError = "Saving the conversation failed. Retry save.";
-      progress.push(cause instanceof Error ? cause.message : String(cause));
+      saveFailed(cause);
     } finally {
       applying = false;
       notify();
@@ -2785,11 +2875,10 @@ export function createWorkspaceAgent(options: Options) {
       notify();
       try {
         await save();
-        await session.flush();
+        await flush();
         chatSaveError = "";
       } catch (cause) {
-        chatSaveError = "Saving the conversation failed. Retry save.";
-        progress.push(String(cause));
+        saveFailed(cause);
         throw new Error(chatSaveError, { cause });
       } finally {
         applying = false;

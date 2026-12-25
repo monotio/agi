@@ -2,7 +2,7 @@ import type { Page, Locator } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import {
   isolateStorage,
-  openLibraryActions,
+  editFromCard,
   savedGameCard,
   workspaceUpdated,
   textHook,
@@ -19,8 +19,7 @@ async function start(page: Page, onHome?: () => Promise<void>): Promise<void> {
   });
   await page.reload();
   await onHome?.();
-  await openLibraryActions(page, savedGameCard(page, "Sunny clearing"));
-  await page.getByTestId("edit-library-game").click();
+  await editFromCard(page, savedGameCard(page, "Sunny clearing"));
   await expect(page.getByTestId("workspace-context")).toBeVisible();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 }
@@ -170,7 +169,7 @@ for (const [width, height] of [
       .getByRole("group", { name: "Destination room", exact: true })
       .getByRole("button", { name: /Moonlit grove/ })
       .click();
-    await form.getByRole("button", { name: "and arrive here", exact: true }).click();
+    await form.getByRole("button", { name: "Hero arrives here", exact: true }).click();
     await expect(overlay).toBeVisible();
     await expect(overlay.getByRole("img", { name: "Destination room", exact: true })).toBeVisible();
     await overlay.focus();
@@ -458,7 +457,7 @@ test.describe(() => {
         .getByRole("group", { name: "Destination room", exact: true })
         .getByRole("button", { name: /Moonlit grove/ })
         .click();
-      for (const label of ["Drag the box on the game", "and arrive here"]) {
+      for (const label of ["Drag the box on the game", "Hero arrives here"]) {
         await form.getByRole("button", { name: label, exact: true }).click();
         await expect(overlay).toBeVisible();
         await expect.poll(amount).toBe(0);

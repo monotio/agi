@@ -40,7 +40,11 @@ import { RULE_EDIT_BLOCKERS } from "../../../src/studio/rules/logicDocument.ts";
 import type { FlagRef, RuleBox, RuleModel } from "../../../src/studio/rules/ruleModel.ts";
 import { roomExitContracts, type ExitContract } from "../../../src/studio/rules/ruleUsage.ts";
 import type { Point } from "../../../src/studio/shapes.ts";
-import { walkableMask, type WalkableInput } from "../../../src/runtime/walkable.ts";
+import {
+  doorWithinReach,
+  walkableMask,
+  type WalkableInput,
+} from "../../../src/runtime/walkable.ts";
 import type { StudioRoomSource } from "../world/studioSource.ts";
 import { runRouteInWorker, type RouteRunner } from "./routeRunner.ts";
 import { rectFrom } from "./studioTools.ts";
@@ -314,7 +318,8 @@ export function useStudioWalk(options: StudioWalkOptions) {
   const ruleIds = (): string[] => logic.rules.value.map((entry) => entry.rule.id);
 
   /** Add a door box over `box` (screen cells) leading to the default room. */
-  function addDoor(box: RuleBox): boolean {
+  function addDoor(drawn: RuleBox): boolean {
+    const box = doorWithinReach(drawn, walkInput.value);
     const id = freshRuleId(ruleIds(), "door");
     const destination = defaultDestination();
     const added = edit(
@@ -429,7 +434,8 @@ export function useStudioWalk(options: StudioWalkOptions) {
   function moveDoor(id: string, box: RuleBox): boolean {
     const door = storedDoors.value.find((candidate) => candidate.id === id);
     if (!door) return false;
-    const stored = toStored(box, door.item, options.savedPicture(), options.shownPicture());
+    const shown = doorWithinReach(box, walkInput.value);
+    const stored = toStored(shown, door.item, options.savedPicture(), options.shownPicture());
     return update(id, { box: stored }, undefined, "Move a door box", "Moved the door box.");
   }
 

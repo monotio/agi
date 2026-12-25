@@ -306,6 +306,52 @@ test("Play's room entry runs and is saved under a pause that lands right after i
 // After Play starts its room fresh on the edited files, the next Create visit
 // edits that same project: admission, sources and boot files all describe the
 // installed image, so the page's next edit, sent against it, lands.
+// Player rule: an Agent kept open from Create pauses Play, but a game that has not begun first
+// shows its first room, or what its first cycle shows, so the player never looks at an empty stage.
+const DRAWN = "increment(v83);assignn(v10,1);load.pic(v10);draw.pic(v10);show.pic();";
+const PICTURE = { "picture:1": "vis 1\nfill 1,1\nend\n" };
+for (const [shows, logic0, room] of [
+  ["its first room", LOGIC_0, 1],
+  ["a title that stays in room 0", `${DRAWN}return;`, 0],
+] as const) {
+  test(`a game that has not begun shows ${shows} before the open Agent holds it`, async (t) => {
+    const first = candidate(`${DRAWN}return;`, "return;", logic0, PICTURE);
+    const { ctx, control } = await created(t, false, true, first);
+    onWorkerMessage(ctx, { type: "projectPlay", id: 9 });
+    onWorkerMessage(ctx, { type: "pause", paused: true, agent: true });
+    for (let poll = 0; poll < 5; poll++) ctx.fns.hostTick();
+    const engine = ctx.run.engine!;
+    assert.deepEqual([engine.vars[0], engine.vars[83]], [room, 1], "one cycle, then it waits");
+    assert.equal(engine.getPresentation().visual[STAMP_PIXEL], 1, "its picture is on the stage");
+    assert.deepEqual([ctx.run.cycle.paused, ctx.run.cycle.cycleCount], [true, 1]);
+    // The timeline replays the cycle under the pause to the same state.
+    onWorkerMessage(ctx, { type: "flush", id: 20 });
+    const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+    assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+    assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(engine));
+  });
+}
+
+test("the open Agent holds a game whose first LOGIC never returns", async (t) => {
+  const first = candidate("return;", "return;", "increment(v83);again:goto again;");
+  const { ctx } = await created(t, false, true, first);
+  onWorkerMessage(ctx, { type: "projectPlay", id: 9 });
+  onWorkerMessage(ctx, { type: "pause", paused: true, agent: true });
+  for (let poll = 0; poll < 5; poll++) ctx.fns.hostTick();
+  assert.deepEqual([ctx.run.engine!.vars[83], ctx.run.cycle.cycleCount], [1, 1]);
+});
+
+test("another pause, or another tab, holds a game that has not begun at its start", async (t) => {
+  for (const other of ["pause", "tab"] as const) {
+    const { ctx } = await created(t, false, true);
+    onWorkerMessage(ctx, { type: "projectPlay", id: 9 });
+    if (other === "tab") onWorkerMessage(ctx, { type: "playOwner", active: false, generation: 1 });
+    onWorkerMessage(ctx, { type: "pause", paused: true, ...(other === "tab" && { agent: true }) });
+    for (let poll = 0; poll < 5; poll++) ctx.fns.hostTick();
+    assert.equal(ctx.run.engine!.coldStart, true, other);
+  }
+});
+
 test("the next Create edit lands after Play started a stamped room fresh", async (t) => {
   const art = (cels: ReturnType<typeof frame>[]) => ({
     "picture:1": "vis 1\nfill 1,1\nend\n",

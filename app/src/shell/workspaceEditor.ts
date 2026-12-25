@@ -11,6 +11,7 @@ import {
   watch,
   type Component,
   type InjectionKey,
+  type Ref,
 } from "vue";
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import type { ResourceRevision } from "../../../src/gameIdentity.ts";
@@ -276,6 +277,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const pendingAdmission = ref(false);
   const retained = ref<string[]>([]);
   const focus = ref(false);
+  /** The creator's last choice of Focus for a PICTURE, while the game is open. */
+  let pictureFocus = false;
   const partsOpen = ref(false);
   const partsScroll = ref(0);
   const history = ref(false);
@@ -304,33 +307,47 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const verticalSplit = ref(50);
   const chosenVerticalSplit = ref(false);
   const horizontalSplit = ref(38);
-  const defaultAxis: "horizontal" | "vertical" =
-    typeof window !== "undefined" && window.innerWidth >= 1200 ? "horizontal" : "vertical";
-  const splitAxis = ref<"horizontal" | "vertical">(defaultAxis);
+  const wide = typeof window !== "undefined" && window.innerWidth >= 1200;
+  /** A tablet held sideways, where the editor stands beside the game as on a laptop. */
+  const tablet =
+    typeof window === "undefined"
+      ? undefined
+      : window.matchMedia?.("(pointer: coarse) and (orientation: landscape)");
+  const sideways = ref(tablet?.matches ?? false);
+  tablet?.addEventListener("change", (event) => (sideways.value = event.matches));
+  const chosenAxis = ref<"horizontal" | "vertical">();
+  const splitAxis = computed(
+    () => chosenAxis.value ?? (wide || sideways.value ? "horizontal" : "vertical"),
+  );
   try {
     const storedAxis = localStorage.getItem("monotio_agi.workspaceSplitAxis");
-    if (storedAxis === "horizontal" || storedAxis === "vertical") splitAxis.value = storedAxis;
+    if (storedAxis === "horizontal" || storedAxis === "vertical") chosenAxis.value = storedAxis;
   } catch {
     /* Keep the default arrangement. */
   }
-  /** Viewport queries the frame layout shares: phones, and the narrow
-      fallback that turns Side by side into Stacked instead of squeezing. */
-  const phoneFrame = ref(false);
-  const narrowFrame = ref(false);
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    const narrow = window.matchMedia("(max-width: 1023px)");
-    const phone = window.matchMedia("(max-width: 600px)");
-    narrowFrame.value = narrow.matches;
-    phoneFrame.value = phone.matches;
-    narrow.addEventListener("change", (event) => (narrowFrame.value = event.matches));
-    phone.addEventListener("change", (event) => (phoneFrame.value = event.matches));
+  /** Whether the window matches a media query, kept up to date. */
+  function matching(media: string): Ref<boolean> {
+    const query = typeof window === "undefined" ? undefined : window.matchMedia?.(media);
+    const matches = ref(query?.matches ?? false);
+    query?.addEventListener("change", (event) => (matches.value = event.matches));
+    return matches;
   }
+  const phoneUpright = matching("(max-width: 600px)");
+  /** A phone, upright or held sideways, shows the editor or the game, one at a time. The width
+      keeps a tablet out whose keyboard shortens its window. workspace.css has the same query. */
+  const phoneFrame = matching("(max-width: 600px), ((max-width: 959px) and (max-height: 440px))");
+  /** Too narrow for Side by side: the frame stacks instead of squeezing. */
+  const narrowFrame = matching("(max-width: 1023px)");
   /** The arrangement the frame actually shows. */
   const stackedLayout = computed(
     () => phoneFrame.value || narrowFrame.value || splitAxis.value === "vertical",
   );
+  /** A part is open beside the game: the parts list stands under the game, not beside it. */
+  const besideGame = computed(
+    () => selected.value !== undefined && !focus.value && !stackedLayout.value,
+  );
   function setSplitAxis(axis: "horizontal" | "vertical"): void {
-    splitAxis.value = axis;
+    chosenAxis.value = axis;
     try {
       localStorage.setItem("monotio_agi.workspaceSplitAxis", axis);
     } catch {
@@ -377,8 +394,9 @@ export function createWorkspaceEditor(engine: EngineApi) {
   function open(key: string, intent: WorkspaceOpenIntent = "open"): void {
     const selectionChanged = selected.value !== key;
     phonePlaytest.value = false;
-    // Focus is a moment, not a setting: opening another part returns to the full layout.
-    if (selectionChanged) focus.value = false;
+    // Focus is a moment, not a setting: opening another part returns to the full layout. Drawing
+    // takes the room Focus gives, so a PICTURE opens as the creator last chose for one.
+    if (selectionChanged) focus.value = pictureFocus && key.startsWith("picture:");
     studioFocusRequest.value =
       intent !== "select-tab" &&
       (selectionChanged || intent === "quick-open") &&
@@ -414,6 +432,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
   function toggleFocus(): void {
     if (selected.value === undefined) return;
     focus.value = !focus.value;
+    if (kind.value === "picture") pictureFocus = focus.value;
     if (focus.value) history.value = false;
   }
   function resize(value: number): void {
@@ -488,7 +507,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     tabs.value = [];
     pendingAdmission.value = false;
     retained.value = [];
-    focus.value = false;
+    focus.value = pictureFocus = false;
     partsOpen.value = false;
     partsScroll.value = 0;
     keysOpen.value = false;
@@ -557,8 +576,10 @@ export function createWorkspaceEditor(engine: EngineApi) {
     frameActions,
     registerFrameActions,
     stackedLayout,
+    besideGame,
     narrowFrame,
     phoneFrame,
+    phoneUpright,
     history,
     openGameDetails,
     contextTarget,

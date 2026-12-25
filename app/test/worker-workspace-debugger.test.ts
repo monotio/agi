@@ -5,14 +5,25 @@ import { createMainProjectAdmission } from "../src/engine/mainProjectAdmission.t
 import { prepareRoomLaunch } from "../src/worker/roomLaunch.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
-import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import {
+  compileProjectDocuments,
+  type ProjectDocumentsCompile,
+} from "../../src/authoring/projectDocuments.ts";
 import { createContainer } from "../../src/container/container.ts";
+import { assembleLogic } from "../../src/logic/assembler.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
+import { derivedLogicSource } from "../src/studio/logic/logicWorkspace.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
 import { sha256Hex } from "../../src/crypto.ts";
-import type { WorkerControl, WorkerInbound, WorkerQueryFn } from "../src/worker/workerProtocol.ts";
+import type {
+  PreviewUpdateOutcome,
+  WorkerControl,
+  WorkerInbound,
+  WorkerQueryFn,
+} from "../src/worker/workerProtocol.ts";
 
-async function main() {
+async function main(native: Readonly<Record<string, Uint8Array>> = {}) {
   const messages: WorkerControl[] = [];
   const ctx = createWorkerContext({
     control: (m) => messages.push(m),
@@ -28,7 +39,7 @@ async function main() {
   };
   const build = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
-    documents,
+    documents: { ...documents, ...native },
     profileId: "2.936",
   });
   const send = (msg: WorkerInbound) => onWorkerMessage(ctx, msg);
@@ -37,7 +48,7 @@ async function main() {
     files: Object.fromEntries(build.files()),
     words: [],
     projectMode: "create",
-    projectDocuments: writeProjectWorkspace(documents),
+    projectDocuments: writeProjectWorkspace({ ...documents, ...native }),
   });
   await ctx.projectLoader.loading;
   ctx.fns.stopTimers();
@@ -49,7 +60,11 @@ async function main() {
   send({
     type: "debugAttach",
     id: 1,
-    sources: { "0": documents["logic:0"], "1": documents["logic:1"], "2": documents["logic:2"] },
+    sources: Object.fromEntries(
+      Object.entries(documents)
+        .filter(([key]) => key.startsWith("logic:") && !native[key])
+        .map(([key, source]) => [key.slice(6), source]),
+    ),
   });
   await ctx.debuggerLoader.loading;
   assert.equal(ctx.run.engine, engine);
@@ -121,6 +136,37 @@ test("MAIN attaches while running, steps calls, edits values and detaches into n
   assert.ok(h.ctx.run.cycle.cycleCount > cycles);
 });
 
+test("a breakpoint stops in a LOGIC that is still original bytes, at the line its editor shows", async () => {
+  const words: [string, number][] = [["lantern", 300]];
+  const native = assembleLogic(
+    'if (said("lantern")) {\n  set(f40);\n}\nassignn(v41, 2);\nreturn;',
+    {
+      dictionary: new Map(words),
+    },
+  ).payload;
+  const h = await main({
+    "logic:1": native,
+    words: buildWordsTok(words.map(([word, id]) => ({ word, id }))),
+  });
+  const shown = derivedLogicSource(native, "2.936", words).source.split("\n");
+  const line = shown.indexOf("assignn(v41, 2);") + 1;
+  assert.ok(line > 0, shown.join("\n"));
+  h.send({
+    type: "debugConfigure",
+    id: 2,
+    epoch: h.last("debugAttached").epoch,
+    revision: 1,
+    breakpoints: [{ id: "native", enabled: true, logic: 1, line, mode: "statement" }],
+  });
+  const [point] = h.last("debugConfigured").breakpoints;
+  assert.ok(point?.binding.bound, JSON.stringify(point));
+  h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
+  const stop = h.last("debugStopped");
+  assert.deepEqual(stop.reasons, [{ kind: "breakpoint", id: "native", hitCount: 1 }]);
+  assert.equal(stop.location?.logic, 1);
+  assert.equal(h.engine.vars[41], 0, "the game stands before the statement");
+});
+
 test("MAIN live admission keeps the stopped build, then rebinds debugging to the admitted source", async () => {
   const h = await main();
   const attached = h.last("debugAttached");
@@ -180,6 +226,118 @@ test("MAIN live admission keeps the stopped build, then rebinds debugging to the
   h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
   assert.equal(h.last("debugStopped").buildId, build.build.identity.buildId);
 });
+
+function admissionFor(h: Awaited<ReturnType<typeof main>>) {
+  let id = 100;
+  return createMainProjectAdmission({
+    ...h.grant,
+    current: () => true,
+    query: (async (type, extra) => {
+      h.send({ type, id: ++id, ...extra } as WorkerInbound);
+      return h.last("previewUpdateResult");
+    }) as WorkerQueryFn,
+  });
+}
+const UPDATES = [
+  ["Update and keep playing", (a, b) => a.admit(b, [], "keep")],
+  ["a change from the Agent", (a, b) => a.admit(b, [])],
+  ["Update and re-enter the room", (a, b) => a.reenter(b, [])],
+  ["Update and restart the room", (a, b) => a.reenter(b, [], { room: 0 })],
+  ["Update and restart the game", (a, b) => a.restart(b, [])],
+] as [
+  string,
+  (
+    admission: ReturnType<typeof createMainProjectAdmission>,
+    build: ProjectDocumentsCompile,
+  ) => Promise<PreviewUpdateOutcome>,
+][];
+
+for (const [way, update] of UPDATES)
+  test(`breakpoints in an edited LOGIC and in one nobody has edited still stop after ${way}`, async (t) => {
+    const native = assembleLogic("assignn(v40, 1);\ncall(2);\nreturn;", {
+      dictionary: new Map(),
+    }).payload;
+    const h = await main({ "logic:1": native });
+    t.after(() => h.ctx.fns.stopTimers());
+    const shown = derivedLogicSource(native, "2.936", []).source.split("\n");
+    h.send({
+      type: "debugConfigure",
+      id: 2,
+      epoch: h.last("debugAttached").epoch,
+      revision: 1,
+      breakpoints: [
+        {
+          id: "native",
+          enabled: true,
+          logic: 1,
+          line: shown.indexOf("call(2);") + 1,
+          mode: "statement",
+        },
+        { id: "edited", enabled: true, logic: 2, line: 1, mode: "statement" },
+      ],
+    });
+    const next = compileProjectDocuments({
+      files: Object.fromEntries(h.build.files()),
+      documents: {
+        ...h.documents,
+        "logic:1": native,
+        "logic:2": h.documents["logic:2"].replace("v42, 3", "v42, 4"),
+      },
+      profileId: "2.936",
+    });
+    assert.equal((await update(admissionFor(h), next)).status, "committed");
+    assert.deepEqual(
+      h.last("debugSessionReset").breakpoints.map(({ id, binding }) => [id, binding.bound]),
+      [
+        ["native", true],
+        ["edited", true],
+      ],
+    );
+    h.ctx.fns.stepHostTick(10, { cycle: true, sound: 0 });
+    const stop = h.last("debugStopped");
+    assert.equal(stop.buildId, next.build.identity.buildId);
+    assert.deepEqual(stop.reasons, [{ kind: "breakpoint", id: "native", hitCount: 1 }]);
+    h.send({
+      type: "debugResume",
+      id: 4,
+      epoch: stop.epoch,
+      stopId: stop.stopId,
+      action: "continue",
+    });
+    assert.deepEqual(h.last("debugStopped").reasons, [
+      { kind: "breakpoint", id: "edited", hitCount: 1 },
+    ]);
+  });
+
+for (const [way, update] of UPDATES)
+  test(`a second new word reaches a game with a breakpoint by ${way}`, async (t) => {
+    const withWords = (...list: string[]) => ({
+      "logic:1": `if (said("${list.at(-1)}")) {\n  set(f40);\n}\nassignn(v41, 2);\nreturn;`,
+      words: buildWordsTok(list.map((word, index) => ({ word, id: 300 + index }))),
+    });
+    const h = await main();
+    t.after(() => h.ctx.fns.stopTimers());
+    h.send({
+      type: "debugConfigure",
+      id: 2,
+      epoch: h.last("debugAttached").epoch,
+      revision: 1,
+      breakpoints: [{ id: "after", enabled: true, logic: 1, line: 4, mode: "statement" }],
+    });
+    const admission = admissionFor(h);
+    const build = (previous: ProjectDocumentsCompile, documents: Record<string, unknown>) =>
+      compileProjectDocuments({
+        files: Object.fromEntries(previous.files()),
+        documents: { ...h.documents, ...documents } as Record<string, string | Uint8Array>,
+        profileId: "2.936",
+      });
+    const first = build(h.build, withWords("sword"));
+    assert.equal((await admission.admit(first, [], "keep")).status, "committed");
+    const second = await update(admission, build(first, withWords("sword", "crown")));
+    assert.equal(second.status, "committed", second.reason);
+    assert.equal(h.last("debugSessionReset").breakpoints[0]?.binding.bound, true);
+    assert.ok(h.ctx.run.debugger.epoch > 0);
+  });
 
 for (const beginning of [false, true]) {
   test(`Launch replacement keeps armed breakpoints on an updated engine (beginning=${beginning})`, async (t) => {

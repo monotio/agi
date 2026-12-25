@@ -8,7 +8,7 @@ import UiIcon from "../../ui/UiIcon.vue";
  * draft mutation. A tab whose key left the document set stays listed,
  * marked missing.
  */
-import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onWatcherCleanup, ref, useTemplateRef, watch } from "vue";
 import UiChip from "../../ui/UiChip.vue";
 
 /** One open tab: identity, resolved name, draft and availability state. */
@@ -116,27 +116,41 @@ watch(
   },
 );
 
+/** The open tab stays in sight when it changes, and when the strip gets less room. */
+function showSelectedTab(): void {
+  if (selectedKey === null) return;
+  const tab = tabElement(selectedKey);
+  const strip = root.value;
+  if (!tab || !strip) return;
+  // Offsets are whole pixels and a tab's width is not, so its end takes one more.
+  const end = tab.offsetLeft + tab.offsetWidth + 1;
+  if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = tab.offsetLeft;
+  else if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
+}
 watch(
   () => [selectedKey, tabs],
-  () => {
-    void nextTick(() => {
-      if (selectedKey === null) return;
-      const button = tabElement(selectedKey);
-      const strip = root.value;
-      if (!button || !strip) return;
-      const tab = button.parentElement!;
-      if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = tab.offsetLeft;
-      else if (tab.offsetLeft + tab.offsetWidth > strip.scrollLeft + strip.clientWidth)
-        strip.scrollLeft = tab.offsetLeft + tab.offsetWidth - strip.clientWidth;
-    });
-  },
+  () => void nextTick(showSelectedTab),
   { immediate: true },
 );
+watch(
+  root,
+  (strip) => {
+    if (!strip) return;
+    const observer = new ResizeObserver(showSelectedTab);
+    observer.observe(strip);
+    onWatcherCleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
+);
 
+/** The word a tab shows beside the name of a document the saved game lacks. */
+function tabState(tab: ProjectStudioTab): string | undefined {
+  if (!tab.missing) return undefined;
+  return tab.dirty ? (pending ? "Draft" : "Not saved") : "Missing";
+}
 function tabLabel(tab: ProjectStudioTab): string {
-  const base = tab.name ?? tab.label;
-  const state = `${tab.missing && !tab.dirty ? ", missing" : ""}${tab.dirty ? (pending ? ", pending change" : ", unsaved changes") : ""}`;
-  return `${base}${state}`;
+  const change = tab.dirty ? (pending ? "pending change" : "unsaved changes") : undefined;
+  return [tab.name ?? tab.label, tabState(tab) ?? change].filter(Boolean).join(", ");
 }
 </script>
 
@@ -144,27 +158,20 @@ function tabLabel(tab: ProjectStudioTab): string {
   <div
     ref="root"
     class="project-tabs"
-    role="tablist"
-    aria-label="Open documents"
     data-testid="project-studio-tabs"
     @keydown="onKeydown"
     @focusin="focusWithin = true"
     @focusout="onFocusout"
   >
-    <div
-      v-for="tab in tabs"
-      :key="tab.key"
-      role="presentation"
-      class="project-tabs__tab"
-      :class="{
-        'project-tabs__tab--active': tab.key === selectedKey,
-        'project-tabs__tab--missing': tab.missing,
-      }"
-    >
+    <div role="tablist" aria-label="Open documents" class="project-tabs__list">
       <button
+        v-for="(tab, index) in tabs"
+        :key="tab.key"
         type="button"
         role="tab"
-        class="project-tabs__name"
+        class="project-tabs__tab"
+        :class="{ 'project-tabs__tab--missing': tab.missing }"
+        :style="{ gridColumn: index + 1 }"
         :aria-selected="tab.key === selectedKey"
         :aria-label="tabLabel(tab)"
         aria-keyshortcuts="Delete"
@@ -182,64 +189,65 @@ function tabLabel(tab: ProjectStudioTab): string {
           :aria-label="pending && tab.dirty ? 'Pending change' : undefined"
         ></span>
         <span class="project-tabs__text">{{ tab.name ?? tab.label }}</span>
-        <UiChip v-if="tab.missing" tone="warn">{{
-          tab.dirty ? (pending ? "Draft" : "Not saved") : "Missing"
-        }}</UiChip>
-      </button>
-      <button
-        type="button"
-        class="project-tabs__close"
-        :aria-label="`Close ${tab.name ?? tab.label}`"
-        :data-testid="`project-tab-close-${tab.key}`"
-        tabindex="-1"
-        @click="emit('close', tab.key)"
-      >
-        <UiIcon name="x" :size="16" />
+        {{ " " }}<UiChip v-if="tab.missing" tone="warn">{{ tabState(tab) }}</UiChip>
       </button>
     </div>
+    <!-- A tab list holds only tabs, so each × follows the list and is drawn over its tab's end. -->
+    <button
+      v-for="(tab, index) in tabs"
+      :key="tab.key"
+      type="button"
+      class="project-tabs__close"
+      :style="{ gridColumn: index + 1 }"
+      :aria-label="`Close ${tab.name ?? tab.label}`"
+      :data-testid="`project-tab-close-${tab.key}`"
+      tabindex="-1"
+      @click="emit('close', tab.key)"
+    >
+      <UiIcon name="x" :size="16" />
+    </button>
   </div>
 </template>
 
 <style scoped>
 .project-tabs {
+  --close-width: calc(16px + 2 * var(--space-2));
   position: relative;
-  display: flex;
-  align-items: stretch;
+  display: grid;
+  grid-auto-columns: max-content;
+  justify-content: start;
   overflow-x: auto;
   min-height: var(--control-h-sm);
+  padding-inline-end: 1px;
+}
+.project-tabs__list {
+  display: contents;
+}
+.project-tabs__tab,
+.project-tabs__close {
+  grid-row: 1;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
 .project-tabs__tab {
   display: flex;
   align-items: center;
-  flex: none;
+  gap: var(--space-2);
   max-width: 220px;
+  box-sizing: border-box;
+  padding: 0 calc(var(--close-width) + var(--space-1)) 0 var(--space-3);
   border-right: 1px solid var(--hairline);
+  color: var(--ink-2);
+  font: var(--text-sm) / var(--leading) var(--font-sans);
 }
-.project-tabs__tab--active {
+.project-tabs__tab[aria-selected="true"] {
+  color: var(--ink);
   background: var(--surface-2);
   box-shadow: inset 0 2px 0 var(--action);
 }
 .project-tabs__tab--missing {
   opacity: 0.75;
-}
-.project-tabs__name {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: 0 var(--space-1) 0 var(--space-3);
-  border: 0;
-  color: var(--ink-2);
-  background: transparent;
-  font: var(--text-sm) / var(--leading) var(--font-sans);
-  cursor: pointer;
-}
-.project-tabs__tab--active .project-tabs__name {
-  color: var(--ink);
-}
-.project-tabs__name:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 .project-tabs__dot {
   flex: none;
@@ -257,18 +265,17 @@ function tabLabel(tab: ProjectStudioTab): string {
   white-space: nowrap;
 }
 .project-tabs__close {
-  flex: none;
-  padding: 0 var(--space-2);
-  border: 0;
+  justify-self: end;
+  z-index: 1;
+  width: var(--close-width);
+  margin-right: 1px;
+  padding: 0;
   color: var(--ink-3);
-  background: transparent;
-  font: var(--text-md) / 1 var(--font-sans);
-  cursor: pointer;
 }
 .project-tabs__close:hover {
   color: var(--ink);
 }
-.project-tabs__close:focus-visible {
+.project-tabs :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }

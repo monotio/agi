@@ -7,6 +7,7 @@ import {
   workspaceUpdated,
   textHook,
   openGameOptions,
+  refuseDraftWrites,
   waitForRoom,
   canvasColors,
   cacheGame,
@@ -169,7 +170,7 @@ for (const size of sizes) {
       expect
         .soft(await page.getByTestId("agent-review-outcome").allTextContents())
         .toContain("Applied automatically");
-      await page.getByTestId("agent-review-mode").click();
+      await page.getByTestId("agent-auto-approve").click();
       await page.getByTestId("agent-message").fill("Add a welcome sign that answers look at sign");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect(page.getByTestId("agent-review")).toBeVisible();
@@ -194,11 +195,6 @@ for (const size of sizes) {
         (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) === "true"
       )
         await page.getByTestId("workspace-focus").click();
-      if (
-        size.width === 390 &&
-        (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true"
-      )
-        await page.getByTestId("workspace-focus").click();
       await shot(page, `editor-${size.width}`);
       if (size.width > 600) {
         await fit(page);
@@ -211,18 +207,27 @@ for (const size of sizes) {
       expect((await textHook(page)).room).toBe(1);
     });
     for (const removed of [false, true]) {
-      test(`read-only actions fit ${removed ? "removed" : "stale"} ${size.width}${suites(size.width)}`, async ({
-        page,
-        context,
-      }) => {
+      const tab = removed
+        ? "a tab whose game was removed shows actions that fit"
+        : "a tab whose text could not be saved still offers Download, Reload and Exit";
+      test(`${tab} ${size.width}${suites(size.width)}`, async ({ page, context }) => {
         await page.setViewportSize(size);
         await start(page);
         if (size.width === 390) await page.getByTestId("workspace-parts").click();
         await page.getByTestId("part-notes").click();
-        if ((await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true")
+        // A phone shows the editor alone, so it has no Focus.
+        if (
+          size.width > 600 &&
+          (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true"
+        )
           await page.getByTestId("workspace-focus").click();
         await shot(page, `notes-${size.width}`);
         await expect.soft(page.getByTestId("project-tab-notes")).not.toContainText("Missing");
+        if (!removed) {
+          await refuseDraftWrites(page, "Storage refused the draft");
+          await page.getByLabel("Game notes", { exact: true }).fill("Only in this tab");
+          await expect(page.getByTestId("workspace-saved")).toContainText("Could not save");
+        }
         const other = await context.newPage();
         await other.goto("/");
         if (removed)
@@ -242,7 +247,10 @@ for (const size of sizes) {
         await expect(note.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
         await page.keyboard.press("Escape");
         await expect(note).toHaveCount(1);
-        if ((await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true")
+        if (
+          size.width > 600 &&
+          (await page.getByTestId("workspace-focus").getAttribute("aria-pressed")) !== "true"
+        )
           await page.getByTestId("workspace-focus").click();
         await shot(page, `${removed ? "removed" : "stale"}-focus-${size.width}`);
         await header(page);

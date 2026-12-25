@@ -1,13 +1,13 @@
-import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { DEADLINES } from "./deadlines.ts";
 import { enterCreateMode, isolateStorage, waitForRoom } from "./engineProbe.ts";
+import { pageAudit } from "./pageAudit.ts";
 import { expect, test } from "./test.ts";
 
 /**
  * Every control in Create can be seen and pressed: nothing lies over its middle, its icon or its
  * text, nothing cuts it off, and scrolling reaches it. One visit opens each editor of a new Starter
- * at a 13-inch laptop's size and on a phone, and audits the editor's accessibility there.
+ * at a 13-inch laptop's size and on a phone, and audits the whole page's accessibility there.
  */
 const EDITORS: readonly { name: string; part: string; shows: string; lens?: string }[] = [
   { name: "LOGIC", part: "room:1:logic", shows: ".view-line" },
@@ -34,36 +34,11 @@ const KNOWN_REACH: readonly { finding: RegExp; reason: string }[] = [
     finding: /^button\.timeline__more "Loop \d+ actions" is covered by button\.timeline__cel/,
     reason: "A mirrored loop's heading is wider than its column, so its menu runs under cel 0.",
   },
-  {
-    finding:
-      /^button\.\S+ "(Preview|Onion skin|More)" is cut off [23] px at the top by div\.view-studio/,
-    reason: "The VIEW options bar is 40 px high and a touch button 44, so its edges are cut.",
-  },
-  {
-    finding: /^button\.chip-move "Move to… .+" is covered by button\.chip-remove/,
-    reason: "On a touch screen a WORDS chip's two buttons overlap at the edge of the Move icon.",
-  },
 ];
-const KNOWN_AUDIT: readonly { rule: string; target: RegExp; reason: string }[] = [
+const KNOWN_AUDIT: readonly { finding: RegExp; reason: string }[] = [
   {
-    rule: "aria-required-children",
-    target: /\.project-tabs$/,
-    reason: "Each document tab's Close button sits inside the tab list.",
-  },
-  {
-    rule: "aria-required-children",
-    target: /\.walk-panel__legend$/,
+    finding: /^aria-required-children: .*\.walk-panel__legend$/,
     reason: "The legend's explain button sits directly in its list.",
-  },
-  {
-    rule: "label-content-name-mismatch",
-    target: /\.values__swatch--priority$/,
-    reason: "The swatch shows None and is named by its Priority value.",
-  },
-  {
-    rule: "target-size",
-    target: /^button\[aria-label="(Move to…|Remove) /,
-    reason: "The overlapping buttons of a WORDS chip on a touch screen, as above.",
   },
 ];
 
@@ -106,20 +81,8 @@ for (const [width, height] of [
           (line) => !KNOWN_REACH.some(({ finding }) => finding.test(line)),
         );
         expect.soft(reach, name).toEqual([]);
-        // Monaco draws the LOGIC text and its own widgets; its themes set their contrast.
-        const { violations } = await new AxeBuilder({ page })
-          .include('[data-testid="workspace-editor"]')
-          .exclude(".monaco-editor")
-          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-          .analyze();
-        const audit = violations.flatMap(({ id, nodes }) =>
-          nodes
-            .map((node) => node.target.join(" "))
-            .filter(
-              (target) =>
-                !KNOWN_AUDIT.some((known) => known.rule === id && known.target.test(target)),
-            )
-            .map((target) => `${id}: ${target}`),
+        const audit = (await pageAudit(page)).filter(
+          (line) => !KNOWN_AUDIT.some(({ finding }) => finding.test(line)),
         );
         expect.soft(audit, `${name}, accessibility`).toEqual([]);
       }

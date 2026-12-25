@@ -1,0 +1,8 @@
+id: no-profile-name-comparison
+valid:
+  - 'if (profile.joystickCalibration === "fire-button") prompt();'
+  - "if (candidate.profile !== this.profile.id) refuse();"
+  - 'const starter = { profile: "2.936" };'
+invalid:
+  - 'if (this.profile.id === "2.272") prompt();'
+  - 'const stop = profileId !== "2.001";'

@@ -1841,7 +1841,7 @@ test("room generation switches validation immediately and persists through a rej
     assert.equal(session.allowMissingRooms, false);
     assert.deepEqual(
       session.capture().diagnostics.map((d) => d.message),
-      ["LOGIC 3 is absent."],
+      ["There is no LOGIC 3. Add it, or change this number."],
     );
     // The exit was already in the project, so it warns rather than blocking edits.
     assert.equal(session.capture().diagnostics[0]?.severity, "warning");
@@ -1889,4 +1889,79 @@ test("a page says whether its unsaved edits are stored, and says no while storag
     (records.get(`part-drafts/${projectId}/notes`) as { content: string }).content,
     "Typed before the other page took over",
   );
+});
+
+test("a game that another tab opens closes once storage holds every unsaved edit", async (t) => {
+  const projectId = requireProjectId("handed-over");
+  const { openSession } = notesSessions(t, projectId);
+  const session = openSession("tab");
+  await session.drafts().ready;
+  session.drafts().stage([{ key: "notes", content: "Typed last" }]);
+  // Storage takes nothing at first: the text is only here, so the game stays open with it.
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`) throw new Error("Storage is full");
+    return set(key, value);
+  });
+  assert.equal(await session.handOver(), false);
+  assert.equal(session.closed, false);
+  assert.deepEqual(session.drafts().changes(), [{ key: "notes", content: "Typed last" }]);
+  refuse.mock.restore();
+  assert.equal(await session.handOver(), true);
+  assert.equal(session.closed, true);
+  const next = openSession("other tab");
+  await next.drafts().ready;
+  assert.deepEqual(next.drafts().changes(), [{ key: "notes", content: "Typed last" }]);
+  assert.equal(next.drafts().status().error, "");
+  next.dispose();
+});
+
+test("Update, Undo and Update pressed together run in that order, and none is lost", async (t) => {
+  const { openSession } = notesSessions(t, requireProjectId("pressed-together"));
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  const say = (key: string, text: string) =>
+    session.update([{ key, content: `print("${text}"); return;` }]);
+  await say("logic:1", "one");
+  const outcomes = await Promise.all([
+    say("logic:1", "two"),
+    session.undo(),
+    say("logic:2", "other"),
+  ]);
+  assert.deepEqual(
+    outcomes.map((outcome) => outcome?.status),
+    ["committed", "committed", "committed"],
+  );
+  await session.flush();
+  const reopened = openSession("reopened");
+  t.after(() => reopened.dispose());
+  assert.equal(reopened.model.capture().read("logic:1")!.content, 'print("one"); return;');
+  assert.equal(reopened.model.capture().read("logic:2")!.content, 'print("other"); return;');
+});
+
+test("Update refuses a new door to a missing room, unless the game writes its rooms", async (t) => {
+  const { openSession } = notesSessions(t, requireProjectId("missing-room-door"));
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  const door = () => session.update([{ key: "logic:0", content: "new.room(77); return;" }]);
+  const refused = await door();
+  assert.equal(refused.status, "diagnostics");
+  assert.deepEqual(
+    refused.diagnostics.map(({ message }) => message),
+    ["There is no LOGIC 77. Add it, or change this number."],
+  );
+  assert.equal(session.model.capture().read("logic:0")!.content, "return;");
+  await session.setRoomGeneration(true);
+  assert.equal((await door()).status, "committed");
+});
+
+test("Update with nothing changed adds no version to History", async (t) => {
+  const { openSession } = notesSessions(t, requireProjectId("nothing-changed"));
+  const session = openSession("page");
+  t.after(() => session.dispose());
+  const update = () => session.update([{ key: "logic:1", content: 'print("one"); return;' }]);
+  await update();
+  const versions = session.history.capture().commits.length;
+  assert.equal((await update()).status, "committed");
+  assert.equal(session.history.capture().commits.length, versions);
 });

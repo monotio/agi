@@ -7,7 +7,6 @@ import {
   volumeToAttenuation,
   divisorNoteLabel,
   editSoundNote,
-  moveSoundNote,
   retimeSound,
   soundProjectChanges,
 } from "../src/studio/sound/soundEdits.ts";
@@ -50,13 +49,12 @@ test("preset insertion supplies the same native cue for every entry point", () =
   );
 });
 
-test("moving notes and changing tempo preserve pitches and encode reordered durations", () => {
+test("changing tempo preserves pitches and encodes the new durations", () => {
   let doc = createSoundDocument()
     .insertEvent(0, 0, { ticks: 30, data: { kind: "tone", note: "A4", attenuation: 3 } })
     .insertEvent(0, 1, { ticks: 60, data: { kind: "tone", note: "C5", attenuation: 6 } });
-  doc = moveSoundNote(doc, "e2", -1);
   doc = retimeSound(doc, 120, 240);
-  assert.deepEqual([...doc.encode().slice(8, 18)], [30, 0, 13, 134, 150, 15, 0, 15, 142, 147]);
+  assert.deepEqual([...doc.encode().slice(8, 18)], [15, 0, 15, 142, 147, 30, 0, 13, 134, 150]);
   assert.throws(() => retimeSound(doc, 120, 0));
 });
 

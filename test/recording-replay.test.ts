@@ -640,6 +640,50 @@ test("the tape validator accepts a bounded click batch and rejects bad points", 
     assert.throws(() => validateRecordedReplay(withCalls(calls)), /click|range|tuple/i);
 });
 
+test("a recorded test closes an item window with the click that closed it in a release", () => {
+  const container = openContainer(new Map([["GR", Uint8Array.of(0, 0, 3, 0xf3)]])); // amiga-2.316
+  const profile = PROFILES["amiga-2.316"];
+  container.putResource(
+    "logic",
+    0,
+    assembleLogic(
+      `if (!isset(f200)) { set(f200); load.pic(v250); draw.pic(v250); show.pic(); load.view(0); return; }
+       if (!isset(f201)) { set(f201); show.obj(0); }
+       return;`,
+      { dictionary: new Map(), profile },
+    ).payload,
+  );
+  container.putResource("picture", 0, Uint8Array.of(0xff));
+  container.putResource(
+    "view",
+    0,
+    buildView({
+      description: "Hi",
+      loops: [{ cels: [{ width: 1, height: 1, transparentColor: 0, pixels: Uint8Array.of(5) }] }],
+    }),
+  );
+  /** Whether a recorded click on the middle of text row `row` closes the window. */
+  const closes = (row: number): boolean => {
+    const sim = new Simulation(createAgentSessionState(container));
+    sim.tick();
+    sim.engine.advanceClock(5000); // the Amiga dissolves the picture in first
+    sim.tick();
+    sim.tick();
+    assert.equal(sim.engine.modalKind, "showObj");
+    const click: RecordedOperation = [
+      "tick",
+      [
+        ["keys", []],
+        ["clicks", [[160, row * 8 + 4]]],
+      ],
+    ];
+    sim.replay({ state: sim.engine.captureReplayState(), operations: [click] });
+    return sim.engine.modalKind === null;
+  };
+  // Text row 10 now; releases up to 1.3.4 had it on row 2 (docs/fidelity.md, F-VIEWS-13).
+  assert.deepEqual([10, 2, 5].map(closes), [true, true, false]);
+});
+
 test("a recorded click batch replays through the tape host into click-move", () => {
   // Same ego setup as test/click-move.test.ts boot(), under the GR hunk's
   // detected profile: a click at (161,108) walks ego to x 78, y 100.

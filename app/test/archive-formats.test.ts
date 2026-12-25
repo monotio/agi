@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import {
   buildProjectZip,
   readProjectContext,
@@ -64,7 +64,7 @@ import { requireProjectId, type ProjectId } from "../../src/gameIdentity.ts";
 const fixture = (name: string): Uint8Array =>
   new Uint8Array(readFileSync(new URL(`./formats/${name}`, import.meta.url)));
 
-/** A ZIP member's text, walking the local headers (the writer stores, never deflates). */
+/** A released ZIP member's text, walking the local headers (those writers stored every file). */
 function member(zip: Uint8Array, name: string): string {
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   for (let at = 0; view.getUint32(at, true) === 0x04034b50;) {
@@ -265,7 +265,9 @@ test("version 1 optional chats, notes, images, native art and History round trip
     chats,
   };
   const zip = await buildProjectZip(data);
-  const envelope = JSON.parse(member(zip, "PROJECT.JSON"));
+  const envelope = JSON.parse(
+    new TextDecoder().decode((await readZipEntries(zip)).get("PROJECT.JSON")),
+  );
   assert.equal(envelope.version, 1);
   assert.equal(envelope.workspace.version, 1);
   assert.equal(envelope.projectHistory.version, 1);

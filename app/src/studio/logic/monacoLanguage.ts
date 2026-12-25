@@ -129,7 +129,8 @@ monaco.languages.register({ id: LOGIC_LANGUAGE_ID });
 monaco.languages.setMonarchTokensProvider(LOGIC_LANGUAGE_ID, {
   tokenizer: {
     root: [
-      [/\/\/.*$/, "comment"],
+      [/(?:\/\/|\[).*$/, "comment"],
+      [/\/\*/, { token: "comment", next: "@comment" }],
       [/#(?:define|message)\b/, "keyword"],
       [/#.*$/, "comment"],
       [/"(?:[^"\\]|\\.)*\\?$/, "string"],
@@ -140,9 +141,14 @@ monaco.languages.setMonarchTokensProvider(LOGIC_LANGUAGE_ID, {
       [/[a-zA-Z_][\w.]*(?=\s*\()/, "type.identifier"],
       [/[a-zA-Z_][\w.]*/, "variable"],
       [/[{}()]/, "@brackets"],
-      [/[=!<>+*&|-]+/, "operator"],
+      [/[=!<>+*/&|-]+/, "operator"],
       [/[;,:]/, "delimiter"],
       [/\s+/, "white"],
+    ],
+    comment: [
+      [/\/\*/, { token: "comment", next: "@push" }],
+      [/\*\//, { token: "comment", next: "@pop" }],
+      [/[^/*]+|./, "comment"],
     ],
     string: [
       [/\\(?:[\\"nrt]|x[0-9a-fA-F]{2})/, "string.escape"],
@@ -154,7 +160,7 @@ monaco.languages.setMonarchTokensProvider(LOGIC_LANGUAGE_ID, {
 });
 
 monaco.languages.setLanguageConfiguration(LOGIC_LANGUAGE_ID, {
-  comments: { lineComment: "//" },
+  comments: { lineComment: "//", blockComment: ["/*", "*/"] },
   brackets: [
     ["{", "}"],
     ["(", ")"],
@@ -172,7 +178,7 @@ monaco.languages.setLanguageConfiguration(LOGIC_LANGUAGE_ID, {
   // Dotted command names (move.obj) and registers (f42) select as one word.
   wordPattern: /[a-zA-Z0-9_.]+/,
   indentationRules: {
-    increaseIndentPattern: /^((?!\/\/).)*\{\s*(?:\/\/.*)?$/,
+    increaseIndentPattern: /^((?!\/\/|\[).)*\{\s*(?:(?:\/\/|\[).*)?$/,
     decreaseIndentPattern: /^\s*\}/,
   },
   onEnterRules: [
@@ -932,6 +938,8 @@ export interface LogicModelHandle {
    * refresh leaves the previous markers for the next refresh to replace.
    */
   refreshDiagnostics(): Promise<void>;
+  /** The version of the text that the shown Problems are about. */
+  checkedVersion(): number | undefined;
   /**
    * Stop serving this model and clear only this registration's markers.
    * Other workspaces' registrations and the shared providers stay live.
@@ -1048,6 +1056,7 @@ export function registerLogicModel(
     registration.bindingTargets.clear();
   });
 
+  let checkedVersion: number | undefined;
   async function refreshDiagnostics(): Promise<void> {
     if (activeRegistration(model) !== registration) return;
     const versionId = model.getVersionId();
@@ -1077,6 +1086,7 @@ export function registerLogicModel(
         };
       }),
     );
+    checkedVersion = versionId;
   }
 
   function dispose(): void {
@@ -1098,6 +1108,7 @@ export function registerLogicModel(
 
   return {
     refreshDiagnostics,
+    checkedVersion: () => checkedVersion,
     dispose,
     refreshDebug() {
       registration.debugRevision++;

@@ -1,0 +1,11 @@
+{
+  "name": "write-logic-lists-every-word",
+  "description": "A model used two unregistered words in one room. Each refusal named one, so the room was refused twice. One refusal lists both with their places.",
+  "tool": "write_logic",
+  "args": {
+    "room": 1,
+    "source": "if (said(\"pick\")) { print(\"You take the apple.\"); }\nif (said(\"swim\")) { print(\"The moat is cold.\"); }\nreturn;"
+  },
+  "expectedSuccess": false,
+  "expectedErrorSnippet": "Line 1: The word 'pick' is not in the dictionary. Add it to WORDS.\nLine 2: The word 'swim' is not in the dictionary. Add it to WORDS."
+}

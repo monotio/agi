@@ -625,6 +625,18 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-pop);
   background: var(--surface-1);
 }
+/* On a phone the row stands at the bottom: the panel opens upward, one block with Generate. */
+@media (max-width: 600px) {
+  .image-reference--picture {
+    top: auto;
+    bottom: 100%;
+    border-top: 1px solid var(--hairline);
+  }
+  .image-reference--picture :deep(.image-reference__generation) {
+    position: static;
+    max-height: 45dvh;
+  }
+}
 .image-reference p,
 .image-reference span,
 .image-reference label {
