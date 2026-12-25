@@ -490,38 +490,6 @@ test("a game that was never saved opens where the hero stands in the other tab",
   await expect.poll(async () => (await textHook(second)).egoX).toBe(stood);
 });
 
-test("a tab keeps the game while the browser refuses to save the hero's place", async ({
-  page,
-  context,
-}) => {
-  await saveOnlyWhenAsked(context);
-  await starter(page);
-  const title = await page.getByRole("heading", { level: 1 }).innerText();
-  await enterPlayMode(page);
-  await page.evaluate(() => {
-    const write = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
-      if (!Reflect.get(window, "roomAgain") && key.startsWith("monotio_agi.autosave."))
-        throw new DOMException("Injected full storage", "QuotaExceededError");
-      write.call(this, key, value);
-    };
-  });
-  const stood = await walk(page);
-  const second = await context.newPage();
-  await second.goto(page.url());
-  await expect(second.getByTestId("error-panel")).toHaveText(
-    "This game is open in another tab. Close that tab, then try again.",
-  );
-  await expect(notice(page)).toHaveCount(0);
-  await expect(page.getByTestId("checkpoint-notice")).toBeVisible();
-
-  await page.evaluate(() => Reflect.set(window, "roomAgain", true));
-  await savedGameCard(second, title).getByTestId("btn-resume-cached").click();
-  await waitForRoom(second, 1);
-  await expect.poll(async () => (await textHook(second)).egoX).toBe(stood);
-  await expect(notice(page)).toBeVisible();
-});
-
 test("a tab still open from the last release gives the game up and can take it back", async ({
   page,
   context,

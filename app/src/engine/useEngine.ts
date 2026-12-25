@@ -445,9 +445,8 @@ export function useEngine(
   const projectOwner = createProjectOwner(async (projectId) => {
     if (lifecycle.getBootedGame()?.projectId === projectId) {
       // The other tab goes on from here. A game that does not answer must not hold it up.
-      // The browser may also refuse to store the place in it, which then lives in this tab only.
-      const { status } = await autosaveController.flushAutosaveDetailed(500);
-      if (status === "storage_failure" || authoringLoader.peek()?.unsavedRoom()) return "kept";
+      await autosaveController.flushAutosave();
+      if (authoringLoader.peek()?.unsavedRoom()) return "kept";
       // A field stores what was typed as it loses focus.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       roomMap.value?.handOver();
