@@ -69,7 +69,8 @@ Exit, and every start that takes the open game's place, save the project once mo
 session closes; when that save is refused, the session stays open with the change.
 
 The journal carries accepted project captures whose storage acknowledgement could
-be interrupted. Recovery validates lifetime and base, then rebuilds the accepted
+be interrupted. When the browser refuses it, the save starts at once instead of
+waiting for a pause. Recovery validates lifetime and base, then rebuilds the accepted
 image and History with an idempotent commit identity. The v1/v2 readers also retain
 older captures. Journals behind a newer write retain their original bytes with
 Download edits and Discard edits. Stale and removed sessions are

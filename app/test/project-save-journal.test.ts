@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testProjectId } from "./identity.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { newSavedGame, openSavedGame, storedGame } from "./savedGameSession.ts";
 import {
   commitProject,
   loadAuthoredGame,
@@ -47,6 +48,37 @@ function request(name: string): ProjectCommitRequest {
     data: { title: "Sound", files: { "VOL.0": Uint8Array.of(1, 2, 3) }, words: [] },
   };
 }
+
+test("a change is saved at once when the browser has no room for its recovery copy", async (t) => {
+  const projectId = await newSavedGame("No room for a copy");
+  const page = await openSavedGame(t, projectId);
+  await page.ready;
+  const noRoom = () => {
+    throw new Error("Storage is full");
+  };
+  t.mock.method(cache, "setItem", noRoom);
+  // Only what the next frame starts can run: the save that waits for a pause never comes.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const change = async (content: string) => {
+    await page.update([{ key: "notes", content }]);
+    for (let frame = 0; frame < 20; frame++) {
+      t.mock.timers.tick(1);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  await change("Saved at once");
+  assert.equal(page.saveStatus().state, "saved");
+
+  // A save that is refused as well waits for Retry, and no frame starts it again.
+  const put = t.mock.method(records, "set", noRoom);
+  await change("Refused");
+  assert.equal(page.saveStatus().state, "failed");
+  assert.equal(put.mock.callCount(), 1);
+  put.mock.restore();
+  page.dispose();
+  const { data } = await storedGame(projectId);
+  assert.match(JSON.stringify(data.workspace), /Saved at once/);
+});
 
 test("an interrupted receipt and its newer capture replay once in order with exact bytes", async () => {
   const first = request("journal-interrupted");
