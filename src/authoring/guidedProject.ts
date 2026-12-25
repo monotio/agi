@@ -2386,17 +2386,8 @@ export function prepareGuidedConnectDoor(
       );
   }
 
-  // Entering the room at its own spawn must not stand inside the doorway.
   const srcSetup = recognizeEgoSetup(src.room);
   const srcStart = srcSetup.ok ? spotOf(srcSetup.setup.position) : null;
-  if (srcStart && insideBox(srcStart.x, srcStart.y, box))
-    return refuse(
-      kind,
-      label,
-      "conflict",
-      `The room's own spawn (${srcStart.x},${srcStart.y}) stands inside this doorway; it would retrigger on entry.`,
-      src.key,
-    );
 
   const srcId = input.id ?? freeRuleId(srcScan.rules, `door-${input.destination}`);
   if (srcId === null || !RULE_ID.test(srcId))
@@ -2435,7 +2426,7 @@ export function prepareGuidedConnectDoor(
       src.key,
     );
   srcEdits.push(inserted);
-  // The hero whom another door puts in the new one comes in beside it.
+  // The hero whom the room's start or another door puts in the new one comes in beside it.
   const placed = srcSetup.ok ? everyStatement(srcSetup.setup.init.then) : [];
   for (const stmt of actionsNamed(placed, "position").filter(({ args }) => isEgo(args[0]))) {
     const spot = spotOf(stmt);

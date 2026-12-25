@@ -695,18 +695,17 @@ describe("guided connect door", () => {
     if (!bad.ok) assert.equal(bad.code, "invalid-input");
   });
 
-  test("refuses a doorway containing the room's own spawn", () => {
+  test("a doorway drawn over the room's own start moves the hero beside it", () => {
     const { ctx } = twoRooms();
-    const op = prepareGuidedConnectDoor(ctx, {
-      room: 1,
-      destination: 2,
-      box: { x1: 60, y1: 120, x2: 100, y2: 150 },
-    });
-    assert.equal(op.ok, false);
-    if (!op.ok) {
-      assert.equal(op.code, "conflict");
-      assert.match(op.message, /spawn/);
-    }
+    const op = mustPrepare(
+      prepareGuidedConnectDoor(ctx, {
+        room: 1,
+        destination: 2,
+        box: { x1: 60, y1: 120, x2: 100, y2: 150 },
+      }),
+    );
+    const room = op.changes.find((c) => c.key === "logic:1")!.content as string;
+    assert.match(room, /position\(o0, 59, 140\);/);
   });
 
   test("refuses an arrival point inside the return doorway", () => {
