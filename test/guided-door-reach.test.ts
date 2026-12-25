@@ -332,3 +332,75 @@ test("a door drawn back over the hero whom the first door put in a new room lets
   assert.equal(game.engine.readState().room, 3, "he walks on into the cave");
   assert.equal(walk(game, "left", 1), 1);
 });
+
+// Both doors on the same side: the way the hero walks out of one room leads into the door back.
+const SAME_SIDE: readonly [walks: keyof typeof ARROW, drawn: Box][] = [
+  ["down", box(60, 160, 100, 167)],
+  ["right", box(154, 100, 159, 160)],
+];
+for (const hero of [7, 30])
+  for (const [walks, drawn] of SAME_SIDE)
+    for (const first of [1, 2])
+      test(`a hero ${hero} wide who walks ${walks} between two rooms, room ${first} first, does not walk back out by himself`, () => {
+        const ctx = workspace(hero);
+        apply(door(ctx, drawn, first));
+        apply(door(ctx, drawn, 3 - first));
+        const game = play(ctx);
+        for (let round = 0; round < 2; round++) {
+          assert.equal(walk(game, walks, 2), 2);
+          assert.deepEqual(staysIn(game, 2), { x: 80, y: 140 }, "at the start of the room");
+          assert.equal(walk(game, walks, 1), 1);
+          assert.deepEqual(staysIn(game, 1), { x: 80, y: 140 }, "at the start of the room");
+        }
+      });
+
+test("a hero does not walk back out through a door that somebody wrote before", () => {
+  const ctx = workspace();
+  const back = "if (posn(o0, 60, 160, 100, 167)) { new.room(1); }\n";
+  change(ctx, "logic:2", source(ctx, "logic:2") + back);
+  apply(door(ctx, SAME_SIDE[0]![1]));
+  const game = play(ctx);
+  assert.equal(walk(game, "down", 2), 2);
+  staysIn(game, 2);
+  assert.equal(walk(game, "down", 1), 1);
+  staysIn(game, 1);
+});
+
+const FACING: readonly [walks: keyof typeof ARROW, out: Box, back: Box][] = [
+  ["right", RIGHT, LEFT],
+  ["down", box(60, 160, 100, 167), box(60, 0, 100, 75)],
+];
+for (const [walks, out, back] of FACING)
+  test(`a hero who walks ${walks} away from the door back walks on, and his rooms keep their lines`, () => {
+    const ctx = workspace();
+    apply(door(ctx, out));
+    apply(door(ctx, back, 2));
+    for (const room of [1, 2]) assert.doesNotMatch(source(ctx, `logic:${room}`), /prev_room/);
+    const game = play(ctx);
+    assert.equal(walk(game, walks, 2), 2);
+    const { egoX, egoY } = game.engine.readState();
+    for (let cycle = 0; cycle < 20; cycle++) game.engine.tick();
+    const now = game.engine.readState();
+    assert.equal(now.egoX - egoX + now.egoY - egoY, 20, "into the garden");
+  });
+
+test("a wall between the hero and the door back needs no other lines", () => {
+  const ctx = workspace();
+  const wall = "pri 0\nline 0,150 159,150\nend";
+  change(ctx, "picture:2", source(ctx, "picture:2").replace(/end\s*$/, wall));
+  const back = "if (posn(o0, 60, 160, 100, 167)) { new.room(1); }\n";
+  change(ctx, "logic:2", source(ctx, "logic:2") + back);
+  const garden = source(ctx, "logic:2");
+  apply(door(ctx, SAME_SIDE[0]![1]));
+  assert.equal(source(ctx, "logic:2"), garden);
+});
+
+test("a door is taken where the starting lines of a room cannot be changed", () => {
+  const ctx = workspace();
+  const back = "if (posn(o0, 60, 160, 100, 167)) { new.room(1); }\n";
+  const shared = source(ctx, "logic:2").replace(/\n\}/, " /* as it was */ }");
+  change(ctx, "logic:2", shared + back);
+  const garden = source(ctx, "logic:2");
+  apply(door(ctx, SAME_SIDE[0]![1]));
+  assert.equal(source(ctx, "logic:2"), garden);
+});
