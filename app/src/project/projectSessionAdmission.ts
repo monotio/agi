@@ -436,7 +436,9 @@ export function createProjectSessionAdmission(input: {
             return;
           if (outcome.status === "deferred") return;
           pendingAdmission = undefined;
-          if (outcome.status === "restartRequired") pendingRestart = restartFor(outcome);
+          // The project has the change already, so a game that cannot take it restarts.
+          if (outcome.status === "restartRequired" || outcome.status === "refused")
+            pendingRestart = restartFor(outcome);
           if (outcome.status === "committed" || outcome.status === "unchanged") {
             input.checkpointNeeded();
             input.captureSave(before, outcome, false, false);
