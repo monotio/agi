@@ -11,8 +11,8 @@
  * owner releases — nobody's pause ends while another is still open.
  */
 export function createPauseHolds(deps: {
-  /** Post the freeze (true) or the resume (false) to the running worker. */
-  readonly post: (paused: boolean) => void;
+  /** Post the freeze (true), with who took it, or the resume (false) to the running worker. */
+  readonly post: (paused: boolean, owner?: string) => void;
   readonly audio: { setPaused(paused: boolean): void };
   readonly state: { paused: boolean };
 }) {
@@ -24,7 +24,7 @@ export function createPauseHolds(deps: {
     // a partial pause can never leak an owner beside a live hold — the earlier
     // dialog's resume must still reach an empty set. Cleanup failures never
     // mask the original error.
-    if (owners.size === 0) deps.post(true);
+    if (owners.size === 0) deps.post(true, owner);
     const fresh = !owners.has(owner);
     owners.add(owner);
     try {

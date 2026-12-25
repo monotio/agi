@@ -305,7 +305,8 @@ export type WorkerInbound =
   /** Choosing Play restores the moment captured on entry to Create. */
   | { type: "projectPlay"; id?: number; restart?: boolean }
   | BootMessage
-  | { type: "pause"; paused: boolean }
+  /** `agent`: the open Agent pauses Play, once a game at its start has shown its first cycle. */
+  | { type: "pause"; paused: boolean; agent?: boolean }
   | { type: "key"; code: number; sessionId?: number; pointer?: boolean }
   | { type: "click"; x: number; y: number; sessionId?: number }
   /**
