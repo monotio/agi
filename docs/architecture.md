@@ -569,3 +569,11 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   promise in `app/src/` passes the checks. The rule marked 31 calls there, such as `nextTick` and
   `resumeAudio`, whose result nobody waits for, and reading types for every file makes linting much
   slower. `eslint.config.js`, `monotio_agi/browser-specs`.
+- **A LOGIC that replays a sound for ever is not named.** A creator meets it: the game stands still
+  without a note, and in Play the Create button asks to continue the game first. An Update to that
+  LOGIC mends it. Naming it would also name healthy waits for a sound. No known game does this.
+  `app/src/worker/cycle.ts`, `reportRepeatingLogic`; `app/src/worker/resumePoint.ts`, `gameStuck`.
+- **A slow computer can name a LOGIC that waits for many very short sounds.** Nobody is known to
+  meet it: the page has to ask the game for its state eight times a second or less, where sixty is
+  normal, and one pass has to wait for dozens of separate sounds. The note changes nothing in the
+  game and goes away when the pass ends. The same two places.
