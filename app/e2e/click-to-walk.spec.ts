@@ -9,17 +9,17 @@
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
 import {
+  chooseInterpreter,
   isolateStorage,
   observe,
   openGameOptions,
+  savedGameCard,
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
-
-test.use({ keepDetectedProfileOption: false });
 
 /** 1 loop, 1 cel: a solid width x height block of color 5. */
 function solidView(width: number, height: number): Uint8Array {
@@ -80,15 +80,9 @@ async function bootClickGame(
   pacing = 0,
 ): Promise<void> {
   await importClickGame(page, name, repeatPlayerControl, acceptInput, pacing);
-  const picker = page.getByTestId("profile-picker-dialog");
-  await expect(picker).toBeVisible();
-  await page.getByTestId("profile-picker-select").selectOption(profile);
-  await page.getByTestId("profile-picker-confirm").click();
-  await expect(picker).toBeHidden();
-  await page
-    .locator("[data-testid^='saved-game-card-']", { hasText: name })
-    .getByTestId("btn-resume-cached")
-    .click();
+  const card = savedGameCard(page, name);
+  await chooseInterpreter(card, profile);
+  await card.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).profile).toBe(profile);
   await expect.poll(async () => (await textHook(page)).egoX).toBe(20);
   await waitForCycles(page, 2);
@@ -317,11 +311,6 @@ test.describe("by touch", () => {
       mimeType: "application/zip",
       buffer: zipBuffer,
     });
-    const picker = page.getByTestId("profile-picker-dialog");
-    await expect(picker).toBeVisible();
-    await page.getByTestId("profile-picker-select").selectOption("2.936");
-    await page.getByTestId("profile-picker-confirm").click();
-    await expect(picker).toBeHidden();
     await page
       .locator("[data-testid^='saved-game-card-']", { hasText: "title-tap-pc" })
       .getByTestId("btn-resume-cached")

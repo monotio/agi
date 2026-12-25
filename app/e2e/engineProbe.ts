@@ -410,6 +410,19 @@ export async function openSavedGameDetails(card: Locator): Promise<Locator> {
   return dialog;
 }
 
+/** Choose the interpreter a saved game runs under, from its Details, and wait until it is stored. */
+export async function chooseInterpreter(card: Locator, profile: string): Promise<void> {
+  const page = card.page();
+  const details = await openSavedGameDetails(card);
+  await details.getByTestId("interpreter-profile-menu-item").click();
+  await page.getByTestId("profile-picker-select").selectOption(profile);
+  await page.getByTestId("profile-picker-confirm").click();
+  const stored = await openSavedGameDetails(card);
+  await expect(stored).toContainText(`${profile} (set for this game)`);
+  await page.keyboard.press("Escape");
+  await expect(stored).toBeHidden();
+}
+
 /** Open a card's play split-button menu (Resume/Play, Start over, Watch walkthrough). */
 export async function openPlayMore(page: Page, card: Locator): Promise<Locator> {
   const trigger = card.getByRole("button", { name: "More ways to play", exact: true });

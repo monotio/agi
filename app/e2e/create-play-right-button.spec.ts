@@ -21,8 +21,6 @@ import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
 
-test.use({ keepDetectedProfileOption: false });
-
 const PROFILE = "amiga-2.202";
 /** Frame pixels: the File title (LeftEdge 56..95) and its Restore item. */
 const FILE_TITLE = { x: 70, y: 4 };

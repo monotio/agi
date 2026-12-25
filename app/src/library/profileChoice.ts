@@ -63,7 +63,6 @@ function knownProfile(value: string | undefined): ProfileId | undefined {
 export interface ProfileChoiceState {
   projectId: ProjectId;
   title: string;
-  mode: "import" | "library";
   /** The profile the opening check detected; absent until the opening is checked. */
   detected: ProfileId | undefined;
   kind: ProfileDetectionKind | undefined;
@@ -131,12 +130,11 @@ export function describeGameProfile(game: CachedGameMeta): string {
   return formatProfileResolution(validation.profile, validation.kind, validation.build);
 }
 
-function choiceState(game: CachedGameMeta, mode: ProfileChoiceState["mode"]): ProfileChoiceState {
+function choiceState(game: CachedGameMeta): ProfileChoiceState {
   const validation = game.library?.validation;
   return {
     projectId: game.projectId,
     title: game.title,
-    mode,
     detected: knownProfile(validation?.profile),
     kind: validation?.kind,
     build: validation?.build,
@@ -147,51 +145,29 @@ function choiceState(game: CachedGameMeta, mode: ProfileChoiceState["mode"]): Pr
 
 export function createProfileChoiceController(deps: ProfileChoiceControllerDeps) {
   const profileChoiceState = ref<ProfileChoiceState>();
-  // Imports that arrive while the picker is open wait their turn.
-  const waiting: ProfileChoiceState[] = [];
-
-  function show(state: ProfileChoiceState): void {
-    if (profileChoiceState.value) waiting.push(state);
-    else profileChoiceState.value = state;
-  }
-
-  /**
-   * Offer the picker after an import when the edition could not be identified.
-   * A game made in the app is plain 2.936 by design, and an entry that already
-   * holds a choice (the same bytes imported again) keeps it without asking.
-   */
-  function offerImportProfileChoice(game: CachedGameMeta, createdInApp: boolean): boolean {
-    const validation = game.library?.validation;
-    if (createdInApp || game.roomGeneration || game.library?.profile) return false;
-    if (validation?.kind !== "default" || !knownProfile(validation.profile)) return false;
-    show(choiceState(game, "import"));
-    return true;
-  }
 
   function openLibraryProfileChoice(game: CachedGameMeta): void {
-    show(choiceState(game, "library"));
+    profileChoiceState.value = choiceState(game);
   }
 
   function closeProfileChoice(): void {
-    profileChoiceState.value = waiting.shift();
+    profileChoiceState.value = undefined;
   }
 
   /**
-   * Store the chosen override; undefined means automatic. At import the
-   * detected profile is what automatic already runs, so choosing it stores
-   * nothing. A running game reboots under its new profile.
+   * Store the chosen override; undefined means automatic. A running game
+   * reboots under its new profile.
    */
   async function applyProfileChoice(choice: ProfileId | undefined): Promise<void> {
     const current = profileChoiceState.value;
     if (!current) return;
     closeProfileChoice();
-    const stored = current.mode === "import" && choice === current.detected ? undefined : choice;
-    if (stored === current.override) return;
+    if (choice === current.override) return;
     const id = current.projectId;
     const running = deps.runningProjectId() === id;
     try {
       if (running) await deps.flushAutosave(1000);
-      const saved = await setLibraryGameProfile(id, stored, getCachedGameMeta(id)?.generation);
+      const saved = await setLibraryGameProfile(id, choice, getCachedGameMeta(id)?.generation);
       if (!saved)
         throw new Error(
           "The interpreter profile could not be saved. The game may have changed in another window; reopen the menu and try again.",
@@ -206,7 +182,6 @@ export function createProfileChoiceController(deps: ProfileChoiceControllerDeps)
 
   return {
     profileChoiceState,
-    offerImportProfileChoice,
     openLibraryProfileChoice,
     closeProfileChoice,
     applyProfileChoice,

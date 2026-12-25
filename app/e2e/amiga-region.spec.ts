@@ -1,12 +1,17 @@
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
-import { isolateStorage, openGameOptions, openPlayMore, textHook } from "./engineProbe.ts";
+import {
+  chooseInterpreter,
+  isolateStorage,
+  openGameOptions,
+  openPlayMore,
+  savedGameCard,
+  textHook,
+} from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildSound } from "../../src/agent/tools.ts";
 import { buildZip } from "../src/archive/zip.ts";
-
-test.use({ keepDetectedProfileOption: false });
 
 async function bootSoundGame(page: Page, profile = "amiga-2.310"): Promise<void> {
   await isolateStorage(page);
@@ -31,14 +36,9 @@ async function bootSoundGame(page: Page, profile = "amiga-2.310"): Promise<void>
     mimeType: "application/zip",
     buffer: Buffer.from(buildZip([...game.files].map(([name, data]) => ({ name, data })))),
   });
-  const picker = page.getByTestId("profile-picker-dialog");
-  await expect(picker).toBeVisible();
-  await page.getByTestId("profile-picker-select").selectOption(profile);
-  await page.getByTestId("profile-picker-confirm").click();
-  await page
-    .locator("[data-testid^='saved-game-card-']", { hasText: "region-sound" })
-    .getByTestId("btn-resume-cached")
-    .click();
+  const card = savedGameCard(page, "region-sound");
+  await chooseInterpreter(card, profile);
+  await card.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).profile).toBe(profile);
 }
 

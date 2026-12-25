@@ -5,8 +5,6 @@ import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
 
-test.use({ keepDetectedProfileOption: false });
-
 async function boot(page: Page, clickWalk: boolean): Promise<void> {
   const game = createContainer();
   game.putResource(
@@ -42,8 +40,6 @@ async function boot(page: Page, clickWalk: boolean): Promise<void> {
     mimeType: "application/zip",
     buffer: Buffer.from(buildZip([...game.files].map(([name, data]) => ({ name, data })))),
   });
-  await page.getByTestId("profile-picker-select").selectOption("2.936");
-  await page.getByTestId("profile-picker-confirm").click();
   await page.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).egoX).toBe(20);
 }

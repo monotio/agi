@@ -1,8 +1,10 @@
 import { expect, test } from "./test.ts";
 import type { Page } from "@playwright/test";
 import {
+  chooseInterpreter,
   isolateStorage,
   openGameOptions,
+  savedGameCard,
   surfaceBox,
   textHook,
   waitForRoom,
@@ -17,8 +19,6 @@ import { buildZip } from "../src/archive/zip.ts";
 // CGA draws only the driver's four colours; builds without a verified CGA
 // start and other platforms show no choice; the screen keeps the monitor's
 // shape, PAL Amiga included.
-
-test.use({ keepDetectedProfileOption: false });
 
 /** The driver's four CGA colours: blue, green, red, brown. */
 const CGA = ["0,0,170", "0,170,0", "170,0,0", "170,85,0"];
@@ -151,13 +151,9 @@ async function uploadGame(page: Page, profile: string): Promise<void> {
     mimeType: "application/zip",
     buffer: Buffer.from(buildZip([...game.files].map(([name, data]) => ({ name, data })))),
   });
-  await expect(page.getByTestId("profile-picker-dialog")).toBeVisible();
-  await page.getByTestId("profile-picker-select").selectOption(profile);
-  await page.getByTestId("profile-picker-confirm").click();
-  await page
-    .locator("[data-testid^='saved-game-card-']", { hasText: `screen-${profile}` })
-    .getByTestId("btn-resume-cached")
-    .click();
+  const card = savedGameCard(page, `screen-${profile}`);
+  await chooseInterpreter(card, profile);
+  await card.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).profile).toBe(profile);
 }
 

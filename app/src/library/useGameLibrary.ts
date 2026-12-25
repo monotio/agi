@@ -1201,13 +1201,7 @@ export function createGameLibrary(
     if (fallbackTarget !== null) await startFreshAfterChanges(fallbackTarget, context, isCurrent);
   }
 
-  const {
-    profileChoiceState,
-    offerImportProfileChoice,
-    openLibraryProfileChoice,
-    closeProfileChoice,
-    applyProfileChoice,
-  } = createProfileChoiceController({
+  const profileChoice = createProfileChoiceController({
     // A copy shares its original's revision, so only the project id names the running game.
     runningProjectId: () =>
       state.phase === "idle" || state.phase === "loading" || state.phase === "error"
@@ -1313,8 +1307,6 @@ export function createGameLibrary(
     if (!before.has(importedProjectId))
       void askToKeepFirstGame(importedProjectId, savedGames.value);
     const entry = getCachedGameMeta(importedProjectId);
-    if (entry)
-      offerImportProfileChoice(entry, game.project !== undefined || game.roomGeneration === true);
     const revision = entry?.library?.revision;
     const copy =
       !before.has(importedProjectId) &&
@@ -2108,10 +2100,7 @@ export function createGameLibrary(
     loadCatalogOpening,
     playCatalogGame,
     playCatalogWalkthrough,
-    profileChoiceState,
-    openLibraryProfileChoice,
-    closeProfileChoice,
-    applyProfileChoice,
+    ...profileChoice,
     onExportAgiZip,
     mountCatalog,
     unmountCatalog,

@@ -227,8 +227,8 @@ The worker's `boot` message carries an optional `profile` override, and its
 `booted` reply reports the profile with its detection kind; an override the
 resources cannot run under surfaces as the usual boot error. The app persists
 the override in the library entry (storage keys for saves and autosaves are
-unchanged), asks for it at import when the kind is `"default"`, and offers it
-from **Details… → Change…** in the menu on the game's card, rebooting a running game on change.
+unchanged) and offers it from **Details… → Change…** in the menu on the game's card, rebooting a
+running game on change.
 Browser tests read the active profile and kind from the text hook's `profile`
 and `profileKind` fields.
 

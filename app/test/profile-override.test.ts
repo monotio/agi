@@ -179,51 +179,6 @@ test("setLibraryGameProfile persists and clears the override under the write loc
   assert.equal((await loadAuthoredGame(game.projectId))?.library?.profile, undefined);
 });
 
-test("only an unidentified import with no stored choice offers the picker", async (t) => {
-  installLocalStorage(t);
-  const plain = await importUnidentified(2);
-  const identified = await importUnidentified(3, "binary");
-  const chosen = await importUnidentified(4);
-  assert.equal(await setLibraryGameProfile(chosen.projectId, "2.411"), true);
-
-  const c = controller();
-  // Read through a call so each check sees the live state, not a narrowed one.
-  const open = () => c.profileChoiceState.value;
-  assert.equal(c.offerImportProfileChoice(identified, false), false);
-  assert.equal(c.offerImportProfileChoice(getCachedGameMeta(chosen.projectId)!, false), false);
-  assert.equal(c.offerImportProfileChoice(plain, true), false, "a game made in the app");
-  assert.equal(c.offerImportProfileChoice({ ...plain, roomGeneration: true }, false), false);
-  assert.equal(open(), undefined);
-
-  assert.equal(c.offerImportProfileChoice(plain, false), true);
-  assert.equal(open()?.projectId, plain.projectId);
-  assert.equal(open()?.detected, "2.936");
-
-  // A second unidentified import waits its turn instead of replacing the first.
-  const second = await importUnidentified(5);
-  assert.equal(c.offerImportProfileChoice(second, false), true);
-  assert.equal(open()?.projectId, plain.projectId);
-  c.closeProfileChoice();
-  assert.equal(open()?.projectId, second.projectId);
-  c.closeProfileChoice();
-  assert.equal(open(), undefined);
-});
-
-test("keeping or saving the detected profile at import stores no override", async (t) => {
-  installLocalStorage(t);
-  const game = await importUnidentified(6);
-  const c = controller();
-  c.offerImportProfileChoice(game, false);
-  await c.applyProfileChoice("2.936");
-  assert.equal(c.profileChoiceState.value, undefined);
-  assert.equal((await loadAuthoredGame(game.projectId))?.library?.profile, undefined);
-
-  c.offerImportProfileChoice(game, false);
-  await c.applyProfileChoice("2.411");
-  assert.equal((await loadAuthoredGame(game.projectId))?.library?.profile, "2.411");
-  assert.deepEqual(c.calls.errors, []);
-});
-
 test("library Automatic clears an override and stores nothing otherwise", async (t) => {
   installLocalStorage(t);
   const game = await importUnidentified(7);

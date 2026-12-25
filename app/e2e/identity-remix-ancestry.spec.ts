@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { expect, test, reviewShot, keepDetectedProfile } from "./test.ts";
+import { expect, test, reviewShot } from "./test.ts";
 import { blockProviders, prepareIsolatedPage } from "./logicDebugShared.ts";
 import {
   configureAi,
@@ -309,7 +309,6 @@ test("copies with identical content retain their immediate parent through real d
     const fresh = await browser.newContext();
     try {
       const other = await fresh.newPage();
-      await keepDetectedProfile(other);
 
       await prepareIsolatedPage(other);
       const otherProviders = blockProviders(other);
