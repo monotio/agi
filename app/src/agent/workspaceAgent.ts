@@ -2708,10 +2708,7 @@ export function createWorkspaceAgent(options: Options) {
     }
     // A change that leaves errors behind is made all the same, and Create lists them.
     if (result && undoneMessages().has(messageId) !== (direction === "undo")) {
-      const problem =
-        "review" in result
-          ? result.review.messages[0]
-          : result.diagnostics.find((entry) => entry.severity === "error")?.message;
+      const problem = result.diagnostics.find((entry) => entry.severity === "error")?.message;
       throw new Error(
         problem
           ? `${problem} Open Project history to go back.`

@@ -44,8 +44,8 @@ export interface ProjectValidationPolicy {
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
   readonly allowMissingRooms?: boolean;
   readonly launch?: { readonly room: number; readonly id: string } | undefined;
-  /** Exact removed LOGIC keys whose unknown new.room.v risks the creator reviewed. */
-  readonly reviewedComputedRoomJumps?: readonly string[] | undefined;
+  /** Undo, Redo and Restore return to a version the project already had, so nothing is reviewed. */
+  readonly returning?: boolean | undefined;
 }
 export interface ProjectEditDiagnostic {
   readonly document: string;
@@ -70,7 +70,6 @@ export interface PreparedProjectEdit {
   readonly compiled: ProjectDocumentsCompile | undefined;
   readonly diagnostics: readonly ProjectEditDiagnostic[];
   readonly dependencies: Readonly<Record<string, readonly string[]>>;
-  readonly removedResources: readonly string[];
 }
 
 type ReferenceDiagnostic = ReturnType<typeof inspectProjectReferences>["diagnostics"][number];
@@ -140,11 +139,11 @@ export function prepareProjectEdit(input: {
   let proposal = input.proposal;
   let documents = proposal.documents();
   const before = base?.documents() ?? {};
-  const removedResources = Object.freeze(
-    [...new Set([...Object.keys(before), ...proposal.base.keys])]
-      .filter((key) => PROJECT_RESOURCE_KEY.test(key) && documents[key] === undefined)
-      .sort(),
-  );
+  const removedResources = input.policy.returning
+    ? []
+    : [...new Set([...Object.keys(before), ...proposal.base.keys])]
+        .filter((key) => PROJECT_RESOURCE_KEY.test(key) && documents[key] === undefined)
+        .sort();
   let dependencies: Readonly<Record<string, readonly string[]>> = Object.freeze({});
   const diagnostics: ProjectEditDiagnostic[] = [];
   let compiled: ProjectDocumentsCompile | undefined;
@@ -400,13 +399,11 @@ export function prepareProjectEdit(input: {
           ...(finding.path && typeof source === "string"
             ? jsonSourceRange(source, finding.path)
             : {}),
-          code: finding.computedRoomJump ? "computed-room-jump" : "removal-use",
+          code: "removal-use",
           severity:
-            (reviewedMove &&
-              !finding.definiteReference &&
-              finding.computedResource === renumbering?.key) ||
-            (finding.computedRoomJump &&
-              input.policy.reviewedComputedRoomJumps?.includes(finding.computedRoomJump))
+            reviewedMove &&
+            !finding.definiteReference &&
+            finding.computedResource === renumbering?.key
               ? "warning"
               : "error",
           preExisting: false,
@@ -441,6 +438,5 @@ export function prepareProjectEdit(input: {
     compiled,
     diagnostics: Object.freeze(diagnostics.map((diagnostic) => Object.freeze(diagnostic))),
     dependencies,
-    removedResources,
   });
 }

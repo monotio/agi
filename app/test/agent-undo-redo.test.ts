@@ -148,11 +148,11 @@ test("Undo on a message leaves an unsaved edit of another part alone", async (t)
   session.dispose();
 });
 
-test("an Undo that the game refuses says why and leaves the change applied", async (t) => {
+test("Undo takes back a new room that a computed jump may still reach", async (t) => {
   const jump = 'if (said("look")) { new.room.v(v40); }\nreturn;';
   const { session, agent, read, shows, message } = await applied(t, 5, [], { "logic:1": jump });
-  await assert.rejects(agent.undoMessage(message), /room.* Open Project history to go back\.$/);
-  assert.equal(read("logic:5"), LOOK);
-  assert.deepEqual(shows(message), ["Applied", false]);
+  await agent.undoMessage(message);
+  assert.equal(read("logic:5"), undefined);
+  assert.deepEqual(shows(message), ["Undone", true]);
   session.dispose();
 });

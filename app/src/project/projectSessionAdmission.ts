@@ -17,7 +17,6 @@ import type {
   ProjectProposal,
   ProjectSnapshot,
 } from "../../../src/authoring/projectModel.ts";
-import { projectRenumberingBetween } from "../../../src/authoring/projectRenumber.ts";
 import { sameNonTestDocuments } from "../../../src/authoring/projectTestsMerge.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import type { ProjectId } from "../../../src/gameIdentity.ts";
@@ -35,12 +34,6 @@ export interface PendingProjectRestart {
   readonly action: "restart" | "reenter";
   readonly reason: string;
 }
-export interface ComputedRoomRemovalReview {
-  readonly documentId: string;
-  readonly cursor: string | null;
-  readonly resources: readonly string[];
-  readonly messages: readonly string[];
-}
 export interface ApplySessionEditOptions {
   readonly proposal: ProjectProposal;
   readonly metadata: ProjectCommitMetadata;
@@ -48,7 +41,6 @@ export interface ApplySessionEditOptions {
   readonly preparedRoom?: boolean | undefined;
   readonly beforeCommit?: (() => void) | undefined;
   readonly updateMode?: "keep" | "reenter" | undefined;
-  readonly reviewedComputedRoomJumps?: readonly string[] | undefined;
   readonly launch?: RoomLaunchRequest | undefined;
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
   readonly beforeRenumber?: readonly ProjectChange[] | undefined;
@@ -191,15 +183,13 @@ export function createProjectSessionAdmission(input: {
       preparedRoom = false,
       beforeCommit,
       updateMode,
-      reviewedComputedRoomJumps,
       launch,
-      reviewedRenumbering: offeredRenumbering,
+      reviewedRenumbering,
       beforeRenumber,
       renumberDraftVersion,
       automatic = false,
       updatedDrafts,
     } = options;
-    let reviewedRenumbering = offeredRenumbering;
     await input.ready();
     beforeCommit?.();
     if (!input.current() || input.persistenceState() === "conflict")
@@ -247,12 +237,6 @@ export function createProjectSessionAdmission(input: {
       input.captureSave(snapshot, undefined, false, true, true, automatic);
       return { status: "committed" as const, diagnostics: input.diagnostics() };
     }
-    if (action !== undefined)
-      reviewedRenumbering ??= projectRenumberingBetween(
-        input.model.capture().documents(),
-        proposal.documents(),
-        PROFILES[input.profileId],
-      );
     const beforeNumberDocuments = beforeRenumber?.length
       ? input.model.propose(proposal.base, "Edits before number change", beforeRenumber).documents()
       : undefined;
@@ -270,7 +254,7 @@ export function createProjectSessionAdmission(input: {
       proposal,
       profileId: input.profileId,
       allowMissingRooms: input.data.roomGeneration === true,
-      reviewedComputedRoomJumps,
+      returning: action !== undefined,
       reviewedRenumbering,
       drafts: input.removalDrafts(),
       current: () =>
@@ -348,15 +332,13 @@ export function createProjectSessionAdmission(input: {
       if (prepareDrafts !== undefined) renumberStore?.cancelRenumber();
       throw cause;
     });
-    const { prepared, outcome, changes } = edit;
+    const { prepared, changes } = edit;
+    // Undo, Redo and Restore always take the project back. A game that cannot follow restarts.
+    const outcome =
+      action !== undefined && edit.outcome?.status === "refused"
+        ? { ...edit.outcome, status: "restartRequired" as const, reason: "" }
+        : edit.outcome;
     beforeCommit?.();
-    if (
-      prepared.compiled === undefined &&
-      action !== undefined &&
-      prepared.removedResources.length
-    ) {
-      return { status: "diagnostics" as const, diagnostics: prepared.diagnostics };
-    }
     if (
       updateMode !== undefined &&
       (prepared.compiled === undefined ||
@@ -370,13 +352,7 @@ export function createProjectSessionAdmission(input: {
         diagnostics: prepared.diagnostics,
       };
     }
-    if (
-      outcome !== undefined &&
-      outcome.status !== "committed" &&
-      outcome.status !== "unchanged" &&
-      outcome.status !== "restartRequired" &&
-      outcome.status !== "deferred"
-    )
+    if (outcome?.status === "refused")
       return { ...plainOutcomeReason(outcome), diagnostics: prepared.diagnostics };
     const hadPendingActivation = pendingRestart !== null || pendingAdmission !== undefined;
     if (outcome?.status === "restartRequired") pendingRestart = restartFor(outcome);
@@ -396,7 +372,6 @@ export function createProjectSessionAdmission(input: {
       kind: "edit",
       ...(reviewedRenumbering === undefined ? {} : { reviewedRenumbering }),
       ...(beforeRenumber === undefined ? {} : { beforeRenumber }),
-      ...(reviewedComputedRoomJumps === undefined ? {} : { reviewedComputedRoomJumps }),
       changes: changes.map((change) => ({ ...change, version: snapshot.version(change.key) })),
       metadata,
       ...(action === undefined
@@ -607,58 +582,17 @@ export function createProjectSessionAdmission(input: {
         }),
       );
     },
-    undo(review?: ComputedRoomRemovalReview) {
+    undo() {
       return input.schedule(async () => {
         if (input.draftStore()?.undo()) return { status: "draft" as const, diagnostics: [] };
         const action = input.history.undo(input.model);
-        if (action === undefined) return undefined;
-        if (action.proposal.changes().every((change) => change.key === "tests"))
-          return apply({
-            proposal: action.proposal,
-            metadata: { label: "Undo", origin: "history", author: "creator", time: Date.now() },
-            action,
-          });
-        const capture = input.model.capture();
-        const prepared = prepareProjectEdit({
-          model: input.model,
-          proposal: action.proposal,
-          profileId: input.profileId,
-          policy: {
-            allowMissingRooms: input.data.roomGeneration === true,
-            reviewedRenumbering: projectRenumberingBetween(
-              capture.documents(),
-              action.proposal.documents(),
-              PROFILES[input.profileId],
-            ),
-          },
-          drafts: input.removalDrafts(),
-        });
-        const errors = prepared.diagnostics.filter((d) => d.severity === "error");
-        if (
-          review &&
-          (review.documentId !== capture.documentId ||
-            review.cursor !== input.history.capture().cursor ||
-            prepared.removedResources.length !== review.resources.length ||
-            !prepared.removedResources.every((key) => review.resources.includes(key)))
-        )
-          throw new Error("This Undo changed. Choose Undo again to review it.");
-        if (!review && errors.length && errors.every((d) => d.code === "computed-room-jump")) {
-          return {
-            status: "reviewRequired" as const,
-            review: {
-              documentId: capture.documentId,
-              cursor: input.history.capture().cursor,
-              resources: prepared.removedResources,
-              messages: errors.map((d) => d.message),
-            },
-          };
-        }
-        return apply({
-          proposal: action.proposal,
-          metadata: { label: "Undo", origin: "history", author: "creator", time: Date.now() },
-          action,
-          reviewedComputedRoomJumps: review?.resources,
-        });
+        return action === undefined
+          ? undefined
+          : apply({
+              proposal: action.proposal,
+              metadata: { label: "Undo", origin: "history", author: "creator", time: Date.now() },
+              action,
+            });
       });
     },
     redo() {

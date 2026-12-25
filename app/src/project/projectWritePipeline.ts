@@ -15,7 +15,8 @@ export async function prepareAndAdmitProjectEdit(input: {
   readonly profileId: ProfileId;
   readonly allowMissingRooms: boolean;
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
-  readonly reviewedComputedRoomJumps?: readonly string[] | undefined;
+  /** Undo, Redo and Restore return to a version the project already had. */
+  readonly returning: boolean;
   readonly drafts?:
     readonly { readonly key: string; readonly content: string | Uint8Array }[] | undefined;
   readonly current: () => boolean;
@@ -33,7 +34,7 @@ export async function prepareAndAdmitProjectEdit(input: {
     policy: {
       allowMissingRooms: input.allowMissingRooms,
       reviewedRenumbering: input.reviewedRenumbering,
-      reviewedComputedRoomJumps: input.reviewedComputedRoomJumps,
+      returning: input.returning,
     },
     drafts: input.drafts,
   });
