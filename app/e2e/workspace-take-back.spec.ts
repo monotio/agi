@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
-import { heardFrom, openParts, storedDocument } from "./workspaceShared.ts";
+import { heardFrom, openParts, projectOpen, storedDocument } from "./workspaceShared.ts";
 
 // Take back returns a game to this tab after another tab opened it. The other tab may have
 // typed meanwhile, so this tab first saves its own unsaved edits and then opens the project as
@@ -10,12 +10,6 @@ import { heardFrom, openParts, storedDocument } from "./workspaceShared.ts";
 // While the project reopens, typing is refused where the creator can see it.
 
 type Probe = { __AGI_PROJECT__: { getSession(): ProjectSession | null } };
-
-async function projectOpen(page: Page): Promise<void> {
-  await page.waitForFunction(
-    () => (window as unknown as Probe).__AGI_PROJECT__.getSession() !== null,
-  );
-}
 
 /** A new starter project open in Create on its Notes. */
 async function starter(page: Page): Promise<string> {

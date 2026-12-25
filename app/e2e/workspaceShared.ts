@@ -100,6 +100,14 @@ export async function workspaceDocument(page: Page, key: string): Promise<string
   }, key);
 }
 
+/** Resolves once the game's project is open, which can be after its room shows. */
+export async function projectOpen(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession | null } };
+    return probe.__AGI_PROJECT__.getSession() !== null;
+  });
+}
+
 export async function runningWorkspaceDocument(page: Page, key: string): Promise<string> {
   return page.evaluate((key) => {
     const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } };

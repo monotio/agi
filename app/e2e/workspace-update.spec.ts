@@ -15,6 +15,7 @@ import {
 import { open, start } from "./pictureWorkspaceShared.ts";
 import {
   openWorkspaceLogic,
+  projectOpen,
   replaceWorkspaceDocument,
   runningWorkspaceDocument,
 } from "./workspaceShared.ts";
@@ -183,7 +184,8 @@ for (const [width, height] of [
     // Closing the page right after leaves the game as it was, without the edits.
     await page.reload();
     await waitForRoom(page, 1, { coldBoot: true });
-    await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toBe(source);
+    await projectOpen(page);
+    expect(await runningWorkspaceDocument(page, "logic:1")).toBe(source);
     expect(await read("picture:1")).toBe(picture);
     await expect(pending).toBeHidden();
   });
