@@ -582,6 +582,27 @@ test("physical Ctrl keys reach raw graphics input @phone", async ({ page }) => {
   await expect.poll(async () => (await textHook(page)).rows.join(" ")).toContain("RAW CTRL C");
 });
 
+test("the line under the keys says how to type when a saved game needs a name @phone", async ({
+  page,
+}) => {
+  await boot(page);
+  const pad = page.getByTestId("touch-controls");
+  const help = pad.locator(".movement-help");
+  await pad.getByText("Keys", { exact: true }).tap();
+  await pad.getByRole("button", { name: "F7", exact: true }).tap();
+  await expect(help).toHaveText("Arrows select · Enter accepts · Esc returns");
+  await pad.getByRole("button", { name: "Enter", exact: true }).tap();
+  await expect(help).toHaveText("Tap Type to write · Enter accepts · Esc returns");
+  await help.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("name-a-save.png") });
+  await pad.getByRole("button", { name: "Type on the keyboard", exact: true }).tap();
+  await expect(page.getByTestId("input-line")).toBeFocused();
+  await page.keyboard.type("Before the cave");
+  await pad.getByRole("button", { name: "Enter", exact: true }).tap();
+  await expect.poll(async () => (await textHook(page)).rows.join(" ")).toContain("Before the cave");
+  await expect(help).toHaveText("Arrows select · Enter accepts · Esc returns");
+});
+
 test("cancelling a native save description leaves the slot empty @phone", async ({ page }) => {
   await boot(page);
   const pad = page.getByTestId("touch-controls");

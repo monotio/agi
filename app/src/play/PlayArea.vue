@@ -1535,6 +1535,7 @@ defineExpose({
       :disabled="agentBlocksGame || state.paused"
       :keyboard-disabled="inputDisabled"
       :navigating="state.modal !== null"
+      :typing="state.prompt !== null"
       :hold="state.holdToMove"
       :profile="state.profile"
       :menu="amigaMenuReady"
