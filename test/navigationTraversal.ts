@@ -1,5 +1,5 @@
-import type { Engine } from "../runtime/engine.ts";
-import { DIRECTION_KEYS } from "../runtime/keys.ts";
+import type { Engine } from "../src/runtime/engine.ts";
+import { DIRECTION_KEYS } from "../src/runtime/keys.ts";
 import {
   NavigationController,
   type NavigationBudgets,
@@ -7,7 +7,7 @@ import {
   type NavigationOptions,
   type NavigationOutcome,
   type NavigationStatus,
-} from "./navigationController.ts";
+} from "../src/agent/navigationController.ts";
 
 export type TraversalPhase = "approach" | "activation" | "observe" | "passage" | "landing";
 interface TraversalCondition {

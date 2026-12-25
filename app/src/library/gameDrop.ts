@@ -1,4 +1,4 @@
-import { captureDropHandles, type CapturedDrop } from "./gameDropCapture.ts";
+import type { CapturedDrop } from "./gameDropCapture.ts";
 import { isDiskImageName } from "../../../src/container/disk/image.ts";
 
 export type { CapturedDrop } from "./gameDropCapture.ts";
@@ -127,12 +127,4 @@ export async function resolveGameDrop(captured: CapturedDrop): Promise<GameDrop>
   if (files.length > 1 && files.some(isZip)) throw new Error(PICK_ONE_ERROR);
   if (files.length) throw new Error(FOLDER_FALLBACK_ERROR);
   throw new Error("Drop a game folder, a ZIP, or its disk images to open it.");
-}
-
-/**
- * The one-call form for callers that already have this module loaded:
- * captures the handles synchronously, then resolves them asynchronously.
- */
-export function captureGameDrop(dataTransfer: DataTransfer): Promise<GameDrop> {
-  return resolveGameDrop(captureDropHandles(dataTransfer));
 }

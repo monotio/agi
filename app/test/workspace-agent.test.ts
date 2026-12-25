@@ -31,7 +31,7 @@ import { requireProjectId } from "../../src/gameIdentity.ts";
 import type { UnifiedConversation, LlmTurnResult } from "../src/agent/llmClient.ts";
 import { LlmRefusalError } from "../src/agent/llmClient.ts";
 import type { AgentToolResult } from "../../src/agent/agentState.ts";
-import { gameTestReviewLines } from "../../src/agent/gameTestReview.ts";
+import { gameTestReviewChanges } from "../../src/agent/gameTestReview.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { capturedResourceDocuments } from "../src/agent/agentResultPreview.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
@@ -5463,11 +5463,11 @@ for (const request of ["a red finish", "a test change the creator asked for"] as
       if (request !== "a red finish") {
         const review = agent.pending()!;
         assert.deepEqual(
-          gameTestReviewLines(
+          gameTestReviewChanges(
             review.proposal.base.read("tests")?.content,
             review.proposal.documents()["tests"],
             PROFILES["2.936"]!,
-          ),
+          ).map(({ line }) => line),
           ['Changed expectation of "Open door"'],
         );
       }
@@ -5722,9 +5722,10 @@ test("Review shows what Apply does: a late same-name test is replaced, not added
     const shown = agent.pending()!.tests()!;
     assert.equal(roomOf(shown.before, "Future"), 9);
     assert.equal(roomOf(shown.after, "Future"), 5);
-    assert.deepEqual(gameTestReviewLines(shown.before, shown.after, PROFILES["2.936"]!), [
-      'Changed test "Future"',
-    ]);
+    assert.deepEqual(
+      gameTestReviewChanges(shown.before, shown.after, PROFILES["2.936"]!).map(({ line }) => line),
+      ['Changed test "Future"'],
+    );
     await agent.approve(undefined, { shownTests: shown.touched });
     assert.equal(session.model.capture().read("tests")!.content, shown.after);
   } finally {
@@ -5809,7 +5810,9 @@ for (const mode of ["merge", "remove"] as const)
       await creatorSavesTests(session, []);
       const shown = agent.pending()!.tests()!;
       assert.deepEqual(
-        gameTestReviewLines(shown.before, shown.after, PROFILES["2.936"]!),
+        gameTestReviewChanges(shown.before, shown.after, PROFILES["2.936"]!).map(
+          ({ line }) => line,
+        ),
         mode === "merge" ? ['Added test "Future"'] : [],
       );
       await agent.approve(undefined, { shownTests: shown.touched });

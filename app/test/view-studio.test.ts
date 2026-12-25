@@ -10,7 +10,6 @@ import { buildTutorial } from "../../games/adventure-department/game.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import {
-  buildViewDocument,
   openViewDocument,
   samePixels,
   type ViewDocumentCel,
@@ -601,7 +600,7 @@ describe("view preview helpers", () => {
       assert.equal(rgba[hole * 4 + 3], 0);
     }
     assert.deepEqual({ pixels: [...cel.pixels], transparent: cel.transparent }, before);
-    assert.deepEqual(buildViewDocument(document, DEFAULT_V2_PROFILE), APPRENTICE);
+    assert.deepEqual(document.payload, APPRENTICE);
     assert.deepEqual(parseBackground("colour-16"), DEFAULT_BACKGROUND);
     assert.deepEqual(parseBackground(null), DEFAULT_BACKGROUND);
   });

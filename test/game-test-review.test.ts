@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gameTestReviewChanges, gameTestReviewLines } from "../src/agent/gameTestReview.ts";
+import { gameTestReviewChanges } from "../src/agent/gameTestReview.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 const document = (tests: readonly unknown[]) =>
   JSON.stringify({ format: "monotio.agi.tests.v2", tests });
@@ -15,12 +15,15 @@ test("Test edits are visible in review: deletion and expectation changes have se
     { name: "Walk", room: 2, steps: [] },
     { name: "New", room: 1, steps: [] },
   ]);
-  assert.deepEqual(gameTestReviewLines(before, after, PROFILES["2.936"]!), [
-    'Deleted test "Open door"',
-    'Changed expectation of "Treasure"',
-    'Changed test "Walk"',
-    'Added test "New"',
-  ]);
+  assert.deepEqual(
+    gameTestReviewChanges(before, after, PROFILES["2.936"]!).map(({ line }) => line),
+    [
+      'Deleted test "Open door"',
+      'Changed expectation of "Treasure"',
+      'Changed test "Walk"',
+      'Added test "New"',
+    ],
+  );
 });
 
 test("A changed test shows its old and new steps and checks in review, so a weakened check is visible", () => {

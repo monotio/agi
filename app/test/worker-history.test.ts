@@ -25,7 +25,6 @@ import { resourceSetHint } from "../../src/agent/authoringState.ts";
 import { rngDraw } from "../../src/runtime/rng.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
-import { installBaseTemplate } from "../../src/agent/baseTemplate.ts";
 import { collectSegments, gameContainer, replayHistorySegment } from "./worker-ctx.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { testRevision } from "./identity.ts";
@@ -56,6 +55,7 @@ import type {
   WorkerInbound,
   WorkerPresentation,
 } from "../src/worker/workerProtocol.ts";
+import { installBaseTemplate } from "../../test/installBaseTemplate.ts";
 
 // Blue box — the same fixture bytes test/worker-journal uses.
 const PICTURE_1 = new Uint8Array([
@@ -1780,7 +1780,7 @@ test("a template session — menu save, death box, death restore — replays to 
   // tape carries.
   const session = createAgentSessionState();
   const dictionary = new Map<string, number>([["die", 100]]);
-  installBaseTemplate(session, session.profile);
+  installBaseTemplate(session);
   const container = session.container;
   container.putResource(
     "logic",

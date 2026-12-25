@@ -169,19 +169,6 @@ export function openViewDocument(payload: Uint8Array, profile: ViewDocumentProfi
   };
 }
 
-/** The document's VIEW payload: the original bytes while nothing changed. */
-export function buildViewDocument(
-  document: ViewDocument,
-  profile: ViewDocumentProfile,
-): Uint8Array {
-  if (
-    profile.packedViewLoopHeader !== document.packed ||
-    profile.celMirrorLoopMask !== document.capabilities.celMirrorLoopMask
-  )
-    throw new RangeError("the document was opened for a different VIEW loop-header encoding");
-  return document.payload.slice();
-}
-
 /** Whether a member displays its block flipped under stored nibble `high`. */
 function flips(high: number, member: number, profile: ViewCapabilities): boolean {
   return profile.packedViewLoopHeader
@@ -319,7 +306,7 @@ function checkMembers(loops: readonly ViewDocumentLoop[], members: readonly numb
 /**
  * Encode `loops` as the document's VIEW payload, keeping its description and
  * its two leading header bytes — without the unchanged-bytes short cut that
- * `buildViewDocument`/`withLoops` take, so round-trip checks see real re-encodes.
+ * `withLoops` takes, so round-trip checks see real re-encodes.
  */
 export function encodeViewDocument(
   document: ViewDocument,

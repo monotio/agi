@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  comparePictureMetrics,
-  computePictureMetrics,
-  histogramDistance,
-} from "../src/picture/metrics.ts";
+import { computePictureMetrics } from "../src/picture/metrics.ts";
 
 const close = (a: number, b: number, msg?: string): void => {
   assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ""} expected ${b}, got ${a}`);
@@ -50,34 +46,4 @@ test("region count separates diagonal-only touching cells", () => {
   assert.equal(m.regionCount, 4);
   close(m.priorityHorizonSanity, 1); // no cells above horizon 0 -> defined as 1
   close(m.walkableFraction, 1);
-});
-
-test("histogram distance and comparison deltas", () => {
-  const a = new Array(16).fill(0);
-  const b = new Array(16).fill(0);
-  a[1] = 1; // all blue
-  b[1] = 0.5;
-  b[2] = 0.5;
-  close(histogramDistance(a, b), 0.5);
-  close(histogramDistance(a, a), 0);
-
-  const ref = computePictureMetrics(
-    { visual: new Uint8Array([1, 1, 1, 1]), priority: new Uint8Array([4, 4, 5, 5]) },
-    { width: 2, height: 2, horizon: 1, commandCount: 10 },
-  );
-  const cand = computePictureMetrics(
-    { visual: new Uint8Array([1, 15, 2, 15]), priority: new Uint8Array([4, 4, 4, 4]) },
-    { width: 2, height: 2, horizon: 1, commandCount: 4 },
-  );
-  const cmp = comparePictureMetrics(ref, cand, {
-    reference: { visual: new Uint8Array([1, 1, 1, 1]) },
-    candidate: { visual: new Uint8Array([1, 15, 2, 15]) },
-  });
-  close(cmp.deltas["fillCoverage"]!, 0.5 - 1);
-  assert.equal(cmp.deltas["distinctColors"], 2);
-  assert.equal(cmp.deltas["commandCount"], -6);
-  assert.equal(cmp.deltas["priorityBands"], -1);
-  close(cmp.pixelAgreement, 1 / 4);
-  // ref histogram: colour1 = 1. cand: 1 -> .25, 15 -> .5, 2 -> .25. TV = (|1-.25| + .5 + .25)/2 = .75
-  close(cmp.histogramDistance, 0.75);
 });

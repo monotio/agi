@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isStoryDialogue, storyDialogueKey } from "../src/walkthrough/replayRunner.ts";
+import { storyDialogueKey } from "../src/walkthrough/replayRunner.ts";
 import type { ReplayObservation } from "../src/walkthrough/replay.ts";
 
 function fakeObservation(
@@ -44,18 +44,6 @@ function fakeObservation(
   };
 }
 
-test("isStoryDialogue identifies narrative modals and waitkey screens", () => {
-  assert.equal(isStoryDialogue(null), false);
-  assert.equal(isStoryDialogue(fakeObservation(null, null)), false);
-  assert.equal(isStoryDialogue(fakeObservation("menu", null)), false);
-  assert.equal(isStoryDialogue(fakeObservation("inventory", null)), false);
-
-  assert.equal(isStoryDialogue(fakeObservation("print", null)), true);
-  assert.equal(isStoryDialogue(fakeObservation("showObj", null)), true);
-  assert.equal(isStoryDialogue(fakeObservation(null, "waitkey")), true);
-  assert.equal(isStoryDialogue(fakeObservation(null, "getnum")), false);
-});
-
 test("storyDialogueKey distinguishes back-to-back modals by serial", () => {
   // Two print windows with no modal=null observation between them are still
   // two beats: story mode must pause on each.
@@ -70,7 +58,10 @@ test("storyDialogueKey distinguishes back-to-back modals by serial", () => {
   wait2.revision = 2;
   assert.notEqual(storyDialogueKey(wait1), storyDialogueKey(wait2));
 
+  assert.equal(storyDialogueKey(fakeObservation("showObj", null, [], 7)), first);
   assert.equal(storyDialogueKey(null), null);
+  assert.equal(storyDialogueKey(fakeObservation(null, null)), null);
+  assert.equal(storyDialogueKey(fakeObservation("inventory", null)), null);
   assert.equal(storyDialogueKey(fakeObservation("menu", null, [], 9)), null);
   assert.equal(storyDialogueKey(fakeObservation(null, "getnum")), null);
 });

@@ -6,7 +6,9 @@ import { parameterDescriptions } from "../../src/vocabulary.ts";
 import { AGENT_TOOLS } from "../../src/agent/tools.ts";
 import { WORKSPACE_AGENT_TOOLS } from "../src/agent/workspaceAgentTools.ts";
 import { anthropicToolDefinitions } from "../../src/agent/toolTransport.ts";
-import { PROJECT_AGENT_TOOLS, PROJECT_AGENT_TOOL_NAMES } from "../src/agent/projectAgentTools.ts";
+import { PROJECT_AGENT_TOOLS } from "../src/agent/projectAgentTools.ts";
+
+const PROJECT_AGENT_TOOL_NAMES = PROJECT_AGENT_TOOLS.map(({ name }) => name);
 
 const OPENAI_COMPLETED = {
   id: "resp-1",

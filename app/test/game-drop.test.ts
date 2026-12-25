@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { captureGameDrop } from "../src/library/gameDrop.ts";
+import { captureDropHandles } from "../src/library/gameDropCapture.ts";
+import { resolveGameDrop } from "../src/library/gameDrop.ts";
+
+/** The handles are read while the drop event is live, as the library does. */
+const dropGame = (data: DataTransfer) => resolveGameDrop(captureDropHandles(data));
 
 interface EntryLike {
   readonly isFile: boolean;
@@ -72,7 +76,7 @@ test("folder drops preserve nested paths and consume every directory-reader batc
     [],
   ]);
 
-  const dropped = await captureGameDrop(transfer([root]));
+  const dropped = await dropGame(transfer([root]));
 
   assert.equal(dropped.kind, "folder");
   if (dropped.kind !== "folder") return;
@@ -102,7 +106,7 @@ test("drop entries are captured while the browser event is still alive", async (
     files: Object.assign([], { item: () => null }),
   } as unknown as DataTransfer;
 
-  const pending = captureGameDrop(dataTransfer);
+  const pending = dropGame(dataTransfer);
   eventAlive = false;
 
   const dropped = await pending;
@@ -111,11 +115,11 @@ test("drop entries are captured while the browser event is still alive", async (
 
 test("a single ZIP falls back through getAsFile and DataTransfer.files", async () => {
   const zip = new File(["zip"], "game.ZIP", { type: "application/zip" });
-  assert.deepEqual(await captureGameDrop(transfer([null], { fallbackItems: [zip] })), {
+  assert.deepEqual(await dropGame(transfer([null], { fallbackItems: [zip] })), {
     kind: "zip",
     file: zip,
   });
-  assert.deepEqual(await captureGameDrop(transfer([], { files: [zip] })), {
+  assert.deepEqual(await dropGame(transfer([], { files: [zip] })), {
     kind: "zip",
     file: zip,
   });
@@ -127,19 +131,17 @@ test("ambiguous roots and unsupported loose files report actionable errors", asy
   const zip = new File(["zip"], "game.zip");
   const loose = new File(["data"], "LOGDIR");
 
-  await assert.rejects(captureGameDrop(transfer([first, second])), /one game folder or one ZIP/i);
+  await assert.rejects(dropGame(transfer([first, second])), /one game folder or one ZIP/i);
   await assert.rejects(
-    captureGameDrop(transfer([first, null], { fallbackItems: [undefined as never, zip] })),
+    dropGame(transfer([first, null], { fallbackItems: [undefined as never, zip] })),
     /one game folder or one ZIP/i,
   );
   await assert.rejects(
-    captureGameDrop(transfer([null], { fallbackItems: [loose] })),
+    dropGame(transfer([null], { fallbackItems: [loose] })),
     /Use Add game → Game folder/,
   );
   await assert.rejects(
-    captureGameDrop(
-      transfer([null, null], { fallbackItems: [loose, new File(["data"], "WORDS.TOK")] }),
-    ),
+    dropGame(transfer([null, null], { fallbackItems: [loose, new File(["data"], "WORDS.TOK")] })),
     /Use Add game → Game folder/,
   );
 });
@@ -155,7 +157,7 @@ test("folder traversal rejects files beyond the import bounds", async () => {
   } satisfies EntryLike;
   const root = directoryEntry("Game", [[huge], []]);
 
-  await assert.rejects(captureGameDrop(transfer([root])), /64 MB per-file limit/);
+  await assert.rejects(dropGame(transfer([root])), /64 MB per-file limit/);
 });
 
 test("disk image drops accept several native entries and fallback handles", async () => {
@@ -165,7 +167,7 @@ test("disk image drops accept several native entries and fallback handles", asyn
     transfer([a, b]),
     transfer([], { files: [new File(["disk"], "first.img"), new File(["disk"], "second.td0")] }),
   ]) {
-    const dropped = await captureGameDrop(data);
+    const dropped = await dropGame(data);
     assert.equal(dropped.kind, "folder");
     if (dropped.kind === "folder")
       assert.deepEqual([...dropped.files.keys()], ["first.img", "second.td0"]);
@@ -182,7 +184,7 @@ test("a disk file handle survives a browser entry that cannot read detached file
       failure?.(new DOMException("Detached entry"));
     },
   };
-  const dropped = await captureGameDrop(transfer([entry], { fallbackItems: [disk] }));
+  const dropped = await dropGame(transfer([entry], { fallbackItems: [disk] }));
   assert.equal(dropped.kind, "folder");
   if (dropped.kind === "folder") assert.equal(dropped.files.get(disk.name), disk);
 });

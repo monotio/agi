@@ -732,27 +732,6 @@ export interface WindowBox {
 }
 
 /**
- * Place a cell-bordered dialog box (used by engine-owned menus and the save
- * selector).
- */
-export function placeWindow(
-  lines: readonly string[],
-  displayBase: number,
-  override?: { row?: number | undefined; col?: number | undefined },
-): WindowBox {
-  const textWidth = lines.reduce((m, l) => Math.max(m, l.length), 0);
-  const cols = Math.min(TEXT_COLS, textWidth + 2);
-  const rows = Math.min(TEXT_ROWS, lines.length + 2);
-  let top = override?.row ?? displayBase + Math.floor((21 - rows) / 2);
-  let left = override?.col ?? Math.floor((TEXT_COLS - cols) / 2);
-  if (top + rows > TEXT_ROWS) top = TEXT_ROWS - rows;
-  if (left + cols > TEXT_COLS) left = TEXT_COLS - cols;
-  if (top < 0) top = 0;
-  if (left < 0) left = 0;
-  return { top, left, rows, cols };
-}
-
-/**
  * Draw a cell-bordered dialog box with the 1.x thin-line glyphs 0x01..0x06
  * (used by engine-owned menus and the save selector).
  */

@@ -221,18 +221,6 @@ export function buildWordsTok(entries: readonly WordEntry[]): Uint8Array {
   return out;
 }
 
-/**
- * ASCII case-insensitive dictionary lookup. Returns the word id of the first
- * matching entry, or null when the token is not in the dictionary.
- */
-export function lookupWord(entries: readonly WordEntry[], token: string): number | null {
-  const needle = asciiLower(token);
-  for (const e of entries) {
-    if (asciiLower(e.word) === needle) return e.id;
-  }
-  return null;
-}
-
 /** Match the most specific dictionary phrase at a normalized whole-word boundary.
  * WORDS.TOK entries may contain spaces (AGI Studio's WORDS.TOK editor documentation).
  * Unknown input consumes one word, preserving the parser's unknown-position behavior.

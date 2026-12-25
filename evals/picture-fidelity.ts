@@ -74,21 +74,20 @@ import {
 } from "../src/types.ts";
 import { renderPicture } from "../src/picture/renderer.ts";
 import {
-  analyzePictureStructure,
-  comparePictureStructure,
   compilePictureSource,
   PICTURE_SOURCE_DOC,
   readPictureSource,
+} from "../src/picture/source.ts";
+import { computePictureMetrics, type PictureMetrics } from "../src/picture/metrics.ts";
+import {
+  analyzePictureStructure,
+  annotatePictureSource,
+  comparePictureMetrics,
+  comparePictureStructure,
+  type MetricsComparison,
   type PictureStructure,
   type StructureComparison,
-} from "../src/picture/source.ts";
-import { annotatePictureSource } from "../src/picture/elements.ts";
-import {
-  comparePictureMetrics,
-  computePictureMetrics,
-  type MetricsComparison,
-  type PictureMetrics,
-} from "../src/picture/metrics.ts";
+} from "./lib/picture-comparison.ts";
 import { parseLogicResource } from "../src/logic/resource.ts";
 import {
   createAgentSessionState,
