@@ -2225,38 +2225,27 @@ export function prepareGuidedRespondToCommand(
     const print = only;
     const arg = print.args[0]!;
     const quoted = quoteLogicString(response);
-    // A message that another line shows as well keeps its text.
-    const shared =
+    // A message that the room shows in another place too keeps its text: named in another command,
+    // reached by a number in a variable, or as %m inside a message. The answer then gets its own.
+    const directive =
       arg.kind === "m" &&
-      everyStatement(room.program).filter(
+      !new RegExp(`%m0*${arg.index}(?!\\d)`).test(source) &&
+      everyStatement(room.program).every(
         (stmt) =>
-          stmt.type === "action" &&
-          stmt.args.some((other) => other.kind === "m" && other.index === arg.index),
-      ).length > 1;
-    let edit: TextEdit;
-    if (arg.kind === "str" || shared) {
-      const span = callArgSpan(room, print, 0);
-      if (!span)
-        return refuse(kind, label, "custom-code", "The reply text is not a plain string.", key);
-      edit = { ...span, text: quoted };
-    } else {
-      const num = arg.kind === "m" ? arg.index : numRef(arg);
-      if (num === null)
-        return refuse(kind, label, "custom-code", "The reply is not a plain message.", key);
-      const directive = messageDirectives(room).find((d) => d.num === num);
-      if (!directive)
-        return refuse(
-          kind,
-          label,
-          "custom-code",
-          `Message ${num} has no #message directive to rewrite; edit it by hand.`,
-          key,
-        );
-      edit =
-        directive.stringStart !== undefined
-          ? { start: directive.stringStart, end: directive.end, text: quoted }
-          : { start: directive.start, end: directive.end, text: `#message ${num} ${quoted}` };
-    }
+          stmt === print ||
+          stmt.type !== "action" ||
+          (!["print.v", "print.at.v", "display.v"].includes(stmt.name) &&
+            !stmt.args.some((other) => other.kind === "m" && other.index === arg.index)),
+      )
+        ? messageDirectives(room).find(({ num }) => num === arg.index)
+        : undefined;
+    const span = directive ?? callArgSpan(room, print, 0);
+    if (!span)
+      return refuse(kind, label, "custom-code", "The reply text is not a plain string.", key);
+    const edit: TextEdit =
+      directive && directive.stringStart === undefined
+        ? { start: span.start, end: span.end, text: `#message ${directive.num} ${quoted}` }
+        : { start: directive?.stringStart ?? span.start, end: span.end, text: quoted };
     const result = spliceText(source, [edit]);
     changes.push({ key, content: result.text });
     previews.set(key, [{ start: edit.start, end: edit.start + edit.text.length }]);
