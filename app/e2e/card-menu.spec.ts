@@ -525,3 +525,35 @@ test("Home continues a person's own game that was played and then changed", asyn
   await button.click();
   await expect(page.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
 });
+
+test("a Project file opened in another browser is the person's own game, with Edit", async ({
+  page,
+  browser,
+}) => {
+  await page.getByTestId("create-adventure-toggle").click();
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByTestId("local-create-title").fill("Moved house");
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1);
+  await page.getByTestId("btn-exit").click();
+  const dialog = await openGameDownload(page, savedGameCard(page, "Moved house"));
+  const downloading = page.waitForEvent("download");
+  await dialog.getByTestId("download-library-game").click();
+  const file = (await (await downloading).path())!;
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await other.getByTestId("game-zip-input").setInputFiles(file);
+    const card = savedGameCard(other, "Moved house");
+    await expect(card).toContainText("Yours");
+    await expect(other.getByTestId("intro-primary")).toHaveText("Continue Moved house");
+    await other.screenshot({ path: test.info().outputPath("project-file-1280.png") });
+    await card.getByTestId("edit-own-game").click();
+    await expect(other.getByRole("radio", { name: "Create", exact: true })).toBeChecked();
+    await waitForRoom(other, 1);
+  } finally {
+    await context.close();
+  }
+});
