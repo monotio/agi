@@ -199,6 +199,9 @@ export function createGeminiConversation(
               cause: error,
             });
           if (isAbortError(error, signal)) throw error;
+          // The service may charge for a request whose answer never came.
+          usageIncomplete = true;
+          run?.markUsageIncomplete();
           if (attempt < maxRetries) {
             await sleepWithAbort(retryDelayMs(null, attempt), signal);
             continue;

@@ -67,6 +67,13 @@ export function createOpenAiConversation(
   catalog?: readonly ToolDefinition[],
 ): UnifiedConversation {
   let client: Promise<OpenAI> | undefined;
+  let usageIncomplete = false;
+  /** The service may charge for a request whose answer never came, and the SDK sends it again. */
+  const noAnswer = (error: unknown): never => {
+    usageIncomplete = true;
+    run?.markUsageIncomplete();
+    throw error;
+  };
   const getClient = () =>
     (client ??= import("openai").then(
       ({ default: OpenAI }) =>
@@ -78,6 +85,7 @@ export function createOpenAiConversation(
           // transient 429, 5xx or overload before the turn and its staged work fail.
           maxRetries: 2,
           timeout: 600000,
+          fetch: (url, init) => fetch(url, init).catch(noAnswer),
         }),
     ));
 
@@ -131,7 +139,7 @@ export function createOpenAiConversation(
     pendingToolContent = { textBytes: 0, imageCount: 0, imagePixels: 0 };
     let firstEventMs: number | undefined;
     let responseMs = 0;
-    let usageIncomplete = false;
+    usageIncomplete = false;
     const send = async (
       signal?: AbortSignal,
       maxTokens = modelCapability(config.model, config.provider).maxOutputTokens,

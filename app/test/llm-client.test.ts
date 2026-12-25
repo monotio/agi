@@ -8,9 +8,10 @@ import {
   createOpenAiConversation,
 } from "../src/agent/llmClient.ts";
 import { ProviderRequestError } from "../src/agent/providerFailure.ts";
-import { MODEL_CAPABILITIES, MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
+import { DEFAULT_MODELS, MODEL_CAPABILITIES, MODEL_OPTIONS } from "../../src/agent/modelEffort.ts";
 import { AGENT_TOOLS } from "../../src/agent/tools.ts";
 import { AgentRun } from "../src/agent/agentRun.ts";
+import { taskSpendLabel } from "../src/agent/agentTaskPresentation.ts";
 
 test("every selectable model has a tested capability entry", () => {
   for (const option of Object.values(MODEL_OPTIONS).flat())
@@ -1022,3 +1023,50 @@ test("Gemini preserves partial usage reported before an abrupt stream close", as
     ordinaryInput: 25,
   });
 });
+
+for (const provider of ["anthropic", "openai", "gemini"] as const)
+  for (const [first, answer, incomplete] of [
+    ["got no answer", () => Promise.reject(new TypeError("fetch failed")), true],
+    [
+      "was refused with 429",
+      async () => new Response("{}", { status: 429, headers: { "retry-after": "0" } }),
+      false,
+    ],
+  ] as const)
+    test(`${provider}: the spent total ${incomplete ? "says that it may be more" : "is exact"} after a request that ${first} is sent again`, async (t) => {
+      const usage = { input_tokens: 100_000, output_tokens: 10 };
+      const reply = {
+        anthropic: { id: "a", type: "message", role: "assistant", content: [], usage },
+        openai: { id: "o", status: "completed", usage, output: [] },
+        gemini: {
+          candidates: [{ content: { role: "model", parts: [] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 100_000, candidatesTokenCount: 10 },
+        },
+      }[provider];
+      let requests = 0;
+      t.mock.method(globalThis, "fetch", () =>
+        ++requests === 1
+          ? answer()
+          : Promise.resolve(
+              new Response(providerSse(provider, reply), {
+                headers: { "content-type": "text/event-stream" },
+              }),
+            ),
+      );
+      const model = DEFAULT_MODELS[provider];
+      const run = new AgentRun(model, () => {});
+      const conversation = createLlmConversation({
+        config: { provider, model, apiKey: "offline" },
+        transcript: [],
+        run,
+        catalog: [],
+        sessionId: "second-try",
+      });
+      const turn = await run.run(() => conversation.sendUserMessage("hello"));
+      assert.equal(requests, 2);
+      assert.match(taskSpendLabel(run.state), incomplete ? /^\$[\d.]+\+ / : /^\$[\d.]+ /);
+      assert.equal(turn.telemetry?.usageIncomplete, incomplete);
+
+      const next = await run.run(() => conversation.sendUserMessage("go on"));
+      assert.equal(next.telemetry?.usageIncomplete, false, "the next request is counted in full");
+    });
