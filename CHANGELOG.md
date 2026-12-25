@@ -56,8 +56,10 @@ back every step, also the ones the Agent made.
 
 - A hero who would arrive in a door now comes in beside it, instead of going to and
   fro between two rooms. A door may cover the spot where its room starts the hero.
-- A room that AI makes goes in beside changes you made
-  meanwhile. If both changed the same part, the room waits.
+- A room that AI makes goes in beside changes you made meanwhile. If both changed the
+  same part, or both use the same flag, the room waits or takes another flag.
+- A room that AI makes while you play an imported game is saved. It could be gone after
+  a reload, without a word.
 - A room that AI makes from the World map waits with **Retry** and **Discard** when
   the browser has no space to save it, or the game's files cannot be read. Saving
   AI settings no longer drops it.
@@ -67,8 +69,11 @@ back every step, also the ones the Agent made.
 - Replacing one answer in an imported room no longer changes another one that shares
   its message.
 - A download always holds one version of your game, the last one that was saved.
-- **Play** and **Remove** stop when the browser cannot read a game, instead of
-  starting it from the beginning or counting it as empty.
+- When the browser cannot read a game, **Play**, **Start over** and **Remove** stop and
+  say so. **Play** could start such a game from the beginning, and Home could call it
+  damaged.
+- The ready-made forms no longer give a new picture or sound a number that something
+  else in an imported game already has.
 - When a request to the AI is lost on the way, the total shows a plus sign, because
   the lost one may cost something too.
 - Removing the AI key that a task uses stops that task, also after you chose another
