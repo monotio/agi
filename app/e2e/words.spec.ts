@@ -448,7 +448,7 @@ for (const [width, height] of [
         await session.flush();
       }, add);
       await workspaceUpdated(page);
-      if (width === 390) await page.getByTestId("workspace-parts").click();
+      // On a phone the parts list is already open, because no part is.
       await page.getByTestId("part-words").click();
       return page.getByTestId("workspace-words-editor");
     }
