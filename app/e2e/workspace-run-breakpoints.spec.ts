@@ -189,6 +189,11 @@ test("a new breakpoint pauses the game that is running, without a restart", asyn
   await findWorkspaceLogic(page, 'print("You stand');
   await page.keyboard.press("F9");
   await expect(editor.locator(".workspace-breakpoint")).toHaveCount(1);
+  // The dot shows at once. The list says when the game has the breakpoint too.
+  await page.getByTestId("part-debug:breakpoints").click();
+  await expect(
+    page.getByTestId("workspace-debug-panel").filter({ visible: true }).getByText("Bound"),
+  ).toBeVisible();
   await page.keyboard.press("Control+`");
   await page.keyboard.type("look");
   await page.keyboard.press("Enter");
