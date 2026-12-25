@@ -10,14 +10,16 @@ import {
   type GuidedChange,
   type GuidedFailureCode,
   type GuidedLineRange,
-  type GuidedOutcome,
   type GuidedOperationKind,
   type GuidedRefusal,
   type GuidedSourcePreview,
   type PreparedGuidedOperation,
 } from "../src/authoring/guidedProject.ts";
+import { readInventoryObjects } from "../src/authoring/inventory.ts";
 import { parseWordsTok } from "../src/logic/words.ts";
+import { PROFILES } from "../src/runtime/profile.ts";
 import { renameRoomTitle } from "../src/authoring/world.ts";
+import type { WorkspaceAction } from "../app/src/studio/workspace/workspaceGuided.ts";
 import { starterGame, type GuidedGame } from "./guided-game.ts";
 
 function mustPrepare(outcome: ReturnType<typeof prepareGuidedAddRoom>): PreparedGuidedOperation {
@@ -159,24 +161,6 @@ if (isset(new_room)) {
     assert.deepEqual(bindings.pic_num, { kind: "variable", num: 254 });
   });
 
-  const UNCLOSED =
-    "Cannot compile logic:9: Line 1: This { has no matching }. Add } after its last command.";
-  for (const [source, room, hero] of [
-    [
-      "nonsense(v40, 3);\nreturn;\n",
-      "LOGIC 9 has a mistake. Fix it, then try again.",
-      "Cannot compile logic:9: Line 1: There is no action 'nonsense'. Check the spelling.",
-    ],
-    ["if (isset(f5)) {\n  assignn(32, 7);\n", UNCLOSED, UNCLOSED],
-  ] as const)
-    test(`a form waits while another LOGIC is unfinished, and names it: ${source.split("\n")[0]}`, () => {
-      const game = starterGame();
-      game.write({ "logic:9": source });
-      const refusal = (form: GuidedOutcome) => (form.ok ? "accepted" : form.message);
-      assert.equal(refusal(prepareGuidedAddRoom(game, { title: "Safe room" })), room);
-      assert.equal(refusal(prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 90, y: 140 })), hero);
-    });
-
   test("a variable binding reservation keeps the picture variable off it", () => {
     const game = starterGame();
     bindNames(game, { coins: { kind: "variable", num: 32 } });
@@ -227,14 +211,6 @@ if (isset(new_room)) {
     const op = mustPrepare(prepareGuidedAddRoom(game, { title: "Safe room" }));
     const bindings = JSON.parse(op.changes.find((c) => c.key === "bindings")!.content as string);
     assert.deepEqual(bindings.pic_num, { kind: "variable", num: 32 });
-  });
-
-  test("an invalid or ambiguous alias refuses instead of guessing", () => {
-    const game = starterGame();
-    game.write({ "logic:9": "#define coins\nassignn(coins, 7);\nreturn;\n" });
-    const bad = prepareGuidedAddRoom(game, { title: "Safe room" });
-    assert.equal(bad.ok, false);
-    if (!bad.ok) assert.equal(bad.code, "custom-code");
   });
 
   test("a numeric set() in another LOGIC still reserves its flag", () => {
@@ -854,16 +830,105 @@ test("a call with a name that every object has is an ordinary mistake", () => {
     for (const call of [`${name}(v40);`, `if (${name}(f40)) { return; }`]) {
       const game = starterGame();
       game.write({ "logic:3": `${call}\nreturn;` });
-      const result = prepareGuidedPlaySound(game, {
-        room: 1,
-        sound: 1,
-        command: "wave",
-      });
+      const result = prepareGuidedPlaySound(game, { room: 3, sound: 1, command: "wave" });
       assert.match(
         result.ok ? "accepted" : result.message,
         new RegExp(`^Cannot compile logic:3: Line 1: There is no .*'${name}'`),
       );
     }
+});
+
+describe("a form beside a LOGIC that somebody still types in", () => {
+  const FORMS: WorkspaceAction[] = [
+    { kind: "add-room", title: "Attic" },
+    { kind: "make-room", key: "picture:1" },
+    { kind: "place-ego", room: 1, view: 0, x: 90, y: 140 },
+    { kind: "response", room: 1, command: "wave", response: "You wave." },
+    { kind: "door", room: 1, destination: 2, x1: 0, y1: 100, x2: 10, y2: 160 },
+    { kind: "add-item", room: 1, name: "key", x: 60, y: 140, response: "Yours." },
+    { kind: "play-sound", room: 1, sound: 1, command: "wave" },
+    { kind: "play-sound", room: 1, sound: 0, command: "wave", preset: "discovery" },
+    { kind: "boilerplate", part: "menus" },
+    { kind: "boilerplate", part: "game-over" },
+    { kind: "boilerplate", part: "score" },
+  ];
+  const HALF_TYPED = ["if (isset(f5)) {\n  set(", 'print("Hel', "nonsense(v40, 3);\nreturn;\n"];
+
+  test("every form does its work, and the game builds once that LOGIC is finished", () => {
+    for (const text of HALF_TYPED)
+      for (const form of FORMS) {
+        const game = twoRooms();
+        game.write({ "logic:9": text });
+        const op = game.prepare(form);
+        assert.ok(op.ok, `${form.kind} beside ${text}: ${op.ok ? "" : op.message}`);
+        assert.ok(!op.affectedKeys.includes("logic:9"));
+        game.write(Object.fromEntries(op.changes.map(({ key, content }) => [key, content])));
+        assert.equal(game.text("logic:9"), text, "the typed text stays");
+        game.add({ ...op, changes: [{ key: "logic:9", content: "return;" }] });
+      }
+  });
+
+  test("a form takes no number and no name that the unfinished text has", () => {
+    const beside = (text: string, form: WorkspaceAction) => {
+      const game = twoRooms();
+      game.write({ "logic:9": text });
+      const op = game.prepare(form);
+      assert.ok(op.ok, op.ok ? "" : op.message);
+      const made = op.changes.map(({ key }) => key).filter((key) => /:/.test(key));
+      const change = op.changes.find(({ key }) => key === "bindings");
+      const names = change ? JSON.parse(change.content as string) : {};
+      return { made, names };
+    };
+    const [attic, , , , , thing, wave, coin] = FORMS as [WorkspaceAction, ...WorkspaceAction[]];
+    assert.deepEqual(beside("new.room(3); load.pic(v4", attic).made, ["logic:5", "picture:5"]);
+    assert.deepEqual(beside("load.view(1", thing!).made, ["logic:1", "view:2"]);
+    assert.deepEqual(beside("sound(2", coin!).made, ["logic:1", "sound:3"]);
+    assert.deepEqual(beside("set(f255); set(254", wave!).names.cue_done, {
+      kind: "flag",
+      num: 253,
+    });
+    const named = beside("set(cue_done", wave!).names;
+    assert.equal(named.cue_done, undefined);
+    assert.equal(named.cue_done_2.kind, "flag");
+  });
+
+  test("a form still needs a room and a door's other side that it can read", () => {
+    const why = (key: string, form: WorkspaceAction) => {
+      const game = twoRooms();
+      game.write({ [key]: `${game.text(key)}\nif (` });
+      const op = game.prepare(form);
+      return op.ok ? "accepted" : op.message;
+    };
+    for (const form of FORMS.filter((action) => "room" in action))
+      assert.match(why("logic:1", form), /^LOGIC 1 does not parse as written: Line \d+/);
+    assert.match(why("logic:2", FORMS[4]!), /^LOGIC 2 does not parse as written: Line \d+/);
+  });
+
+  test("a thing waits when the unfinished text may use its numbers", () => {
+    const why = (key: string, more: (next: number) => string) => {
+      const game = twoRooms();
+      const next = readInventoryObjects(game.files["OBJECT"], PROFILES[game.profileId]).length;
+      game.write({ [key]: `${game.documents[key] ?? ""}\n${more(next)}` });
+      const op = game.prepare(FORMS[5]!);
+      return op.ok ? "accepted" : op.message;
+    };
+    const waits = (num: number) => `LOGIC ${num} has a mistake. Fix it, then try again.`;
+    assert.equal(
+      why("logic:9", (next) => `get(i${next}`),
+      waits(9),
+      "it names the new object",
+    );
+    assert.equal(
+      why("logic:0", () => "animate.obj("),
+      waits(0),
+      "it runs in this room",
+    );
+    assert.equal(
+      why("logic:2", () => "animate.obj("),
+      "accepted",
+      "another room has its own",
+    );
+  });
 });
 
 test("an unnamed room follows its number and room allocation includes 255", () => {

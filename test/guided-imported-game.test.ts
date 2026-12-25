@@ -214,6 +214,7 @@ test("a LOGIC whose text does not give its bytes back is left alone, in plain wo
   const damaged = buildLogicResource(Uint8Array.of(...code, 0xfa, 0), messages);
   const refused = FORMS["Answer a sentence"]!({
     files: ctx.files,
+    built: ctx.built,
     profileId: ctx.profileId,
     documents: { ...ctx.documents, "logic:1": damaged },
   });

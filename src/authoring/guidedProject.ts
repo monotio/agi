@@ -65,13 +65,7 @@ import {
   type SplicedText,
   type TextEdit,
 } from "./guidedSource.ts";
-import {
-  analyzeLogicSyntax,
-  type Ref,
-  type Stmt,
-  type TestExpr,
-  type Token,
-} from "../logic/syntax.ts";
+import { analyzeLogicSyntax, type Ref, type Stmt, type TestExpr } from "../logic/syntax.ts";
 import { decodeLogicInsns } from "../logic/disassembler.ts";
 import { actionSpec, conditionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
 import { readInventoryObjects } from "./inventory.ts";
@@ -81,8 +75,8 @@ import {
   ProjectDocumentCompileError,
   readBindingsDocument,
 } from "./projectDocuments.ts";
-import { copyProjectDocuments } from "./projectContent.ts";
-import { expandProjectLogic } from "./projectLogic.ts";
+import { copyProjectDocuments, sameProjectContent } from "./projectContent.ts";
+import { compileProjectLogic, expandProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
@@ -112,8 +106,9 @@ export type GuidedOperationKind =
 export interface GuidedContext {
   /** The game's parts as they stand, with recent typing. */
   readonly documents: Readonly<Record<string, string | Uint8Array>>;
-  /** The native files of the last game that built. */
+  /** The last game that built: its native files, and the parts they came from. */
   readonly files: Readonly<Record<string, Uint8Array>>;
+  readonly built: Readonly<Record<string, string | Uint8Array>>;
   readonly profileId: ProfileId;
 }
 
@@ -235,6 +230,11 @@ interface GuidedImage {
   readonly dictionary: ReadonlyMap<string, number>;
   readonly profile: AgiProfile;
   readonly savedContainer: GameContainer;
+  /**
+   * The LOGICs that do not build as they stand, each with the names and numbers in its text.
+   * A form works on beside them: it takes none of those, and waits with them for Update.
+   */
+  readonly unfinished: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 function readJson(text: string): unknown {
@@ -316,15 +316,37 @@ function consult(
     new Map(Object.entries(ctx.files).map(([name, bytes]) => [name, new Uint8Array(bytes)])),
     { profile },
   );
-  return {
-    documents,
-    bindings,
-    world,
-    words,
-    dictionary: new Map(words.map((entry) => [entry.word, entry.id])),
-    profile,
-    savedContainer,
-  };
+  const dictionary = new Map(words.map((entry) => [entry.word, entry.id]));
+  const typed = (key: string) => !sameProjectContent(documents[key], ctx.built[key]);
+  const renamed = typed("bindings") || typed("words");
+  const unfinished = new Map<string, ReadonlySet<string>>();
+  for (const [key, source] of Object.entries(documents)) {
+    if (!key.startsWith("logic:") || typeof source !== "string" || !(renamed || typed(key)))
+      continue;
+    try {
+      compileProjectLogic(source, { profile, dictionary, bindings });
+    } catch {
+      const names = source.match(/[a-z_]\w*/gi) ?? [];
+      const numbers = source.match(/\d+/g) ?? [];
+      const bound = names.flatMap((name) => bindings[name]?.num ?? []);
+      unfinished.set(key, new Set([...names, ...[...numbers, ...bound].map((n) => `${+n}`)]));
+    }
+  }
+  return { documents, bindings, world, words, dictionary, profile, savedContainer, unfinished };
+}
+
+/** Whether a LOGIC that somebody still types in has this name or number. */
+function inUnfinished(img: GuidedImage, word: string | number): boolean {
+  return [...img.unfinished.values()].some((text) => text.has(`${word}`));
+}
+
+/** The lowest number for a VIEW or a SOUND that a form makes. */
+export function freeDrawingNumber(ctx: GuidedContext, kind: "view" | "sound"): number | undefined {
+  const image = consult(ctx, "add-item", "");
+  for (let num = 1; num < 256; num++)
+    if (!ctx.documents[`${kind}:${num}`] && ("code" in image || !inUnfinished(image, num)))
+      return num;
+  return undefined;
 }
 
 // ---------- Allocation (real context) ----------
@@ -382,10 +404,11 @@ function allocateResourceId(
 ): { id: number } | GuidedRefusal {
   const used = occupiedResourceIds(env, kind);
   for (const number of occupiedProjectNumbers(env.documents, kind, env.profile)) used.add(number);
-  if (preferred !== undefined && !used.has(preferred)) return { id: preferred };
+  const free = (id: number) => !used.has(id) && !inUnfinished(env, id);
+  if (preferred !== undefined && free(preferred)) return { id: preferred };
   // Resources use the lowest free slot, including 255.
   for (let candidate = 1; candidate <= 255; candidate++)
-    if (!used.has(candidate)) return { id: candidate };
+    if (free(candidate)) return { id: candidate };
   return refuse(env.kind, env.label, "occupied", `No free ${kind.toUpperCase()} ids remain.`);
 }
 
@@ -406,25 +429,16 @@ interface SourceStateUse {
   readonly flags: Set<number>;
   readonly indirectVar: boolean;
   readonly indirectFlag: boolean;
-  /** A state operand could not be classified; the free-slot proof failed. */
-  readonly unprovable: boolean;
 }
 
 /**
- * Variable and flag slots a draft logic source actually uses, read through
- * the language's own operand semantics — never a spelling guess. The source
- * is expanded exactly like `compileProjectLogic` (external bindings become
- * `#define` lines that a local `#define` shadows) and parsed with the
- * recoverable strict parser, so references are resolved the way the assembler
- * resolves them: numbers, `v/f/o/m/s` sigils, and `#define` names. Each
- * operand position is then classified by the profile's opcode table —
- * `assignn(32, 7)` reserves variable 32 while the immediate `7`, a `posn`
- * coordinate, a `print(m32)` message slot, or a `v33` used as a resource
- * operand stays untouched; `%v`/`%o` reads inside message strings reserve
- * their variable. Indirect state ops keep their refusal. Whatever the strict
- * grammar could not recover (fragment operands, undeclared names, unclosed
- * calls, out-of-range indexes) marks the source unprovable, which the caller
- * turns into a precise refusal instead of a guess.
+ * Variable and flag slots that a LOGIC which builds uses, read through the language's own operand
+ * semantics — never a spelling guess. The source is expanded exactly like `compileProjectLogic`
+ * (external bindings become `#define` lines that a local `#define` shadows), so references are
+ * resolved the way the assembler resolves them. Each operand position is then classified by the
+ * profile's opcode table — `assignn(32, 7)` reserves variable 32 while the immediate `7`, a `posn`
+ * coordinate, a `print(m32)` message slot, or a `v33` used as a resource operand stays untouched;
+ * `%v`/`%o` reads inside message strings reserve their variable.
  */
 function sourceStateUse(
   source: string,
@@ -435,61 +449,19 @@ function sourceStateUse(
   const flags = new Set<number>();
   let indirectVar = false;
   let indirectFlag = false;
-  let unprovable = false;
-  const put = (into: Set<number>, num: number) => {
-    if (num <= 255) into.add(num);
-    else unprovable = true;
-  };
-  let analysis;
-  try {
-    const expansion = expandProjectLogic(source, bindings, true);
-    analysis = analyzeLogicSyntax(expansion.prelude + source);
-  } catch {
-    // Unlexable draft text: every slot is suspect.
-    const all = new Set([...Array(224).keys()].map((i) => i + 32));
-    return {
-      vars: all,
-      flags: new Set(all),
-      indirectVar: true,
-      indirectFlag: true,
-      unprovable: true,
-    };
-  }
+  const expansion = expandProjectLogic(source, bindings, true);
+  const analysis = analyzeLogicSyntax(expansion.prelude + source);
   const visitArgs = (name: string, args: readonly Ref[]) => {
     const spec = actionSpec(name, profile) ?? conditionSpec(name);
-    if (spec === undefined) {
-      // Unknown call: sigil refs still name state; positions for the rest
-      // cannot be proven.
-      for (const arg of args) {
-        if (arg.kind === "v") vars.add(arg.index);
-        else if (arg.kind === "f") flags.add(arg.index);
-        else unprovable = true;
-      }
-      return;
-    }
     // said() args are word ids/strings — emitted bytes, never state reads.
-    if (spec.name === "said") return;
+    if (spec === undefined || spec.name === "said") return;
     if (INDIRECT_VAR_OPS[name]) indirectVar = true;
     if (INDIRECT_FLAG_OPS[name]) indirectFlag = true;
     for (const [index, arg] of args.entries()) {
       const operand = spec.operands[index];
-      if (operand === "var" || operand === "flag") {
-        // refByte semantics: any non-string ref emits its index/value byte.
-        const into = operand === "var" ? vars : flags;
-        if (arg.kind === "num") put(into, arg.value);
-        else if (arg.kind === "str") unprovable = true;
-        else put(into, arg.index);
-      } else if (operand === undefined && (arg.kind === "v" || arg.kind === "f")) {
-        // Extra args never emit (the assembler rejects the count), but a
-        // sigil still names a slot.
-        (arg.kind === "v" ? vars : flags).add(arg.index);
-      }
-    }
-    // A short call that is missing a var/flag operand hides a slot the
-    // author has not finished typing.
-    for (let i = args.length; i < spec.operands.length; i++) {
-      const operand = spec.operands[i];
-      if (operand === "var" || operand === "flag") unprovable = true;
+      if ((operand !== "var" && operand !== "flag") || arg.kind === "str") continue;
+      // refByte semantics: any non-string ref emits its index/value byte.
+      (operand === "var" ? vars : flags).add(arg.kind === "num" ? arg.value : arg.index);
     }
   };
   const visitTest = (expr: TestExpr) => {
@@ -514,89 +486,7 @@ function sourceStateUse(
     if (token.type !== "string") continue;
     for (const match of token.text.matchAll(/%[vo](\d{1,3})/g)) vars.add(Number(match[1]));
   }
-  if (analysis.diagnostics.length > 0)
-    salvageStateUse(analysis.tokens, vars, flags, profile, () => (unprovable = true));
-  return { vars, flags, indirectVar, indirectFlag, unprovable };
-}
-
-/**
- * Second pass over a source the strict parser could not fully recover:
- * operand positions inside dropped fragments still contribute known state —
- * a truncated `assignn(32,` keeps variable 32 occupied and the unclosed call
- * marks the source unprovable. Names resolve through the `#define` entries
- * the expansion produced, exactly the parser's own rule (first definition
- * wins, number values only).
- */
-function salvageStateUse(
-  tokens: readonly Token[],
-  vars: Set<number>,
-  flags: Set<number>,
-  profile: AgiProfile,
-  markUnprovable: () => void,
-): void {
-  const defines = new Map<string, number>();
-  for (const [index, token] of tokens.entries()) {
-    if (
-      token.type === "directive" &&
-      token.text === "#define" &&
-      tokens[index + 1]?.type === "ident" &&
-      tokens[index + 2]?.type === "number" &&
-      !defines.has(tokens[index + 1]!.text)
-    ) {
-      const num = Number(tokens[index + 2]!.text);
-      if (num <= 255) defines.set(tokens[index + 1]!.text, num);
-    }
-  }
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
-    if (token.type !== "ident") continue;
-    const spec = actionSpec(token.text, profile) ?? conditionSpec(token.text);
-    if (spec === undefined || spec.operands.length === 0) continue;
-    if (tokens[i + 1]?.type !== "punct" || tokens[i + 1]!.text !== "(") continue;
-    let cursor = i + 2;
-    let index = 0;
-    let closed = false;
-    while (cursor < tokens.length) {
-      let depth = 0;
-      let end = cursor;
-      while (end < tokens.length) {
-        const t = tokens[end]!;
-        if (t.type === "punct" && t.text === "(") depth++;
-        else if (t.type === "punct" && t.text === ")") {
-          if (depth === 0) break;
-          depth--;
-        } else if (t.type === "punct" && t.text === "," && depth === 0) break;
-        end++;
-      }
-      const arg = tokens.slice(cursor, end);
-      const operand = spec.operands[index];
-      if (operand === "var" || operand === "flag") {
-        const into = operand === "var" ? vars : flags;
-        if (arg.length === 1) {
-          const only = arg[0]!;
-          if (only.type === "number") {
-            const num = Number(only.text);
-            if (num <= 255) into.add(num);
-            else markUnprovable();
-          } else if (only.type === "ident") {
-            const sigil = /^[vfoms](\d{1,3})$/.exec(only.text);
-            const num = sigil ? Number(sigil[1]) : defines.get(only.text);
-            if (num !== undefined && num <= 255) into.add(num);
-            else markUnprovable();
-          } else markUnprovable();
-        } else markUnprovable();
-      }
-      index++;
-      if (end >= tokens.length) break;
-      if (tokens[end]!.text === ")") {
-        closed = true;
-        i = end;
-        break;
-      }
-      cursor = end + 1;
-    }
-    if (!closed) markUnprovable();
-  }
+  return { vars, flags, indirectVar, indirectFlag };
 }
 
 /**
@@ -611,22 +501,17 @@ function allocateState(
   stateKind: "flag" | "variable",
   inFlight: Bindings,
 ): { num: number } | GuidedRefusal {
-  const named = new Set<number>();
-  let byNumber = false;
+  const named = new Set(
+    Array.from({ length: 256 }, (_, num) => num).filter((num) => inUnfinished(img, num)),
+  );
+  // Nothing is provably free while a LOGIC is half typed.
+  let byNumber = img.unfinished.size > 0;
   for (const key of Object.keys(img.documents)) {
-    if (!key.startsWith("logic:")) continue;
+    if (!key.startsWith("logic:") || img.unfinished.has(key)) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
     const found = sourceStateUse(source, inFlight, img.profile);
     for (const num of stateKind === "flag" ? found.flags : found.vars) named.add(num);
-    if (found.unprovable)
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `LOGIC ${key.slice(6)} has a mistake. Fix it, then try again.`,
-        key,
-      );
     byNumber ||= stateKind === "flag" ? found.indirectFlag : found.indirectVar;
   }
   const context = {
@@ -1207,6 +1092,10 @@ function finish(
     if (change.content === null) delete merged[change.key];
     else merged[change.key] = change.content;
   }
+  // An unfinished LOGIC that the form leaves alone takes part as it last built.
+  for (const key of env.unfinished.keys())
+    if (!changedKeys.includes(key))
+      merged[key] = env.savedContainer.getResource("logic", Number(key.slice(6))) ?? "return;";
   let compiled: ReturnType<typeof compileProjectDocuments>;
   try {
     compiled = compileProjectDocuments({
@@ -1372,7 +1261,7 @@ export function prepareGuidedAddRoom(ctx: GuidedContext, input: GuidedAddRoomInp
   // genuinely free slot — kept native operands, variable bindings and every
   // dirty logic source all count — under a readable name so no gameplay
   // variable is silently overwritten.
-  const picVarName = freeBindingName(bindings, "pic_num");
+  const picVarName = freeBindingName(env, bindings, "pic_num");
   const picVar = allocateState(env, label, kind, "variable", bindings);
   if (!("num" in picVar)) return picVar;
   bindings[picVarName] = { kind: "variable", num: picVar.num };
@@ -1462,11 +1351,11 @@ export function prepareGuidedBoilerplate(
   const logic = allocateResourceId(env, "logic");
   if (!("id" in logic)) return logic;
   const bindings: Bindings = { ...env.bindings };
-  const logicName = freeBindingName(bindings, BOILERPLATE_PART_STEMS[input.part][0]!);
+  const logicName = freeBindingName(env, bindings, BOILERPLATE_PART_STEMS[input.part][0]!);
   bindings[logicName] = { kind: "logic", num: logic.id };
 
   const state = (stateKind: "flag" | "variable", stem: string) => {
-    const name = freeBindingName(bindings, stem);
+    const name = freeBindingName(env, bindings, stem);
     const allocated = allocateState(env, label, kind, stateKind, bindings);
     if (!("num" in allocated)) return allocated;
     bindings[name] = { kind: stateKind, num: allocated.num };
@@ -1510,7 +1399,7 @@ export function prepareGuidedBoilerplate(
     if (!("name" in done)) return done;
     const sound = allocateResourceId(env, "sound");
     if (!("id" in sound)) return sound;
-    const soundName = freeBindingName(bindings, "game_over_sound");
+    const soundName = freeBindingName(env, bindings, "game_over_sound");
     bindings[soundName] = { kind: "sound", num: sound.id };
     changes.push({ key: `sound:${sound.id}`, content: JSON.stringify(BASE_TEMPLATE_DEATH_TRACKS) });
     source = gameOverSource(
@@ -2161,6 +2050,7 @@ export function prepareGuidedConnectDoor(
   )
     return refuse(kind, label, "invalid-input", "arrival x must be 0..159 and y 0..167.");
   const dest = roomSourceOf(env, input.destination);
+  if (!dest.ok && env.unfinished.has(`logic:${input.destination}`)) return dest;
   const destSetup: EgoRecognition = dest.ok
     ? recognizeEgoSetup(dest.room)
     : { ok: false, problem: "" };
@@ -2271,9 +2161,10 @@ export interface GuidedPlaySoundInput {
   readonly command: string;
 }
 
-function freeBindingName(bindings: Bindings, stem: string): string {
-  if (!bindings[stem]) return stem;
-  for (let n = 2; n < 100; n++) if (!bindings[`${stem}_${n}`]) return `${stem}_${n}`;
+function freeBindingName(img: GuidedImage, bindings: Bindings, stem: string): string {
+  const free = (name: string) => !bindings[name] && !inUnfinished(img, name);
+  if (free(stem)) return stem;
+  for (let n = 2; n < 100; n++) if (free(`${stem}_${n}`)) return `${stem}_${n}`;
   return stem;
 }
 
@@ -2298,7 +2189,7 @@ export function prepareGuidedPlaySound(
     return refuse(kind, label, "missing", `SOUND ${sound} does not exist.`, `sound:${sound}`);
 
   const bindings: Bindings = { ...env.bindings };
-  const done = freeBindingName(bindings, "cue_done");
+  const done = freeBindingName(env, bindings, "cue_done");
   const allocated = allocateState(env, label, kind, "flag", bindings);
   if (!("num" in allocated)) return allocated;
   bindings[done] = { kind: "flag", num: allocated.num };
@@ -2438,19 +2329,24 @@ function numberedActions(env: Env, num: number): { name?: string; first: number 
       return [{ name: stmt.name, first: ref?.kind === "o" ? ref.index : (numRef(ref) ?? 0) }];
     });
   } catch {
-    return []; // An unfinished LOGIC cannot run yet.
+    return [];
   }
 }
 
-/** A screen object that nothing animates in this room, in LOGIC 0 or in a LOGIC they call. */
-function freeScreenObject(env: Env, room: number): number {
+/**
+ * A screen object that nothing animates in this room, in LOGIC 0 or in a LOGIC they call.
+ * Where one of those is unfinished, nobody can tell, and its key comes back.
+ */
+function freeScreenObject(env: Env, room: number): number | string {
   const running = new Set([0, room]);
   const taken = new Set<number>();
-  for (const logic of running)
+  for (const logic of running) {
+    if (logic !== room && env.unfinished.has(`logic:${logic}`)) return `logic:${logic}`;
     for (const { name, first } of numberedActions(env, logic)) {
       if (name === "animate.obj") taken.add(first);
       else if (name === "call") running.add(first);
     }
+  }
   let free = 1;
   while (taken.has(free)) free++;
   return free;
@@ -2575,8 +2471,26 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
       `The picture has a walk barrier at (${x}, ${y}). Drag the ${name} to another spot.`,
     );
 
-  const object = `o${freeScreenObject(env, input.room)}`;
-  const viewName = freeBindingName(env.bindings, `${tokens.join("_")}_view`);
+  const free = freeScreenObject(env, input.room);
+  const unread =
+    typeof free === "string"
+      ? free
+      : [...env.unfinished.keys()].find(
+          (other) =>
+            !lying &&
+            other !== key &&
+            namesItem(String(env.documents[other]), env.bindings, items.length),
+        );
+  if (unread !== undefined)
+    return refuse(
+      kind,
+      label,
+      "uncompilable",
+      `LOGIC ${unread.slice(6)} has a mistake. Fix it, then try again.`,
+      unread,
+    );
+  const object = `o${free}`;
+  const viewName = freeBindingName(env, env.bindings, `${tokens.join("_")}_view`);
   const drawing = input.newView ? viewName : view;
   const item = `i${lying ? same : items.length}`;
   const lies = `obj.in.room(${item}, current_room)`;
