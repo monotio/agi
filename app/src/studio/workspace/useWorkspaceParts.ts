@@ -793,12 +793,14 @@ export function useWorkspaceParts(input: {
         removalQuestion.value = { key, room };
         return;
       }
+      const before = diagnostics.value.length;
       const { changes, testNotice } = preparePartDraftRemoval(captured, key, profile.value, room);
       active.owner.drafts().stageTransaction(changes);
       editor.error.value = testNotice;
       buildErrorLocation.value = undefined;
       draftChanged(true);
-      if (editor.selected.value && deletedParts.value.includes(editor.selected.value))
+      const selected = editor.selected.value;
+      if (diagnostics.value.length > before || (selected && deletedParts.value.includes(selected)))
         openPart("problems");
     } catch (cause) {
       if (!ownsConnection(active)) return;

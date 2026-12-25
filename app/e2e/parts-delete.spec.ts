@@ -63,8 +63,6 @@ for (const [width, height] of [
       await noQuestion(page);
       await page.getByTestId("workspace-undo").click();
       expect(await draftDocument(page, "picture:1")).toBe(originalPicture);
-      await parts(page);
-      await page.getByTestId("part-picture:1").click();
       await remove(page, "part-room:1:picture:1");
       await expect(page.getByTestId("part-picture:1")).toHaveCount(0);
       expect(await draftDocument(page, "picture:1")).toBeNull();
@@ -125,6 +123,23 @@ for (const [width, height] of [
       await page.getByTestId("workspace-update").click();
       await expect.poll(() => runningWorkspaceDocument(page, "picture:1")).toBe("end\n");
       await expect(notice).toHaveCount(0);
+    });
+    test(`deleting a used part opens Problems, also when another part is open${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+      page,
+    }) => {
+      await start(page);
+      await parts(page);
+      await page.getByTestId("part-room:1:logic").click();
+      const editor = page.getByTestId("workspace-logic-editor").filter({ visible: true });
+      await expect(editor).toBeVisible();
+      await remove(page, "part-picture:1");
+      const problems = page.getByTestId("workspace-problems");
+      await expect(problems).toContainText("There is no PICTURE 1. Add it, or change this number.");
+      await reviewShot(page, `used-part-problems-${width}`);
+      await problems.getByRole("button", { name: /picture:1.*draw.pic/ }).click();
+      await expect(editor).toBeVisible();
+      await page.getByTestId("workspace-undo").click();
+      await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
     });
     test(`an unused SOUND deletes immediately and Undo restores it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
