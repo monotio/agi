@@ -76,6 +76,8 @@ on a phone.
 - Words and art waiting in the Agent chat are still there after you leave the game
   or open it in another tab and choose **Take back**.
 - Leaving a game asks first when neither your place nor the timeline can be saved.
+- A room that AI makes from the World map offers **Continue** and **Discard** when it
+  pauses.
 - With the Agent open, **Play** in a new game shows its first room at once, never an
   empty stage.
 - A refused Update says why, also when no editor is on the screen. **Go to error**
