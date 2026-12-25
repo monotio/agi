@@ -76,6 +76,8 @@ back every step, also the ones the Agent made.
 - Create opens a game again whose World lost its facts and quests, which could happen
   when you restored an older version while an edit of the World waited.
 - When several tabs open one game at the same moment, only one of them has it.
+- Leaving a game while its Agent still loads no longer makes a copy of the ready-made game
+  that you open next.
 - A download always holds one version of your game, the last one that was saved.
 - When the browser cannot read a game, **Play**, **Start over** and **Remove** stop and
   say so. **Play** could start such a game from the beginning, and Home could call it

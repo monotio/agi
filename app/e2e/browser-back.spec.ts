@@ -371,7 +371,8 @@ test("Back saves the name that is still being typed @webkit-desktop", async ({ p
   await page.goForward();
   await expect.poll(() => new URL(page.url()).hash).toBe(address);
   await workspaceSaved(page);
-  expect(await workspaceDocument(page, "inventory")).toContain('"golden key"');
+  // The project opens first, and its saved edits come back into it.
+  await expect.poll(() => workspaceDocument(page, "inventory")).toContain('"golden key"');
 
   await page.getByRole("button", { name: "Add a room", exact: true }).click();
   const room = page.getByTestId("room-rename-input");

@@ -1399,6 +1399,14 @@ export function useEngine(
     authoringRequested = true;
     return authoringLoader.load();
   }
+  /** The authoring code for the game open now. Null when the player left it during the download. */
+  async function loadAuthoringForGame(): Promise<ReturnType<typeof useAuthoringController> | null> {
+    const game = lifecycle.getBootedGame();
+    const worker = link.getWorker();
+    const controller = await loadAuthoringController();
+    // A saved copy keeps the worker, and a restart keeps the game.
+    return lifecycle.getBootedGame() === game || link.getWorker() === worker ? controller : null;
+  }
 
   const testRecorder = useTestRecorder({
     state,
@@ -1654,8 +1662,8 @@ export function useEngine(
   const submitPowerUp: ReturnType<typeof useAuthoringController>["submitPowerUp"] = async (
     ...args
   ) => {
-    const controller = await loadAuthoringController();
-    if (!(await conversationTransitionReady()))
+    const controller = await loadAuthoringForGame();
+    if (!controller || !(await conversationTransitionReady()))
       throw new Error("The game changed. Send the request again.");
     return controller.submitPowerUp(...args);
   };
@@ -2065,7 +2073,9 @@ export function useEngine(
         ReturnType<ReturnType<typeof useAuthoringController>["prepareConversationTransfer"]>
       >;
       try {
-        chats = await (await loadAuthoringController()).prepareConversationTransfer();
+        const controller = await loadAuthoringForGame();
+        if (!controller) return false;
+        chats = await controller.prepareConversationTransfer();
       } catch (cause: unknown) {
         return refuseOpening(cause);
       }
@@ -2323,7 +2333,8 @@ export function useEngine(
       }
     },
     async getConversationAgent() {
-      const controller = await loadAuthoringController();
+      const controller = await loadAuthoringForGame();
+      if (!controller) return null;
       for (;;) {
         if (!(await conversationTransitionReady())) return null;
         const game = lifecycle.getBootedGame();
