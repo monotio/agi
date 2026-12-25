@@ -12,7 +12,7 @@ import { launchRoom } from "./roomLaunch.ts";
 
 export function createPlayHere(ctx: WorkerContext) {
   function onPlayHere(msg: Inbound<"playHere">): void {
-    const reply = (ok: boolean, reason?: string): void => {
+    const reply = (ok: boolean, refusal?: string | ReturnType<typeof launchRoom>): void => {
       const engine = ctx.run.engine;
       const ego = engine?.screenObjects[0];
       ctx.ports.control({
@@ -22,7 +22,7 @@ export function createPlayHere(ctx: WorkerContext) {
         room: engine?.vars[0] ?? 0,
         x: ego?.x ?? 0,
         y: ego?.y ?? 0,
-        ...(reason === undefined ? {} : { reason }),
+        ...(typeof refusal === "string" ? { reason: refusal } : refusal),
         ...(ctx.run.progress.mode === "create" &&
         ctx.run.progress.returnPoint.image !== undefined &&
         (msg.visit || msg.launch)
@@ -56,7 +56,7 @@ export function createPlayHere(ctx: WorkerContext) {
     }
     if (msg.launch) {
       const problem = launchRoom(ctx, msg);
-      return reply(problem === null, problem ?? undefined);
+      return reply(problem === null, problem);
     }
     const problem = playHereProblem(msg);
     if (problem !== null) return reply(false, problem);
@@ -79,7 +79,7 @@ export function createPlayHere(ctx: WorkerContext) {
         const problem = launchRoom(ctx, { ...msg, launch: {} });
         if (problem === null && ctx.run.engine!.vars[0] !== msg.room)
           return reply(false, `Room ${msg.room} moved to room ${ctx.run.engine!.vars[0]}.`);
-        return reply(problem === null, problem ?? undefined);
+        return reply(problem === null, problem);
       } catch (cause) {
         return reply(false, cause instanceof Error ? cause.message : String(cause));
       }

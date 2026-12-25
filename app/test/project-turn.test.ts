@@ -5,7 +5,11 @@ import { requireProjectId } from "../../src/gameIdentity.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ProjectModel, type ProjectProposal } from "../../src/authoring/projectModel.ts";
+import {
+  ProjectModel,
+  StaleProposalError,
+  type ProjectProposal,
+} from "../../src/authoring/projectModel.ts";
 import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { captureAgentWorkspace } from "../../src/authoring/projectAgentCandidate.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
@@ -64,7 +68,7 @@ for (const retry of [false, true])
     f.session.submit = async ({ proposal }) => {
       if (retry && attempts++ === 0) {
         f.save([entry("Echo", 5), entry("Change", 6), entry("Creator"), entry("During queue")]);
-        throw new Error("Project changes are stale.");
+        throw new StaleProposalError("Project changes are stale.");
       }
       f.apply(proposal);
       return { status: "committed", diagnostics: [] };

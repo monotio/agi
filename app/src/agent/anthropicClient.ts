@@ -35,6 +35,7 @@ import type {
 } from "./llmTypes.ts";
 import {
   LlmRefusalError,
+  LlmLengthError,
   LlmResponseError,
   anthropicUsage,
   cacheHitShare,
@@ -365,12 +366,12 @@ export function createAnthropicConversation(
     if (content.length) messages.push({ role: "assistant", content });
 
     if (!["end_turn", "tool_use", "stop_sequence"].includes(response.stop_reason ?? "")) {
-      const reason =
-        response.stop_reason === "max_tokens"
-          ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
-          : `The model stopped before completing the turn (${response.stop_reason}).`;
+      const cutShort = response.stop_reason === "max_tokens";
+      const reason = cutShort
+        ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
+        : `The model stopped before completing the turn (${response.stop_reason}).`;
       closePending(reason);
-      throw new LlmResponseError(reason, usage, telemetry);
+      throw new (cutShort ? LlmLengthError : LlmResponseError)(reason, usage, telemetry);
     }
     let text = "";
     const toolCalls: ToolCallItem[] = [];

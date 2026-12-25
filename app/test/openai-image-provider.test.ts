@@ -890,8 +890,7 @@ test("a getter-backed material is read once and owned before the await", async (
 
 test("the intake helper routes exact offer bytes into canonical intake", async () => {
   const { intakeGeneratedImage } = await import("../src/studio/creative/generatedImageIntake.ts");
-  const { CreativeImageError: CreativeImageIntakeError } =
-    await import("../src/references/creativeImageDecode.ts");
+  const { CreativeImageIntakeError } = await import("../src/references/creativeImageDecode.ts");
   const { provider } = harness();
   const offer = await provider.submit(provider.prepare(request()));
   // Node has no canvas decode: a valid PNG reaches the decode step and is

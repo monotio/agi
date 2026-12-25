@@ -59,13 +59,13 @@ export type CreativeImageReason =
   /** The caller aborted the import. */
   | "cancelled";
 
-export class CreativeImageError extends Error {
+export class CreativeImageIntakeError extends Error {
   readonly reason: CreativeImageReason;
   /** The inspected header, present when inspection succeeded before the refusal. */
   readonly header?: CreativeImageHeader;
   constructor(reason: CreativeImageReason, message: string, header?: CreativeImageHeader) {
     super(message);
-    this.name = "CreativeImageError";
+    this.name = "CreativeImageIntakeError";
     this.reason = reason;
     if (header !== undefined) this.header = header;
   }
@@ -123,13 +123,14 @@ function orientationTransform(
 
 async function decodeOnce(file: Blob, signal?: AbortSignal): Promise<CreativeImageIntake> {
   const checkAborted = (): void => {
-    if (signal?.aborted) throw new CreativeImageError("cancelled", "The import was cancelled.");
+    if (signal?.aborted)
+      throw new CreativeImageIntakeError("cancelled", "The import was cancelled.");
   };
   checkAborted();
   if (!(file instanceof Blob))
-    throw new CreativeImageError("signature", "Choose a PNG, JPEG or WebP image file.");
+    throw new CreativeImageIntakeError("signature", "Choose a PNG, JPEG or WebP image file.");
   if (file.size > MAX_FILE_BYTES)
-    throw new CreativeImageError(
+    throw new CreativeImageIntakeError(
       "oversize",
       `That file is ${Math.ceil(file.size / 1024 / 1024)} MB; imports accept up to ${MAX_FILE_BYTES / 1024 / 1024} MB.`,
     );
@@ -138,10 +139,10 @@ async function decodeOnce(file: Blob, signal?: AbortSignal): Promise<CreativeIma
   const encodedBytes = new Uint8Array(await file.arrayBuffer());
   checkAborted();
   const verdict = inspectCreativeImageHeader(encodedBytes);
-  if (!verdict.ok) throw new CreativeImageError(verdict.reason, verdict.message);
+  if (!verdict.ok) throw new CreativeImageIntakeError(verdict.reason, verdict.message);
   const header = verdict.header;
   if (header.animated)
-    throw new CreativeImageError(
+    throw new CreativeImageIntakeError(
       "frame-selection",
       "That image is animated; this version imports still images.",
       header,
@@ -161,7 +162,7 @@ async function decodeOnce(file: Blob, signal?: AbortSignal): Promise<CreativeIma
     });
   } catch (cause) {
     checkAborted();
-    const error = new CreativeImageError(
+    const error = new CreativeImageIntakeError(
       "decode",
       "That file could not be decoded as an image. Choose a PNG, JPEG or WebP file.",
       header,
@@ -174,7 +175,7 @@ async function decodeOnce(file: Blob, signal?: AbortSignal): Promise<CreativeIma
     // The copy holds no orientation, so the decode must match the stored
     // dimensions exactly.
     if (bitmap.width !== header.width || bitmap.height !== header.height)
-      throw new CreativeImageError(
+      throw new CreativeImageIntakeError(
         "inconsistent",
         `That image decoded to ${bitmap.width}x${bitmap.height}; its header declares ${header.width}x${header.height}.`,
         header,
@@ -189,7 +190,11 @@ async function decodeOnce(file: Blob, signal?: AbortSignal): Promise<CreativeIma
         willReadFrequently: true,
       });
       if (context === null)
-        throw new CreativeImageError("decode", "This browser could not decode the image.", header);
+        throw new CreativeImageIntakeError(
+          "decode",
+          "This browser could not decode the image.",
+          header,
+        );
       context.setTransform(
         ...orientationTransform(header.orientation, header.width, header.height),
       );
@@ -238,7 +243,7 @@ let intakeTail: Promise<unknown> = Promise.resolve();
 /**
  * Inspect and decode one still image file into a creative-source intake
  * record: exact original bytes + canonical sRGB raster, each with its hash.
- * Throws CreativeImageError with a stable reason on any refusal.
+ * Throws CreativeImageIntakeError with a stable reason on any refusal.
  */
 export function decodeCreativeImage(
   file: Blob,

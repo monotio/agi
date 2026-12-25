@@ -209,6 +209,8 @@ export interface PreviewUpdateOutcome {
   /** A deliberate replacement acknowledges the new physical Engine authority. */
   replacementRunToken?: string;
   roomReentry?: true;
+  /** The room to enter has no LOGIC. */
+  unbuiltRoom?: number;
 }
 
 /** The complete immutable candidate a previewUpdate ships. */
@@ -676,6 +678,8 @@ export type WorkerControl =
       x: number;
       y: number;
       reason?: string;
+      /** The room to enter has no LOGIC. */
+      unbuiltRoom?: number;
       returnRoom?: number;
     }
   | { type: "debugEvents"; id: number; cycle: number; latestSeq: number; events: DebugEvent[] }

@@ -33,6 +33,7 @@ import type {
 } from "./llmTypes.ts";
 import {
   LlmRefusalError,
+  LlmLengthError,
   LlmResponseError,
   cacheHitShare,
   fnv1a,
@@ -263,12 +264,12 @@ export function createOpenAiConversation(
       input.push(item as OpenAI.Responses.ResponseInputItem);
     }
     if (response.status !== "completed") {
-      const reason =
-        response.incomplete_details?.reason === "max_output_tokens"
-          ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
-          : `The model stopped before completing the turn (${response.incomplete_details?.reason ?? response.status}). ${cleanProviderText(response.error?.message ?? "", config.apiKey)}`;
+      const cutShort = response.incomplete_details?.reason === "max_output_tokens";
+      const reason = cutShort
+        ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
+        : `The model stopped before completing the turn (${response.incomplete_details?.reason ?? response.status}). ${cleanProviderText(response.error?.message ?? "", config.apiKey)}`;
       closePending(reason);
-      throw new LlmResponseError(reason, usage, telemetry);
+      throw new (cutShort ? LlmLengthError : LlmResponseError)(reason, usage, telemetry);
     }
     const assistantMessages: AssistantMessage[] = [];
     const refusals: string[] = [];
