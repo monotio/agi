@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allocateProjectIds } from "../src/authoring/resourceAllocation.ts";
+import { allocateProjectIds, freeStateId } from "../src/authoring/resourceAllocation.ts";
 import { buildObjectFile } from "../src/authoring/inventory.ts";
 import { buildView } from "../src/view/view.ts";
 import { createAgentSessionState, type AgentSessionState } from "../src/agent/agentState.ts";
@@ -149,7 +149,7 @@ test("a LOGIC or VIEW the game lists and does not have leaves flags and variable
   assert.deepEqual(allocateProjectIds(context, "variable").ids, [33]);
 });
 
-test("indirect or undecodable state access refuses automatic flag and variable ids", () => {
+test("indirect or undecodable state access refuses the Agent an automatic flag or variable", () => {
   const state = createAgentSessionState();
   assert.equal(
     executeAgentTool(state, "write_logic", { room: 3, source: "set.v(v40); return;" }).success,
@@ -170,6 +170,32 @@ test("indirect or undecodable state access refuses automatic flag and variable i
     () => allocateProjectIds(contextOf(undecodable), "flag").ids,
     /Logic 9 has indirect or undecodable state access/,
   );
+});
+
+test("a form takes the highest flag or variable that nothing names, where a game reaches them by number", () => {
+  const draft = { named: new Set<number>(), byNumber: false };
+  const state = createAgentSessionState();
+  const write = (room: number, source: string) =>
+    assert.equal(executeAgentTool(state, "write_logic", { room, source }).success, true);
+  write(1, 'set(f255); assignn(v255, 1); print("%v254"); return;');
+  const bindings = { gate_open: { kind: "flag", num: 254 } };
+  const context = () => ({ ...contextOf(state), bindings });
+  // Every use is known: the lowest free one, as for the Agent.
+  assert.equal(freeStateId(context(), "flag", draft), 32);
+  assert.equal(freeStateId(context(), "variable", draft), 32);
+  // A draft that is not in the game yet reaches them by number, and names f253.
+  const byNumber = { named: new Set([253]), byNumber: true };
+  assert.equal(freeStateId(context(), "flag", byNumber), 252);
+  write(3, "set.v(v40); return;");
+  assert.equal(freeStateId(context(), "flag", draft), 253);
+  assert.equal(freeStateId(context(), "variable", draft), 253);
+
+  const undecodable = createAgentSessionState();
+  undecodable.container.putResource("logic", 9, buildLogicResource(Uint8Array.of(0xf0, 0x00), []));
+  assert.equal(freeStateId(contextOf(undecodable), "flag", draft), 255);
+
+  const all = { named: new Set(Array.from({ length: 256 }, (_, id) => id)), byNumber: true };
+  assert.equal(freeStateId(context(), "flag", all), undefined, "never one that has a use");
 });
 
 test("message text naming f32 or v32 is not an operand", () => {

@@ -89,7 +89,7 @@ import { expandProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
-import { allocateProjectIds } from "./resourceAllocation.ts";
+import { freeStateId } from "./resourceAllocation.ts";
 import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import {
   BOILERPLATE_PART_LABEL,
@@ -633,8 +633,8 @@ function salvageStateUse(
 
 /**
  * One fresh flag/variable number through the real allocation context: the
- * compiled image's operand scan (which itself refuses indirect access) plus
- * an operand-aware scan over draft logic sources the image cannot see.
+ * compiled image's operand scan plus an operand-aware scan over draft logic
+ * sources the image cannot see.
  */
 function allocateState(
   img: GuidedImage,
@@ -643,30 +643,23 @@ function allocateState(
   stateKind: "flag" | "variable",
   inFlight: Bindings,
 ): { num: number } | GuidedRefusal {
-  const extra = new Set<number>();
-  const numbers = inFlight;
+  const named = new Set<number>();
+  let byNumber = false;
   for (const key of img.snapshot.keys) {
     if (!key.startsWith("logic:")) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
-    const found = sourceStateUse(source, numbers, img.profile);
-    for (const num of stateKind === "flag" ? found.flags : found.vars) extra.add(num);
+    const found = sourceStateUse(source, inFlight, img.profile);
+    for (const num of stateKind === "flag" ? found.flags : found.vars) named.add(num);
     if (found.unprovable)
       return refuse(
         kind,
         label,
         "custom-code",
-        `State access in ${key} cannot be proven statically; bind the ${stateKind} by hand.`,
+        `LOGIC ${key.slice(6)} has a mistake. Fix it, then try again.`,
         key,
       );
-    if (stateKind === "flag" ? found.indirectFlag : found.indirectVar)
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `Draft source in ${key} uses indirect ${stateKind} access; bind the ${stateKind} by hand.`,
-        key,
-      );
+    byNumber ||= stateKind === "flag" ? found.indirectFlag : found.indirectVar;
   }
   const context = {
     container: img.savedContainer,
@@ -674,27 +667,18 @@ function allocateState(
     dictionary: img.dictionary,
     bindings: inFlight,
   };
-  // The allocator hands out the lowest free ids; extras from in-flight draft
-  // text can only enlarge the occupied set, so widen the batch until one id
-  // the draft does not already mention appears.
-  let count = 1;
-  while (count <= 224) {
-    let ids: readonly number[];
-    try {
-      ids = allocateProjectIds(context, stateKind, count).ids;
-    } catch (error) {
-      return refuse(
-        kind,
-        label,
-        "occupied",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-    const free = ids.find((id) => !extra.has(id));
-    if (free !== undefined) return { num: free };
-    count = ids.length + 1;
+  try {
+    const num = freeStateId(context, stateKind, { named, byNumber });
+    if (num !== undefined) return { num };
+  } catch (error) {
+    return refuse(kind, label, "occupied", error instanceof Error ? error.message : String(error));
   }
-  return refuse(kind, label, "occupied", `No free ${stateKind} ids remain.`);
+  return refuse(
+    kind,
+    label,
+    "occupied",
+    `This game uses all its ${stateKind}s. Take one out of a LOGIC, then try again.`,
+  );
 }
 
 // ---------- `// @rule` annotation scanning ----------

@@ -31,11 +31,12 @@ export interface AllocationContext {
   readonly bindings: Readonly<Record<string, { readonly kind: string; readonly num: number }>>;
 }
 
-/** Discover static operands; refuse automatic allocation where runtime indirection obscures usage. */
+/** Discover static operands; when strict, refuse where runtime indirection obscures usage. */
 function occupiedIds(
   context: AllocationContext,
   kind: AllocationKind,
   warnings: Set<string>,
+  strict = true,
 ): Set<number> {
   const used = new Set<number>();
   for (const binding of Object.values(context.bindings)) {
@@ -84,18 +85,19 @@ function occupiedIds(
       })),
     ];
     if (
-      decoded.warnings.length > 0 ||
-      calls.some(({ name }) =>
-        [
-          "lindirectv",
-          "rindirect",
-          "lindirectn",
-          "set.v",
-          "reset.v",
-          "toggle.v",
-          "isset.v",
-        ].includes(name),
-      )
+      strict &&
+      (decoded.warnings.length > 0 ||
+        calls.some(({ name }) =>
+          [
+            "lindirectv",
+            "rindirect",
+            "lindirectn",
+            "set.v",
+            "reset.v",
+            "toggle.v",
+            "isset.v",
+          ].includes(name),
+        ))
     )
       throw new Error(
         `Logic ${num} has indirect or undecodable state access. Read its logic and bind an explicit ID; automatic allocation cannot establish a free ${kind}.`,
@@ -175,4 +177,28 @@ export function allocateProjectIds(
   }
   if (ids.length < count) throw new Error(`No free ${kind} IDs remain.`);
   return { ids, warnings: [...warnings] };
+}
+
+/**
+ * One flag or variable for the ready-made forms: the lowest free one. A game that also reaches
+ * them by a number in a variable proves none free, so a form takes the highest that nothing names,
+ * and one Undo gives it back. The Agent's tools keep the refusal of `allocateProjectIds`.
+ */
+export function freeStateId(
+  context: AllocationContext,
+  kind: "flag" | "variable",
+  draft: { readonly named: ReadonlySet<number>; readonly byNumber: boolean },
+): number | undefined {
+  let proven = !draft.byNumber;
+  let used: Set<number>;
+  try {
+    used = occupiedIds(context, kind, new Set());
+  } catch {
+    proven = false;
+    used = occupiedIds(context, kind, new Set(), false);
+  }
+  const free = Array.from({ length: 224 }, (_, index) => index + 32).filter(
+    (id) => !used.has(id) && !draft.named.has(id),
+  );
+  return free.at(proven ? 0 : -1);
 }

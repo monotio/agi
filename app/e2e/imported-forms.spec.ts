@@ -36,7 +36,7 @@ async function importGame(page: Page): Promise<void> {
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
     documents: {
-      "logic:0": "if (!isset(f200)) { set(f200); new.room(1); } call.v(v0);",
+      "logic:0": "if (!isset(f200)) { set(f200); new.room(1); v40 = 60; set.v(v40); } call.v(v0);",
       "logic:1": room(1, 60),
       "logic:2": room(2, 30),
       "picture:1": "vis 2\nfill 0,0\nend",
@@ -140,4 +140,22 @@ test("a word that an imported game misses is taught and answered in Words", asyn
   await expect(teach).toBeHidden();
   await workspaceUpdated(page);
   expect(await workspaceDocument(page, "logic:1")).toContain('if (said("look", "moon"))');
+});
+
+test("a sentence plays a sound in an imported game that sets flags by number", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await importGame(page);
+  await page.getByTestId("part-room:1").click();
+  const original = await untouched(page, "logic:1");
+  const form = await openForm(page, "play-sound");
+  await form.getByLabel("When the player types…", { exact: true }).fill("ring the bell");
+  await form.getByRole("button", { name: "Discovery", exact: true }).click();
+  await reviewShot(page, "imported-sound-1280");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  await workspaceUpdated(page);
+  expect(await workspaceDocument(page, "logic:1")).toContain('if (said("ring", "bell"))');
+  await page.getByTestId("workspace-undo").click();
+  await workspaceUpdated(page);
+  await expect.poll(() => untouched(page, "logic:1")).toBe(original);
 });

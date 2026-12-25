@@ -574,6 +574,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   promise in `app/src/` passes the checks. The rule marked 31 calls there, such as `nextTick` and
   `resumeAudio`, whose result nobody waits for, and reading types for every file makes linting much
   slower. `eslint.config.js`, `monotio_agi/browser-specs`.
+- **A form can take a flag or variable that an imported game reaches by number.** Nobody is known to
+  have met it. Most original games set some flags by a number in a variable, so none is provably
+  free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's
+  tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
 - **A LOGIC that replays a sound for ever is not named.** A creator meets it: the game stands still
   without a note, and in Play the Create button asks to continue the game first. An Update to that
   LOGIC mends it. Naming it would also name healthy waits for a sound. No known game does this.
