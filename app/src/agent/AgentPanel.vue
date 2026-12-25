@@ -544,9 +544,10 @@ watch(
   },
   { immediate: true },
 );
-watch(settings.keyRemovals, () => {
-  if (agent.value?.task?.status === "running") agent.value.stop();
-});
+settings.stopWithoutKey(
+  () => agent.value?.task,
+  () => agent.value?.stop(),
+);
 watch(
   () => editor.selected.value,
   (key) => {

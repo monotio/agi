@@ -35,6 +35,7 @@ import {
   readHistoryLifetime,
   saveAuthoredGame,
   saveGameConversation,
+  updateAuthoredGameFiles,
   type CachedGameData,
 } from "../src/project/gameStorage.ts";
 import { createContainer, openContainer } from "../../src/container/container.ts";
@@ -461,7 +462,9 @@ test("an export racing a save refuses rather than pair new files with a stale bi
 
   // The save the running game confirms: the same game object and the same
   // body-epoch locator, under a new bound revision.
-  await updateBootedResources(game, testFiles(compile(RED)));
+  const kept = testFiles(compile(RED));
+  assert.equal(await updateAuthoredGameFiles(projectId, kept), true);
+  await updateBootedResources(game, kept);
   bindProgressTarget(game);
   assert.equal(game.progressTarget!.locator, captured.locator, "the body epoch keeps its locator");
   assert.notEqual(game.progressTarget!.identity.revision, captured.identity.revision);
