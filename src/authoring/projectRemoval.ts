@@ -8,8 +8,8 @@ import { numberedLabel, type NumberedLabelContext } from "../logic/numberedLabel
  * the preserved reference-art associations it carries and every unselected open
  * draft that could still name a removed ID.
  *
- * LOGIC and PICTURE targets use room-flow analysis; other variable resource operands
- * block same-family removal. Input a checker
+ * LOGIC and PICTURE targets use room-flow analysis. A PICTURE, VIEW, SOUND or room that code
+ * picks while running is only named: it proves no use. Input a checker
  * cannot enumerate — an unreadable document, damaged draft source or an
  * unrecognized references entry — refuses rather than guesses. Approval matching, storage CAS and the durable write belong to the
  * calling service.
@@ -42,7 +42,8 @@ export interface RemovalFinding {
   /** Where the use lives: a document key, `bindings`, `world`, `music` or a draft key. */
   readonly document: string;
   readonly message: string;
-  readonly computedRoomJump?: string;
+  /** The LOGIC picks its part while running or cannot be read, so it may not use this one at all. */
+  readonly unproven?: true;
   readonly computedResource?: string;
   /** A definite native reference that must be repaired even for a reviewed renumbering. */
   readonly definiteReference?: true;
@@ -87,16 +88,25 @@ function reason(error: unknown): string {
 type Report = (
   document: string,
   message: string,
-  computedRoomJump?: string,
   computedResource?: string,
   origin?: Pick<
     RemovalFinding,
-    "pc" | "operand" | "start" | "end" | "path" | "command" | "definiteReference"
+    "pc" | "operand" | "start" | "end" | "path" | "command" | "definiteReference" | "unproven"
   >,
 ) => void;
 
 function referenceKey(document: string, pc: number, operand: number, resource: string): string {
   return JSON.stringify([document, pc, operand, resource]);
+}
+
+function pickedWhileRunning(
+  document: string,
+  kind: ResourceKind,
+  command: string,
+  key: string,
+): string {
+  const [logic, part] = [document, key].map((name) => name.replace(":", " ").toUpperCase());
+  return `${logic} picks a ${kind.toUpperCase()} while running (${command}), so it may still use ${part}.`;
 }
 
 function inspectFlowTargets(
@@ -142,7 +152,6 @@ function inspectFlowTargets(
           report(
             document,
             `${key} is still used by ${document} at offset ${use.offset} (${use.command}).`,
-            undefined,
             resource?.variable ? key : undefined,
             { pc: use.offset, command: use.command, operand },
           );
@@ -156,16 +165,16 @@ function inspectFlowTargets(
             document,
             `Room ${num} can still be reached by a computed room jump in LOGIC ${use.logic}${teleport ? " (the debug teleport)" : ""}.`,
             key,
-            key,
-            { pc: use.offset, operand: 0, command: use.command },
+            { pc: use.offset, operand: 0, command: use.command, unproven: true },
           );
-        } else if (use.unknown && (use.kind === kind || use.kind === "logic"))
+        } else if (use.unknown && use.kind === kind)
           report(
             document,
-            `${key} may still be used: ${document} at offset ${use.offset} (${use.command}) has a computed or unresolved ${use.kind.toUpperCase()} target.`,
-            undefined,
+            kind === "logic"
+              ? `${key} may still be used: ${document} at offset ${use.offset} (${use.command}) has a computed or unresolved LOGIC target.`
+              : pickedWhileRunning(document, kind, use.command, key),
             key,
-            { pc: use.offset, command: use.command, operand },
+            { pc: use.offset, command: use.command, operand, unproven: true },
           );
       }
   };
@@ -198,23 +207,15 @@ function inspectWorldPlan(
   for (const [num, room] of Object.entries(world.rooms)) {
     const key = `logic:${num}`;
     if (removedKeys.has(key))
-      report(
-        document,
-        `${key} is still the planned room '${room.title || num}'.`,
-        undefined,
-        undefined,
-        { path: ["rooms", num] },
-      );
+      report(document, `${key} is still the planned room '${room.title || num}'.`, undefined, {
+        path: ["rooms", num],
+      });
     for (const [name, destination] of Object.entries(room.exits)) {
       const exit = `logic:${destination}`;
       if (removedKeys.has(exit))
-        report(
-          document,
-          `${exit} is still the '${name}' exit of planned room ${num}.`,
-          undefined,
-          undefined,
-          { path: ["rooms", num, "exits", name] },
-        );
+        report(document, `${exit} is still the '${name}' exit of planned room ${num}.`, undefined, {
+          path: ["rooms", num, "exits", name],
+        });
     }
   }
 }
@@ -231,7 +232,6 @@ function inspectBindingReservations(
       report(
         document,
         `${key} is still reserved by binding '${name}'; remove or reassign it in the same candidate.`,
-        undefined,
         undefined,
         { path: [name, "num"] },
       );
@@ -250,7 +250,6 @@ function inspectMusicIntent(
       report(
         document,
         `${key} still carries music intent; remove its entry in the same candidate.`,
-        undefined,
         undefined,
         { path: [num] },
       );
@@ -310,7 +309,6 @@ function inspectReferencesDocument(
         document,
         `${label} has an unrecognized shape, so its uses cannot be inventoried.`,
         undefined,
-        undefined,
         { path: [index] },
       );
       return;
@@ -326,7 +324,6 @@ function inspectReferencesDocument(
         document,
         `${label} has an unrecognized shape, so its uses cannot be inventoried.`,
         undefined,
-        undefined,
         { path: [index] },
       );
       return;
@@ -336,7 +333,6 @@ function inspectReferencesDocument(
       report(
         document,
         `${label} still targets ${key}; removing it would discard the association.`,
-        undefined,
         undefined,
         { path: [index, "target"] },
       );
@@ -349,14 +345,12 @@ function inspectReferencesDocument(
           document,
           `${label} still stages ${stagedKey}; removing it would discard the association.`,
           undefined,
-          undefined,
           { path: [index, "staged", "num"] },
         );
     } else {
       report(
         document,
         `${label} has an unrecognized staged shape, so its uses cannot be inventoried.`,
-        undefined,
         undefined,
         { path: [index, "staged"] },
       );
@@ -379,7 +373,7 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
   const removedKeys: ReadonlySet<string> = new Set(removed.map((entry) => entry.key));
   const findings: RemovalFinding[] = [];
   const seen = new Set<string>();
-  const report: Report = (document, message, computedRoomJump, computedResource, origin) => {
+  const report: Report = (document, message, computedResource, origin) => {
     const marker = JSON.stringify([
       document,
       message,
@@ -395,7 +389,6 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
       ...origin,
       document,
       message,
-      ...(computedRoomJump === undefined ? {} : { computedRoomJump }),
       ...(computedResource === undefined ? {} : { computedResource }),
     });
   };
@@ -414,7 +407,12 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
     // Only LOGIC names other parts. One the game lists without a readable record
     // never runs, so it uses nothing; original releases ship such entries.
     if (part && !(part[1] === "logic" && input.image.logics.has(Number(part[2])))) continue;
-    report(document, `${document} is damaged or unreadable, so its uses cannot be inventoried.`);
+    report(
+      document,
+      `${document} is damaged or unreadable, so its uses cannot be inventoried.`,
+      undefined,
+      { unproven: true },
+    );
   }
   for (const reference of input.image.references) {
     const target = reference.target;
@@ -424,10 +422,10 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
         if (kind === target.kind)
           report(
             reference.document,
-            `${key} may still be used: ${reference.document} reads a ${kind} target from v${target.variable} (${reference.command}).`,
-            undefined,
+            pickedWhileRunning(reference.document, kind, reference.command, key),
             key,
             {
+              unproven: true,
               command: reference.command,
               ...(reference.pc === undefined ? {} : { pc: reference.pc }),
               ...(reference.operand === undefined ? {} : { operand: reference.operand }),
@@ -445,7 +443,6 @@ export function inspectProjectRemoval(input: ProjectRemovalInput): readonly Remo
       report(
         document,
         `${key} is still used by ${document} (${command}).`,
-        undefined,
         resourceReferenceOperand(command, input.profile)?.variable ? key : undefined,
         {
           command,
@@ -588,13 +585,10 @@ function inspectSourceDraft(
     }
     if (analysis.syntaxDiagnostics.length > 0) {
       const diagnostic = analysis.syntaxDiagnostics[0]!;
-      report(
-        key,
-        `draft ${key} has syntax damage, so its uses cannot be inventoried.`,
-        undefined,
-        undefined,
-        { start: diagnostic.start, end: diagnostic.end },
-      );
+      report(key, `draft ${key} has syntax damage, so its uses cannot be inventoried.`, undefined, {
+        start: diagnostic.start,
+        end: diagnostic.end,
+      });
       return;
     }
     for (const reference of analysis.references)
@@ -602,7 +596,6 @@ function inspectSourceDraft(
         report(
           key,
           `${reference.dependency} is still used by draft ${key} (${reference.command}).`,
-          undefined,
           undefined,
           { start: reference.operandStart, end: reference.operandEnd },
         );
@@ -614,7 +607,6 @@ function inspectSourceDraft(
             unresolved.variable === undefined
               ? `${removedResource.key} may still be used: draft ${key} reads an unresolvable ${unresolved.kind} target (${unresolved.command}).`
               : `${removedResource.key} may still be used: draft ${key} reads a ${unresolved.kind} target from v${unresolved.variable} (${unresolved.command}).`,
-            undefined,
             undefined,
             { start: unresolved.operandStart, end: unresolved.operandEnd },
           );
@@ -656,7 +648,6 @@ function inspectBytecodeDraft(
           report(
             key,
             `${removedKey} may still be used: draft ${key} reads a ${kind} target from v${target.variable} (${reference.command}).`,
-            undefined,
             removedKey,
           );
       continue;

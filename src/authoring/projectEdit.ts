@@ -378,6 +378,7 @@ export function prepareProjectEdit(input: {
       const unselectedDrafts = (input.drafts ?? []).filter(
         (draft) => !input.proposal.changes().some((change) => change.key === draft.key),
       );
+      const named = new Set<string | undefined>();
       for (const finding of inspectProjectRemoval({
         removals: removedResources,
         renumbering: reviewedMove ? renumbering?.key : undefined,
@@ -390,6 +391,11 @@ export function prepareProjectEdit(input: {
         ),
         profile,
       })) {
+        // A use that nobody can prove never blocks a deleted PICTURE, VIEW or SOUND. Original games
+        // pick those all over their code, so one line for each deleted part says it.
+        const unproven = finding.unproven && !finding.computedResource?.startsWith("logic:");
+        if (unproven && named.has(finding.computedResource)) continue;
+        if (unproven) named.add(finding.computedResource);
         const source =
           unselectedDrafts.find((draft) => draft.key === finding.document)?.content ??
           documents[finding.document];
@@ -401,9 +407,10 @@ export function prepareProjectEdit(input: {
             : {}),
           code: "removal-use",
           severity:
-            reviewedMove &&
-            !finding.definiteReference &&
-            finding.computedResource === renumbering?.key
+            unproven ||
+            (reviewedMove &&
+              !finding.definiteReference &&
+              finding.computedResource === renumbering?.key)
               ? "warning"
               : "error",
           preExisting: false,
