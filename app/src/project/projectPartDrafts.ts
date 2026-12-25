@@ -1,4 +1,4 @@
-import type { DraftRecovery } from "../../../src/authoring/projectDraft.ts";
+import type { DraftRecovery } from "../../../src/authoring/projectRecoveryCodec.ts";
 /** Per-part working copies, with a synchronous journal until IndexedDB acknowledges them. */
 import {
   sameProjectContent,

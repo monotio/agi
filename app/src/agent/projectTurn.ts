@@ -5,7 +5,6 @@ import {
   sameNonTestDocuments,
 } from "../../../src/authoring/projectTestsMerge.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
-import { ProjectDraft } from "../../../src/authoring/projectDraft.ts";
 import { captureAgentWorkspace } from "../../../src/authoring/projectAgentCandidate.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
@@ -20,7 +19,7 @@ export function refreshProjectAgent(
 ): ProjectSnapshot {
   const base = session.model.capture();
   const candidate = captureAgentWorkspace({
-    draft: new ProjectDraft(base.documents()),
+    documents: base.documents(),
     files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
     profileId,
     allowMissingRooms: session.allowMissingRooms,
@@ -38,7 +37,7 @@ export function validateAgentState(
   allowMissingRooms: boolean,
 ) {
   const candidate = captureAgentWorkspace({
-    draft: new ProjectDraft(base.documents()),
+    documents: base.documents(),
     files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
     profileId,
     allowMissingRooms,

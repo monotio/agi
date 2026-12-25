@@ -2,7 +2,7 @@ import type { AuthoringConventions } from "../../../src/authoring/projectConvent
 import type { AgentChats } from "../../../src/agent/chats.ts";
 import type { PortableProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import type { PortableProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
-import type { PortableProjectRecovery } from "../../../src/authoring/projectRecovery.ts";
+import type { PortableProjectRecovery } from "../../../src/authoring/projectRecoveryCodec.ts";
 import type { LibraryMetadata } from "./gameMetadata.ts";
 import type { StoredReference } from "../references/referenceArt.ts";
 import type { ScreenObjectState } from "../../../src/runtime/engine.ts";

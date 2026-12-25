@@ -90,7 +90,6 @@ import {
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
-import { ProjectDraft } from "../../../src/authoring/projectDraft.ts";
 import { prepareToolArguments } from "../../../src/agent/schemaValidate.ts";
 import { projectToolResult } from "../../../src/agent/toolTransport.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
@@ -890,7 +889,7 @@ export function createWorkspaceAgent(options: Options) {
         if (gameChanged) {
           // Validate the complete selected game; test failures remain document evidence.
           const ws = captureAgentWorkspace({
-            draft: new ProjectDraft(proposal.documents()),
+            documents: proposal.documents(),
             files: Object.fromEntries(current.lastAdmissibleBuild!.files()),
             profileId: options.profileId,
             baseDocuments: current.lastAdmissibleBuild!.documents(),
@@ -1097,7 +1096,7 @@ export function createWorkspaceAgent(options: Options) {
     function captureWorkspace(documents: Readonly<Record<string, ProjectContent>>) {
       return captureAgentWorkspace({
         ...(referenceFindings ? { referenceFindings } : {}),
-        draft: new ProjectDraft(documents),
+        documents,
         files: Object.fromEntries(base.lastAdmissibleBuild!.files()),
         profileId,
         baseDocuments: base.lastAdmissibleBuild!.documents(),
@@ -1147,7 +1146,6 @@ export function createWorkspaceAgent(options: Options) {
     function projectDriver() {
       if (readOnly)
         return createProjectAgentDriver({
-          base,
           profileId,
           get diagnostics() {
             return inspection?.diagnostics ?? [];

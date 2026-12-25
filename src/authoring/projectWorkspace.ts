@@ -7,7 +7,7 @@
  * compares claimed source against playable bytes. Draft versions, deletions,
  * operation groups, local identities, generations, timestamps and
  * credentials are deliberately absent — unfinished drafts keep their own
- * separate envelope (projectRecovery.ts).
+ * separate envelope (projectRecoveryCodec.ts).
  */
 import { checkProjectDocumentKey } from "./projectDocumentKey.ts";
 

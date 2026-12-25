@@ -8,7 +8,6 @@ import {
   type AgentWorkspace,
 } from "../src/authoring/projectAgentCandidate.ts";
 import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import {
   compileProjectDocuments,
   readProjectDocuments,
@@ -38,11 +37,10 @@ function claimedSources(project: StarterProject): Record<string, string> {
   return sources;
 }
 
-/** A draft holding the complete authored document set of a real project. */
-function authoredDraft(project: StarterProject): {
-  draft: ProjectDraft;
-  documents: Record<string, string | Uint8Array>;
-} {
+type Documents = Record<string, string | Uint8Array>;
+
+/** The complete authored document set of a real project. */
+function authoredDocuments(project: StarterProject): Documents {
   const read = readProjectDocuments({
     files: filesRecord(project),
     profileId: project.profileId,
@@ -50,24 +48,20 @@ function authoredDraft(project: StarterProject): {
     bindings: project.bindings,
   });
   assert.deepEqual(read.diagnostics, []);
-  return { draft: new ProjectDraft(read.documents), documents: { ...read.documents } };
+  return { ...read.documents };
 }
 
 function capture(
   project: StarterProject,
-  draft: ProjectDraft,
+  documents: Documents,
   options: { files?: Record<string, Uint8Array>; allowMissingRooms?: boolean } = {},
 ): AgentWorkspace {
   return captureAgentWorkspace({
-    draft,
+    documents,
     files: options.files ?? filesRecord(project),
     profileId: PROFILE_ID,
     ...(options.allowMissingRooms ? { allowMissingRooms: true } : {}),
   });
-}
-
-function editDraft(draft: ProjectDraft, key: string, content: string | Uint8Array | null): void {
-  draft.edit(key, content, draft.capture().version(key));
 }
 
 /** assert.throws does not return the error on this Node — capture it directly. */
@@ -143,16 +137,16 @@ function withSoundFiles(
   return { ...base, ...Object.fromEntries(containerFromResources({ sound: sounds }).files) };
 }
 
-describe("captureAgentWorkspace: capture and the invalid-draft contract", () => {
-  test("an uncompilable draft is preserved exactly with diagnostics; tools refuse honestly", () => {
+describe("captureAgentWorkspace: capture, also of documents that do not build", () => {
+  test("an unfinished LOGIC is preserved exactly with diagnostics; tools refuse honestly", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const key = `logic:${project.bindings["first_room"]!.num}`;
     const broken = "if (isset(f5)) {\n  print(m1);";
-    editDraft(draft, key, broken);
+    documents[key] = broken;
 
     const files = filesRecord(project);
-    const workspace = capture(project, draft, { files });
+    const workspace = capture(project, documents, { files });
     assert.equal(workspace.compilable, false);
     assert.ok(
       workspace.diagnostics.some((d) => d.key === key && d.severity === "error"),
@@ -171,12 +165,12 @@ describe("captureAgentWorkspace: capture and the invalid-draft contract", () => 
 
   test("a direct proposal can repair an invalid base; an invalid replacement refuses", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const key = `logic:${project.bindings["first_room"]!.num}`;
     const broken = "if (isset(f5)) {\n  print(m1);";
-    editDraft(draft, key, broken);
+    documents[key] = broken;
     const filesBefore = new Map(Object.entries(filesRecord(project)).map(([k, v]) => [k, v]));
-    const workspace = capture(project, draft);
+    const workspace = capture(project, documents);
 
     // A change set that does not repair the base still refuses.
     assert.throws(
@@ -191,24 +185,21 @@ describe("captureAgentWorkspace: capture and the invalid-draft contract", () => 
     assert.ok(bad.diagnostics.some((d) => d.key === key));
 
     const proposal = workspace.propose("repair room", [{ key, content: "return;\n" }]);
-    // Nothing touched the draft or the kept files before apply.
-    assert.equal(draft.capture().read(key)!.content, broken);
-    assertFilesEqual(project.files(), filesBefore);
-
-    const transaction = draft.apply(proposal);
-    assert.deepEqual(transaction.keys, [key]);
-    assert.equal(draft.capture().read(key)!.content, "return;\n");
+    assert.deepEqual(proposal.changes(), [{ key, content: "return;\n" }]);
+    // The proposal is only an offer: the captured documents and the kept files stay.
+    assert.equal(workspace.documents()[key], broken);
     assertFilesEqual(project.files(), filesBefore);
   });
 
-  test("capture detaches the caller's files record and the returned readbacks", () => {
+  test("capture detaches the caller's records and the returned readbacks", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const files = filesRecord(project);
-    const workspace = capture(project, draft, { files });
+    const workspace = capture(project, documents, { files });
 
     // Corrupt every buffer the caller handed in; the workspace compiled from copies.
     for (const bytes of Object.values(files)) bytes.fill(0);
+    for (const key of Object.keys(documents)) delete documents[key];
     const proposal = workspace.propose("still compiles", [
       { key: "logic:9", content: "return;\n" },
     ]);
@@ -231,12 +222,12 @@ describe("captureAgentWorkspace: capture and the invalid-draft contract", () => 
       profileId: project.profileId,
       bindings: project.bindings,
     });
-    const draft = new ProjectDraft(read.documents);
+    const documents = { ...read.documents };
     // Valid authored vocabulary: case folding and an exact duplicate entry the
     // real codec accepts; the document text stays authoritative, byte-exact.
     const wordsDoc = '[["LOOK", 2],["look", 2],["north", 3]]';
-    editDraft(draft, "words", wordsDoc);
-    const workspace = capture(project, draft, { files });
+    documents["words"] = wordsDoc;
+    const workspace = capture(project, documents, { files });
     assert.equal(workspace.compilable, true);
 
     const candidate = workspace.openToolState();
@@ -274,8 +265,8 @@ describe("captureAgentWorkspace: capture and the invalid-draft contract", () => 
       profileId: project.profileId,
     });
     assert.deepEqual(read.diagnostics, []);
-    const draft = new ProjectDraft(read.documents);
-    const workspace = capture(project, draft);
+    const documents = { ...read.documents };
+    const workspace = capture(project, documents);
     assert.equal(workspace.compilable, true);
 
     const candidate = workspace.openToolState();
@@ -292,8 +283,8 @@ describe("captureAgentWorkspace: capture and the invalid-draft contract", () => 
 describe("captureAgentWorkspace: isolated tool candidate", () => {
   test("a coordinated logic+words+binding transaction compiles once and keeps stable ids", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
     assert.equal(workspace.compilable, true);
 
     const candidate = workspace.openToolState();
@@ -342,17 +333,12 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
       dictionary: candidate.state.sources.words,
     }).assembly.payload;
     assert.deepEqual([...candidate.state.container.getResource("logic", 14)!], [...expected]);
-
-    // The opaque base is exactly the draft-issued snapshot; apply works.
-    assert.equal(proposal.base, workspace.base);
-    const transaction = draft.apply(proposal);
-    assert.deepEqual(transaction.keys, ["bindings", "logic:14", "words"]);
   });
 
   test("an untouched run emits no changes; a comment-only edit still emits", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
     const untouched = workspace.openToolState();
     assert.deepEqual(untouched.finish("nothing").changes(), []);
 
@@ -381,13 +367,13 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
       [...baseline.getResource("logic", 1)!],
       "comment-only source compiles to identical bytes",
     );
-    assert.equal(proposal.base.read("logic:1")!.content, original);
+    assert.equal(workspace.documents()["logic:1"], original);
   });
 
   test("a stale or forged source claim refuses finish instead of replacing native bytes", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
 
     // A forged claim that cannot reproduce the stored resource.
     const forged = workspace.openToolState();
@@ -404,14 +390,13 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
     }).assembly.payload;
     swapped.state.container.putResource("logic", 1, replacement);
     assert.throws(() => swapped.finish("sneaky"), AgentCandidateError);
-    // Nothing reached the draft.
-    assert.equal(draft.capture().read("logic:1")!.content, project.sources.logics.get(1));
+    assert.equal(workspace.documents()["logic:1"], project.sources.logics.get(1));
   });
 
   test("vocabulary drift that strands a said() reference refuses until coordinated", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
     const candidate = workspace.openToolState();
 
     // Rewrite the dictionary without the word the room still says — staged as
@@ -438,13 +423,12 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
       proposal.changes().map((c) => c.key),
       ["logic:1", "words"],
     );
-    draft.apply(proposal);
   });
 
   test("a dangling reference refuses finish; allowMissingRooms narrows only new.room", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
     const candidate = workspace.openToolState();
     assert.equal(
       executeAgentTool(candidate.state, "write_logic", {
@@ -467,7 +451,7 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
     );
     assert.throws(() => rooms.finish("missing room"), AgentCandidateError);
 
-    const permissive = capture(project, draft, { allowMissingRooms: true }).openToolState();
+    const permissive = capture(project, documents, { allowMissingRooms: true }).openToolState();
     assert.equal(
       executeAgentTool(permissive.state, "write_logic", {
         room: 9,
@@ -484,8 +468,8 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
 
   test("world metadata, inventory and tests edits surface as document changes", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
     const candidate = workspace.openToolState();
 
     assert.equal(
@@ -514,12 +498,11 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
       startingRoom: number;
     }[];
     assert.deepEqual(inventory, [{ name: "Brass Key", startingRoom: 1 }]);
-    draft.apply(proposal);
   });
 
   test("world launches hydrate and survive a tool run that changes the plan", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const launches = {
       "1": {
         selected: "launch-1",
@@ -533,9 +516,9 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
         ],
       },
     };
-    editDraft(draft, "world", JSON.stringify({ rooms: {}, facts: {}, quests: {}, launches }));
+    documents["world"] = JSON.stringify({ rooms: {}, facts: {}, quests: {}, launches });
 
-    const workspace = capture(project, draft);
+    const workspace = capture(project, documents);
     const candidate = workspace.openToolState();
     assert.deepEqual(candidate.state.authoring.world.launches, launches);
 
@@ -560,11 +543,11 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
   test("an envelope sound document hydrates and survives finish untouched", () => {
     const project = createStarterProject("starter");
     const files = withSoundFiles(filesRecord(project), new Map([[5, TWO_TONE_PAYLOAD]]));
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const text = envelopeText();
-    editDraft(draft, "sound:5", text);
+    documents["sound:5"] = text;
 
-    const workspace = capture(project, draft, { files });
+    const workspace = capture(project, documents, { files });
     assert.equal(workspace.compilable, true);
     const candidate = workspace.openToolState();
     // The envelope hydrated as an authored source, profile pinned.
@@ -582,9 +565,9 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
   test("a byte-only sound keeps its native bytes through a tool run", () => {
     const project = createStarterProject("starter");
     const files = withSoundFiles(filesRecord(project), new Map([[7, TWO_TONE_PAYLOAD]]));
-    const { draft } = authoredDraft(project);
-    editDraft(draft, "sound:7", new Uint8Array(TWO_TONE_PAYLOAD));
-    const workspace = capture(project, draft, { files });
+    const documents = authoredDocuments(project);
+    documents["sound:7"] = new Uint8Array(TWO_TONE_PAYLOAD);
+    const workspace = capture(project, documents, { files });
     const candidate = workspace.openToolState();
     assert.equal(candidate.state.sources.sounds.has(7), false, "no invented claim");
     assert.equal(
@@ -605,12 +588,12 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
   test("a music document hydrates authored tempo and survives an untouched run", () => {
     const project = createStarterProject("blank");
     const files = withSoundFiles(filesRecord(project), new Map([[9, TWO_TONE_PAYLOAD]]));
-    const { draft } = authoredDraft(project);
-    editDraft(draft, "sound:9", new Uint8Array(TWO_TONE_PAYLOAD));
+    const documents = authoredDocuments(project);
+    documents["sound:9"] = new Uint8Array(TWO_TONE_PAYLOAD);
     const musicDoc = '{"9":{"revision":"21-abcdef12","tempo":120}}';
-    editDraft(draft, "music", musicDoc);
+    documents["music"] = musicDoc;
 
-    const workspace = capture(project, draft, { files });
+    const workspace = capture(project, documents, { files });
     assert.equal(workspace.compilable, true);
     const candidate = workspace.openToolState();
     assert.equal(candidate.state.authoring.music?.["9"]?.tempo, 120);
@@ -621,8 +604,8 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
 
   test("write_music emits a sound document plus an explicit tempo document change", () => {
     const project = createStarterProject("blank");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
     const candidate = workspace.openToolState();
     const result = executeAgentTool(candidate.state, "write_music", {
       num: 9,
@@ -640,19 +623,16 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
     ) as Record<string, { revision: string; tempo: number }>;
     assert.equal(music["9"]!.tempo, 120);
     assert.match(music["9"]!.revision, /^\d{1,6}-[0-9a-f]{8}$/);
-    draft.apply(proposal);
-    const emitted = proposal.changes().find((c) => c.key === "music")!.content;
-    assert.equal(draft.capture().read("music")!.content, emitted);
   });
 
   test("a tempo-only metadata change emits the music document alone", () => {
     const project = createStarterProject("blank");
     const files = withSoundFiles(filesRecord(project), new Map([[9, TWO_TONE_PAYLOAD]]));
-    const { draft } = authoredDraft(project);
-    editDraft(draft, "sound:9", new Uint8Array(TWO_TONE_PAYLOAD));
+    const documents = authoredDocuments(project);
+    documents["sound:9"] = new Uint8Array(TWO_TONE_PAYLOAD);
     const musicDoc = '{"9":{"revision":"21-abcdef12","tempo":120}}';
-    editDraft(draft, "music", musicDoc);
-    const candidate = capture(project, draft, { files }).openToolState();
+    documents["music"] = musicDoc;
+    const candidate = capture(project, documents, { files }).openToolState();
 
     candidate.state.authoring.music!["9"] = { revision: "21-abcdef12", tempo: 90 };
     const proposal = candidate.finish("slower");
@@ -665,95 +645,30 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
 
   test("an invalid music document is a scoped compile diagnostic repairable directly", () => {
     const project = createStarterProject("blank");
-    const { draft } = authoredDraft(project);
-    editDraft(draft, "music", '{"9":{"revision":"bogus","tempo":120}}');
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    documents["music"] = '{"9":{"revision":"bogus","tempo":120}}';
+    const workspace = capture(project, documents);
     assert.equal(workspace.compilable, false);
     assert.ok(
       workspace.diagnostics.some((d) => d.key === "music"),
       "the refusal names the music document",
     );
     thrown(() => workspace.openToolState(), AgentCandidateError);
-    const proposal = workspace.propose("fix tempo record", [
-      { key: "music", content: '{"9":{"revision":"21-abcdef12","tempo":120}}' },
-    ]);
-    draft.apply(proposal);
-    assert.equal(
-      draft.capture().read("music")!.content,
-      '{"9":{"revision":"21-abcdef12","tempo":120}}',
-    );
+    const repair = { key: "music", content: '{"9":{"revision":"21-abcdef12","tempo":120}}' };
+    assert.deepEqual(workspace.propose("fix tempo record", [repair]).changes(), [repair]);
   });
 
-  test("a discarded candidate leaves the draft and the kept files identical", () => {
+  test("a discarded candidate leaves the documents and the kept files identical", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const files = filesRecord(project);
     const baseline = new Map(Object.entries(files).map(([k, v]) => [k, new Uint8Array(v)]));
-    const workspace = capture(project, draft, { files });
-    const revision = draft.capture().revision;
-
+    const workspace = capture(project, documents, { files });
     const candidate = workspace.openToolState();
     executeAgentTool(candidate.state, "write_logic", { room: 9, source: "return;" });
     // Never finish: the isolated writes stay inside the candidate.
-    assert.equal(draft.capture().revision, revision);
-    assert.equal(draft.capture().read("logic:9"), undefined);
-    assertFilesEqual(project.files(), baseline);
-    // And the workspace's own base still reads the pre-tool document set.
-    assert.equal(workspace.base.read("logic:9"), undefined);
-  });
-});
-
-describe("captureAgentWorkspace: proposal authority and staleness", () => {
-  test("typing during a run makes the proposal stale but keeps its before image", () => {
-    const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
-    const candidate = workspace.openToolState();
-    executeAgentTool(candidate.state, "write_logic", { room: 9, source: "return;" });
-    const proposal = candidate.finish("new room");
-
-    // Human typing after the capture.
-    const typed = "return; // typed meanwhile\n";
-    editDraft(draft, "logic:1", typed);
-
-    assert.throws(() => draft.apply(proposal), /Stale proposal/);
-    // The proposal still carries its exact consulted base for review.
-    assert.equal(proposal.base, workspace.base);
-    assert.equal(proposal.base.read("logic:1")!.content, project.sources.logics.get(1));
-    assert.deepEqual(
-      proposal.changes().map((c) => c.key),
-      ["logic:9"],
-    );
-  });
-
-  test("foreign snapshots, foreign proposals and structural lookalikes hold no authority", () => {
-    const project = createStarterProject("starter");
-    const { draft, documents } = authoredDraft(project);
-    const other = new ProjectDraft(documents);
-    const otherProposal = capture(project, other).propose("elsewhere", [
-      { key: "logic:9", content: "return;\n" },
-    ]);
-    assert.throws(() => draft.apply(otherProposal), /another workspace/);
-
-    // A structural lookalike of the real snapshot is not the issued object.
-    const real = draft.capture();
-    const lookalike = {
-      revision: real.revision,
-      keys: real.keys,
-      read: (key: string) => real.read(key),
-      version: (key: string) => real.version(key),
-    };
-    assert.throws(
-      () => draft.propose(lookalike, "forged", [{ key: "logic:9", content: "return;\n" }]),
-      /another workspace/,
-    );
-
-    // The genuine path still works.
-    const proposal = capture(project, draft).propose("genuine", [
-      { key: "logic:9", content: "return;\n" },
-    ]);
-    draft.apply(proposal);
-    assert.equal(draft.capture().read("logic:9")!.content, "return;\n");
+    assertFilesEqual(new Map(Object.entries(files)), baseline);
+    assert.deepEqual({ ...workspace.documents() }, documents);
   });
 });
 
@@ -807,8 +722,8 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
       read.diagnostics.map((d) => d.key),
       ["logic:200", "picture:200", "sound:254"],
     );
-    const draft = new ProjectDraft(read.documents);
-    const workspace = capture(project, draft, { files });
+    const documents = { ...read.documents };
+    const workspace = capture(project, documents, { files });
     assert.equal(workspace.compilable, true);
     assert.deepEqual(
       workspace.defects.map((d) => [d.key, d.cause]),
@@ -840,7 +755,6 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
       proposal.changes().map((c) => c.key),
       ["logic:1"],
     );
-    const documents = { ...workspace.documents() };
     for (const { key, content } of proposal.changes())
       if (content === null) delete documents[key];
       else documents[key] = content;
@@ -860,8 +774,8 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
 
   test("a task finishes beside a LOGIC the game lists and does not have", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft, { files: damagedFiles(project) });
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents, { files: damagedFiles(project) });
     const { state, finish } = workspace.openToolState();
     const use = (name: string, args: Record<string, unknown>) =>
       executeAgentTool(state, name, args);
@@ -891,9 +805,9 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
 
   test("a task cannot hand over a part it made unreadable", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     for (const files of [filesRecord(project), damagedFiles(project)]) {
-      const candidate = capture(project, draft, { files }).openToolState();
+      const candidate = capture(project, documents, { files }).openToolState();
       // LOGIC 1 now points past the end of its volume.
       candidate.state.container.files.get("LOGDIR")!.set([0x00, 0xff, 0xff], 1 * 3);
       const refused = thrown(() => candidate.finish("broken"), AgentCandidateError);
@@ -903,9 +817,9 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
 
   test("a reference to an absent LOGIC carries forward; a new one refuses in plain words", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    editDraft(draft, "logic:9", "call(200);\nreturn;\n");
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    documents["logic:9"] = "call(200);\nreturn;\n";
+    const workspace = capture(project, documents);
     assert.equal(workspace.compilable, true);
     assert.ok(workspace.diagnostics.some((d) => d.key === "logic:9" && d.severity === "error"));
     assert.deepEqual(describeWorkspaceDefects(workspace.defects), [
@@ -961,8 +875,8 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
 
   test("an edit that corrupts a resource is refused with the part named", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
-    const workspace = capture(project, draft);
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
     const bad = thrown(
       () => workspace.propose("corrupt", [{ key: "view:5", content: Uint8Array.of(1, 2, 3) }]),
       AgentCandidateError,
@@ -979,12 +893,12 @@ describe("captureAgentWorkspace: defects the game already had carry forward", ()
 
   test("a TESTS.JSON carried among the native files is not a staged change", () => {
     const project = createStarterProject("starter");
-    const { draft } = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const files = {
       ...filesRecord(project),
       "TESTS.JSON": new TextEncoder().encode('{"format":"agi.game-tests","version":1,"tests":[]}'),
     };
-    const workspace = capture(project, draft, { files });
+    const workspace = capture(project, documents, { files });
     assert.deepEqual(workspace.openToolState().finish("nothing").changes(), []);
   });
 });

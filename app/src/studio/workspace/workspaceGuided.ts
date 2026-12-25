@@ -1,6 +1,5 @@
 import { applySoundPreset } from "../../../../src/sound/presets.ts";
 import { createSoundDocument } from "../../../../src/sound/document.ts";
-import { ProjectDraft } from "../../../../src/authoring/projectDraft.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type { ProfileId } from "../../../../src/runtime/profile.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -66,7 +65,7 @@ export function prepareWorkspaceAction(
   action: WorkspaceAction,
 ) {
   const context = {
-    draft: new ProjectDraft(snapshot.documents()),
+    documents: snapshot.documents(),
     files: Object.fromEntries(snapshot.lastAdmissibleBuild!.files()),
     profileId,
   };
@@ -109,7 +108,7 @@ export function prepareWorkspaceAction(
       let prepared;
       let note: string | undefined;
       for (const command of [action.command, ...(action.alsoCommands ?? [])]) {
-        context.draft = new ProjectDraft(documents);
+        context.documents = documents;
         prepared = prepareGuidedRespondToCommand(context, {
           ...action,
           command,
@@ -146,7 +145,7 @@ export function prepareWorkspaceAction(
       while (documents[`view:${view}`] !== undefined && view < 256) view++;
       if (view > 255) return { ok: false as const, message: "VIEWS is full. Pick a VIEW." };
       const drawing = { key: `view:${view}`, content: undrawnThing() };
-      context.draft = new ProjectDraft({ ...documents, [drawing.key]: drawing.content });
+      context.documents = { ...documents, [drawing.key]: drawing.content };
       const prepared = prepareGuidedItem(context, { ...action, view, newView: true });
       return prepared.ok ? { ...prepared, changes: [...prepared.changes, drawing] } : prepared;
     }
@@ -165,7 +164,7 @@ export function prepareWorkspaceAction(
           key: `sound:${sound}`,
           content: applySoundPreset(createSoundDocument({ profileId }), action.preset).encode(),
         };
-        context.draft = new ProjectDraft({ ...documents, [cue.key]: cue.content });
+        context.documents = { ...documents, [cue.key]: cue.content };
       }
       const prepared = prepareGuidedPlaySound(context, {
         room: action.room,
