@@ -69,6 +69,16 @@ const FOUND: { readonly rule: string; readonly plan: readonly Step[] }[] = [
       { page: 0, do: "discard", wait: 120 },
     ],
   },
+  {
+    rule: "lines typed while Undo takes a Launch back stay in the draft",
+    plan: [
+      { page: 0, do: "launch", wait: 0 },
+      { page: 0, do: "type", part: "logic:1", place: "top", wait: 300 },
+      { page: 0, do: "undo", wait: 0 },
+      { page: 0, do: "type", part: "logic:1", place: "top", wait: 0 },
+      { page: 0, do: "type", part: "logic:1", place: "top", wait: 0 },
+    ],
+  },
 ];
 const SEEDS = [1, 2, 3, 4];
 const orders = await createOrders();

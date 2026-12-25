@@ -322,9 +322,7 @@ test("PICTURE removal diagnostics locate the computed operand", () => {
     profileId: "2.936",
     policy: {},
   });
-  const finding = removed.diagnostics.find(
-    (entry) => entry.document === "logic:1" && entry.code === "removal-use",
-  )!;
+  const finding = removed.diagnostics.find((entry) => entry.document === "logic:1")!;
   assert.ok(finding);
   assert.equal(source.slice(finding.start, finding.end), "v20");
 });
@@ -363,7 +361,7 @@ test("project Problems retain system-name shadow warnings at the authored use", 
   assert.equal(source.slice(warning.start, warning.end), "current_room");
 });
 
-test("a computed room jump, a literal use and a plan each refuse a deleted room", () => {
+test("a LOGIC that picks its room while running never blocks a deleted room; a literal use and a plan do", () => {
   const model = setup();
   const add = prepareProjectEdit({
     model,
@@ -380,19 +378,49 @@ test("a computed room jump, a literal use and a plan each refuse a deleted room"
   assert.equal(add.status, "ready");
   model.apply(add.application);
   const proposal = model.propose(model.capture(), "Remove", [{ key: "logic:254", content: null }]);
-  const blocked = prepareProjectEdit({ model, proposal, profileId: "2.936", policy: {} });
-  assert.equal(blocked.status, "diagnostics");
-  const jump = blocked.diagnostics.find(
-    (d) => d.severity === "error" && d.document === "logic:99",
-  )!;
+  const deleted = prepareProjectEdit({ model, proposal, profileId: "2.936", policy: {} });
+  assert.equal(deleted.status, "ready");
+  assert.equal(deleted.diagnostics.length, 1);
+  const jump = deleted.diagnostics[0]!;
+  assert.equal(jump.severity, "warning");
   assert.match(
     jump.message,
     /^Room 254 .* computed room jump in LOGIC 99 \(the debug teleport\)\.$/,
   );
   assert.equal('get.num("Room",v20);new.room.v(v20);return;'.slice(jump.start, jump.end), "v20");
+  // The same holds for a shared LOGIC, in the game and in an edit that waits.
+  const edits = [{ key: "logic:99", content: "call.v(v20);return;" }];
+  for (const [changes, drafts] of [
+    [edits, []],
+    [[{ key: "logic:99", content: "return;" }], [{ ...edits[0]!, key: "logic:98" }]],
+  ]) {
+    const shared = prepareProjectEdit({
+      model,
+      proposal: model.propose(model.capture(), "Remove", [
+        { key: "logic:254", content: null },
+        ...changes!,
+      ]),
+      drafts,
+      profileId: "2.936",
+      policy: {},
+    });
+    const logic = drafts!.length ? 98 : 99;
+    assert.equal(shared.status, "ready", JSON.stringify(shared.diagnostics));
+    assert.deepEqual(
+      shared.diagnostics.map(({ document, severity, message }) => [document, severity, message]),
+      [
+        [
+          `logic:${logic}`,
+          "warning",
+          `LOGIC ${logic} picks a LOGIC while running (call.v), so it may still use LOGIC 254.`,
+        ],
+      ],
+    );
+  }
   for (const uses of [
     { "logic:99": "new.room(254);return;" },
-    { "logic:99": "call.v(v20);return;" },
+    { "logic:99": "call(254);return;" },
+    { "logic:99": "v20=254;new.room.v(v20);return;" },
     { "logic:99": "return;", bindings: '{"garden":{"kind":"logic","num":254}}' },
     {
       "logic:99": "return;",

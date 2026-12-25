@@ -8,11 +8,10 @@ import { numberedLabel, type NumberedLabelContext } from "../logic/numberedLabel
  * the preserved reference-art associations it carries and every unselected open
  * draft that could still name a removed ID.
  *
- * LOGIC and PICTURE targets use room-flow analysis. A PICTURE, VIEW, SOUND or room that code
- * picks while running is only named: it proves no use. Input a checker
- * cannot enumerate — an unreadable document, damaged draft source or an
- * unrecognized references entry — refuses rather than guesses. Approval matching, storage CAS and the durable write belong to the
- * calling service.
+ * LOGIC and PICTURE targets use room-flow analysis. A part that code picks while running is only
+ * named: it proves no use. Input a checker cannot enumerate — an unreadable document, damaged draft
+ * source or an unrecognized references entry — refuses rather than guesses. Approval matching,
+ * storage CAS and the durable write belong to the calling service.
  */
 import { pruneWorldLaunches, type WorldLaunches } from "./launches.ts";
 import { createRoomFlow } from "../agent/roomFlow.ts";
@@ -75,7 +74,6 @@ export interface ProjectRemovalInput {
   /** The kept baseline's bindings: a second name-resolution context for drafts. */
   readonly savedBindings: BindingMap;
   readonly profile: AgiProfile;
-  readonly renumbering?: string | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -169,14 +167,12 @@ function inspectFlowTargets(
             { pc: use.offset, operand: 0, command: use.command, unproven: true },
           );
         } else if (use.unknown && use.kind === kind)
-          report(
-            document,
-            kind === "logic"
-              ? `${key} may still be used: ${document} at offset ${use.offset} (${use.command}) has a computed or unresolved LOGIC target.`
-              : pickedWhileRunning(document, kind, use.command, key),
-            key,
-            { pc: use.offset, command: use.command, operand, unproven: true },
-          );
+          report(document, pickedWhileRunning(document, kind, use.command, key), key, {
+            pc: use.offset,
+            command: use.command,
+            operand,
+            unproven: true,
+          });
       }
   };
   const inspectRooms = (): void => {
@@ -600,17 +596,23 @@ function inspectSourceDraft(
           undefined,
           { start: reference.operandStart, end: reference.operandEnd },
         );
-    for (const unresolved of analysis.unresolved)
-      for (const removedResource of removed)
-        if (removedResource.kind === unresolved.kind)
+    for (const { kind, variable, command, operandStart, operandEnd } of analysis.unresolved)
+      for (const entry of removed) {
+        if (entry.kind !== kind) continue;
+        const range = { start: operandStart, end: operandEnd };
+        if (variable === undefined)
           report(
             key,
-            unresolved.variable === undefined
-              ? `${removedResource.key} may still be used: draft ${key} reads an unresolvable ${unresolved.kind} target (${unresolved.command}).`
-              : `${removedResource.key} may still be used: draft ${key} reads a ${unresolved.kind} target from v${unresolved.variable} (${unresolved.command}).`,
+            `${entry.key} may still be used: draft ${key} reads an unresolvable ${kind} target (${command}).`,
             undefined,
-            { start: unresolved.operandStart, end: unresolved.operandEnd },
+            range,
           );
+        else
+          report(key, pickedWhileRunning(key, kind, command, entry.key), entry.key, {
+            ...range,
+            unproven: true,
+          });
+      }
   }
 }
 
@@ -646,11 +648,9 @@ function inspectBytecodeDraft(
     if ("variable" in target) {
       for (const { key: removedKey, kind } of removed)
         if (kind === target.kind)
-          report(
-            key,
-            `${removedKey} may still be used: draft ${key} reads a ${kind} target from v${target.variable} (${reference.command}).`,
-            removedKey,
-          );
+          report(key, pickedWhileRunning(key, kind, reference.command, removedKey), removedKey, {
+            unproven: true,
+          });
       continue;
     }
     if (target.kind === "item" || target.kind === "word") continue;

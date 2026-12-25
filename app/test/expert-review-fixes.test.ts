@@ -356,6 +356,8 @@ test("F04: rebase arriving while snapshotForTransfer awaits is drained and appli
     currentImage: () => "img-2",
     read: (key) => (key === "world" ? currentWorld : undefined),
     transferFrom: {
+      opened: undefined,
+      left: new Map(),
       isReady: () => false,
       isBlocked: () => false,
       changes: () => [],

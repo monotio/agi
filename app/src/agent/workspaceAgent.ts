@@ -2667,10 +2667,9 @@ export function createWorkspaceAgent(options: Options) {
       return hash ? blobs[hash] : undefined;
     };
     const next = direction === "undo" ? cursor === own.id : future[0] === own.id;
-    const typed = session.drafts().status();
     let result;
-    // Undo and Redo of the whole game take unsaved typing first, which this message is not about.
-    if (next && !typed.canUndo && !typed.canRedo) result = await session[direction]();
+    // An edit that waits may be the later step, and this message is not about it.
+    if (next && session.drafts().next(direction) === "version") result = await session[direction]();
     else {
       const snapshot = session.model.capture();
       const changes = own.changed.map((key) => {

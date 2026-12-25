@@ -141,6 +141,7 @@ for (const size of SIZES)
     await page.setViewportSize(size);
     const projectId = await starter(page, "Apply combined");
     await typeAtEnd(page);
+    const mine = await workspaceDocument(page, "logic:1");
     await askForSign(page);
     await expect(page.getByTestId("agent-review")).toBeVisible();
     await page.getByTestId("agent-approve").click();
@@ -168,13 +169,16 @@ for (const size of SIZES)
       animations: "disabled",
     });
 
-    // Undo in the editor takes my typing out and leaves the Agent's change; Redo returns it.
+    // Undo in the editor takes the Agent's later change out and leaves my typing; Redo returns it.
     if (size.width > 600) {
       await focusWorkspaceLogic(page);
       await page.keyboard.press("ControlOrMeta+z");
-      await expect.poll(() => editorText(page)).toBe(game);
+      await expect.poll(() => editorText(page)).toBe(mine);
+      expect(await runningWorkspaceDocument(page, "logic:1")).not.toContain(AGENT);
+      await expect(notice).toHaveCount(0);
       await page.keyboard.press("ControlOrMeta+Shift+z");
       await expect.poll(() => editorText(page)).toBe(combined);
+      await expect(notice).toHaveCount(1);
       await expect.poll(() => workspaceDocument(page, "logic:1")).toBe(combined);
     }
 
@@ -247,23 +251,23 @@ test("Undo in the LOGIC editor never shows a text without a change the game hold
     );
   };
   await focusWorkspaceLogic(page);
-  // The first Undo takes my typing out. The second undoes the Agent's change in the game.
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect.poll(() => editorText(page)).not.toContain(MINE);
-  await expect.poll(followsGame).toBe(true);
-  expect(await runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
+  // The latest step goes first: the Agent's change in the game, then the line I typed before it.
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toBe(original);
+  await expect.poll(followsGame).toBe(true);
+  expect(await editorText(page)).toContain(MINE);
+  await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => editorText(page)).toBe(original);
-  // Redo goes the same way forward: first the Agent's change in the game, then my typing over it.
+  await expect(page.getByTestId("workspace-undo")).toBeDisabled();
+  // Redo goes the same way forward: my line first, then the Agent's change with my line over it.
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(() => editorText(page)).toContain(MINE);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(original);
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
   await expect.poll(followsGame).toBe(true);
-  expect(await editorText(page)).not.toContain(MINE);
-  await page.keyboard.press("ControlOrMeta+Shift+z");
-  await expect.poll(() => editorText(page)).toContain(MINE);
-  await expect.poll(followsGame).toBe(true);
-  expect(await runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
+  expect(await editorText(page)).toContain(MINE);
+  await expect(page.getByTestId("workspace-redo")).toBeDisabled();
 });
 
 test("Undo on the combined notice puts my own text beside the game's version", async ({ page }) => {
