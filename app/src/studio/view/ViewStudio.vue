@@ -20,7 +20,7 @@ import LessonCard from "../../lessons/LessonCard.vue";
 import { useStudioLesson } from "../../lessons/useStudioLesson.ts";
 import type { ViewRoom } from "../../world/studioSource.ts";
 import { VIEW_TOOL_HINTS, VIEW_TOOL_NAMES, viewKeySheet } from "../studioHelp.ts";
-import { readViewerPref, useStudioCalm, writeViewerPref } from "../useStudioCalm.ts";
+import { readViewerPref, writeViewerPref } from "../viewerPref.ts";
 import { useFold } from "../useFold.ts";
 import StudioStatusNotice from "../StudioStatusNotice.vue";
 import StudioZoom from "../StudioZoom.vue";
@@ -28,7 +28,7 @@ import { useStudioFocus } from "../useStudioFocus.ts";
 import { useStudioNotice } from "../useStudioNotice.ts";
 import { useStudioViewport } from "../useStudioViewport.ts";
 import { explain } from "../studioTerms.ts";
-import { useMaybeWorkspaceEditor } from "../../shell/workspaceEditor.ts";
+import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import ViewCanvas, { type OnionSkin } from "./ViewCanvas.vue";
 import ViewCelPanel, { type CelEdit } from "./ViewCelPanel.vue";
 import ViewContactSheet from "./ViewContactSheet.vue";
@@ -88,8 +88,6 @@ const {
 } = defineProps<{
   readOnly?: boolean;
   lessonSession?: LessonSession | undefined;
-  /** Accepted while the dev harness mounts the editor outside the workspace. */
-  embedded?: boolean;
   /** Whether this tab is showing: its status bar and keys join the frame's. */
   active?: boolean;
   location?: AgentTarget | undefined;
@@ -131,13 +129,12 @@ watch([draft.bytes, draft.gesturing], ([next, gesturing]) => {
     emit("edit", next.slice());
   if (!gesturing) lesson.check({ kind: "view", num: viewNumber, after: next, profile });
 });
-/** The frame's editor when the studio mounts in the workspace (the harness has none). */
-const workspaceEditor = useMaybeWorkspaceEditor();
+const workspaceEditor = useWorkspaceEditor();
 /**
  * An upright phone has no column for the side panel: it opens over the cel's stage, and the
  * tools and colours dock under the cel.
  */
-const compact = computed(() => workspaceEditor?.phoneUpright.value === true);
+const compact = computed(() => workspaceEditor.phoneUpright.value);
 /** A Help guide lesson the editor opened from: every settled edit runs its challenge. */
 const contextOpen = ref(false);
 const lesson = useStudioLesson(() => lessonSession);
@@ -257,25 +254,19 @@ function report(outcome: ViewOutcome, feetFrom?: typeof currentCel.value): void 
 }
 
 /** An edit, or edits made as one undo step (a cel moved to another loop is two). */
-function edit(
-  op: ViewEdit | readonly ViewEdit[],
-  label: string,
-  feetFrom?: typeof currentCel.value,
-): void {
+function edit(op: ViewEdit | readonly ViewEdit[], feetFrom?: typeof currentCel.value): void {
   if (frozen()) {
     say({ tone: "warn", text: "This actor is read-only." });
     return;
   }
   const ops = "type" in op ? [op] : op;
   const changes = ops.map((one) => ({ op: one, targets: targetsOf(one) }));
-  report(draft.applyAll(changes, label), feetFrom);
+  report(draft.applyAll(changes), feetFrom);
 }
 function celEdit(change: CelEdit): void {
   const where = { loop: loop.value, cel: cel.value, propagate: propagates(loop.value) };
   const before = draft.document.value.loops[loop.value]?.cels[cel.value];
-  const label =
-    change.type === "resizeCel" ? "Resize" : change.type === "shiftCel" ? "Shift" : "Transparent";
-  edit({ ...change, ...where }, label, change.type === "setTransparent" ? undefined : before);
+  edit({ ...change, ...where }, change.type === "setTransparent" ? undefined : before);
 }
 
 const tools = useViewTools({
@@ -387,39 +378,29 @@ const spoken = computed(() => {
   return tools.penDown.value ? (at ? `${PEN_DOWN} · ${at}` : PEN_DOWN) : at;
 });
 function history(which: "undo" | "redo"): void {
-  if (frozen()) return;
-  if (workspaceEditor) {
-    void workspaceEditor.step(which);
-    return;
-  }
-  if (tools.cancel()) return;
-  if (which === "undo" ? draft.undo() : draft.redo()) say(null);
+  if (!frozen()) void workspaceEditor.step(which);
 }
 
-const calm = useStudioCalm();
 const keepFocus = useStudioFocus(
   useTemplateRef("root"),
   () => `view:${viewNumber}`,
   () => active,
 );
-const inWorkspace = workspaceEditor !== null;
 /** The workspace's one Keys sheet: `?` opens it at this editor's section. */
-const sheetOpen = workspaceEditor?.keysOpen ?? calm.sheetOpen;
+const sheetOpen = workspaceEditor.keysOpen;
 const keySheet = viewKeySheet();
-if (workspaceEditor) {
-  onBeforeUnmount(
-    workspaceEditor.registerKeySheet(`view:${viewNumber}`, () => ({
-      name: "VIEW editor",
-      sections: keySheet,
-    })),
-  );
-  onBeforeUnmount(
-    workspaceEditor.registerStatusMeta(
-      `view:${viewNumber}`,
-      () => `${draft.bytes.value.length.toLocaleString("en")} bytes`,
-    ),
-  );
-}
+onBeforeUnmount(
+  workspaceEditor.registerKeySheet(`view:${viewNumber}`, () => ({
+    name: "VIEW editor",
+    sections: keySheet,
+  })),
+);
+onBeforeUnmount(
+  workspaceEditor.registerStatusMeta(
+    `view:${viewNumber}`,
+    () => `${draft.bytes.value.length.toLocaleString("en")} bytes`,
+  ),
+);
 /**
  * The options bar folds what it cannot fit, widest least-used first: the
  * background select into More, then the "1 px" note, then the grid, baseline
@@ -506,7 +487,6 @@ const status = computed(() => {
     :class="{
       'is-compact': compact,
       'is-context-open': contextOpen,
-      'is-in-workspace': inWorkspace,
     }"
     data-testid="view-studio"
     tabindex="-1"
@@ -628,7 +608,7 @@ const status = computed(() => {
         :cel
         :propagate="propagates(loop)"
         :frozen="frozen()"
-        @apply="(op) => edit(op, 'Recolour')"
+        @apply="edit"
         @close="tools.closeRecolor()"
       />
     </div>
@@ -703,7 +683,7 @@ const status = computed(() => {
       />
     </aside>
 
-    <Teleport :disabled="!active || !inWorkspace" defer to="#workspace-status-left">
+    <Teleport :disabled="!active" defer to="#workspace-status-left">
       <footer class="view-studio__status" aria-label="Status bar">
         <span data-role="status">{{ status }}</span>
         <span
@@ -732,7 +712,7 @@ const status = computed(() => {
 .view-studio {
   position: relative;
   display: grid;
-  grid-template-rows: 0 40px minmax(0, 1fr) 120px 28px;
+  grid-template-rows: 0 40px minmax(0, 1fr) 120px;
   grid-template-columns: 44px minmax(0, 1fr) clamp(240px, 32%, 300px);
   width: 100%;
   height: 100%;
@@ -741,9 +721,6 @@ const status = computed(() => {
   background: var(--surface-1);
   font: var(--text-sm) / var(--leading) var(--font-sans);
   outline: 0;
-}
-.view-studio.is-in-workspace {
-  grid-template-rows: 0 40px minmax(0, 1fr) 120px;
 }
 /* The rail runs down beside the timeline too: every tool has room at 1024×600. */
 .view-studio__rail {
@@ -919,7 +896,7 @@ const status = computed(() => {
 }
 /* A window as short as a phone held sideways scrolls the timeline out of the way of the cel. */
 @media (min-width: 601px) and (max-height: 480px) {
-  .view-studio.is-in-workspace {
+  .view-studio {
     grid-template-rows: 0 auto minmax(200px, 1fr) 120px;
     overflow: hidden auto;
   }

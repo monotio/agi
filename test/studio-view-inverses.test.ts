@@ -3,16 +3,6 @@ import { describe, it } from "node:test";
 import { DEFAULT_V2_PROFILE } from "../src/runtime/profile.ts";
 import { openViewDocument, type ViewDocument } from "../src/view/viewDocument.ts";
 import { applyViewEdit, type ViewEdit } from "../src/studio/view/viewOperations.ts";
-import {
-  begin,
-  cancelViewGesture,
-  commit,
-  createViewHistory,
-  recordViewEdit,
-  redoView,
-  undoView,
-} from "../src/studio/view/viewHistory.ts";
-import type { EditHistory } from "../src/studio/editHistory.ts";
 import { mirroredView } from "./studio-view-fixture.ts";
 
 const open = () => openViewDocument(mirroredView(), DEFAULT_V2_PROFILE);
@@ -21,14 +11,6 @@ function applied(document: ViewDocument, op: ViewEdit): ViewDocument {
   const result = applyViewEdit(document, op);
   if ("error" in result) assert.fail(result.error);
   return result.document;
-}
-
-/** Apply and record one edit, returning the new history and document. */
-function step(history: EditHistory, document: ViewDocument, op: ViewEdit) {
-  const after = applied(document, op);
-  const recorded = recordViewEdit(history, op.type, document, after);
-  if (!recorded.ok) assert.fail(recorded.reason);
-  return { history: recorded.history, document: after };
 }
 
 const displays = (document: ViewDocument) =>
@@ -40,46 +22,6 @@ const paint = (loop: number, color: number, propagate = false): ViewEdit => ({
   cel: 0,
   changes: [{ x: 0, y: 0, color }],
   propagate,
-});
-
-describe("view history", () => {
-  it("undoes and redoes encoded snapshots, keeping the original", () => {
-    const original = open();
-    const edited = step(createViewHistory(original), original, paint(2, 4));
-    const undone = undoView(edited.history, edited.document);
-    assert.ok(undone.ok);
-    assert.deepEqual(undone.document.payload, mirroredView());
-    assert.deepEqual(displays(undone.document), displays(original));
-    assert.equal(undone.document.original, original.original);
-    const redone = redoView(undone.history, undone.document);
-    assert.ok(redone.ok);
-    assert.deepEqual(redone.document.payload, edited.document.payload);
-    assert.deepEqual([...redone.document.loops[2]!.cels[0]!.pixels], [4, 15, 5, 5]);
-  });
-
-  it("makes a gesture one step and cancels it back", () => {
-    const original = open();
-    let state = { history: begin(createViewHistory(original), "stroke"), document: original };
-    state = step(state.history, state.document, paint(2, 4));
-    state = step(state.history, state.document, paint(2, 6));
-    const committed = commit(state.history);
-    assert.equal(committed.past.length, 1);
-    const undone = undoView(committed, state.document);
-    assert.ok(undone.ok);
-    assert.deepEqual(undone.document.payload, mirroredView());
-    const cancelled = cancelViewGesture(state.history, state.document);
-    assert.ok(cancelled.ok);
-    assert.deepEqual(cancelled.document.payload, mirroredView());
-  });
-
-  it("refuses to undo over a view changed outside the history", () => {
-    const original = open();
-    const edited = step(createViewHistory(original), original, paint(2, 4));
-    const elsewhere = applied(edited.document, paint(2, 6));
-    const undone = undoView(edited.history, elsewhere);
-    assert.equal(undone.ok, false);
-    assert.ok(!undone.ok && /the view changed outside the edit history/.test(undone.reason));
-  });
 });
 
 describe("view edits and their inverses", () => {

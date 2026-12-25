@@ -6,7 +6,6 @@ import {
   commit,
   createHistory,
   record,
-  redo,
   undo,
   type EditHistory,
   type HistoryResult,
@@ -30,7 +29,8 @@ function chain(history: EditHistory, ...sources: string[]): EditHistory {
 }
 
 describe("edit history", () => {
-  it("undoes and redoes recorded snapshots and clears redo on a new edit", () => {
+  it("undoes recorded snapshots, and still knows that an edit was made", () => {
+    assert.equal(createHistory("a").edited, false);
     const history = chain(createHistory("a"), "b", "c");
     assert.deepEqual(
       history.past.map((step) => [step.label, step.source]),
@@ -45,12 +45,7 @@ describe("edit history", () => {
     const back = undo(undone.history, "b");
     assert.ok(back.ok && back.source === "a" && back.history.past.length === 0);
     refused(undo(back.history, "a"), /nothing to undo/);
-    const redone = redo(back.history, "a");
-    assert.ok(redone.ok && redone.source === "b");
-    assert.deepEqual(redone.history.future, [{ label: "to c", source: "c" }]);
-    const branched = ok(record(redone.history, "to x", "b", "x"));
-    assert.deepEqual(branched.future, []);
-    refused(redo(branched, "x"), /nothing to redo/);
+    assert.equal(back.history.edited, true);
   });
 
   it("coalesces a gesture into one step", () => {
@@ -82,8 +77,6 @@ describe("edit history", () => {
     const history = chain(createHistory("a"), "b");
     refused(undo(history, "b-edited-elsewhere"), /changed outside the edit history/);
     refused(record(history, "to c", "b-edited-elsewhere", "c"), /changed outside/);
-    const undone = ok(undo(history, "b"));
-    refused(redo(undone, "a-edited-elsewhere"), /changed outside/);
   });
 
   it("keeps at most `limit` steps, dropping the oldest", () => {
@@ -92,7 +85,6 @@ describe("edit history", () => {
       history.past.map((step) => step.source),
       ["s2", "s3", "s4"],
     );
-    assert.equal(history.dropped, 2, "it counts the steps it dropped");
     assert.equal(createHistory("x").limit, 200);
     assert.throws(() => createHistory("x", 0), /limit/);
   });

@@ -434,17 +434,3 @@ export function withLoops(
     return { ...document, loops: base.loops, payload: document.original };
   return { ...document, loops: decoded.loops, payload };
 }
-
-/**
- * The document holding `payload` instead, keeping its original (undo and
- * redo restore encoded snapshots this way). Throws RangeError when the
- * payload does not decode.
- */
-export function withPayload(document: ViewDocument, payload: Uint8Array): ViewDocument {
-  if (samePixels(payload, document.original)) {
-    const { loops } = decode(document.original, document.capabilities);
-    return { ...document, loops, payload: document.original };
-  }
-  const bytes = payload.slice();
-  return { ...document, loops: decode(bytes, document.capabilities).loops, payload: bytes };
-}

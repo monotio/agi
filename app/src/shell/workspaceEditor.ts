@@ -629,7 +629,3 @@ export function useWorkspaceEditor() {
   if (!editor) throw new Error("The workspace editor is unavailable.");
   return editor;
 }
-/** The frame's editor, or null where an editor mounts outside the workspace (dev harness). */
-export function useMaybeWorkspaceEditor() {
-  return inject(key, null);
-}
