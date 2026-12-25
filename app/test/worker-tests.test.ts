@@ -7,7 +7,6 @@ import {
   type TestsWorkerInbound,
 } from "../src/studio/testsRunner.ts";
 import { captureAgentWorkspace } from "../../src/authoring/projectAgentCandidate.ts";
-import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { runGameTests } from "../../src/agent/gameTestsRunner.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
@@ -46,7 +45,7 @@ function input(): TestsWorkerInbound {
 test("the tests worker gives the Agent runner's verdicts on the same committed game", () => {
   const data = input();
   const direct = captureAgentWorkspace({
-    draft: new ProjectDraft(data.documents),
+    documents: data.documents,
     files: data.files,
     profileId: data.profileId,
   }).openToolState();

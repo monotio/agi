@@ -58,8 +58,11 @@ export function useProjectRecovery() {
   async function startFresh(id: ProjectId): Promise<void> {
     selectedProjectId.value = id;
     await onClearSavedGame();
-    unreadable.value = new Set([...unreadable.value].filter((item) => item !== id));
+    // The dialog itself says why the copy is still there.
+    const refusal = libraryActionError.value;
     libraryActionError.value = "";
+    if (refusal) throw new Error(refusal);
+    unreadable.value = new Set([...unreadable.value].filter((item) => item !== id));
   }
 
   return {

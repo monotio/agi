@@ -117,6 +117,10 @@ goes on in the open rewind segment, as the changed image and a room entry
 (`restartInSegment`, `app/src/worker/hostRequests.ts`). Every other action opens a segment with
 the admitted image, retaining the preceding run and its queued recording batches.
 
+A game that stops on an error ends its segment at the last moment outside the pass that threw
+(`historyStop`, `app/src/worker/history.ts`), so the timeline plays to its end, and a rewind keeps
+that moment for Undo rewind.
+
 The timeline keeps an Update by the resources and project parts it changed, against what its
 segment recorded before it. `app/src/worker/recordedImage.ts` writes that short form and rebuilds
 the game from it, for a replay from the start and from the middle alike, and checks the project's
@@ -313,7 +317,7 @@ Update and keep playing at a message or completed cycle boundary. Every editor s
 - `prepareRoomPatch` accepts a room only if it is whole: it parses every payload under the game's profile, lets the vocabulary only grow, and stages the result on a copy.
 - `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `src/studio/agentScope.ts` holds a proposal for a selection to that selection.
 - `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
-- `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. Every project write (an editor change, an AI turn, a room written mid-play, an autosave) is refused as stale unless storage still holds its base, and only an acknowledged install moves the booted game forward.
+- `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. It refuses an AI turn, and a write without an open `ProjectSession` (a room built during Play, a chat), as stale unless storage still holds its base; a session's commits and an autosave check theirs as they are written (`gameStorage.ts`). Only an acknowledged install moves the booted game forward.
 - `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update and restart submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, changes a part whose unsaved edit clashes or still waits for a choice, was made for a project that changed since, or has an uncertain result: a follow-up that failed or had a failing step, a continued task whose parts had changed, or anything after a change that waits; a step that failed and was corrected in the first request holds nothing. Chat checkpoints identify the change and its preceding History commit.
 - The logic assembler and the container writer are the validators of last resort.
 

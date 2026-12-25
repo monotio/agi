@@ -35,6 +35,7 @@ import type {
 } from "./llmTypes.ts";
 import {
   LlmRefusalError,
+  LlmLengthError,
   LlmResponseError,
   anthropicUsage,
   cacheHitShare,
@@ -100,6 +101,13 @@ export function createAnthropicConversation(
 ): UnifiedConversation {
   let client: Promise<Anthropic> | undefined;
   let requestSignal: AbortSignal | undefined;
+  let usageIncomplete = false;
+  /** The service may charge for a request whose answer never came, and the SDK sends it again. */
+  const noAnswer = (error: unknown): never => {
+    usageIncomplete = true;
+    run?.markUsageIncomplete();
+    throw error;
+  };
   const getClient = () =>
     (client ??= import("@anthropic-ai/sdk").then(
       ({ default: Anthropic }) =>
@@ -117,7 +125,7 @@ export function createAnthropicConversation(
               requestSignal && init?.signal
                 ? AbortSignal.any([requestSignal, init.signal])
                 : (requestSignal ?? init?.signal);
-            const response = await fetch(url, { ...init, signal: signal ?? null });
+            const response = await fetch(url, { ...init, signal: signal ?? null }).catch(noAnswer);
             if (!response.body || !signal) return response;
             return new Response(response.body.pipeThrough(new TransformStream(), { signal }), {
               status: response.status,
@@ -200,7 +208,7 @@ export function createAnthropicConversation(
     pendingToolContent = { textBytes: 0, imageCount: 0, imagePixels: 0 };
     let firstEventMs: number | undefined;
     let responseMs = 0;
-    let usageIncomplete = false;
+    usageIncomplete = false;
     const send = async (
       signal?: AbortSignal,
       maxTokens = modelCapability(config.model, config.provider).maxOutputTokens,
@@ -365,12 +373,12 @@ export function createAnthropicConversation(
     if (content.length) messages.push({ role: "assistant", content });
 
     if (!["end_turn", "tool_use", "stop_sequence"].includes(response.stop_reason ?? "")) {
-      const reason =
-        response.stop_reason === "max_tokens"
-          ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
-          : `The model stopped before completing the turn (${response.stop_reason}).`;
+      const cutShort = response.stop_reason === "max_tokens";
+      const reason = cutShort
+        ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
+        : `The model stopped before completing the turn (${response.stop_reason}).`;
       closePending(reason);
-      throw new LlmResponseError(reason, usage, telemetry);
+      throw new (cutShort ? LlmLengthError : LlmResponseError)(reason, usage, telemetry);
     }
     let text = "";
     const toolCalls: ToolCallItem[] = [];

@@ -1,15 +1,13 @@
 /**
  * Guided project operations: deterministic, provider-free edits a novice can
- * drive without typing code, over the one authoritative draft/document model.
+ * drive without typing code, over the project's documents.
  *
- * Each `prepare*` call reads the live draft once, computes complete detached
- * document changes against the exact current source, validates the merged
- * candidate through the shared compile/reference path, and returns a prepared
- * operation holding the consulted snapshot, the issued proposal, the affected
- * keys and the source ranges a "Show code" view reveals. Nothing is written:
- * the caller shows the preview, then `apply()` runs the issuing draft's own
- * atomic apply — one transaction, one undo step; stale, foreign and replayed
- * proposals are refused by the draft itself.
+ * Each `prepare*` call computes complete detached document changes against the
+ * exact source it is given, validates the merged candidate through the shared
+ * compile/reference path, and returns a prepared operation holding the changes,
+ * the affected keys and the source ranges a "Show code" view reveals. Nothing
+ * is written: the caller submits the changes as one project edit, which
+ * checks them again and takes them in or refuses them whole.
  *
  * Recognition is structural. A guided edit touches a room only when its
  * room-entry ego setup, command handler or annotated rule parses into exactly
@@ -85,7 +83,7 @@ import {
   ProjectDocumentCompileError,
   readBindingsDocument,
 } from "./projectDocuments.ts";
-import type { ProjectDraft } from "./projectDraft.ts";
+import { copyProjectDocuments } from "./projectContent.ts";
 import { expandProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
@@ -112,10 +110,11 @@ export type GuidedOperationKind =
   | "add-boilerplate"
   | "add-item";
 
-/** What the operations need beyond their arguments: draft, kept image, profile. */
+/** What the operations need beyond their arguments: documents, kept image, profile. */
 export interface GuidedContext {
-  readonly draft: ProjectDraft;
-  /** The kept native file image this workspace's saved baseline reflects. */
+  /** The game's parts as they stand, with recent typing. */
+  readonly documents: Readonly<Record<string, string | Uint8Array>>;
+  /** The native files of the last game that built. */
   readonly files: Readonly<Record<string, Uint8Array>>;
   readonly profileId: ProfileId;
 }
@@ -152,14 +151,11 @@ export interface GuidedChange {
   readonly content: string | Uint8Array | null;
 }
 
-/** A prepared guided operation: reviewed preview + the issued draft proposal. */
+/** A prepared guided operation: the changes and their preview. */
 export interface PreparedGuidedOperation {
   readonly ok: true;
   readonly kind: GuidedOperationKind;
   readonly label: string;
-  /** The consulted base; the proposal is bound to it. */
-  readonly snapshot: ReturnType<ProjectDraft["capture"]>;
-  readonly proposal: ReturnType<ProjectDraft["propose"]>;
   /** Detached copies of the proposed document contents. */
   readonly changes: readonly GuidedChange[];
   /** Resource and auxiliary document keys this operation writes. */
@@ -170,8 +166,6 @@ export interface PreparedGuidedOperation {
   readonly arrival?: Spot;
   /** What the form says beside its buttons; it stops nothing. */
   readonly note?: string;
-  /** Commit through the issuing draft's atomic apply: one undoable transaction. */
-  apply(): ReturnType<ProjectDraft["apply"]>;
 }
 
 /** A precise, typed reason an operation cannot be prepared. */
@@ -192,7 +186,6 @@ export type GuidedOutcome = PreparedGuidedOperation | GuidedRefusal;
 
 type Bindings = AuthoringState["bindings"];
 type World = AuthoringState["world"];
-type Snapshot = ReturnType<ProjectDraft["capture"]>;
 
 interface Spot {
   readonly x: number;
@@ -236,10 +229,9 @@ function intIn(value: unknown, min: number, max: number): value is number {
 
 // ---------- The consulted image ----------
 
-/** Everything a prepare step reads, decoded once from the consulted snapshot. */
+/** Everything a prepare step reads, decoded once. */
 interface GuidedImage {
-  readonly snapshot: Snapshot;
-  readonly documents: Record<string, string | Uint8Array>;
+  readonly documents: Readonly<Record<string, string | Uint8Array>>;
   readonly bindings: Bindings;
   readonly world: World;
   readonly words: WordEntry[];
@@ -286,9 +278,7 @@ function consult(
   const profile = PROFILES[ctx.profileId];
   if (!profile)
     return refuse(kind, label, "invalid-input", `Unknown build profile: ${ctx.profileId}`);
-  const snapshot = ctx.draft.capture();
-  const documents: Record<string, string | Uint8Array> = Object.create(null);
-  for (const key of snapshot.keys) documents[key] = snapshot.read(key)!.content;
+  const documents = copyProjectDocuments(ctx.documents);
   let bindings: Bindings;
   let world: World;
   let words: WordEntry[];
@@ -330,7 +320,6 @@ function consult(
     { profile },
   );
   return {
-    snapshot,
     documents,
     bindings,
     world,
@@ -341,18 +330,17 @@ function consult(
   };
 }
 
-// ---------- Allocation (draft-aware, real context) ----------
+// ---------- Allocation (real context) ----------
 
 /**
- * Numbers already spoken for: draft document keys, named binding reservations,
- * kept indexed resources, compiled references, and references inside in-flight
- * draft sources (scanned with the recoverable analyzer, so an unfinished room
- * cannot quietly lose an id another draft already names).
+ * Numbers already spoken for: document keys, named binding reservations, kept
+ * indexed resources, compiled references, and references inside sources
+ * (scanned with the recoverable analyzer).
  */
 function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view" | "sound") {
   const used = new Set<number>();
   const docRef = new RegExp(`^${kind}:(\\d+)$`);
-  for (const key of img.snapshot.keys) {
+  for (const key of Object.keys(img.documents)) {
     const match = docRef.exec(key);
     if (match) used.add(Number(match[1]));
   }
@@ -373,7 +361,7 @@ function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view
   for (const reference of analysis.references)
     if (reference.target.kind === kind && "num" in reference.target) used.add(reference.target.num);
   const numbers = img.bindings;
-  for (const key of img.snapshot.keys) {
+  for (const key of Object.keys(img.documents)) {
     if (!key.startsWith("logic:")) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
@@ -650,7 +638,7 @@ function allocateState(
 ): { num: number } | GuidedRefusal {
   const named = new Set<number>();
   let byNumber = false;
-  for (const key of img.snapshot.keys) {
+  for (const key of Object.keys(img.documents)) {
     if (!key.startsWith("logic:")) continue;
     const source = img.documents[key];
     if (typeof source !== "string") continue;
@@ -1294,9 +1282,8 @@ interface Env extends GuidedImage {
 }
 
 /**
- * Build the merged candidate (kept ∪ selected-dirty, my changes overlaid),
- * compile it through the one real document path, refuse on diagnostics the
- * change introduced, then issue the proposal bound to the consulted snapshot.
+ * Overlay the changes on the documents, compile the result through the one
+ * real document path and refuse on diagnostics the change introduced.
  */
 function finish(
   ctx: GuidedContext,
@@ -1306,8 +1293,6 @@ function finish(
   sourceTexts: Map<string, string>,
 ): GuidedOutcome {
   const changedKeys = changes.map((change) => change.key);
-  // The selection carries the change's dependency closure: an in-flight view or
-  // vocabulary document the new source names comes along, never the kept copy.
   const mergedBindingsDoc = changes.find((change) => change.key === "bindings");
   const mergedBindings =
     mergedBindingsDoc !== undefined
@@ -1315,17 +1300,7 @@ function finish(
           typeof mergedBindingsDoc.content === "string" ? mergedBindingsDoc.content : undefined,
         )
       : env.bindings;
-  const dependencies: Record<string, string[]> = Object.create(null);
-  for (const change of changes) {
-    if (!change.key.startsWith("logic:") || typeof change.content !== "string") continue;
-    dependencies[change.key] = inspectProjectSourceDependencies({
-      source: change.content,
-      profile: env.profile,
-      bindings: mergedBindings,
-    }).dependencies;
-  }
-  const selection = ctx.draft.select(changedKeys, dependencies);
-  const merged: Record<string, string | Uint8Array> = { ...selection.documents() };
+  const merged: Record<string, string | Uint8Array> = { ...env.documents };
   for (const change of changes) {
     if (change.content === null) delete merged[change.key];
     else merged[change.key] = change.content;
@@ -1382,20 +1357,13 @@ function finish(
       text: ranges.map((range) => linesText(text, range)).join("\n"),
     });
   }
-  const proposal = ctx.draft.propose(env.snapshot, env.label, detached);
-  const draft = ctx.draft;
   return {
     ok: true,
     kind: env.kind,
     label: env.label,
-    snapshot: env.snapshot,
-    proposal,
     changes: detached,
     affectedKeys: changedKeys,
     showCode,
-    apply() {
-      return draft.apply(proposal);
-    },
   };
 }
 

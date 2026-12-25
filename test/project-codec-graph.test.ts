@@ -4,24 +4,12 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 
 /**
- * The startup codec boundary: the eager project reader and the portable
- * workspace/recovery codecs must not statically reach ProjectDraft — the
- * class-backed workspace lives behind the restore facade so the boot path
- * never fetches it. Edges are source-level `import`/`export ... from`
- * statements; type-only and dynamic edges are erased at build time and do
- * not count, matching .dependency-cruiser.mjs's runtime-cycle analysis.
+ * Edges are source-level `import`/`export ... from` statements; type-only and
+ * dynamic edges are erased at build time and do not count, matching
+ * .dependency-cruiser.mjs's runtime-cycle analysis.
  */
 
-const PROJECT_DRAFT = join("src", "authoring", "projectDraft.ts");
 const RUNTIME_ENGINE = join("src", "runtime", "engine.ts");
-
-const PURE_CODEC_ENTRIES = [
-  join("app", "src", "project", "gameStorage.ts"),
-  join("app", "src", "archive", "projectArchive.ts"),
-  join("app", "src", "archive", "projectArchiveWriter.ts"),
-  join("src", "authoring", "projectRecoveryCodec.ts"),
-  join("src", "authoring", "projectWorkspace.ts"),
-];
 
 /**
  * The eager browser-storage progress module and the project body store are
@@ -103,18 +91,6 @@ function firstPathTo(entry: string, target: string): string[] | undefined {
   }
   return undefined;
 }
-
-test("portable project codec readers cannot statically reach ProjectDraft", () => {
-  const target = resolve(PROJECT_DRAFT);
-  for (const entry of PURE_CODEC_ENTRIES) {
-    const path = firstPathTo(resolve(entry), target);
-    assert.equal(
-      path,
-      undefined,
-      `${entry} reaches ${PROJECT_DRAFT} statically:\n  ${path?.join("\n  -> ")}`,
-    );
-  }
-});
 
 test("eager progress and storage modules cannot statically reach the runtime Engine", () => {
   const target = resolve(RUNTIME_ENGINE);

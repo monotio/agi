@@ -39,8 +39,10 @@ async function addGame(page: Page): Promise<void> {
   const dictionary = new Map<string, number>([
     ...MISTAKES.map(([word], index) => [word, 10 + index] as const),
     ["halve", 30],
+    ["leave", 31],
   ]);
   const room = `${ROOM}${MISTAKES.map(([word, code]) => `if (said("${word}")) { ${code} }`).join("\n")}
+if (said("leave")) { new.room(9); }
 if (said("halve")) { assignn(v203,9); divn(v203,0); display(6,2,"Halved."); }
 return;`;
   for (const [num, source] of [FIRST_LOGIC, room].entries())
@@ -185,3 +187,43 @@ for (const [width, height] of [
     await waitForRoom(page, 1);
     await waitForCycles(page, 5);
   });
+
+test("a game that stopped in Play goes back in its timeline, and Undo rewind returns to where it stopped", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await addGame(page);
+  await savedGameCard(page, "mistakes").getByTestId("btn-resume-cached").click();
+  await waitForRoom(page, 1);
+  await waitForCycles(page, 60);
+  await say(page, "leave");
+  const note = page.getByTestId("unbuilt-room-note");
+  await expect(note).toBeVisible();
+
+  await page.getByTestId("btn-transport-pause").click();
+  const timeline = page.getByTestId("history-timeline");
+  const resume = page.getByTestId("btn-history-resume");
+  const look = async (part: number) => {
+    const box = (await timeline.boundingBox())!;
+    await timeline.click({ position: { x: box.width * part, y: box.height / 2 } });
+    await expect(resume).toBeEnabled();
+  };
+  // Watched to its end, it stands at the last good moment, which the game can go on from.
+  await look(0.9);
+  await page.getByTestId("btn-history-watch").click();
+  await expect(page.getByTestId("history-pos")).toContainText("Room 1 · 100%");
+  await expect(resume).toBeEnabled();
+  await expect(page.getByTestId("history-error")).toHaveCount(0);
+  await expect(page.getByTestId("history-diverged")).toHaveCount(0);
+  await reviewShot(page, "game-stopped-timeline");
+
+  await look(0.3);
+  await resume.click();
+  await waitForCycles(page, 5);
+  await expect(note).toBeHidden();
+
+  // The word the player typed still waits there, so the game stops again.
+  await page.getByTestId("btn-undo-rewind").click();
+  await expect(note).toBeVisible();
+  await expect(page.getByTestId("history-error")).toHaveCount(0);
+});

@@ -5,7 +5,6 @@ import {
   captureAgentWorkspace,
   type AgentWorkspace,
 } from "../../src/authoring/projectAgentCandidate.ts";
-import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { readProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createStarterProject, type StarterProject } from "../../src/authoring/starterProject.ts";
 import { projectToolResult } from "../../src/agent/toolTransport.ts";
@@ -32,7 +31,9 @@ function claimedSources(project: StarterProject): Record<string, string> {
   return sources;
 }
 
-function authoredDraft(project: StarterProject): ProjectDraft {
+type Documents = Record<string, string | Uint8Array>;
+
+function authoredDocuments(project: StarterProject): Documents {
   const read = readProjectDocuments({
     files: filesRecord(project),
     profileId: project.profileId,
@@ -40,15 +41,11 @@ function authoredDraft(project: StarterProject): ProjectDraft {
     bindings: project.bindings,
   });
   assert.deepEqual(read.diagnostics, []);
-  return new ProjectDraft(read.documents);
+  return { ...read.documents };
 }
 
-function capture(project: StarterProject, draft: ProjectDraft): AgentWorkspace {
-  return captureAgentWorkspace({ draft, files: filesRecord(project), profileId: PROFILE_ID });
-}
-
-function editDraft(draft: ProjectDraft, key: string, content: string | Uint8Array | null): void {
-  draft.edit(key, content, draft.capture().version(key));
+function capture(project: StarterProject, documents: Documents): AgentWorkspace {
+  return captureAgentWorkspace({ documents, files: filesRecord(project), profileId: PROFILE_ID });
 }
 
 function room1Key(project: StarterProject): string {
@@ -58,8 +55,8 @@ function room1Key(project: StarterProject): string {
 describe("read_project_context / read_document", () => {
   test("context lists the complete captured set with profile and diagnostics", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const driver = createProjectAgentDriver(capture(project, documents));
     const result = driver.execute("read_project_context", {});
     assert.equal(result.success, true);
     const details = result.details!;
@@ -78,24 +75,26 @@ describe("read_project_context / read_document", () => {
 
   test("the model reads every document's name of a large game in the first answer", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    for (let num = 100; num < 256; num++) editDraft(draft, `logic:${num}`, "return;");
-    editDraft(draft, "picture:200", "end");
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    for (let num = 100; num < 256; num++) {
+      documents[`logic:${num}`] = "return;";
+      documents[`picture:${num}`] = "end";
+    }
+    const driver = createProjectAgentDriver(capture(project, documents));
     const read = projectToolResult(driver.execute("read_project_context", {}), new Map());
     assert.deepEqual(read.details!["truncatedFields"], ["documents"]);
     assert.match(read.message!, /; logic:[0-9,-]*100-255;/);
-    assert.match(read.message!, /; picture:[0-9,-]*200;/);
+    assert.match(read.message!, /; picture:[0-9,-]*100-255;/);
     assert.match(read.message!, /; words\b/);
   });
 
-  test("context reports an uncompilable draft honestly; the broken text stays readable", () => {
+  test("context reports documents that do not build honestly; the broken text stays readable", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const key = room1Key(project);
     const broken = "if (isset(f5)) {\n  print(m1);";
-    editDraft(draft, key, broken);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    documents[key] = broken;
+    const driver = createProjectAgentDriver(capture(project, documents));
 
     const context = driver.execute("read_project_context", {});
     assert.equal(context.details!["compilable"], false);
@@ -113,10 +112,10 @@ describe("read_project_context / read_document", () => {
 
   test("read_document pages text by UTF-16 offset with truthful bounds", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
+    const documents = authoredDocuments(project);
     const key = room1Key(project);
     const source = project.sources.logics.get(project.bindings["first_room"]!.num)!;
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const driver = createProjectAgentDriver(capture(project, documents));
 
     const first = driver.execute("read_document", { key, offset: 0, limit: 40 });
     assert.equal(first.success, true);
@@ -139,12 +138,12 @@ describe("read_project_context / read_document", () => {
       profileId: project.profileId,
       bindings: project.bindings,
     });
-    const draft = new ProjectDraft(read.documents);
+    const documents = { ...read.documents };
     const docs = read.documents;
     const byteKey = Object.keys(docs).find((k) => docs[k] instanceof Uint8Array)!;
     assert.ok(byteKey, "expected a byte document");
     const bytes = docs[byteKey] as Uint8Array;
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const driver = createProjectAgentDriver(capture(project, documents));
 
     const result = driver.execute("read_document", { key: byteKey, offset: 0, limit: 2048 });
     assert.equal(result.success, true);
@@ -158,7 +157,7 @@ describe("read_project_context / read_document", () => {
 
   test("read_document rejects invalid and absent keys without throwing", () => {
     const project = createStarterProject("starter");
-    const driver = createProjectAgentDriver(capture(project, authoredDraft(project)));
+    const driver = createProjectAgentDriver(capture(project, authoredDocuments(project)));
     assert.equal(driver.execute("read_document", { key: "nonsense" }).success, false);
     const absent = driver.execute("read_document", { key: "logic:200", offset: 0, limit: 10 });
     assert.equal(absent.success, false);
@@ -169,8 +168,9 @@ describe("read_project_context / read_document", () => {
 describe("propose_changes", () => {
   test("a valid coordinated change issues a proposal; nothing is applied", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const workspace = capture(project, documents);
+    const driver = createProjectAgentDriver(workspace);
     const room = room1Key(project);
     const newSource = "return;\n";
     const result = driver.execute("propose_changes", {
@@ -186,16 +186,16 @@ describe("propose_changes", () => {
     const pending = driver.pending()!;
     assert.ok(pending);
     assert.equal(
-      draft.capture().read(room)!.content,
+      workspace.documents()[room],
       project.sources.logics.get(project.bindings["first_room"]!.num),
-      "the draft is untouched until accepted",
+      "the documents stay until the proposal is accepted",
     );
   });
 
   test("a refused change keeps the previously issued proposal", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const driver = createProjectAgentDriver(capture(project, documents));
     const room = room1Key(project);
     assert.equal(
       driver.execute("propose_changes", {
@@ -218,8 +218,8 @@ describe("propose_changes", () => {
 
   test("a dangling reference returns document-scoped diagnostics and writes nothing", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const driver = createProjectAgentDriver(capture(project, documents));
     const refused = driver.execute("propose_changes", {
       label: "dangle",
       changes: [{ key: "logic:9", content: "call(10);\nreturn;" }],
@@ -235,8 +235,8 @@ describe("propose_changes", () => {
 
   test("no-op changes and malformed arguments refuse before validation", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const driver = createProjectAgentDriver(capture(project, documents));
     const room = room1Key(project);
     const current = project.sources.logics.get(project.bindings["first_room"]!.num)!;
 
@@ -269,8 +269,8 @@ describe("propose_changes", () => {
 
   test("a second successful call replaces the pending proposal entirely", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const driver = createProjectAgentDriver(capture(project, documents));
     driver.execute("propose_changes", {
       label: "first",
       changes: [{ key: "logic:9", content: "return;\n" }],
@@ -292,8 +292,8 @@ describe("propose_changes", () => {
 describe("withdraw and dispatch policy", () => {
   test("withdraw erases the pending proposal exactly once", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const driver = createProjectAgentDriver(capture(project, documents));
     assert.equal(
       driver.execute("withdraw_changes", { reason: "nothing yet" }).success,
       false,
@@ -310,8 +310,8 @@ describe("withdraw and dispatch policy", () => {
 
   test("names outside the catalog are denied before dispatch", () => {
     const project = createStarterProject("starter");
-    const draft = authoredDraft(project);
-    const driver = createProjectAgentDriver(capture(project, draft));
+    const documents = authoredDocuments(project);
+    const driver = createProjectAgentDriver(capture(project, documents));
     for (const name of ["write_view", "apply_changes", "keep_project", "read_documentx"]) {
       const result = driver.execute(name, {});
       assert.equal(result.success, false, name);
@@ -321,7 +321,7 @@ describe("withdraw and dispatch policy", () => {
 
   test("the reused AGI reference tools answer under the workspace profile", () => {
     const project = createStarterProject("starter");
-    const driver = createProjectAgentDriver(capture(project, authoredDraft(project)));
+    const driver = createProjectAgentDriver(capture(project, authoredDocuments(project)));
     const commands = driver.execute("read_command_reference", {
       query: "said",
       kind: null,
@@ -354,10 +354,10 @@ describe("withdraw and dispatch policy", () => {
 
 test("document reads return complete ordinary text and binary resources", () => {
   const project = createStarterProject("starter");
-  const draft = authoredDraft(project);
+  const documents = authoredDocuments(project);
   const text = "// details\n".repeat(9000) + "return;\n";
-  editDraft(draft, "logic:200", text);
-  const driver = createProjectAgentDriver(capture(project, draft));
+  documents["logic:200"] = text;
+  const driver = createProjectAgentDriver(capture(project, documents));
   const result = driver.execute("read_document", { key: "logic:200" });
   assert.equal(result.success, true);
   assert.ok(result.message?.endsWith(text));
@@ -374,10 +374,10 @@ test("document reads return complete ordinary text and binary resources", () => 
 
 test("binary reads default to the whole AGI resource", () => {
   const project = createStarterProject("starter");
-  const draft = authoredDraft(project);
+  const documents = authoredDocuments(project);
   const bytes = new Uint8Array(60000).fill(255);
-  editDraft(draft, "picture:200", bytes);
-  const driver = createProjectAgentDriver(capture(project, draft));
+  documents["picture:200"] = bytes;
+  const driver = createProjectAgentDriver(capture(project, documents));
   const result = driver.execute("read_document", { key: "picture:200" });
   assert.equal(result.success, true, result.error ?? "");
   assert.equal(result.details?.["nextOffset"], null);

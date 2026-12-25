@@ -12,7 +12,6 @@ import {
 } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { compileProjectLogic } from "../../src/authoring/projectLogic.ts";
-import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { ProjectHistory } from "../../src/authoring/projectHistory.ts";
 import { writeProjectHistory } from "../../src/authoring/projectHistoryCodec.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
@@ -713,7 +712,7 @@ test("captureAgentWorkspace and deleting an unused PICTURE preserve untouched v1
 
   // 1. Agent workspace on v1.2.6 fixture must stage the exact saved opcode (0x03), not 0x04.
   const ws = captureAgentWorkspace({
-    draft: new ProjectDraft(baseDocs),
+    documents: baseDocs,
     files: baseData.files,
     profileId: "2.936",
   });
@@ -754,7 +753,7 @@ test("captureAgentWorkspace and deleting an unused PICTURE preserve untouched v1
   };
 
   const legacyAgent = captureAgentWorkspace({
-    draft: new ProjectDraft(legacyDocs),
+    documents: legacyDocs,
     files: legacyFiles,
     profileId: "2.936",
   });

@@ -36,7 +36,12 @@ export function createCycle(ctx: WorkerContext) {
     // branch below.
     if (ctx.fns.debugStoppedHeld()) return false;
     const armedSerial = engine.executionControlActive ? engine.completedCycleSerial : null;
-    run();
+    try {
+      run();
+    } catch (error) {
+      ctx.fns.historyStop();
+      throw error;
+    }
     // Timed confirmations can finish at any resumed tick entry, including
     // host answers and queued input outside the host poll.
     if (ctx.run.input.keyWaiting && !engine.awaitingKey && !engine.hostInteractionPending)
@@ -303,6 +308,7 @@ export function createCycle(ctx: WorkerContext) {
     // The recorded tick axis is the host poll, not the sound tick: a poll
     // carries as many sound ticks as elapsed wall time discharges — the
     // post-pause backlog burst replays inside this one boundary.
+    ctx.fns.historyMoment();
     ctx.run.cycle.tickCount++;
     const cycleFired = stepHostTick(now);
     // The poll's clock observation: the sound ticks wall time discharged

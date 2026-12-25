@@ -22,6 +22,7 @@ import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { validateCompleteImage } from "../../../src/runtime/projectImageValidation.ts";
 import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
 import { commitRoomReentry, restartInSegment } from "./hostRequests.ts";
+import { UnbuiltRoomError } from "./gameStop.ts";
 import { enterCreateRun } from "./resumePoint.ts";
 import { roomResourcesChanged } from "./roomChange.ts";
 import { installProjectRestart } from "./projectRestart.ts";
@@ -482,13 +483,14 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       }
       post(outcome);
     };
-    const settleRefused = (reason: string): void =>
+    const settleRefused = (reason: string, cause?: unknown): void =>
       settle({
         status: "refused",
         expected,
         current: projectAdmissionIdentity(ctx, liveLane()),
         patchGeneration: engine.patchGeneration,
         reason,
+        ...(cause instanceof UnbuiltRoomError ? { unbuiltRoom: cause.room } : {}),
       });
 
     // The expected identity must equal the live lane identity exactly — a
@@ -750,7 +752,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
             debugSession = ctx.fns.prepareDebugReplacement(replacement, authority);
         }
       } catch (error) {
-        settleRefused(error instanceof Error ? error.message : String(error));
+        settleRefused(error instanceof Error ? error.message : String(error), error);
         return;
       }
       // Replacement starts only after complete native, document and reference validation.
@@ -942,6 +944,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         patchGeneration: result.patchGeneration,
         ...(result.reason !== undefined ? { reason: result.reason } : {}),
         ...(result.roomReentry === true ? { roomReentry: true } : {}),
+        ...(result.unbuiltRoom === undefined ? {} : { unbuiltRoom: result.unbuiltRoom }),
       });
       return;
     }

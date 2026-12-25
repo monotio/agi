@@ -1,18 +1,18 @@
 /**
- * Provider-free bridge between a ProjectDraft snapshot and the whole-game
+ * Provider-free bridge between a project's documents and the whole-game
  * authoring tools.
  *
- * captureAgentWorkspace freezes the draft's complete document set — authored
+ * captureAgentWorkspace freezes the complete document set — authored
  * text and retained native bytes, including source that does not yet compile —
  * so an agent can read it, offer an explicit bounded change set, or stage
  * whole-game tools inside an isolated AgentSessionState. Nothing here applies,
- * keeps, installs or contacts a provider: the only outcome is an opaque draft
- * proposal whose staleness and foreign-workspace checks remain the draft's own.
+ * keeps, installs or contacts a provider: the only outcome is a checked list
+ * of changes, which ProjectModel takes in or refuses when the game has moved on.
  *
  * A capture that cannot compile still offers exact document reads and the
  * repair-capable direct proposal path; whole-game tools open only over an
  * image that actually compiles, so they never silently edit a different kept
- * image while pretending to represent the broken draft.
+ * image while pretending to represent the broken documents.
  */
 import { createAgentSessionState, type AgentSessionState } from "../agent/agentState.ts";
 import { GAME_TESTS_FILE, parseGameTests } from "../agent/gameTestFormat.ts";
@@ -39,7 +39,8 @@ import {
   readProjectDocuments,
   type ProjectDocumentsCompile,
 } from "./projectDocuments.ts";
-import { checkProjectDocumentKey, type ProjectDraft } from "./projectDraft.ts";
+import { copyProjectDocuments } from "./projectContent.ts";
+import { checkProjectDocumentKey } from "./projectDocumentKey.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 
 type DocumentContent = string | Uint8Array;
@@ -51,8 +52,13 @@ interface AgentDocumentChange {
 }
 
 type ReferenceFinding = ReturnType<typeof inspectProjectReferences>["diagnostics"][number];
-type AgentWorkspaceSnapshot = ReturnType<ProjectDraft["capture"]>;
-type AgentWorkspaceProposal = ReturnType<ProjectDraft["propose"]>;
+
+/** Changes that passed the whole-game check. */
+export interface AgentWorkspaceProposal {
+  readonly label: string;
+  /** Detached copies; editing them cannot change the proposal. */
+  changes(): readonly AgentDocumentChange[];
+}
 
 export interface AgentCandidateDiagnostic {
   /** The document a refusal or finding belongs to, or null when it has none. */
@@ -179,13 +185,8 @@ export class AgentCandidateError extends Error {
   }
 }
 
-/**
- * A frozen, detached view of one draft capture. `base` is the exact
- * draft-issued snapshot — it is what every proposal consults, so typing after
- * the capture makes a proposal stale through the draft's own compare-and-apply.
- */
+/** A frozen, detached view of one set of documents. */
 export interface AgentWorkspace {
-  readonly base: AgentWorkspaceSnapshot;
   readonly profileId: ProfileId;
   /** Whether the captured documents compile under the selected profile. */
   readonly compilable: boolean;
@@ -198,9 +199,9 @@ export interface AgentWorkspace {
   /** Owned copies of the complete captured document set. */
   documents(): Readonly<Record<string, DocumentContent>>;
   /**
-   * Validate a complete change set against the captured documents and return
-   * an opaque draft proposal. Refuses — touching nothing — when the overlaid
-   * set does not compile or leaves reference errors.
+   * Validate a complete change set against the captured documents. Refuses —
+   * touching nothing — when the overlaid set does not compile or leaves
+   * reference errors.
    */
   propose(label: string, changes: readonly AgentDocumentChange[]): AgentWorkspaceProposal;
   /**
@@ -243,6 +244,21 @@ function copyDocumentMap(
     out[key] = content instanceof Uint8Array ? new Uint8Array(content) : content;
   }
   return out;
+}
+
+function issueProposal(
+  label: string,
+  changes: readonly AgentDocumentChange[],
+): AgentWorkspaceProposal {
+  if (!label.trim() || label.length > 160)
+    throw new Error("A proposal needs a label of 1..160 characters.");
+  const copy = (list: readonly AgentDocumentChange[]) =>
+    list.map(({ key, content }) => ({
+      key,
+      content: content instanceof Uint8Array ? new Uint8Array(content) : content,
+    }));
+  const owned = copy(changes);
+  return Object.freeze({ label, changes: () => copy(owned) });
 }
 
 /** Structural JSON equality: key order and whitespace are not differences. */
@@ -393,42 +409,36 @@ function diagnostic(
 }
 
 /**
- * Capture the draft's complete document set for agent work. Always succeeds
- * on a well-formed draft — including one whose source does not yet compile —
- * and reports the compile verdict on `compilable`/`diagnostics`. The frozen
- * base, the kept files and every read-back buffer are detached copies.
+ * Capture a complete document set for agent work. Always succeeds on
+ * well-formed documents — including source that does not yet compile —
+ * and reports the compile verdict on `compilable`/`diagnostics`. The
+ * documents, the kept files and every read-back buffer are detached copies.
  */
 export function captureAgentWorkspace(input: {
-  readonly draft: ProjectDraft;
+  readonly documents: Readonly<Record<string, DocumentContent>>;
   readonly files: Readonly<Record<string, Uint8Array>>;
   readonly profileId: ProfileId;
-  /** Verified admissible documents matching `files` when `draft` carries a staged or proposed image. */
+  /** Verified admissible documents matching `files` when `documents` carry a staged or proposed image. */
   readonly baseDocuments?: Readonly<Record<string, DocumentContent>>;
   readonly baseProfileId?: ProfileId;
   /** Forwarded to reference inspection; only missing new.room targets soften. */
   readonly allowMissingRooms?: boolean;
   /**
-   * The game's own findings, when `draft` carries edits nobody checked as a whole yet: a
+   * The game's own findings, when `documents` carry edits nobody checked as a whole yet: a
    * reference those edits left open is still refused at the end.
    */
   readonly referenceFindings?: ReadonlyMap<string, number>;
 }): AgentWorkspace {
   const profile = PROFILES[input.profileId];
   if (!profile) throw new Error(`Unknown AGI profile: ${input.profileId}`);
-  const { draft, profileId } = input;
+  const { profileId } = input;
   const allowMissingRooms = input.allowMissingRooms === true;
 
-  // The genuine draft-issued snapshot: proposal authority cannot be forged.
-  const snapshot = draft.capture();
-  const documents: Record<string, DocumentContent> = Object.create(null);
-  for (const key of snapshot.keys) {
-    const document = snapshot.read(key);
-    if (document) documents[key] = document.content;
-  }
+  const documents = copyProjectDocuments(input.documents);
   const files: Record<string, Uint8Array> = Object.create(null);
   for (const [name, bytes] of Object.entries(input.files)) files[name] = new Uint8Array(bytes);
   const compileBase = {
-    documents: input.baseDocuments ?? draft.select([]).documents(),
+    documents: input.baseDocuments ?? documents,
     profileId: input.baseProfileId ?? profileId,
   };
 
@@ -564,7 +574,7 @@ export function captureAgentWorkspace(input: {
     }
     if (!changes.length || changes.some((change) => change.key !== "tests"))
       validateDocuments(overlaid);
-    return draft.propose(snapshot, label, changes);
+    return issueProposal(label, changes);
   };
 
   const openToolState = (): AgentToolCandidate => {
@@ -968,14 +978,13 @@ export function captureAgentWorkspace(input: {
         );
       }
       if (staged.some((change) => change.key !== "tests")) validateDocuments(effective);
-      return draft.propose(snapshot, label, staged);
+      return issueProposal(label, staged);
     };
 
     return { state, changes, finish };
   };
 
   return Object.freeze({
-    base: snapshot,
     profileId,
     compilable: compiled !== undefined,
     diagnostics: Object.freeze(diagnostics),

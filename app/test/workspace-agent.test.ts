@@ -41,6 +41,7 @@ import { buildView } from "../../src/view/view.ts";
 import { compileViewSource } from "../../src/view/viewSource.ts";
 import { SELECTION_TOOLS } from "../../src/agent/selectionTools.ts";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
+import { StaleProposalError } from "../../src/authoring/projectModel.ts";
 import { useAutoApply } from "../src/settings/autoApply.ts";
 import { BRIDGE_SOURCE, ROBOT_VIEW } from "../../test/studioAgentFixtures.ts";
 
@@ -4993,7 +4994,7 @@ for (const restore of [false, true]) {
                 origin: "guided",
                 author: "creator",
               });
-              throw new Error("Project changes are stale.");
+              throw new StaleProposalError("Project changes are stale.");
             }
             return submit(edit);
           };

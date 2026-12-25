@@ -2,7 +2,7 @@ import { gameTestChanges } from "../../../src/agent/gameTestReview.ts";
 import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.ts";
 import { beginProviderTask } from "./providerBudget.ts";
 import { providerFailureDetail } from "./providerFailure.ts";
-import { pauseAfter, reachedLengthLimit } from "./taskPause.ts";
+import { pauseAfter } from "./taskPause.ts";
 import { BUILD_REMINDERS, type AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { AgentCancelledError, AgentRun, RequestReplacedError } from "./agentRun.ts";
@@ -76,6 +76,7 @@ import {
 } from "../../../src/agent/worldPlan.ts";
 import {
   createLlmConversation,
+  LlmLengthError,
   LlmResponseError,
   type LlmConfig,
   type UnifiedConversation,
@@ -476,9 +477,9 @@ export class AgentSession implements AgentHandler {
       // A room or a new game exists only in this turn, so once some of it is made any failure
       // waits here for Continue. Before that there is nothing to keep.
       const madeSomething = this.finishedBatches > 0;
-      if (this.conversation && (madeSomething || reachedLengthLimit(error))) {
+      if (this.conversation && (madeSomething || error instanceof LlmLengthError)) {
         const pause = pauseAfter(error, this.config.provider, false);
-        if (!reachedLengthLimit(error))
+        if (!(error instanceof LlmLengthError))
           this.onEvent("error", `[Request] ${providerFailureDetail(error)}`);
         this.task.pause(pause.reason, pause.kind);
         await this.task.checkpoint();
