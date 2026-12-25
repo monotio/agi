@@ -123,14 +123,14 @@ const workspace = useCreateWorkspace();
 const editor = useWorkspaceEditor();
 const studioUndoSteps = new Map<string, (direction: "undo" | "redo") => boolean>();
 const workspaceStep = editor.step;
-editor.step = async (direction, review) => {
+editor.step = async (direction) => {
   const key = editor.selected.value;
   if (
     (key?.startsWith("picture:") || key?.startsWith("view:")) &&
     studioUndoSteps.get(key)?.(direction)
   )
     return;
-  await workspaceStep(direction, review);
+  await workspaceStep(direction);
 };
 // Vue calls a function ref on every patch of its element; writing the same element to the
 // shallowRef again triggers nothing, so PICTURE editor moves only when the row mounts or unmounts.
@@ -609,25 +609,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <UiDialog
-    :open="!!editor.removalReview.value"
-    title="Remove room"
-    @update:open="
-      (value) => {
-        if (!value) editor.removalReview.value = undefined;
-      }
-    "
-  >
-    <p v-for="message in editor.removalReview.value?.messages" :key="message">{{ message }}</p>
-    <template #footer>
-      <UiButton variant="ghost" @click="editor.removalReview.value = undefined">Cancel</UiButton>
-      <UiButton
-        :disabled="editor.busy.value || editingPaused"
-        @click="editor.step('undo', editor.removalReview.value)"
-        >Remove anyway</UiButton
-      >
-    </template>
-  </UiDialog>
   <UiDialog
     :open="!!partRemovalReview"
     :title="

@@ -16,7 +16,6 @@ import {
   type ProjectValidationPolicy,
 } from "../../../../src/authoring/projectEdit.ts";
 import type { ProjectHistoryState } from "../../../../src/authoring/projectHistoryData.ts";
-import type { ComputedRoomRemovalReview } from "../../project/projectSessionCore.ts";
 import type { ProjectSession } from "../../project/projectSession.ts";
 import { soundProjectChanges } from "../sound/soundEdits.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -71,7 +70,6 @@ interface WorkspaceConnection {
 
 interface WaitingStep {
   readonly direction: "undo" | "redo";
-  readonly review: ComputedRoomRemovalReview | undefined;
   readonly done: () => void;
 }
 
@@ -485,7 +483,7 @@ export function useWorkspaceSession(input: {
       if (current) hostingSteps.value = false;
       const next =
         current && !failed && !busyActions.size ? active.waitingSteps.shift() : undefined;
-      if (next) void runStep(active, next.direction, next.review).then(next.done);
+      if (next) void runStep(active, next.direction).then(next.done);
       else for (const step of active.waitingSteps.splice(0)) step.done();
     };
   }
@@ -663,23 +661,16 @@ export function useWorkspaceSession(input: {
     draftChanged();
   }
 
-  async function stepHistory(
-    direction: "undo" | "redo",
-    review?: ComputedRoomRemovalReview,
-  ): Promise<void> {
+  async function stepHistory(direction: "undo" | "redo"): Promise<void> {
     const active = getConnection();
     if (!active || imageBusy.value || editingPaused.value) return;
     if (actionBusy.value) {
       if (active.stepHost === undefined) return;
-      return new Promise((done) => active.waitingSteps.push({ direction, review, done }));
+      return new Promise((done) => active.waitingSteps.push({ direction, done }));
     }
-    return runStep(active, direction, review);
+    return runStep(active, direction);
   }
-  async function runStep(
-    active: WorkspaceConnection,
-    direction: "undo" | "redo",
-    review?: ComputedRoomRemovalReview,
-  ): Promise<void> {
+  async function runStep(active: WorkspaceConnection, direction: "undo" | "redo"): Promise<void> {
     const { owner } = active;
     const finish = beginAction(active, true);
     let failed = true;
@@ -694,21 +685,13 @@ export function useWorkspaceSession(input: {
         requireConnection(active);
         if (editingPaused.value) return;
       }
-      const outcome = direction === "undo" ? await owner.undo(review) : await owner.redo();
+      const outcome = direction === "undo" ? await owner.undo() : await owner.redo();
       if (!ownsConnection(active)) return;
-      if (outcome?.status === "reviewRequired") {
-        editor.removalReview.value = outcome.review;
-        return;
-      }
-      editor.removalReview.value = undefined;
       failed = !["committed", "draft", "unchanged", "restartRequired"].includes(
         outcome?.status ?? "unchanged",
       );
       if (outcome?.status === "diagnostics") {
-        const problem =
-          outcome.diagnostics.find(
-            (d) => d.severity === "error" && d.code !== "computed-room-jump",
-          ) ?? outcome.diagnostics.find((d) => d.severity === "error");
+        const problem = outcome.diagnostics.find((d) => d.severity === "error");
         if (problem)
           editor.error.value = `${problem.message} Change its references and try Undo again.`;
       } else if (

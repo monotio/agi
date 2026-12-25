@@ -409,7 +409,7 @@ for (const size of [
   });
 }
 
-test("Make it a room Undo reviews computed jumps after restoring the latest draft", async ({
+test("Undo takes back Make it a room at once, even if a computed jump may reach it, and Redo returns the room", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -433,22 +433,8 @@ test("Make it a room Undo reviews computed jumps after restoring the latest draf
   await open(page, "part-room:2:picture:9");
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   await page.getByTestId("workspace-undo").click();
-  const dialog = page.getByRole("dialog", { name: "Remove room", exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(
-    "Room 2 can still be reached by a computed room jump in LOGIC 99 (the debug teleport). Remove anyway?",
-  );
-  await page.screenshot({
-    path: test.info().outputPath("room-removal-review.png"),
-    animations: "disabled",
-  });
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(dialog).toBeHidden();
-  expect((await textHook(page)).room).toBe(2);
-  await page.getByTestId("workspace-undo").click();
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Remove anyway", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("part-room:2:picture:9")).toHaveCount(0);
+  await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
   expect((await textHook(page)).room).toBe(2);
   await open(page, "part-room:1:logic");
   await expect(page.getByTestId("workspace-update")).toBeVisible();
@@ -485,7 +471,6 @@ test("Make it a room Undo reviews computed jumps after restoring the latest draf
       .stage([{ key: "logic:99", content: "new.room(2);return;" }]),
   );
   await page.getByTestId("workspace-undo").click();
-  await expect(dialog).toBeHidden();
   const source = await page.evaluate(
     () =>
       (window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }).__AGI_PROJECT__
@@ -494,9 +479,9 @@ test("Make it a room Undo reviews computed jumps after restoring the latest draf
         .read("logic:99")?.content,
   );
   expect(source).toBe('get.num("Room",v20);new.room.v(v20);return;');
+  await expect(page.getByTestId("part-room:2:picture:9")).toBeVisible();
   await page.getByTestId("workspace-undo").click();
-  await expect(dialog).toBeVisible();
-  expect((await textHook(page)).room).toBe(2);
+  await expect(page.getByTestId("part-room:2:picture:9")).toHaveCount(0);
 });
 
 test("picture-only editor sits beside the game with a Views slider", async ({ page }) => {

@@ -35,12 +35,6 @@ export interface PendingProjectRestart {
   readonly action: "restart" | "reenter";
   readonly reason: string;
 }
-export interface ComputedRoomRemovalReview {
-  readonly documentId: string;
-  readonly cursor: string | null;
-  readonly resources: readonly string[];
-  readonly messages: readonly string[];
-}
 export interface ApplySessionEditOptions {
   readonly proposal: ProjectProposal;
   readonly metadata: ProjectCommitMetadata;
@@ -607,57 +601,20 @@ export function createProjectSessionAdmission(input: {
         }),
       );
     },
-    undo(review?: ComputedRoomRemovalReview) {
+    undo() {
       return input.schedule(async () => {
         if (input.draftStore()?.undo()) return { status: "draft" as const, diagnostics: [] };
         const action = input.history.undo(input.model);
         if (action === undefined) return undefined;
-        if (action.proposal.changes().every((change) => change.key === "tests"))
-          return apply({
-            proposal: action.proposal,
-            metadata: { label: "Undo", origin: "history", author: "creator", time: Date.now() },
-            action,
-          });
-        const capture = input.model.capture();
-        const prepared = prepareProjectEdit({
-          model: input.model,
-          proposal: action.proposal,
-          profileId: input.profileId,
-          policy: {
-            allowMissingRooms: input.data.roomGeneration === true,
-            reviewedRenumbering: projectRenumberingBetween(
-              capture.documents(),
-              action.proposal.documents(),
-              PROFILES[input.profileId],
-            ),
-          },
-          drafts: input.removalDrafts(),
-        });
-        const errors = prepared.diagnostics.filter((d) => d.severity === "error");
-        if (
-          review &&
-          (review.documentId !== capture.documentId ||
-            review.cursor !== input.history.capture().cursor ||
-            prepared.removedResources.length !== review.resources.length ||
-            !prepared.removedResources.every((key) => review.resources.includes(key)))
-        )
-          throw new Error("This Undo changed. Choose Undo again to review it.");
-        if (!review && errors.length && errors.every((d) => d.code === "computed-room-jump")) {
-          return {
-            status: "reviewRequired" as const,
-            review: {
-              documentId: capture.documentId,
-              cursor: input.history.capture().cursor,
-              resources: prepared.removedResources,
-              messages: errors.map((d) => d.message),
-            },
-          };
-        }
+        const rooms = action.proposal
+          .changes()
+          .filter(({ key, content }) => content === null && key.startsWith("logic:"));
         return apply({
           proposal: action.proposal,
           metadata: { label: "Undo", origin: "history", author: "creator", time: Date.now() },
           action,
-          reviewedComputedRoomJumps: review?.resources,
+          // A computed jump may still reach a room that this step takes back. Redo returns the room.
+          reviewedComputedRoomJumps: rooms.length ? rooms.map(({ key }) => key) : undefined,
         });
       });
     },
