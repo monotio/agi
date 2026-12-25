@@ -141,7 +141,10 @@ const helpActions = computed<HelpActionKind[]>(() => {
  */
 const helpLessons = shallowRef<LessonSet | undefined>();
 let helpLessonsAsked = 0;
-function openHelp(section?: string, topic?: string): void {
+function openHelp(
+  section = shell.mode.value === "create" ? "creating" : "playing",
+  topic?: string,
+): void {
   const game = state.phase === "running" ? currentGame() : null;
   const release =
     game && !game.installed
