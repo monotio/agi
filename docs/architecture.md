@@ -110,8 +110,10 @@ when validation succeeds.
 
 Restart and re-entry publish the running identity only after worker acknowledgement. Re-entry
 preserves global state through `new.room`; room LOGIC controls subsequent actor
-placement and side effects. Each action opens a rewind segment with the admitted
-image, retaining the preceding run and its queued recording batches.
+placement and side effects. An Update that restarts a room with the game's own state
+goes on in the open rewind segment, as the changed image and a room entry
+(`restartInSegment`, `app/src/worker/hostRequests.ts`). Every other action opens a segment with
+the admitted image, retaining the preceding run and its queued recording batches.
 
 Inside `app/src/`, `main.ts` mounts `App.vue`, the shell's root component, and
 each folder holds one responsibility:

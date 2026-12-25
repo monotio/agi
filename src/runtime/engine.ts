@@ -1499,6 +1499,19 @@ export class Engine {
     return this.preparePreviewUpdate(candidate);
   }
 
+  /** Whether this plan goes in where the game stands, now or once it waits for nothing. */
+  previewKeepsMoment(plan: PreviewUpdatePlan): boolean {
+    const issued = this.previewPlans.get(plan);
+    if (!issued || issued.consumed || issued.generation !== this.previewSerial) return false;
+    if (!issued.staged) return issued.terminal?.status === "unchanged";
+    return this.previewDynamicBlock(issued.staged) === null;
+  }
+
+  /** Whether this plan goes in at this moment; a message or a key wait may stand open. */
+  previewGoesInNow(plan: PreviewUpdatePlan): boolean {
+    return this.updateBoundary(true) && this.previewKeepsMoment(plan);
+  }
+
   /** Whether this plan needs room entry instead of an in-place commit, without consuming it. */
   previewNeedsRoomReentry(plan: PreviewUpdatePlan): boolean {
     const issued = this.previewPlans.get(plan);
