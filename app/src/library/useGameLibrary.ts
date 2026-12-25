@@ -754,11 +754,6 @@ export function createGameLibrary(
       return;
     const proof = readGameProgress(localStorage, target).autosave;
     if (proof === null || JSON.stringify(proof) !== JSON.stringify(record)) return;
-    if (target.kind === "project" && record.game.identity.revision !== target.identity.revision) {
-      await startFreshAfterChanges(target);
-      refreshPendingAutosave();
-      return;
-    }
     const resumeContext = selectionContext;
     if (!(await resumeFromRecord(record, llmConfig(), target.locator))) {
       if (target.kind === "project" && selectionContext === resumeContext) {
@@ -837,13 +832,6 @@ export function createGameLibrary(
   async function routedResume(key: string): Promise<"resumed" | "absent" | "refused"> {
     const offer = await routedResumeOffer(key);
     if (offer === null) return "absent";
-    if (
-      offer.target.kind === "project" &&
-      offer.record.game.identity.revision !== offer.target.identity.revision
-    ) {
-      const started = await startFreshAfterChanges(offer.target);
-      return started ? "resumed" : "refused";
-    }
     const resumed = await resumeFromRecord(offer.record, llmConfig(), offer.target.locator);
     if (!resumed && offer.target.kind === "project") {
       const live = await bindSaved(offer.target.project).catch(() => null);

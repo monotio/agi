@@ -35,6 +35,7 @@ import {
   standVerdict,
   walkableBounds,
   walkableMask,
+  type WalkableInput,
 } from "../runtime/walkable.ts";
 import { createPictureSurface, type GameContainer } from "../types.ts";
 import { buildView, parseView, type AgiView, type BuildViewInput } from "../view/view.ts";
@@ -1194,36 +1195,67 @@ function spotOf(position: ActionStmt | null): Spot | null {
   return x === null || y === null ? null : { x, y };
 }
 
+/** The ground of a room under its hero, or null when its starting lines do not tell. */
+function groundOf(env: Env, room: ParsedRoom, view?: number): WalkableInput | null {
+  const entry = recognizeEgoSetup(room);
+  if (!entry.ok) return null;
+  const { init, setView, horizon } = entry.setup;
+  const hero = viewOf(env, view ?? numRef(setView?.args[1]) ?? 0);
+  const { width, height } = (hero && footprint(hero)) ?? { width: 1, height: 1 };
+  const pic = roomPicture(room, init);
+  return {
+    egoWidth: width,
+    egoHeight: height,
+    horizon: horizon === "dynamic" ? null : horizon,
+    priority: (pic === null ? null : pictureSurface(env, pic)) ?? createPictureSurface().priority,
+    observeBlocks: true,
+    waterGate: null,
+  };
+}
+
+/** Whether a hero who walks through a door `by`, and on the same way from `spot`, meets one `back`. */
+function walksBack(
+  ground: WalkableInput | null,
+  by: readonly RuleBox[],
+  spot: Spot | null,
+  back: readonly RuleBox[],
+): boolean {
+  if (!ground || !spot) return false;
+  const { minY, maxX } = walkableBounds(ground);
+  const edge = 10; // Nobody comes out of a strip this narrow between a door and the screen's edge.
+  for (const dx of [-1, 0, 1])
+    for (const dy of [-1, 0, 1]) {
+      const enters = by.some(
+        ({ x1, y1, x2, y2 }) =>
+          (dx !== 0 || dy !== 0) &&
+          (dx <= 0 || x1 > edge) &&
+          (dx >= 0 || x2 < maxX - edge) &&
+          (dy <= 0 || y1 > minY + edge) &&
+          (dy >= 0 || y2 < 167 - edge),
+      );
+      let x = Math.min(spot.x, maxX);
+      let y = Math.max(spot.y, minY);
+      for (; enters && standVerdict(ground, x, y) === "ok"; x += dx, y += dy)
+        if (back.some((box) => insideBox(x, y, box))) return true;
+    }
+  return false;
+}
+
 /**
  * Where the hero comes in: the spot itself or, when he would stand in a door there and leave again
  * at once, straight out of the door to the side where he can walk furthest. `added` is a door the
  * LOGIC does not have yet, and then the only one that moves him.
  */
 function besideDoors(env: Env, room: ParsedRoom, spot: Spot, added?: RuleBox, view?: number): Spot {
-  const entry = recognizeEgoSetup(room);
-  if (!entry.ok) return spot;
-  const { init, setView, horizon } = entry.setup;
-  const hero = viewOf(env, view ?? numRef(setView?.args[1]) ?? 0);
-  const { width, height } = (hero && footprint(hero)) ?? { width: 1, height: 1 };
-  const feet = {
-    egoWidth: width,
-    egoHeight: height,
-    horizon: horizon === "dynamic" ? null : horizon,
-  };
+  const ground = groundOf(env, room, view);
+  if (!ground) return spot;
   // The engine moves a hero from beyond these lines onto them.
-  const { minY, maxX } = walkableBounds(feet);
+  const { minY, maxX } = walkableBounds(ground);
   const x = Math.min(spot.x, maxX);
   const y = Math.max(spot.y, minY);
   const doors = room.program.flatMap((stmt) => doorExitOf(stmt)?.box ?? []);
   if (!(added ? [added] : doors).some((box) => insideBox(x, y, box))) return spot;
   if (added) doors.push(added);
-  const pic = roomPicture(room, init);
-  const ground = {
-    ...feet,
-    priority: (pic === null ? null : pictureSurface(env, pic)) ?? createPictureSurface().priority,
-    observeBlocks: true,
-    waterGate: null,
-  };
   let beside = spot;
   let furthest = 0;
   for (const [dx, dy] of [
@@ -2438,7 +2470,26 @@ export function prepareGuidedConnectDoor(
   const asked = input.arrival ?? destStart;
   const arrival =
     dest.ok && asked ? besideDoors(env, dest.room, asked, undefined, input.arrival?.view) : asked;
-  if (input.arrival !== undefined || arrival !== asked) {
+  // The second of two doors between the same rooms stops a hero who would walk on into the other,
+  // unless the room already says how he comes in from there.
+  const from = (num: number) =>
+    `if (equaln(${systemOperand("variable", 1, env.bindings)}, ${num})) {`;
+  const stop = `  assignn(${systemOperand("variable", 6, env.bindings)}, 0);`;
+  const others = (dest.ok ? dest.room.program : []).flatMap((stmt) => doorExitOf(stmt) ?? []);
+  const back = others.filter((door) => door.destination === input.room).map((door) => door.box);
+  const stays =
+    dest.ok &&
+    !dest.source.includes(from(input.room)) &&
+    walksBack(groundOf(env, dest.room), [box], arrival, back);
+  if (srcSetup.ok && !src.source.includes(from(input.destination))) {
+    const start = spotOf(srcSetup.setup.position);
+    const home = start && besideDoors(env, src.room, start, box);
+    const lines = [from(input.destination), stop, `}`];
+    const guard = insertAtThenEnd(src.room, srcSetup.setup.init, lines);
+    if (guard !== "shared-line" && walksBack(groundOf(env, src.room), back, home, [box]))
+      srcEdits.push(guard);
+  }
+  if (input.arrival !== undefined || arrival !== asked || stays) {
     if (!dest.ok) return dest;
     const { blocker } = scanRules(dest.source);
     if (input.arrival !== undefined && blocker)
@@ -2463,7 +2514,7 @@ export function prepareGuidedConnectDoor(
     const mustLand =
       arrival !== asked ||
       (!newEgo && (arrival?.x !== destStart?.x || arrival?.y !== destStart?.y));
-    if (mustLand && arrival !== null) {
+    if ((mustLand || stays) && arrival !== null) {
       if (!destSetup.ok)
         return refuse(
           kind,
@@ -2475,13 +2526,13 @@ export function prepareGuidedConnectDoor(
       // Only arrivals *from this source room* land at the override point. It also stops ego's
       // carried direction, so walking on cannot take ego back into a doorway after landing.
       const guard = insertAtThenEnd(dest.room, destSetup.setup.init, [
-        `if (equaln(${systemOperand("variable", 1, env.bindings)}, ${input.room})) {`,
-        `  position(o0, ${arrival.x}, ${arrival.y});`,
-        `  assignn(${systemOperand("variable", 6, env.bindings)}, 0);`,
+        from(input.room),
+        ...(mustLand ? [`  position(o0, ${arrival.x}, ${arrival.y});`] : []),
+        stop,
         `}`,
       ]);
       if (guard !== "shared-line") edits.push(guard);
-      else if (input.arrival !== undefined)
+      else if (input.arrival !== undefined && mustLand)
         return refuse(
           kind,
           label,
