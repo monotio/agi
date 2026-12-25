@@ -46,7 +46,8 @@ import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 
 /**
  * Remove a part with its own metadata, and a room with the tests that use it, in the same undoable
- * draft; never rewrite code.
+ * draft; never rewrite code. `erased` holds what goes, one text for the part and one for each entry
+ * that leaves a document shared with other parts.
  */
 export function preparePartDraftRemoval(
   snapshot: ProjectSnapshot,
@@ -55,6 +56,7 @@ export function preparePartDraftRemoval(
   room?: number,
 ) {
   const changes: ProjectChange[] = [{ key, content: null }];
+  const erased: unknown[] = [partBaseOf(snapshot.read(key)?.content)];
   const documents = snapshot.documents();
   const removedRoom = room ?? (key.startsWith("logic:") ? Number(key.slice(6)) : undefined);
   if (removedRoom !== undefined && typeof documents["world"] === "string") {
@@ -64,6 +66,7 @@ export function preparePartDraftRemoval(
       world: JSON.parse(documents["world"]),
     }).world;
     const next = pruneRoomLaunches(world, removedRoom);
+    erased.push(world.rooms[removedRoom], world.launches?.[removedRoom]);
     if (Object.hasOwn(world.rooms, String(removedRoom)) || next !== world) {
       delete next.rooms[String(removedRoom)];
       changes.push({ key: "world", content: JSON.stringify(next, null, 2) });
@@ -71,6 +74,7 @@ export function preparePartDraftRemoval(
   }
   if (key.startsWith("sound:") && typeof documents["music"] === "string") {
     const { [key.slice(6)]: removed, ...music } = readMusicDocument(documents["music"]);
+    erased.push(removed);
     if (removed) changes.push({ key: "music", content: JSON.stringify(music, null, 2) });
   }
   let testNotice = "";
@@ -82,6 +86,7 @@ export function preparePartDraftRemoval(
         profile,
       ).tests;
       const kept = all.filter((test) => !gameTestUsesRoom(test, room, profile));
+      erased.push(...all.filter((test) => !kept.includes(test)));
       if (kept.length < all.length)
         changes.push({
           key: "tests",
@@ -91,7 +96,11 @@ export function preparePartDraftRemoval(
       testNotice = `Tests could not be read. They will be kept. ${cause instanceof Error ? cause.message : String(cause)}`;
     }
   }
-  return { changes, testNotice };
+  return {
+    changes,
+    testNotice,
+    erased: erased.filter((entry) => entry !== undefined).map((entry) => JSON.stringify(entry)),
+  };
 }
 
 type Journal = Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
