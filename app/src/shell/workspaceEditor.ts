@@ -19,6 +19,7 @@ import type { EngineApi } from "../engine/engineContext.ts";
 import type { ChooserItem } from "./commands/chooserItems.ts";
 import type { LessonSession } from "../lessons/lessonCheck.ts";
 import type { ReplyFormatter } from "../agent/workspaceAgent.ts";
+import type { ComputedRoomRemovalReview } from "../project/projectSessionCore.ts";
 import type { IconName } from "../ui/icons.ts";
 import type { BindingInfo } from "../../../src/logic/projectNames.ts";
 import type { Launch } from "../../../src/authoring/launches.ts";
@@ -133,6 +134,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     else error.value = "The Launch editor is still opening. Try again.";
   }
   const phonePlaytest = ref(false);
+  const removalReview = shallowRef<ComputedRoomRemovalReview>();
   const studioRequests = shallowRef<Readonly<Record<string, StudioRequest>>>({});
   const panels = shallowReactive(new Map<string, CreatePanel>());
   /** Add (or replace, by id) a dock panel. Returns the unregister function. */
@@ -298,7 +300,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const busy = ref(false);
   /** While busy: a press of Undo or Redo now waits for the running Update, then runs. */
   const stepsWait = ref(false);
-  const historyStep = shallowRef<(direction: "undo" | "redo") => Promise<void>>();
+  const historyStep =
+    shallowRef<(direction: "undo" | "redo", review?: ComputedRoomRemovalReview) => Promise<void>>();
   const error = ref("");
   const exitRefusal = ref(false);
   const verticalSplit = ref(50);
@@ -451,8 +454,11 @@ export function createWorkspaceEditor(engine: EngineApi) {
       }
     }
   }
-  async function step(direction: "undo" | "redo"): Promise<void> {
-    await historyStep.value?.(direction);
+  async function step(
+    direction: "undo" | "redo",
+    review?: ComputedRoomRemovalReview,
+  ): Promise<void> {
+    await historyStep.value?.(direction, review);
   }
   let downloadFailure = "";
   async function downloadUnsavedEdits(): Promise<void> {
@@ -492,6 +498,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     studioRequests.value = {};
     studioFocusRequest.value = undefined;
     selected.value = undefined;
+    removalReview.value = undefined;
     phonePlaytest.value = false;
     agentContext.value = null;
     agentTarget.value = undefined;
@@ -541,6 +548,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     openLaunchEditor,
     requestLaunchEditor,
     phonePlaytest,
+    removalReview,
     selected,
     nameLocation,
     stateLocation,

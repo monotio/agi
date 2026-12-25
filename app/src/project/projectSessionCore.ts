@@ -36,7 +36,10 @@ import {
   type ProjectSessionStorage,
 } from "./projectSessionJournal.ts";
 
-export type { PendingProjectRestart } from "./projectSessionAdmission.ts";
+export type {
+  ComputedRoomRemovalReview,
+  PendingProjectRestart,
+} from "./projectSessionAdmission.ts";
 const owners = new Map<string, ReturnType<typeof createSession>>();
 export function openOwnedProjectSession(
   input: Parameters<typeof createSession>[0],

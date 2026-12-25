@@ -367,7 +367,7 @@ test("a fresh draft blocks Redo of an older Update", async () => {
   }
 });
 
-test("Undo steps back the newest draft first, then takes a room back even if a computed jump may reach it, and Redo returns it", async () => {
+test("Undo restores the newest unselected draft before offering a computed jump review", async () => {
   const documents = {
     "logic:0": "return;",
     "logic:99": 'get.num("Room",v20);new.room.v(v20);return;',
@@ -420,15 +420,24 @@ test("Undo steps back the newest draft first, then takes a room back even if a c
     assert.equal(session.model.capture().documentId, before.documentId);
     assert.equal(session.history.capture().cursor, cursor);
     await drafts.clear();
-    const before254 = session.model.capture().read("logic:254")?.content;
-    assert.equal((await session.undo())?.status, "committed");
+    const warning = await session.undo();
+    assert.equal(warning?.status, "reviewRequired");
+    if (warning?.status !== "reviewRequired") throw new Error("Expected review");
+    assert.equal(session.model.capture().documentId, before.documentId);
+    assert.match(warning.review.messages[0]!, /Room 254.*LOGIC 99.*debug teleport/);
+    assert.equal((await session.undo(warning.review))?.status, "committed");
     assert.equal(session.model.capture().read("logic:254"), undefined);
-    assert.match(
-      session.capture().diagnostics.find(({ code }) => code === "computed-room-jump")!.message,
-      /^Room 254 can still be reached by a computed room jump in LOGIC 99 \(the debug teleport\)\.$/,
-    );
-    assert.equal((await session.redo())?.status, "committed");
-    assert.equal(session.model.capture().read("logic:254")?.content, before254);
+    await session.redo();
+    assert.ok(session.model.capture().read("logic:254"));
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Changed entry", [
+        { key: "logic:0", content: "// A later change\nreturn;" },
+      ]),
+      origin: "logic",
+      label: "Changed entry",
+      author: "creator",
+    });
+    await assert.rejects(session.undo(warning.review), /This Undo changed/);
   } finally {
     session.dispose();
   }

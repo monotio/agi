@@ -231,11 +231,14 @@ test("closing before a reference attachment commits recovers it from the journal
   assert.equal(reopened.generation, baseData.generation! + 1);
   assert.equal(journals().length, 0);
 });
-test("closing before Undo of a new room commits still takes the room back", async () => {
+test("closing before a reviewed room removal commits recovers the accepted Undo", async () => {
   const owner = await session("compact-reviewed-room");
   await edit(owner, 'get.num("Room",v20);new.room.v(v20);return;', "logic:99");
   await edit(owner, "return;", "logic:254");
-  assert.equal((await owner.undo())?.status, "committed");
+  const warning = await owner.undo();
+  assert.equal(warning?.status, "reviewRequired");
+  if (warning?.status !== "reviewRequired") throw new Error("Expected review");
+  assert.equal((await owner.undo(warning.review))?.status, "committed");
   const cursor = owner.history.capture().cursor;
   paint();
   const capture = captured();

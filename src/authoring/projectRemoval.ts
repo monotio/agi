@@ -154,7 +154,7 @@ function inspectFlowTargets(
           );
           report(
             document,
-            `Room ${num} can still be reached by a computed room jump in LOGIC ${use.logic}${teleport ? " (the debug teleport)" : ""}.`,
+            `Room ${num} can still be reached by a computed room jump in LOGIC ${use.logic}${teleport ? " (the debug teleport)" : ""}. Remove anyway?`,
             key,
             key,
             { pc: use.offset, operand: 0, command: use.command },
