@@ -77,6 +77,29 @@ for (const [width, height] of [
 }
 
 for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`the first edit turns a short room name into Update without a shift ${width} ${width === 390 ? "@phone" : "@webkit-desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await start(page);
+    await workspaceSaved(page);
+    await open(page, "part-room:1:logic");
+    const action = page.getByTestId("workspace-update");
+    await expect(action).toHaveText("Home");
+    const before = (await action.boundingBox())!;
+    await focusWorkspaceLogic(page);
+    await page.keyboard.insertText("// ");
+    await expect(action).toHaveText("Update");
+    const after = (await action.boundingBox())!;
+    expect(after.width).toBeCloseTo(before.width, 0);
+    expect(after.x).toBeCloseTo(before.x, 0);
+  });
+}
+
+for (const [width, height] of [
   [1063, 815],
   [1440, 900],
   [390, 844],

@@ -205,6 +205,9 @@ test.describe("narrow and touch controls", () => {
 
     test("tap the named Add and Help controls in Sound @phone", async ({ page }) => {
       await openStarter(page);
+      // The start clicks with a mouse, which then rests on a heading that explains itself. A finger
+      // rests nowhere.
+      await page.mouse.move(0, 0);
       const add = page.getByTestId("parts-list").getByRole("button", {
         name: "Add a sound",
         exact: true,

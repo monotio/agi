@@ -174,9 +174,6 @@ async function discardChanges(sure = false): Promise<void> {
   .workspace-action__label {
     max-width: clamp(14px, 100vw - 306px, 104px);
   }
-  .workspace-action__room::after {
-    content: none;
-  }
   .workspace-action :deep(.action-menu__trigger) {
     width: var(--control-h-sm);
   }
