@@ -1612,6 +1612,16 @@ for (const [kind, own] of [
       projectId: id,
       bootProfile: "2.917",
     });
+    // What the running version played last is not stored yet, or cannot be handed over.
+    const recoverHistory = engine.recoverHistory;
+    engine.recoverHistory = async () => {
+      if (!own) throw new Error("The game has not answered.");
+      const batch = { segment: "s1", batch: 1, seqStart: 0, seqEnd: 0 };
+      return {
+        ...(await recoverHistory()),
+        batches: [{ ...batch, events: [], marks: [], sync: [] }],
+      };
+    };
     assert.equal(await save(updated, "Second"), true);
     const stored = (await loadAuthoredGameWithHistoryLifetime(id))!.data;
     if (own) (game.booted as BootedGame).authoredGame = stored;
@@ -1643,6 +1653,7 @@ for (const [kind, own] of [
     await lib.onExportAgiZip(true, kind);
     assert.equal(downloads.length, 1, lib.exportRefusal.value);
     const archive = await readGameZip(await downloads[0]!.bytes());
+    assert.equal(archive.backupWarning, undefined);
     assert.equal(computeResourceRevision(archive.files), computeResourceRevision(updated));
     assert.equal(archive.profile, undefined, "the running game's interpreter stays out");
     if (kind !== "project") return assert.equal(lib.exportRefusal.value, "");
@@ -1652,6 +1663,54 @@ for (const [kind, own] of [
       lib.exportRefusal.value,
       "Downloaded the game. Your play position is from before the last update, so this ZIP leaves it out.",
     );
+  });
+
+for (const [kind, reads, says] of [
+  [
+    "project",
+    "once",
+    "Downloaded the game. Browser storage could not read this game, so its History may be missing from this ZIP. Keep this tab open and try downloading again.",
+  ],
+  [
+    "game",
+    "never",
+    "Download failed: Browser storage could not read this game. Reload the page and try again.",
+  ],
+] as const)
+  test(`a live ${kind} download says so when the browser cannot read the saved game`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const { downloads } = installDownloads(t);
+    const { files } = gameContainer();
+    const id = testProjectId(`live-unread-${kind}`);
+    assert.equal(await saveAuthoredGame(id, { title: "Lantern", files, words: [] }), true);
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    const { engine, game } = liveEngine({ files, image: checkpointImage(files), target });
+    // Play opens a game without its History.
+    const opened = await loadAuthoredGameWithHistoryLifetime(id, false);
+    (game.booted as BootedGame).authoredGame = opened!.data;
+    const lifecycle = useGameLifecycle({
+      state: engine.state,
+      authoring: { getSession: () => null, assembleExportData: (data: object) => data },
+      link: { query: async () => files },
+    } as unknown as GameLifecycleOptions);
+    lifecycle.setBootedGame(game.booted as BootedGame);
+    engine.exportCurrentGame = lifecycle.exportCurrentGame;
+    const lib = library(engine);
+    await waitUntil(() => lib.savedProgress(id).status === "ready", "the card never read its game");
+    const get = records.get.bind(records);
+    let refused = false;
+    const refuse = t.mock.method(records, "get", (key: IDBValidKey) => {
+      if (refused && reads === "once") return get(key);
+      refused = true;
+      throw new DOMException("Internal error.", "UnknownError");
+    });
+    await lib.onExportAgiZip(true, kind);
+    refuse.mock.restore();
+    assert.equal(downloads.length, reads === "once" ? 1 : 0);
+    assert.equal(lib.exportRefusal.value, says);
   });
 
 test("a live download won't use a replacement runtime's sidecars after collecting game files", async (t) => {

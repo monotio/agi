@@ -353,15 +353,16 @@ test("a full browser that cannot copy a game's earlier progress says why it kept
 for (const [action, stays] of [
   ["Remove", "the game, with the way to try again"],
   ["Play", "the player's place, instead of starting over it"],
+  ["Start over", "the player's place, and says why"],
 ] as const)
   test(`${action} on a game that the browser cannot read keeps ${stays}`, async (t) => {
     const cleanup = cleanupAfter(t);
     installLocalStorage(t);
     const engine = fakeEngine();
-    const id = testProjectId(`unread-${action.toLowerCase()}`);
+    const id = testProjectId(`unread-${action.toLowerCase().replace(" ", "-")}`);
     assert.equal(await saveAuthoredGame(id, savedProjectBody({})), true);
     const target = (await bindSavedProgressTarget(id))!;
-    if (action === "Play") cleanup.later(() => removeProjectWithProgress(target, []));
+    if (action !== "Remove") cleanup.later(() => removeProjectWithProgress(target, []));
     const place = JSON.stringify(autosaveFor(target, 4));
     localStorage.setItem(autosaveKey(target.locator), place);
     let unread: Error | undefined = new DOMException("Internal error.", "UnknownError");
@@ -371,7 +372,12 @@ for (const [action, stays] of [
     });
     const game = lib.savedGames.value.find((entry) => entry.projectId === id)!;
     lib.selectLibraryGame(game);
-    const act = () => (action === "Remove" ? lib.onClearSavedGame() : lib.onPlayLibraryGame(game));
+    const act = () =>
+      action === "Remove"
+        ? lib.onClearSavedGame()
+        : action === "Play"
+          ? lib.onPlayLibraryGame(game)
+          : lib.onStartLibraryGameOver(game);
 
     await act();
     assert.equal(
@@ -384,12 +390,43 @@ for (const [action, stays] of [
     assert.ok(records.has(id), "the game stays");
     assert.equal(localStorage.getItem(autosaveKey(target.locator)), place);
     assert.equal(engine.calls.bootAuthoredGame, 0);
+    assert.equal(engine.calls.startOver.length, 0);
 
     unread = undefined;
     await act();
     assert.equal(lib.libraryActionError.value, "");
-    assert.equal(records.has(id), action === "Play");
+    assert.equal(records.has(id), action !== "Remove");
     assert.equal(engine.calls.resumeFromRecord.length, action === "Play" ? 1 : 0);
+    assert.equal(engine.calls.startOver.length, action === "Start over" ? 1 : 0);
+  });
+
+for (const place of [true, false])
+  test(`Play ${place ? "from the player's place" : "from the beginning"} says so when the browser stops reading the game while its sound loads`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const engine = fakeEngine();
+    const id = testProjectId(`unread-later-${place}`);
+    assert.equal(await saveAuthoredGame(id, savedProjectBody({})), true);
+    const target = (await bindSavedProgressTarget(id))!;
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    if (place)
+      localStorage.setItem(autosaveKey(target.locator), JSON.stringify(autosaveFor(target, 4)));
+    let sound = false;
+    engine.api.resumeAudio = async () => void (sound = true);
+    const lib = createGameLibrary(engine.api, ai, createShellBridge(), {
+      bindSavedProgressTarget: (project) =>
+        sound
+          ? Promise.reject(new DOMException("Internal error.", "UnknownError"))
+          : bindSavedProgressTarget(project),
+    });
+    const game = lib.savedGames.value.find((entry) => entry.projectId === id)!;
+    await lib.onPlayLibraryGame(game, target);
+    assert.equal(
+      lib.libraryActionError.value,
+      "Browser storage could not read this game. Reload the page and try again.",
+    );
+    assert.equal(engine.calls.bootAuthoredGame + engine.calls.resumeFromRecord.length, 0);
+    assert.equal(lib.libraryActionBusy.value, false);
   });
 
 test("Remove still clears a saved copy that this version cannot read", async (t) => {
