@@ -220,7 +220,12 @@ npm run lane:reply -- --wait parser-fix "Address review finding 1 and rerun test
 # Stop a running lane's whole process tree:
 npm run lane:stop -- parser-fix
 npm run lane:status
+# How much of each provider's allowance is used, without a model call:
+npm run lane:quota
 ```
+
+Read `npm run lane:quota` before starting a lane, and about once an hour while lanes run. A Codex
+lane that starts on a used-up week spends paid credits, so ask the owner first.
 
 Presets: `sol-*` and `astra-*` run `codex exec -m gpt-6.2-sol|gpt-6.3-astra` with
 `service_tier="default"`, `project_doc_max_bytes=65536`, and `--json`; `--read-only` restricts
