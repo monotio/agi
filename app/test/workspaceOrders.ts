@@ -227,9 +227,9 @@ export async function createOrders() {
       const { editor, session, project: workspace, state } = open;
       const paused = workspace.editingPaused.value;
       const busy = editor.busy.value;
-      // What is made as a game closes lives on in browser storage, which must accept it.
-      const cornered = () => leaving.has(step.page) && refusing();
-      if (cornered() && step.do !== "leave") return;
+      // What the person makes as a game closes lives on in browser storage, which must accept it.
+      if (leaving.has(step.page) && refusing() && step.do !== "leave" && step.do !== "agent")
+        return;
       /** The person goes on although the notice asks for a download first. */
       const goOnPastNotice = () => {
         if (/Download your unsaved edits/.test(editor.save.value))
@@ -339,10 +339,10 @@ export async function createOrders() {
           return;
         }
         case "agent": {
-          if (paused || busy) return;
+          // The Agent applies its change when it is done, also while an Update runs.
+          if (paused) return;
           const answer = mark();
           start("Agent", async () => {
-            await editor.flush.value?.();
             const base = session.model.capture();
             const before = base.read(step.part)?.content;
             if (typeof before !== "string") return;
@@ -353,7 +353,7 @@ export async function createOrders() {
               origin: "agent",
               author: "agent",
             });
-            if (result.status === "committed" && !cornered())
+            if (result.status === "committed")
               made.get(project)!.set(answer, { mark: answer, key: step.part, by: "agent" });
           });
           return;
@@ -413,7 +413,7 @@ export async function createOrders() {
           const refused =
             refusing() ||
             /Could not save|Download your unsaved edits/.test(editor.save.value) ||
-            /Retry saving before closing/.test(editor.error.value);
+            /Retry saving before closing|Then press Retry here/.test(editor.error.value);
           const mine = reach(page, project);
           running.clear();
           leaving.delete(step.page);

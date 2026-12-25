@@ -65,6 +65,8 @@ abruptly. A browser leave warning is registered while edits are unsaved or savin
 hiding the page attempts a flush. Download unsaved edits reads current text,
 resource bytes and authoring metadata directly, including SOUND tempo, without
 compiling, saving or asking the worker. Download game contains accepted content.
+Exit, and every start that takes the open game's place, save the project once more right before its
+session closes; when that save is refused, the session stays open with the change.
 
 The journal carries accepted project captures whose storage acknowledgement could
 be interrupted. Recovery validates lifetime and base, then rebuilds the accepted

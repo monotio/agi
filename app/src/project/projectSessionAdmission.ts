@@ -1,6 +1,10 @@
 /** Live admission of accepted project edits into the running game. */
 import { parseGameTests } from "../../../src/agent/gameTestFormat.ts";
-import { projectDocumentId, type ProjectChange } from "../../../src/authoring/projectContent.ts";
+import {
+  projectDocumentId,
+  sameProjectContent,
+  type ProjectChange,
+} from "../../../src/authoring/projectContent.ts";
 import type { ProjectDocumentsCompile } from "../../../src/authoring/projectDocuments.ts";
 import {
   prepareProjectEdit,
@@ -12,10 +16,11 @@ import {
   type ProjectHistoryAction,
 } from "../../../src/authoring/projectHistory.ts";
 import type { ProjectCommitMetadata } from "../../../src/authoring/projectHistoryData.ts";
-import type {
-  ProjectModel,
-  ProjectProposal,
-  ProjectSnapshot,
+import {
+  StaleProposalError,
+  type ProjectModel,
+  type ProjectProposal,
+  type ProjectSnapshot,
 } from "../../../src/authoring/projectModel.ts";
 import { sameNonTestDocuments } from "../../../src/authoring/projectTestsMerge.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
@@ -540,9 +545,16 @@ export function createProjectSessionAdmission(input: {
       const drafts = reviewedRenumbering === undefined ? undefined : input.draftStore();
       const renumberDraftVersion = drafts?.editVersion();
       const beforeRenumber = drafts?.changes();
-      return schedule(() =>
-        apply({
-          proposal: input.model.propose(input.model.capture(), "Update game", changes),
+      const asked = input.model.capture();
+      return schedule(() => {
+        const base = input.model.capture();
+        // An edit written over a part that the Agent changed since would take that change out. An
+        // Update starts over by itself, and Change number shows this.
+        for (const { key } of changes)
+          if (!sameProjectContent(asked.read(key)?.content, base.read(key)?.content))
+            throw new StaleProposalError("This part changed. Open Change number again.");
+        return apply({
+          proposal: input.model.propose(base, "Update game", changes),
           metadata: { label: "Update game", origin: "logic", author: "creator", time: Date.now() },
           updateMode: restartRoom ? "reenter" : "update",
           launch,
@@ -550,8 +562,8 @@ export function createProjectSessionAdmission(input: {
           beforeRenumber,
           renumberDraftVersion,
           updatedDrafts: changes.map(({ key }) => key),
-        }),
-      );
+        });
+      });
     },
     restartWithChanges() {
       return schedule(() => activate("restart"));

@@ -71,6 +71,8 @@ export async function createWorkspacePage(
   async function open(projectId: ProjectId): Promise<OpenGame> {
     const stored = await modules.storage.loadAuthoredGameWithHistoryLifetime(projectId);
     if (!stored?.lifetime) throw new Error(`The game ${projectId} is gone.`);
+    // As in `takeOver`: the open game may have changed since the first save.
+    if (opened && !opened.state.staleTab) await opened.session.flush();
     if (!page.alive) throw new Error("This page is closed");
     opened?.close();
     const runToken = `run-${browser.random().toString(36).slice(2)}`;
@@ -168,7 +170,10 @@ export async function createWorkspacePage(
         editor,
         profile: () => PROFILES["2.936"],
         palette: computed(() => PC_APPEARANCE.palette),
-        updateHooks: { runSelectedLaunch: () => pause(browser.random() * 60) },
+        updateHooks: {
+          armRun: () => pause(browser.random() * 60),
+          runSelectedLaunch: () => pause(browser.random() * 60),
+        },
       }),
     )!;
     editor.actionRoom.value = 1;

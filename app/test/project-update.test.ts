@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { StaleProposalError } from "../../src/authoring/projectModel.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
@@ -86,6 +87,27 @@ test("an invalid part refuses the whole Update, preserving documents, game and h
   assert.equal(publishes(), 0);
   assert.equal(session.model.capture().documentId, before.documentId);
   assert.deepEqual(session.history.capture(), history);
+  session.dispose();
+});
+
+test("an Update waits behind an Agent change and never writes over the part it changed", async () => {
+  const { session } = opened("update-behind-agent", committed);
+  const base = session.model.capture();
+  const agent = session.submit({
+    proposal: session.model.propose(base, "Agent", [
+      { key: "logic:1", content: 'print("Agent"); return;' },
+    ]),
+    label: "AI: change",
+    origin: "agent",
+    author: "agent",
+  });
+  const same = session.update([{ key: "logic:1", content: 'print("Mine"); return;' }]);
+  const other = session.update([{ key: "notes", content: "Mine" }]);
+  await agent;
+  await assert.rejects(same, StaleProposalError);
+  await other;
+  assert.equal(session.model.capture().read("logic:1")?.content, 'print("Agent"); return;');
+  assert.equal(session.model.capture().read("notes")?.content, "Mine");
   session.dispose();
 });
 
