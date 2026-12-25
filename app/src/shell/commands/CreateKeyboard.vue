@@ -237,14 +237,27 @@ const onFocus = (event: FocusEvent): void => {
   if (target instanceof HTMLElement && zones.zoneFor(target) === "editor") agentOrigin = target;
   zones.track(target);
 };
+/** Create saves by itself, so the browser's Save page window would only offer the wrong file. */
+function keepPageWindowClosed(event: KeyboardEvent): void {
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "s"
+  )
+    event.preventDefault();
+}
 onMounted(() => {
   offDispatcher = props.registry.mount(window);
+  // After every other handler: a game may answer Ctrl+S itself.
+  window.addEventListener("keydown", keepPageWindowClosed);
   document.addEventListener("focusin", onFocus);
   zones.track(document.activeElement);
 });
 onScopeDispose(() => {
   offDispatcher?.();
   document.removeEventListener("focusin", onFocus);
+  window.removeEventListener("keydown", keepPageWindowClosed);
   offDefaults();
   offUpdateRestart();
   offHelp();

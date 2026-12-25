@@ -375,7 +375,7 @@ test("a new game downloads under its own name, with no note about its starting c
   await expect(inGame).toBeVisible();
   // The scan runs after the dialog opens: give a wrong note time to show.
   await observe(page, 20);
-  await expect(inGame.getByTestId("export-scan-incomplete")).toHaveCount(0);
+  await expect(inGame.getByTestId("export-work-in-progress")).toHaveCount(0);
   await inGame.getByTestId("download-cancel").click();
   await page.getByTestId("btn-exit").click();
   const card = savedGameCard(page, "Who? Me: the quest");
@@ -386,7 +386,7 @@ test("a new game downloads under its own name, with no note about its starting c
     await page.setViewportSize({ width, height });
     const dialog = await openGameDownload(page, card);
     await observe(page, 20);
-    await expect(dialog.getByTestId("export-scan-incomplete")).toHaveCount(0);
+    await expect(dialog.getByTestId("export-work-in-progress")).toHaveCount(0);
     await page.screenshot({
       animations: "disabled",
       scale: "css",

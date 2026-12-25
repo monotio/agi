@@ -197,7 +197,6 @@ const confirmRemove = ref(false);
 /** Download… asks which file. */
 const confirmDownload = ref(false);
 const cardUnbuiltExits = ref<UnbuiltRoomExit[]>([]);
-const cardScanStatus = ref<"pending" | "complete" | "incomplete" | "failed">("pending");
 let downloadScanSeq = 0;
 
 watch(confirmDownload, (opened) => {
@@ -205,22 +204,14 @@ watch(confirmDownload, (opened) => {
   if (!opened) return;
   libraryActionError.value = "";
   cardUnbuiltExits.value = [];
-  cardScanStatus.value = "pending";
+  // The download never waits for this check, and works without it.
   void import("../library/downloadExits.ts")
     .then(async ({ inspectDownloadExits }) => {
       const data = await loadAuthoredGame(game.projectId);
-      if (seq !== downloadScanSeq || !confirmDownload.value) return;
-      if (!data) {
-        cardScanStatus.value = "failed";
-        return;
-      }
-      const scan = inspectDownloadExits(data.files, data.library?.profile);
-      cardUnbuiltExits.value = [...scan.exits];
-      cardScanStatus.value = scan.status;
+      if (!data || seq !== downloadScanSeq || !confirmDownload.value) return;
+      cardUnbuiltExits.value = [...inspectDownloadExits(data.files, data.library?.profile).exits];
     })
-    .catch(() => {
-      if (seq === downloadScanSeq && confirmDownload.value) cardScanStatus.value = "failed";
-    });
+    .catch(() => undefined);
 });
 
 const card = useTemplateRef("card");
@@ -409,7 +400,6 @@ function openDetails(): void {
         :title
         :busy="exportBusy"
         :unbuilt-exits="cardUnbuiltExits"
-        :scan-status="cardScanStatus"
         :error="libraryActionError"
         @choose="(kind) => onExportLibraryGame(game, kind)"
         @closed="onDialogClosed"

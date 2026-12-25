@@ -1,6 +1,7 @@
 import { checkWordsAgentHandoff } from "./wordsAgentShared.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import type { Locator, Page } from "@playwright/test";
+import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import {
@@ -389,6 +390,24 @@ test("a word with many uses says how many and lists the lines when asked", async
   await expect.poll(() => row.getByRole("link").count()).toBeGreaterThanOrEqual(20);
   await row.getByRole("link").last().click();
   await expect(page.getByTestId("workspace-logic-editor").filter({ visible: true })).toBeVisible();
+});
+
+test("the status bar gives the sizes of the words and objects files", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  const files = createStarterProject("starter").files();
+  const status = page.locator(".workspace-status");
+  for (const [part, file] of [
+    ["words", "WORDS.TOK"],
+    ["inventory", "OBJECT"],
+  ] as const) {
+    await page.getByTestId(`part-${part}`).click();
+    await expect(status).toContainText(`${files.get(file)!.length} bytes · AGI 2.936`);
+  }
 });
 
 for (const [width, height] of [

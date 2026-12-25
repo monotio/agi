@@ -134,6 +134,35 @@ test("palette and quick open work from the keyboard @webkit-desktop", async ({ p
   await expect(input).toHaveValue("");
 });
 
+test("Save keys in Create keep the browser's Save page window closed @webkit-desktop", async ({
+  page,
+}) => {
+  await boot(page);
+  const modifier = await mod(page);
+  await page.evaluate(() => {
+    const kept: boolean[] = [];
+    Object.assign(window, { kept });
+    // Registered last, so it hears what every handler of the page decided.
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "s") kept.push(event.defaultPrevented);
+    });
+  });
+  const input = page.getByTestId("input-line");
+  await input.focus();
+  await page.keyboard.press(`${modifier}+s`);
+  await page.getByTestId("part-room:1:logic").click();
+  const editor = page.getByTestId("workspace-logic-editor").filter({ visible: true });
+  await editor.locator(".view-lines").click();
+  await page.keyboard.press(`${modifier}+s`);
+  await page.getByTestId("part-words").click();
+  await page.getByRole("textbox", { name: "Find a word", exact: true }).focus();
+  await page.keyboard.press(`${modifier}+s`);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { kept: boolean[] }).kept))
+    .toEqual([true, true, true]);
+  await expect(input).toHaveValue("");
+});
+
 test("Tab belongs to the game in Create too, and Shift+Tab leaves it @webkit-desktop", async ({
   page,
 }) => {
