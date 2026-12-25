@@ -108,9 +108,9 @@ export type LibraryProgress =
  * identity all equal. A body rebound to another epoch or a descriptor now
  * serving another revision is a different instance and answers false.
  */
-function bindsTarget(target: ProgressTarget | null, expected: ProgressTarget): boolean {
+function bindsTarget(target: ProgressTarget | null | undefined, expected: ProgressTarget): boolean {
   return (
-    target !== null &&
+    target != null &&
     target.locator === expected.locator &&
     target.identity.project === expected.identity.project &&
     target.identity.revision === expected.identity.revision
@@ -137,6 +137,13 @@ function sameRunningGame(before: BootedGame | null, now: BootedGame | null): boo
 /** The engine-reported profile, when it names a known interpreter. */
 function liveProfileToProfileId(profile: string | null): ProfileId | undefined {
   return profile !== null && Object.hasOwn(PROFILES, profile) ? (profile as ProfileId) : undefined;
+}
+
+/** Why the browser gave no answer about a stored game, in plain words. */
+function readFailure(error: unknown): string {
+  return error instanceof DOMException && !(error instanceof StorageFullError)
+    ? "Browser storage could not read this game. Reload the page and try again."
+    : String(error).replace(/^Error: /, "");
 }
 
 export function createGameLibrary(
@@ -185,11 +192,7 @@ export function createGameLibrary(
     } catch (error) {
       const unreadable = await listUnsupportedStoredProjects().catch(() => []);
       if (unreadable.some((entry) => entry.projectId === project)) return null;
-      if (selectionContext === context)
-        libraryActionError.value =
-          error instanceof DOMException && !(error instanceof StorageFullError)
-            ? "Browser storage could not read this game. Reload the page and try again."
-            : String(error).replace(/^Error: /, "");
+      if (selectionContext === context) libraryActionError.value = readFailure(error);
       return undefined;
     }
   }
@@ -942,7 +945,7 @@ export function createGameLibrary(
       // resolving a body recreated under another epoch means the caller's
       // proven target is dead, and this call must not boot the replacement.
       if (expected !== undefined) {
-        const live = await bindSaved(id).catch(() => null);
+        const live = await bindStored(id);
         if (context !== undefined && selectionContext !== context) return false;
         if (isCurrent !== undefined && !isCurrent()) return false;
         if (!bindsTarget(live, expected)) return false;
@@ -1191,7 +1194,7 @@ export function createGameLibrary(
       // live body so a same-id recreation in the wait can never resume the
       // dead incarnation's intent onto the replacement.
       if (expected !== undefined) {
-        const live = await bindSaved(selected).catch(() => null);
+        const live = await bindStored(selected);
         if (selectionContext !== context) return;
         if (isCurrent !== undefined && !isCurrent()) return;
         if (!bindsTarget(live, expected)) return;
@@ -1245,14 +1248,15 @@ export function createGameLibrary(
     selectLibraryGame(game);
     const selected = game.projectId;
     const context = selectionContext;
+    libraryActionError.value = "";
     await resumeAudio();
     if (selectionContext !== context) return;
     if (isCurrent !== undefined && !isCurrent()) return;
     // Re-bind at admission: only the live incarnation's own address may be
     // started over — a removed body's stale selection can never act on the
     // body recreated under its id.
-    const target = await bindSaved(selected).catch(() => null);
-    if (selectionContext !== context || target === null) return;
+    const target = await bindStored(selected);
+    if (selectionContext !== context || !target) return;
     if (isCurrent !== undefined && !isCurrent()) return;
     await startOver(target.locator, llmConfig());
   }
@@ -1724,7 +1728,7 @@ export function createGameLibrary(
           if (attempt === DOWNLOAD_ATTEMPTS) throw error;
         }
     } catch (error) {
-      message = `Download failed: ${String(error).replace(/^Error: /, "")}`;
+      message = `Download failed: ${readFailure(error)}`;
     } finally {
       // The dialog evaluates the result as soon as the download stops being busy.
       exportRefusal.value = message;
@@ -1758,12 +1762,12 @@ export function createGameLibrary(
       const liveBehindStorage = game?.behindStorage;
       const liveStale = state.staleTab;
       const notes: string[] = [...(exportResult?.notes ?? [])];
-      // The running game's position and interpreter belong to its own version.
+      // The running game's position, history and interpreter belong to its own version.
       const savedAhead = exportResult?.savedAhead === true;
+      const running = live && !savedAhead;
       if (
-        live &&
+        running &&
         project &&
-        !savedAhead &&
         !liveRemoved &&
         !liveBehindStorage &&
         !liveStale &&
@@ -1778,7 +1782,7 @@ export function createGameLibrary(
         // different owner, not fresher bytes.
         if (
           (liveRemoved !== true && exportResult.progressTarget !== liveTarget) ||
-          (!savedAhead && computeResourceRevision(exportResult.data.files) !== liveRevision)
+          (running && computeResourceRevision(exportResult.data.files) !== liveRevision)
         )
           throw new DownloadMovedError();
       }
@@ -1793,7 +1797,7 @@ export function createGameLibrary(
       let data = exportResult ? exportResult.data : (stored?.data ?? null);
       if (!data) throw new Error("No saved game is available.");
       if (live && game !== null) {
-        const exportProfile = savedAhead ? undefined : liveProfileToProfileId(liveProfile);
+        const exportProfile = running ? liveProfileToProfileId(liveProfile) : undefined;
         const library =
           data.library ??
           normalizeLibraryMetadata(undefined, {
@@ -1837,7 +1841,7 @@ export function createGameLibrary(
           ? undefined
           : (storedTarget ?? liveTarget)
         : (storedTarget ?? undefined);
-      if (live && project) await engine.drainHistoryCommits();
+      if (running && project) await engine.drainHistoryCommits();
       let recovery: Awaited<ReturnType<EngineApi["recoverHistory"]>> | null = null;
       const backupReader = project ? await import("../archive/historyBackup.ts") : null;
       let storedMetadataUnavailable = false;
@@ -1852,7 +1856,7 @@ export function createGameLibrary(
                       storedMetadataUnavailable = true;
                       throw cause;
                     }),
-            live
+            running
               ? async () => {
                   recovery = await engine.recoverHistory();
                   return recovery.batches;
@@ -1895,15 +1899,10 @@ export function createGameLibrary(
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
       // The runtime's actual interpreter choice is the override the archive
       // declares for reimport — independent of whether a checkpoint shipped.
-      const bootProfile = live && project && !savedAhead ? snapshot?.boot?.profile : undefined;
+      const bootProfile = running && project ? snapshot?.boot?.profile : undefined;
       if (data.library && bootProfile !== undefined && data.library.profile !== bootProfile)
         data = { ...data, library: { ...data.library, profile: bootProfile } };
-      if (savedAhead) {
-        if (progress && ownerTarget && !progress.autosave)
-          notes.push(
-            "Your play position is from before the last update, so this ZIP leaves it out.",
-          );
-      } else if (live && project && progress && snapshot?.boot?.image) {
+      if (running && project && progress && snapshot?.boot?.image) {
         const boot = snapshot.boot;
         // The checkpoint embeds the physical target's own identity — the
         // logical project and the full native revision — never a locator
@@ -1936,7 +1935,7 @@ export function createGameLibrary(
             "This play position could not be matched to the game. Keep this tab open and try downloading again.",
           );
         }
-      } else if (live && project) {
+      } else if (running && project) {
         notes.push(
           "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.",
         );
@@ -2064,6 +2063,10 @@ export function createGameLibrary(
       if (exportResult?.hasFailedDraftSave?.())
         downloadNotes.push(
           "Browser storage did not save your draft edits. Use Retry to save them in this browser.",
+        );
+      if (savedAhead && ownerTarget && progress && !progress.autosave)
+        downloadNotes.push(
+          "Your play position is from before the last update, so this ZIP leaves it out.",
         );
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
