@@ -331,6 +331,20 @@ test("unproved computed uses list their source lines before applying", () => {
   assert.equal(pic.computed.length, 1);
   assert.match(String(pic.documents["logic:1"]), /assignn\(v50, 2\)/);
 });
+test("a room that picks its picture by its own number names that line before it moves", () => {
+  const documents = {
+    "logic:2": "load.pic(v0);\nassignn(v50, 3);\nload.pic(v50);\nload.view.v(v60);\nreturn;",
+    "logic:3": "load.pic(v0); return;",
+    "picture:2": "end",
+    "picture:3": "end",
+  };
+  const room = prepareProjectRenumber({ documents, key: "logic:2", number: 7, profile });
+  assert.ok(room.ok);
+  assert.deepEqual(
+    room.computed.map(({ document, line, source }) => ({ document, line, source })),
+    [{ document: "logic:2", line: 1, source: "load.pic(v0);" }],
+  );
+});
 test("documents, reservations and references occupy targets; numbers stay in range", () => {
   for (const extra of [
     { "logic:7": "return;" },

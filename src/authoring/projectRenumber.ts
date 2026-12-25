@@ -169,7 +169,9 @@ export function prepareProjectRenumber(input: {
       );
       const edits = new Map<number, { end: number; text: string }>();
       for (const use of collectLogicResourceUses(expansion.prelude + source, input.profile)) {
-        if (use.kind !== kind) continue;
+        // v0 holds the room's own number, so a part that the room picks by it changes as well.
+        const own = key === input.key && kind === "logic" && use.variable === 0;
+        if (use.kind !== kind && !(own && use.number === undefined)) continue;
         if (use.number === undefined) {
           const start = Math.max(0, use.start - expansion.authoredStart);
           const line = source.slice(0, start).split("\n").length;

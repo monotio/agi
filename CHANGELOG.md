@@ -30,6 +30,8 @@ back every step, also the ones the Agent made.
   open message and the music stay as they are. The room starts again only when your
   change needs it. Going back to Play keeps your moment in the same way. **Update
   and restart room** is in the button's menu.
+- A room, picture, view or sound can take a new number while the game uses it. The
+  hero and everything that lies in a room follow it to its new number.
 - When a game stops on an error in Create, you stay in Create. A note names the
   LOGIC, the line and what was missing. In Play, Home says it in plain words.
 - Undo goes one step back and Redo the same step forward, also when the Agent made

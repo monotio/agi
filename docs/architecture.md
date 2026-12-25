@@ -623,6 +623,11 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   have met it. An imported game can list a part whose file is missing, and `+` takes the lowest number
   that shows no part. One Undo takes it back, and the forms avoid such numbers.
   `app/src/studio/workspace/useWorkspaceParts.ts`, `add`.
+- **A deleted room and a new LOGIC in one Update count as a new number.** A creator can meet it:
+  the hero, and what lies in the deleted room, move to the new LOGIC in the running game. The bytes
+  alone cannot tell the two apart, and Undo and the timeline hold nothing more. The project and its
+  starting places stay as written, and **Restart** begins afresh. `src/runtime/previewAdmission.ts`,
+  `renumberedRooms`.
 - **A line that a form adds also runs when the room jumps to its last label.** A creator meets it in
   a room that ends in `done: return;`: a new answer works even where the room skips its own. Before
   the label, a new door or thing would not work in a room that jumps there when nothing is typed. One
