@@ -294,6 +294,67 @@ for (const logic of [0, 1]) {
   });
 }
 
+const WINDOWS = {
+  "an item": ["showObj", "load.view(0);show.obj(0);"],
+  "the inventory": ["inventory", "status();"],
+  "the priority screen": ["showPri", "show.pri.screen();"],
+} as const;
+for (const [what, [kind, open]] of Object.entries(WINDOWS))
+  test(`Play keeps ${what} open for a change to another room`, (t) => {
+    const clock = { now: 0 };
+    const room = `if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();${open}}increment(v80);return;`;
+    const files = (other: string) =>
+      gameContainer([MOMENT[0]!, room, other], (c) => {
+        c.putResource("picture", 1, Uint8Array.of(0xff));
+        c.putResource(
+          "view",
+          0,
+          buildView({
+            loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }],
+            description: "A key",
+          }),
+        );
+        c.putFile("OBJECT", buildObjectFile([{ name: "key", startingRoom: 255 }]));
+      });
+    const { ctx, control } = workerHarness(files("return;"), () => clock.now);
+    t.after(() => ctx.fns.stopTimers());
+    const play = (polls: number) => {
+      for (let i = 0; i < polls; i++) {
+        clock.now += 50;
+        ctx.fns.hostTick();
+      }
+    };
+    play(3);
+    const shown = () => {
+      const { text, windowOverlay, visual } = ctx.run.engine!.getPresentation();
+      return [ctx.run.engine!.modalKind, text, windowOverlay, visual, ctx.run.engine!.vars[80]];
+    };
+    const before = structuredClone(shown());
+    assert.equal(before[0], kind);
+    enter(ctx);
+    const changed = files("assignn(v81,9);return;");
+    ctx.fns.onPlayHere({ type: "playHere", id: 2, room: 2, x: 0, y: 0, launch: {} });
+    const now = ctx.run.engine!;
+    assert.equal(
+      now.commitPreviewUpdate(now.preparePreviewUpdate({ files: changed.files })).status,
+      "committed",
+    );
+    onWorkerMessage(ctx, { type: "projectPlay", id: 3 });
+    const reply = control.findLast((m) => m.type === "projectPlayed");
+    assert.ok(reply?.type === "projectPlayed" && reply.ok, JSON.stringify(reply));
+    assert.equal(reply.restartedRoom, undefined);
+    assert.deepEqual(shown(), before);
+    assert.deepEqual(ctx.run.engine!.containerFiles, changed.files);
+    onWorkerMessage(ctx, { type: "dismissPrint" });
+    play(40);
+    assert.equal(ctx.run.engine!.modalKind, null);
+    assert.ok(ctx.run.engine!.vars[80]! > (before[4] as number), "the game continues");
+    onWorkerMessage(ctx, { type: "flush", id: 4 });
+    const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+    assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+    assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+  });
+
 test("Create entry refuses a pending host question before granting edits", (t) => {
   const { ctx, control } = workerHarness(gameContainer(['get.num("Number?",v80);return;']));
   t.after(() => ctx.fns.stopTimers());

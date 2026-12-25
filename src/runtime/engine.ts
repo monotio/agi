@@ -1504,10 +1504,15 @@ export class Engine {
    * honestly regardless. `messageWaiting` also admits a print/key wait: the
    * parked frames keep their old instructions until the pass finishes, and
    * host snapshots wait for that boundary before using the new resources.
+   * `anyWindow` admits every other window the player closes in the same way.
    */
   commitPreviewUpdate(
     plan: PreviewUpdatePlan,
-    admission?: { readonly sourceAuthorityChanged?: boolean; readonly messageWaiting?: boolean },
+    admission?: {
+      readonly sourceAuthorityChanged?: boolean;
+      readonly messageWaiting?: boolean;
+      readonly anyWindow?: boolean;
+    },
   ): PreviewUpdateResult {
     return this.commitPreparedPreview(plan, admission, false);
   }
@@ -1548,8 +1553,7 @@ export class Engine {
 
   private commitPreparedPreview(
     plan: PreviewUpdatePlan,
-    admission:
-      { readonly sourceAuthorityChanged?: boolean; readonly messageWaiting?: boolean } | undefined,
+    admission: Parameters<Engine["commitPreviewUpdate"]>[1],
     roomReentry: boolean,
     beforeEntry?: () => void,
   ): PreviewUpdateResult {
@@ -1601,7 +1605,10 @@ export class Engine {
       }
       return settle({ ...issued.terminal, patchGeneration: this.patchGen });
     }
-    if (!this.updateBoundary(roomReentry || admission?.messageWaiting === true))
+    if (
+      !this.updateBoundary(roomReentry || admission?.messageWaiting === true) &&
+      !(admission?.anyWindow === true && this.roomReentryWaiting(true))
+    )
       return result("deferred");
     if (issued.staged === null) {
       return settle(result("refused", "preview plan carries no staged candidate"));
@@ -1623,7 +1630,7 @@ export class Engine {
         return refuseUnbuilt();
       beforeEntry?.();
     }
-    if (!roomReentry && (this.roomReentryWaiting() || this.unendingPassWaiting()))
+    if (!roomReentry && (this.roomReentryWaiting(true) || this.unendingPassWaiting()))
       this.messageUpdatePending = true;
     this.commitStagedPreview(issued.staged);
     this.leaveChangedPass(issued.staged.changed);
@@ -1853,7 +1860,7 @@ export class Engine {
   private messageUpdatePending = false;
 
   /** A host room change can discard a message or have.key pass after validation. */
-  private roomReentryWaiting(): boolean {
+  private roomReentryWaiting(anyWindow = false): boolean {
     return (
       !this.terminated &&
       this.executionFault === null &&
@@ -1864,7 +1871,8 @@ export class Engine {
       this.persistentWindow === null &&
       this.saveDialogMode === null &&
       this.resumedSequence === null &&
-      ((this.modal?.kind === "print" && this.pendingInteraction === null) ||
+      (((anyWindow ? this.modal !== null : this.modal?.kind === "print") &&
+        this.pendingInteraction === null) ||
         (this.modal === null && this.pendingInteraction?.kind === "key"))
     );
   }

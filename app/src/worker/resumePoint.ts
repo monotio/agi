@@ -246,7 +246,7 @@ export function adoptResumePoint(
     if (edited && !restarted) {
       const taken = candidate.commitPreviewUpdate(
         candidate.preparePreviewUpdate({ files: containerFiles }, { refit: true }),
-        { messageWaiting: true },
+        { messageWaiting: true, anyWindow: true },
       );
       if (taken.status !== "committed") {
         const removed = removedPart(candidate, container);
