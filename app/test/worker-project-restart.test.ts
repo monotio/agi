@@ -1053,32 +1053,56 @@ test("an Update whose room stops at its first command has still updated the game
   }
 });
 
-for (const way of ["Update", "Update and restart", "Undo", "a change from the Agent"] as const)
+for (const way of [
+  "Update",
+  "Update and restart",
+  "a restart that names no room",
+  "Undo",
+  "a change from the Agent",
+  "a new number",
+] as const)
   test(`a game that stopped on an error starts its room again by itself when ${way} mends it`, async (t) => {
     const good = "if (isset(f5)) { increment(v83); } increment(v84); return;";
     const f = await fixture(
       `mended-by-${way.toLowerCase().replaceAll(" ", "-")}`,
-      { "logic:0": "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;", "logic:1": good },
+      {
+        "logic:0": "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;",
+        "logic:1": good,
+        "picture:5": "vis 1\nfill 1,1\nend\n",
+      },
       false,
       { progressMode: "create" },
     );
     const play = timed(t, f.ctx);
     try {
-      const bad = good.replace("increment(v84);", "random(77,77,v201); load.pic(v201);");
+      const bad = good.replace("increment(v83);", "random(77,77,v201); load.pic(v201);");
       assert.equal((await f.edit("logic:1", bad)).status, "committed");
       play();
       const stops = () => f.messages.filter((message) => message.type === "error").length;
       assert.equal(stops(), 1);
       assert.ok(f.ctx.run.cycle.stopped);
 
+      const picture = f.session.model.capture().read("picture:5")!.content;
       const result =
         way === "Undo"
           ? await f.session.undo()
           : way === "a change from the Agent"
             ? await f.edit("logic:1", good)
-            : await f.session.update([{ key: "logic:1", content: good }], way !== "Update", {
-                room: 1,
-              });
+            : way === "a new number"
+              ? await f.session.update(
+                  [
+                    { key: "picture:5", content: null },
+                    { key: "picture:77", content: picture },
+                  ],
+                  false,
+                  undefined,
+                  { key: "picture:5", number: 77 },
+                )
+              : await f.session.update(
+                  [{ key: "logic:1", content: good }],
+                  way !== "Update",
+                  way === "a restart that names no room" ? undefined : { room: 1 },
+                );
       assert.equal(result?.status, "committed");
       play();
       assert.equal(f.ctx.run.cycle.stopped, null);

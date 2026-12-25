@@ -302,7 +302,8 @@ admission and adds one History step. The worker compares two hidden arrivals in 
 (`app/src/worker/roomArrival.ts`), one on the new files and one that takes them after its first cycle.
 When both show, sound and set the same, the running game takes the files at its next message or
 completed cycle; otherwise, or when it cannot tell, the room starts again. Undo, Redo, Restore and
-an Agent change choose the same way. Every editor shares the same update and history owner.
+an Agent change choose the same way. Any change that goes into a game that stopped on an error starts
+its room again. Every editor shares the same update and history owner.
 
 **Where authority lives.** Each of these is a check in code:
 

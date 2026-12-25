@@ -715,31 +715,30 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         room,
       ) !== null;
     // An ordinary update goes in where the game stands when its room starts the same on the new
-    // files, and starts the room again when it does not. A question waits for its answer first,
-    // and a game that stopped has nothing to keep going.
+    // files, and starts the room again when it does not. A question waits for its answer first.
+    // A game that stopped has nothing to keep going: every change starts its room again.
     const image = {
       files: candidate.files,
       ...(candidate.profile === undefined ? {} : { profile: candidate.profile }),
     };
-    const stopped = ctx.run.cycle.stopped !== null;
+    const stopped = ctx.run.cycle.stopped !== null && ctx.run.projectAdmission === lane;
     const asked = engine.hostInteractionPending && !engine.awaitingKey;
     const keeping =
       ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
-    const startsAgain =
-      keeping !== null &&
-      (stopped
-        ? roomStays
-        : !(
-            engine.previewKeepsMoment(keeping) &&
-            (asked ||
-              engine.roomEntryPending ||
-              compareRoomStart(
-                engine,
-                candidate.files,
-                ctx.boot.selectedSoundDevice,
-                ctx.run.rng.word,
-              ) === "same")
-          ));
+    const startsAgain = stopped
+      ? roomStays && !launchMetadataOnly
+      : keeping !== null &&
+        !(
+          engine.previewKeepsMoment(keeping) &&
+          (asked ||
+            engine.roomEntryPending ||
+            compareRoomStart(
+              engine,
+              candidate.files,
+              ctx.boot.selectedSoundDevice,
+              ctx.run.rng.word,
+            ) === "same")
+        );
     /** Replace the run: the whole game, or the room of a launch, on the new files. */
     const replaceRunWith = (request: RoomLaunchRequest | null): string | null => {
       let replacement;
@@ -829,7 +828,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       });
       return null;
     };
-    // Undo and the Agent name no room, so a stopped game starts the one it is in.
+    // Undo, the Agent and Change number name no room, so a stopped game starts the one it is in.
     const launch =
       msg.launch ?? (stopped && startsAgain ? { room, beginning: room === 0 } : undefined);
     const launches = launch && (msg.mode === "reenter" || (startsAgain && !asked));
