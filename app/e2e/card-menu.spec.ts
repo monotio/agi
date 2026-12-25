@@ -19,6 +19,7 @@ import {
   waitForAutosaveAfter,
   waitForRoom,
 } from "./engineProbe.ts";
+import { openParts } from "./workspaceShared.ts";
 
 /**
  * The game card's play split button and ⋯ menu (S6). The primary button
@@ -121,10 +122,8 @@ test("an owned game without progress has one Play button and the flat ⋯ menu",
     "aria-checked",
     "true",
   );
-  const parts = page.getByTestId("parts-list");
-  if (page.viewportSize()!.width <= 600 && !(await parts.isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(parts).toBeVisible();
+  await expect(page.getByTestId("workspace-editor")).toBeVisible();
+  await openParts(page);
 });
 
 test("a person's own game shows its first room and Edit, which opens Create", async ({ page }) => {

@@ -635,6 +635,15 @@ export type WorkerInbound =
  * Worker → host control channel: request/response traffic and lifecycle
  * notices. Posted through sendControl; not suppressed while seeking.
  */
+/** Why the game stands still and waits for the page: it met what `message` says. */
+export interface GameStop {
+  readonly message: string;
+  /** It moved to this room, which has no LOGIC. */
+  readonly unbuiltRoom?: number;
+  /** In Create: it met an error, at this byte of this LOGIC when a command made it. */
+  readonly fault?: { readonly logic?: number; readonly pc?: number };
+}
+
 export type WorkerControl =
   | PreviewWorkerOutbound
   | { type: "missedSentence"; text: string; room: number; unknown: string }
@@ -653,8 +662,7 @@ export type WorkerControl =
       id: number | null;
       observation: ReplayObservation;
     }
-  /** `unbuiltRoom`: the game stopped because it moved to this room, which has no LOGIC. */
-  | { type: "error"; message: string; id?: number; unbuiltRoom?: number }
+  | ({ type: "error"; id?: number } & GameStop)
   | { type: "frames"; id: number; source: "history" | "recent"; frames: RingFrame[] }
   | { type: "engineState"; id: number; state: WorkerStateReport | null }
   | { type: "objects"; id: number; objects: ScreenObjectState[] }

@@ -240,7 +240,7 @@ function targetsOf(op: ViewEdit): number[] | undefined {
 /** Editing is blocked: read-only, or a view with no revision to save against. */
 const frozen = (): boolean => readOnly || draft.saved.value.revision === undefined;
 
-/** Say what an edit did: why it was refused, a split-off copy, feet that moved. */
+/** Say what an edit did: why it was refused, or feet that moved. */
 function report(outcome: ViewOutcome, feetFrom?: typeof currentCel.value): void {
   if (!outcome.ok) {
     say({ tone: "warn", text: outcome.refusal.message, detail: outcome.refusal.detail });
@@ -253,11 +253,6 @@ function report(outcome: ViewOutcome, feetFrom?: typeof currentCel.value): void 
   const after = draft.document.value.loops[loop.value]?.cels[cel.value];
   const moved = feetFrom && after ? feetWarning(feetFrom, after) : null;
   if (moved) say({ tone: "warn", text: moved });
-  else if (outcome.isolated.length > 0)
-    say({
-      tone: "ok",
-      text: `Loop ${outcome.isolated.join(", ")} is now a separate copy; the loop it mirrored kept its pixels.`,
-    });
   else if (notice.value?.tone === "warn") say(null);
 }
 

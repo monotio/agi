@@ -12,7 +12,6 @@ async function start(page: Page, width = 1440) {
   await page.getByTestId("local-create-submit").click();
   await waitForRoom(page, 1);
   await workspaceUpdated(page);
-  if (width === 390) await page.getByTestId("workspace-parts").click();
 }
 async function picture(page: Page) {
   await page.getByTestId("part-room:1:picture:1").click();

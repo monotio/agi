@@ -4,6 +4,7 @@ import { workspaceSaved } from "./engineProbe.ts";
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
+import { openParts } from "./workspaceShared.ts";
 
 async function workingDocument(page: Page, key: string): Promise<string> {
   return page.evaluate((key) => {
@@ -117,7 +118,6 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await start(page);
     const parts = page.getByTestId("parts-list");
-    if (!(await parts.isVisible())) await page.getByTestId("workspace-parts").click();
     await parts.getByRole("button", { name: "Add an object", exact: true }).click();
     const room = page.getByTestId("workspace-table-editor").getByRole("combobox").first();
     await expect(room.locator("option:checked")).toHaveText("Nowhere");
@@ -254,7 +254,7 @@ for (const [width, height] of [
     const table = page.getByTestId("workspace-table-editor");
     // OBJECTS opens for the first one, and is open already for the second.
     for (const [index, name] of ["lamp", "rope"].entries()) {
-      if (width === 390) await page.getByTestId("workspace-parts").click();
+      await openParts(page);
       await page.getByRole("button", { name: "Add an object", exact: true }).click();
       const field = table.getByRole("textbox").nth(index);
       await expect(field).toBeFocused();

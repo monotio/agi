@@ -15,7 +15,6 @@ async function openSound(page: Page, focus: boolean): Promise<Locator> {
     .fill("Sound grid gestures");
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
-  if (!focus) await page.getByTestId("workspace-parts").click();
   await expect(page.getByTestId("parts-list")).toBeVisible();
   await page.getByTestId("part-sound:1").click();
   if (focus) await page.getByTestId("workspace-focus").click();

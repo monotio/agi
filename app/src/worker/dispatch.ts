@@ -18,7 +18,7 @@ import { readHostRngState } from "../../../src/runtime/rng.ts";
 import { controllerDemand, ensureDebugController } from "./debugLoader.ts";
 import type { BootMessage, WorkerControl, WorkerInbound } from "./workerProtocol.ts";
 import { prepareCreateProgress, returnToPlay } from "./resumePoint.ts";
-import { interpreterFailed, UnbuiltRoomError } from "./unbuiltRoom.ts";
+import { interpreterFailed, UnbuiltRoomError } from "./gameStop.ts";
 
 /**
  * Replay the messages the gate held while the controller module loaded —

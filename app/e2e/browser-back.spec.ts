@@ -14,7 +14,7 @@ import {
 } from "./engineProbe.ts";
 import { DEADLINES } from "./deadlines.ts";
 import { expect, reviewShot, test } from "./test.ts";
-import { workspaceDocument } from "./workspaceShared.ts";
+import { openParts, workspaceDocument } from "./workspaceShared.ts";
 
 /**
  * The browser's Back in an open game goes Home once, saved as the arrow in the top bar saves it,
@@ -42,9 +42,8 @@ const mode = (page: Page, name: "Play" | "Create") =>
   page.getByRole("radio", { name, exact: true });
 const notes = (page: Page) => page.getByLabel("Game notes", { exact: true });
 
-/** On a phone the parts open from a button. */
 async function openNotes(page: Page): Promise<void> {
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
+  await openParts(page);
   await page.getByTestId("part-notes").click();
 }
 

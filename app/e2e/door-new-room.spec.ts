@@ -40,10 +40,7 @@ for (const [width, height] of [
     await waitForRoom(page, 1);
     await workspaceUpdated(page);
     expect(await hasDocument(page, "logic:2")).toBe(false);
-    if (width <= 600) {
-      await page.getByTestId("workspace-parts").click();
-      await page.getByTestId("part-room:1:picture:1").click();
-    } else await page.getByTestId("part-room:1:picture:1").click();
+    await page.getByTestId("part-room:1:picture:1").click();
     await clickContextAction(page, "room-action-door");
     const overlay = page.getByTestId("guided-placement");
     await expect(overlay).toBeVisible();

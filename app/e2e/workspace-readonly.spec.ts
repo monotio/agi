@@ -30,7 +30,6 @@ for (const size of [
       await page.getByTestId("local-create-kind-starter").click();
       await page.getByRole("button", { name: "Start building", exact: true }).click();
       await workspaceSaved(page);
-      if (size.width === 390) await page.getByTestId("workspace-parts").click();
       const part = {
         picture: "room:1:picture:1",
         view: "view:0",

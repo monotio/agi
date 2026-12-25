@@ -1030,11 +1030,6 @@ function onKey(event: KeyboardEvent): void {
 .state-row .part {
   padding-right: calc(var(--control-h-sm) + var(--space-1));
 }
-@media (pointer: coarse) {
-  .part {
-    min-height: var(--control-h-touch);
-  }
-}
 @media (hover: none) {
   .part-menu,
   .state-actions {
@@ -1150,6 +1145,11 @@ h2 {
   font: var(--text-sm) / var(--leading) var(--font-sans);
   text-align: left;
   cursor: pointer;
+}
+@media (pointer: coarse) {
+  .part {
+    min-height: var(--control-h-touch);
+  }
 }
 .part:hover {
   background: var(--surface-3);

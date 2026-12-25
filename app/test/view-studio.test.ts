@@ -82,7 +82,8 @@ describe("useViewDraft", () => {
       },
       "Pencil",
     );
-    assert.deepEqual(outcome, { ok: true, isolated: [1] });
+    assert.deepEqual(outcome, { ok: true });
+    assert.deepEqual(draft.isolated.value, [1]);
     const after = draft.document.value;
     assert.equal(after.loops[1]!.alias, null);
     assert.equal(at(celOf(after, 1), 4, 12), 4);
@@ -127,7 +128,8 @@ describe("useViewDraft", () => {
       },
       "Pencil",
     );
-    assert.deepEqual(outcome, { ok: true, isolated: [] });
+    assert.deepEqual(outcome, { ok: true });
+    assert.deepEqual(draft.isolated.value, []);
     const after = draft.document.value;
     assert.equal(after.loops[1]!.alias, 0, "the loops stay linked");
     assert.equal(at(celOf(after, 0), 2, 12), 4);
@@ -213,7 +215,8 @@ describe("useViewDraft", () => {
       { op: { type: "addCel", loop: 3, at: 4, from: { loop: 2, cel: 1 } }, targets: [3] },
       { op: { type: "deleteCel", loop: 2, cel: 1 }, targets: [2] },
     ] as const;
-    assert.deepEqual(draft.applyAll(move, "Move cel to loop"), { ok: true, isolated: [] });
+    assert.deepEqual(draft.applyAll(move, "Move cel to loop"), { ok: true });
+    assert.deepEqual(draft.isolated.value, []);
     const after = draft.document.value;
     assert.equal(after.loops[2]!.cels.length, 3);
     assert.equal(after.loops[3]!.cels.length, 5);

@@ -1,5 +1,6 @@
 import { expect, reviewShot, test } from "./test.ts";
 import { enterCreateMode, isolateStorage, waitForRoom, workspaceUpdated } from "./engineProbe.ts";
+import { openParts } from "./workspaceShared.ts";
 
 test("recovery dialogs leave the game its space when the last notice disappears @webkit-desktop @phone", async ({
   page,
@@ -84,9 +85,7 @@ for (const [width, height] of [
     await page.getByTestId("catalog-play-adventure-department").click();
     await waitForRoom(page, 1, { coldBoot: true });
     await enterCreateMode(page);
-    // The button knows before the list is drawn, while Create still opens.
-    const parts = page.getByTestId("workspace-parts");
-    if ((await parts.getAttribute("aria-pressed")) !== "true") await parts.click();
+    await openParts(page);
     await page.getByTestId("part-notes").click();
     await page.getByLabel("Game notes", { exact: true }).fill("my own copy");
     await workspaceUpdated(page);

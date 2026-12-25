@@ -182,6 +182,26 @@ export function useWorkspaceDebug(input: {
       if (error) editor.open("problems");
     },
   );
+  // An Update that starts a room says that it stopped before its LOGIC is the text on screen.
+  let located: unknown;
+  watch(
+    [engine.gameStop, editor.busy, snapshot],
+    async ([stop, busy]) => {
+      if (stop !== located) editor.stoppedLine.value = undefined;
+      const { logic, pc } = stop?.fault ?? {};
+      const image = snapshot.value?.lastAdmissibleBuild;
+      if (stop === located || busy || logic === undefined || pc === undefined || !image) return;
+      located = stop;
+      try {
+        const { imageLine } = await import("./workspaceDebug.ts");
+        if (engine.gameStop.value === stop)
+          editor.stoppedLine.value = imageLine(image, input.profile(), logic, pc);
+      } catch {
+        /* The notice names the LOGIC alone. */
+      }
+    },
+    { immediate: true },
+  );
   watch(
     editor.selected,
     (key) => {

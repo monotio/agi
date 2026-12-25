@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { isolateStorage, waitForRoom, workspaceUpdated, savePlayProgress } from "./engineProbe.ts";
+import { openParts } from "./workspaceShared.ts";
 
 export async function start(page: Page) {
   await isolateStorage(page);
@@ -45,7 +46,7 @@ export async function start(page: Page) {
   await savePlayProgress(page);
 }
 export async function open(page: Page, id: string) {
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
+  await openParts(page);
   await page.getByTestId(id).click();
 }
 /** The slider that shows the room's VIEWs over the picture, in the Views tab. */
