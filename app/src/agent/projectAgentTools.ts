@@ -74,7 +74,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "propose_changes",
     description: toolDescription(
       "propose_changes",
-      "Offer one complete replacement change set over the captured documents: each change writes one document's whole text (ordinary AGI source or JSON) or deletes it (content null). The host overlays the set onto the captured base and validates the ENTIRE resulting project with the real compiler and reference checks before issuing a reviewable draft proposal. A refused set returns document-scoped diagnostics and keeps the previously issued proposal. A successful call replaces this request's pending proposal, so gather every coordinated change (logic, words, bindings, inventory, world) into one call. Nothing is applied, saved or installed.",
+      "Offer one coordinated change set of complete document replacements or deletions. Include all affected references. Native resource tools and game notes are combined with these changes and the whole project is validated. The proposal waits for the creator's Apply; when changes apply automatically, valid game edits and new tests are admitted immediately as their own History commits. Edits or deletions of existing tests always require creator review. Later tools read the admitted project.",
     ),
     parameters: parameterDescriptions("propose_changes", {
       type: "object",
@@ -111,7 +111,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "withdraw_changes",
     description: toolDescription(
       "withdraw_changes",
-      "Discard this request's pending proposal so the reviewer is never offered it. Use when you conclude your own candidate should not be accepted, and give the `reason`.",
+      "Discard this request's pending proposal, so that it never reaches the creator. Use when you conclude your own candidate should not be accepted, and give the `reason`.",
     ),
     parameters: parameterDescriptions("withdraw_changes", {
       type: "object",
@@ -352,9 +352,9 @@ export function createProjectAgentDriver(
       return {
         success: true,
         message:
-          `Proposal issued for review: ${changes.map((c) => c.key).join(", ")}. ` +
+          `Proposal issued: ${changes.map((c) => c.key).join(", ")}. ` +
           "The complete resulting document set compiled and passed reference checks. " +
-          "Nothing is applied until the reviewer approves it." +
+          "It goes into the game when the task ends, or waits for the creator's Apply." +
           (replaced ? " This replaced the request's earlier pending proposal." : ""),
         details: {
           label,
@@ -385,7 +385,7 @@ export function createProjectAgentDriver(
     pending = null;
     return {
       success: true,
-      message: `Withdrew the pending proposal '${label}'. The reviewer will not be offered it.${reason ? ` Reason: ${reason}` : ""}`,
+      message: `Withdrew the pending proposal '${label}'.${reason ? ` Reason: ${reason}` : ""}`,
       details: { withdrawn: label, reason },
     };
   }

@@ -653,50 +653,21 @@ export interface UnbuiltRoomExit {
   readonly direct?: boolean;
 }
 
-export interface UnbuiltRoomExitScan {
-  readonly status: "complete" | "incomplete";
-  readonly exits: readonly UnbuiltRoomExit[];
-  readonly unresolvedCount: number;
-}
-
 /**
  * Scan compiled LOGIC resources for `new.room` / `new.room.v` transitions whose
- * destination LOGIC N is absent. Deduplicates by owning LOGIC + target and
- * preserves uncertainty when dynamic targets, unresolved calls, or decode
- * errors prevented a complete check.
+ * destination LOGIC N is absent, once for each owning LOGIC and target. A room
+ * number the scan cannot follow names no exit.
  */
 export function scanUnbuiltRoomExits(
   logics: ReadonlyMap<number, Uint8Array>,
   profile?: AgiProfile,
-  unreadableCount = 0,
-): UnbuiltRoomExitScan {
-  if (logics.size === 0) {
-    return {
-      status: unreadableCount > 0 ? "incomplete" : "complete",
-      exits: [],
-      unresolvedCount: unreadableCount,
-    };
-  }
+): UnbuiltRoomExit[] {
   const flow = createRoomFlow(logics, profile, { admission: true });
-  let unresolvedCount = unreadableCount;
-  // Detect decode failures directly: createRoomFlow maps failed decodes to [].
-  for (const [num, bytes] of logics) {
-    if (bytes.length > 0 && (flow.instructions.get(num)?.length ?? 0) === 0) {
-      try {
-        decodeLogicInsns(bytes, profile ? { profile } : undefined);
-      } catch {
-        unresolvedCount++;
-      }
-    }
-  }
   const seen = new Map<string, UnbuiltRoomExit>();
   for (const root of logics.keys()) {
-    const scanned = flow.scan(root);
-    if (scanned.variableTarget || scanned.unresolvedCall) unresolvedCount++;
-    for (const use of scanned.resourceUses) {
+    for (const use of flow.scan(root).resourceUses) {
       if (use.kind !== "logic" || (use.command !== "new.room" && use.command !== "new.room.v"))
         continue;
-      if (use.unknown) unresolvedCount++;
       const direct = use.command === "new.room";
       for (const to of use.targets) {
         if (to <= 0 || logics.has(to)) continue;
@@ -708,10 +679,5 @@ export function scanUnbuiltRoomExits(
       }
     }
   }
-  const exits = [...seen.values()].sort((a, b) => a.to - b.to || a.from - b.from);
-  return {
-    status: unresolvedCount > 0 ? "incomplete" : "complete",
-    exits,
-    unresolvedCount,
-  };
+  return [...seen.values()].sort((a, b) => a.to - b.to || a.from - b.from);
 }

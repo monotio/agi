@@ -1048,6 +1048,69 @@ test("Create with AI stops when another tab removes its key", async ({ page, con
   expect(requests).toBe(1);
 });
 
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+])
+  test(`a new game that stopped, or reached its budget, goes on with another model at ${size.width}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(size);
+    await isolateStorage(page);
+    await page.goto("/");
+    await configureAi(page, {
+      provider: "openai",
+      key: "test-openai-key-for-1a2B",
+      model: "gpt-6.2-sol",
+      budget: 1,
+    });
+    const models: string[] = [];
+    await page.route("**/api/openai/v1/responses", async (route) => {
+      const { model } = route.request().postDataJSON() as { model: string };
+      const request = models.push(model);
+      if (request !== 2) return; // The reply is still on its way.
+      await route.fulfill(
+        providerReply("openai", {
+          id: "over-budget",
+          // More than one budget of $1, and less than the two that Continue makes of it.
+          usage: { input_tokens: 0, output_tokens: 30_000 },
+          output: [
+            {
+              type: "function_call",
+              call_id: "words",
+              name: "write_words",
+              arguments: JSON.stringify({ words: [{ word: "lamp", id: 20 }] }),
+            },
+          ],
+        }),
+      );
+    });
+    await page.goto("/#create-adventure");
+    await page.getByTestId("local-create-kind-ai").click();
+    await page.getByTestId("template-custom").click();
+    await page.getByRole("textbox", { name: "Your idea" }).fill("Find a blue lantern.");
+    await page.getByTestId("boot-game").click();
+    await expect.poll(() => models.length).toBe(1);
+
+    const reason = page.getByTestId("agent-pause-reason");
+    const chooseModel = async (model: string) => {
+      await page.getByTestId("agent-pause-settings").click();
+      const dialog = page.getByTestId("ai-settings-dialog");
+      await dialog.getByTestId("model-select").selectOption(model);
+      await dialog.getByTestId("ai-settings-save").click();
+      await expect(dialog).toBeHidden();
+      await page.getByTestId("agent-continue").click();
+    };
+    await page.getByTestId("agent-stop").click();
+    await expect(reason).toContainText("Stopped");
+    await page.screenshot({ path: testInfo.outputPath(`new-game-stopped-${size.width}.png`) });
+    await chooseModel("gpt-6.3-astra");
+    await expect(reason).toContainText("Budget reached");
+    await page.screenshot({ path: testInfo.outputPath(`new-game-budget-${size.width}.png`) });
+    await chooseModel("gpt-6.2-sol");
+    await expect.poll(() => models).toEqual(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-sol"]);
+  });
+
 test("a task whose key is removed waits for the next key", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await isolateStorage(page);

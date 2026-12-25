@@ -205,11 +205,11 @@ watch(confirmDownload, (opened) => {
   libraryActionError.value = "";
   cardUnbuiltExits.value = [];
   // The download never waits for this check, and works without it.
-  void import("../library/downloadExits.ts")
-    .then(async ({ inspectDownloadExits }) => {
+  void import("../world/unbuiltExits.ts")
+    .then(async ({ findUnbuiltExitsInFiles }) => {
       const data = await loadAuthoredGame(game.projectId);
       if (!data || seq !== downloadScanSeq || !confirmDownload.value) return;
-      cardUnbuiltExits.value = [...inspectDownloadExits(data.files, data.library?.profile).exits];
+      cardUnbuiltExits.value = findUnbuiltExitsInFiles(data.files, data.library?.profile);
     })
     .catch(() => undefined);
 });

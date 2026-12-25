@@ -2290,29 +2290,11 @@ export interface GuidedConnectDoorInput {
   readonly label?: string;
   /** Rule id; defaults to `door-<destination>` (suffixed if taken). */
   readonly id?: string;
-  /** A mirrored doorway in the destination, leading back. */
-  readonly returnDoor?: {
-    readonly box: RuleBox;
-    readonly label?: string;
-    readonly id?: string;
-    /** Where ego stands back in this room after returning; defaults to the room's own spawn. */
-    readonly arrival?: { readonly x: number; readonly y: number };
-  };
   /**
    * Where ego stands in the destination after walking through. A destination without a hero gets
    * one there, wearing `view`.
    */
   readonly arrival?: { readonly x: number; readonly y: number; readonly view?: number };
-}
-
-function doorRuleLines(id: string, labelText: string, box: RuleBox, destination: number): string[] {
-  return [
-    `// @rule ${id} ${JSON.stringify(labelText)} exit`,
-    `if (posn(o0, ${box.x1}, ${box.y1}, ${box.x2}, ${box.y2})) {`,
-    `  new.room(${destination});`,
-    `}`,
-    `// @end`,
-  ];
 }
 
 export function prepareGuidedConnectDoor(
@@ -2390,7 +2372,6 @@ export function prepareGuidedConnectDoor(
   }
 
   const srcSetup = recognizeEgoSetup(src.room);
-  const srcStart = srcSetup.ok ? spotOf(srcSetup.setup.position) : null;
 
   const srcId = input.id ?? freeRuleId(srcScan.rules, `door-${input.destination}`);
   if (srcId === null || !RULE_ID.test(srcId))
@@ -2418,8 +2399,13 @@ export function prepareGuidedConnectDoor(
   const texts = new Map<string, string>();
   const srcEdits: TextEdit[] = [];
 
-  const ruleLines = doorRuleLines(srcId, srcLabel, box, input.destination);
-  const inserted = insertBeforeFinalReturn(src.room, ruleLines);
+  const inserted = insertBeforeFinalReturn(src.room, [
+    `// @rule ${srcId} ${JSON.stringify(srcLabel)} exit`,
+    `if (posn(o0, ${box.x1}, ${box.y1}, ${box.x2}, ${box.y2})) {`,
+    `  new.room(${input.destination});`,
+    `}`,
+    `// @end`,
+  ]);
   srcEdits.push(inserted);
   // The hero whom the room's start or another door puts in the new one comes in beside it.
   const placed = srcSetup.ok ? everyStatement(srcSetup.setup.init.then) : [];
@@ -2433,18 +2419,10 @@ export function prepareGuidedConnectDoor(
   }
 
   const world: World = JSON.parse(JSON.stringify(env.world)) as World;
-  const ensureRoomMeta = (num: number) => {
-    let entry = world.rooms[String(num)];
-    if (!entry) {
-      entry = { title: roomTitle(env, num, src), description: "", exits: {} };
-      world.rooms[String(num)] = entry;
-    } else if (entry.title === `Room ${num}`) {
-      const better = roomTitle(env, num, src);
-      if (better !== `Room ${num}`) entry.title = better;
-    }
-    return entry;
-  };
-  ensureRoomMeta(input.room).exits[srcId] = input.destination;
+  const title = roomTitle(env, input.room, src);
+  const entry = (world.rooms[String(input.room)] ??= { title, description: "", exits: {} });
+  if (entry.title === `Room ${input.room}`) entry.title = title;
+  entry.exits[srcId] = input.destination;
 
   // An explicit point, or the destination's own start.
   if (
@@ -2460,80 +2438,19 @@ export function prepareGuidedConnectDoor(
   const asked = input.arrival ?? destStart;
   const arrival =
     dest.ok && asked ? besideDoors(env, dest.room, asked, undefined, input.arrival?.view) : asked;
-  const writes = input.returnDoor !== undefined || input.arrival !== undefined;
-  if (writes || arrival !== asked) {
+  if (input.arrival !== undefined || arrival !== asked) {
     if (!dest.ok) return dest;
-    const destScan = scanRules(dest.source);
-    if (writes && destScan.blocker)
+    const { blocker } = scanRules(dest.source);
+    if (input.arrival !== undefined && blocker)
       return refuse(
         kind,
         label,
         "custom-code",
-        `The destination's rule annotations are broken (${destScan.blocker}); edit the source first.`,
+        `The destination's rule annotations are broken (${blocker}); edit the source first.`,
         dest.key,
       );
 
     const edits: TextEdit[] = [];
-    if (input.returnDoor !== undefined) {
-      const ret = input.returnDoor;
-      if (!boxValid(ret.box))
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          "The return doorway box needs x1<=x2 within 0..159 and y1<=y2 within 0..167.",
-        );
-      for (const stmt of dest.room.program) {
-        const door = doorExitOf(stmt);
-        if (
-          door &&
-          door.destination === input.room &&
-          door.box.x1 === ret.box.x1 &&
-          door.box.y1 === ret.box.y1 &&
-          door.box.x2 === ret.box.x2 &&
-          door.box.y2 === ret.box.y2
-        )
-          return refuse(
-            kind,
-            label,
-            "conflict",
-            `That doorway back to room ${input.room} already exists.`,
-            dest.key,
-            {
-              start: lineOf(dest.source, stmt.tok.start - dest.room.base),
-              end: lineOf(dest.source, stmt.end - dest.room.base),
-            },
-          );
-      }
-      const retId = ret.id ?? freeRuleId(destScan.rules, `door-${input.room}`);
-      if (retId === null || !RULE_ID.test(retId))
-        return refuse(
-          kind,
-          label,
-          "occupied",
-          "No free rule id is available for the return doorway.",
-          dest.key,
-        );
-      if (destScan.rules.some((rule) => rule.id === retId))
-        return refuse(kind, label, "occupied", `Rule id '${retId}' is already used.`, dest.key);
-      const retLabel = (ret.label ?? `To room ${input.room}`).trim() || `To room ${input.room}`;
-      if (retLabel.length > 80 || /[\n"]/.test(retLabel))
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          "Door labels must be one line of up to 80 characters.",
-        );
-
-      const retLines = doorRuleLines(retId, retLabel, ret.box, input.room);
-      const retInsert = insertBeforeFinalReturn(dest.room, retLines);
-      edits.push(retInsert);
-      ensureRoomMeta(input.destination).exits[retId] = input.room;
-    }
-
-    // The arrival must not stand inside the return doorway. The override also
-    // stops ego's carried direction, so walking momentum cannot drift ego
-    // back into a doorway after landing.
     const newEgo =
       input.arrival?.view !== undefined &&
       destSetup.ok &&
@@ -2544,27 +2461,8 @@ export function prepareGuidedConnectDoor(
       edits.push(...placed);
     }
     const mustLand =
-      input.returnDoor !== undefined ||
       arrival !== asked ||
       (!newEgo && (arrival?.x !== destStart?.x || arrival?.y !== destStart?.y));
-    if (input.returnDoor !== undefined) {
-      if (arrival === null)
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          "Give an arrival point, or let the destination recognize its own entry position first.",
-          dest.key,
-        );
-      if (insideBox(arrival.x, arrival.y, input.returnDoor.box))
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          `Arrival (${arrival.x},${arrival.y}) stands inside the return doorway; ego would loop straight back.`,
-          dest.key,
-        );
-    }
     if (mustLand && arrival !== null) {
       if (!destSetup.ok)
         return refuse(
@@ -2574,7 +2472,8 @@ export function prepareGuidedConnectDoor(
           `Studio cannot safely change the destination room's starting lines because ${destSetup.problem}. Place the arrival point in the room's LOGIC by hand.`,
           dest.key,
         );
-      // Only arrivals *from this source room* land at the override point.
+      // Only arrivals *from this source room* land at the override point. It also stops ego's
+      // carried direction, so walking on cannot take ego back into a doorway after landing.
       const guard = insertAtThenEnd(dest.room, destSetup.setup.init, [
         `if (equaln(${systemOperand("variable", 1, env.bindings)}, ${input.room})) {`,
         `  position(o0, ${arrival.x}, ${arrival.y});`,
@@ -2582,7 +2481,7 @@ export function prepareGuidedConnectDoor(
         `}`,
       ]);
       if (guard !== "shared-line") edits.push(guard);
-      else if (writes)
+      else if (input.arrival !== undefined)
         return refuse(
           kind,
           label,
@@ -2590,75 +2489,6 @@ export function prepareGuidedConnectDoor(
           "Studio cannot safely change the destination room's starting lines. Place the arrival point in the room's LOGIC by hand.",
           dest.key,
         );
-    } else if (input.arrival !== undefined && !destSetup.ok) {
-      return refuse(
-        kind,
-        label,
-        "custom-code",
-        `Studio cannot safely change the destination room's starting lines because ${destSetup.problem}. Place the arrival point in the room's LOGIC by hand.`,
-        dest.key,
-      );
-    }
-
-    // The reciprocal landing: ego stepping back through the mirror doorway
-    // arrives in *this* room — outside its doorway, standing still.
-    if (input.returnDoor !== undefined) {
-      const ret = input.returnDoor;
-      const landing = ret.arrival ?? srcStart;
-      if (landing !== null && (!intIn(landing.x, 0, 159) || !intIn(landing.y, 0, 167)))
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          "The return landing needs x 0..159 and y 0..167.",
-          src.key,
-        );
-      if (landing === null)
-        return refuse(
-          kind,
-          label,
-          "invalid-input",
-          `Give returnDoor.arrival, or let room ${input.room} recognize its own entry position first.`,
-          src.key,
-        );
-      for (const stmt of src.room.program) {
-        const door = doorExitOf(stmt);
-        if (door && insideBox(landing.x, landing.y, door.box))
-          return refuse(
-            kind,
-            label,
-            "conflict",
-            `Return landing (${landing.x},${landing.y}) stands inside a doorway to room ${door.destination}; ego would loop straight through.`,
-            src.key,
-            {
-              start: lineOf(src.source, stmt.tok.start - src.room.base),
-              end: lineOf(src.source, stmt.end - src.room.base),
-            },
-          );
-      }
-      if (!srcSetup.ok)
-        return refuse(
-          kind,
-          label,
-          "custom-code",
-          `Studio cannot safely change this room's starting lines because ${srcSetup.problem}. Place the return landing in the room's LOGIC by hand.`,
-          src.key,
-        );
-      const landingGuard = insertAtThenEnd(src.room, srcSetup.setup.init, [
-        `if (equaln(${systemOperand("variable", 1, env.bindings)}, ${input.destination})) {`,
-        `  position(o0, ${landing.x}, ${landing.y});`,
-        `  assignn(${systemOperand("variable", 6, env.bindings)}, 0);`,
-        `}`,
-      ]);
-      if (landingGuard === "shared-line")
-        return refuse(
-          kind,
-          label,
-          "custom-code",
-          "Studio cannot safely change this room's starting lines. Place the return landing in the room's LOGIC by hand.",
-          src.key,
-        );
-      srcEdits.push(landingGuard);
     }
 
     if (edits.length > 0) {

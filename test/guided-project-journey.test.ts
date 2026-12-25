@@ -94,14 +94,21 @@ test("a novice's guided chain produces a playable two-room game", () => {
   assert.ok(added.affectedKeys.includes("logic:2"));
   assert.ok(added.affectedKeys.includes("picture:2"));
 
-  // 3. Doors in both directions; arriving from room 1 stands ego at (100,140).
+  // 3. Doors in both directions; the hero comes in at (100,140), and back at (100,120).
   mustPrepare(
     prepareGuidedConnectDoor(ctx, {
       room: 1,
       destination: 2,
       box: { x1: 70, y1: 150, x2: 120, y2: 167 },
-      returnDoor: { box: { x1: 90, y1: 150, x2: 110, y2: 167 } },
       arrival: { x: 100, y: 140 },
+    }),
+  ).apply();
+  mustPrepare(
+    prepareGuidedConnectDoor(ctx, {
+      room: 2,
+      destination: 1,
+      box: { x1: 90, y1: 150, x2: 110, y2: 167 },
+      arrival: { x: 100, y: 120 },
     }),
   ).apply();
 
@@ -188,11 +195,11 @@ test("a novice's guided chain produces a playable two-room game", () => {
   assert.equal(ego().x, 100);
   assert.equal(ego().y, 140, "the coordinated arrival spawn, not the room's own");
 
-  // Walk south again in room 2: the mirrored doorway returns to room 1.
+  // Walk south again in room 2: the door back leads to room 1.
   host.keys.push(ARROW_DOWN);
   tickUntil(() => engine.readState().room === 1, 200, "the return doorway");
   assert.equal(ego().x, 100);
-  assert.equal(ego().y, 130, "room 1's own spawn, no arrival override from boot");
-  for (let i = 0; i < 10; i++) engine.tick();
+  assert.equal(ego().y, 120, "the arrival spot of the door back, not the room's own");
+  for (let i = 0; i < 60; i++) engine.tick();
   assert.equal(engine.readState().room, 1, "the arrival point does not retrigger the door");
 });
