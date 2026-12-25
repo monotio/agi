@@ -2003,7 +2003,7 @@ function egoEdits(
         indent.trim() === "" ? insertLinesEdit(source, lineStart, indent, lines) : "shared-line";
     } else insertion = insertAtThenEnd(room, setup.init, lines);
     const legs = insertBeforeFinalReturn(room, EGO_LEGS);
-    if (insertion === "shared-line" || legs === "shared-line")
+    if (insertion === "shared-line")
       return refuse(
         kind,
         label,
@@ -2261,14 +2261,6 @@ export function prepareGuidedRespondToCommand(
   const said = `said(${retained.map((word) => quoteLogicString(word)).join(", ")})`;
   const handlerLines = [`if (${said}) {`, `  print(${quoteLogicString(response)});`, `}`];
   const inserted = insertBeforeFinalReturn(room, handlerLines);
-  if (inserted === "shared-line" || inserted === null)
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      key,
-    );
   const result = spliceText(source, [inserted]);
   changes.push({ key, content: result.text });
   previews.set(key, [{ start: inserted.start, end: inserted.start + inserted.text.length }]);
@@ -2417,14 +2409,6 @@ export function prepareGuidedConnectDoor(
 
   const ruleLines = doorRuleLines(srcId, srcLabel, box, input.destination);
   const inserted = insertBeforeFinalReturn(src.room, ruleLines);
-  if (inserted === "shared-line" || inserted === null)
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      src.key,
-    );
   srcEdits.push(inserted);
   // The hero whom the room's start or another door puts in the new one comes in beside it.
   const placed = srcSetup.ok ? everyStatement(srcSetup.setup.init.then) : [];
@@ -2532,14 +2516,6 @@ export function prepareGuidedConnectDoor(
 
       const retLines = doorRuleLines(retId, retLabel, ret.box, input.room);
       const retInsert = insertBeforeFinalReturn(dest.room, retLines);
-      if (retInsert === "shared-line" || retInsert === null)
-        return refuse(
-          kind,
-          label,
-          "custom-code",
-          "The destination's closing `return;` does not stand on its own line; edit the source first.",
-          dest.key,
-        );
       edits.push(retInsert);
       ensureRoomMeta(input.destination).exits[retId] = input.room;
     }
@@ -3004,14 +2980,6 @@ export function prepareGuidedPlaySound(
     `}`,
   ];
   const completionEdit = insertBeforeFinalReturn(room, completion);
-  if (completionEdit === "shared-line" || completionEdit === null)
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      key,
-    );
   edits.push(completionEdit);
 
   const result = spliceText(source, edits);
@@ -3231,14 +3199,6 @@ export function prepareGuidedItem(ctx: GuidedContext, input: GuidedItemInput): G
     `  }`,
     `}`,
   ]);
-  if (inserted === "shared-line")
-    return refuse(
-      kind,
-      label,
-      "custom-code",
-      "The room's closing `return;` does not stand on its own line; edit the source first.",
-      key,
-    );
   const result = spliceText(source, [inserted]);
   const changes: GuidedChange[] = [{ key, content: result.text }];
   if (!lying)

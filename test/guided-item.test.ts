@@ -151,6 +151,14 @@ if (said("get", "key")) {
   assert.equal(type("take key"), "You see no key here.", "take means the same as get");
 });
 
+test("a thing works in a room that jumps to a label on its closing line", () => {
+  const ctx = workspace();
+  const room = ctx.draft.capture().read("logic:1")!.content as string;
+  write(ctx, "logic:1", `${room}goto done;\ndone: return;\n`);
+  add(ctx, prepareGuidedItem(ctx, KEY));
+  assert.equal(play(ctx).type("get key"), "You take the key.");
+});
+
 test("two things in a room keep apart, and one high up stays where it was put", () => {
   const ctx = workspace();
   add(ctx, prepareGuidedItem(ctx, KEY));

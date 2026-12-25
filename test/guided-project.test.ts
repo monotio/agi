@@ -75,6 +75,12 @@ function bindNames(
   );
 }
 
+function twoRooms() {
+  const ws = workspace("starter");
+  mustPrepare(prepareGuidedAddRoom(ws.ctx, { egoView: "hero_view" })).apply();
+  return ws;
+}
+
 describe("guided add room", () => {
   test("allocates the lowest free ids and prepares an ordinary room without touching the draft", () => {
     const { ctx, draft } = workspace("blank");
@@ -460,6 +466,48 @@ describe("guided respond to command", () => {
     assert.match(room, /said\("sing"\)/);
   });
 
+  test("new lines go before the closing return, whatever stands on its line", () => {
+    for (const [before, rest] of [
+      ["", "return;\n"],
+      ["  ", "return; // The end\n"],
+      ["set(f60); ", "return;"],
+      ["set(f60); /* Bye */ ", "return; // The end\n"],
+      ["/* Two\n   lines */ ", "return;\n"],
+      ["done: ", "return;\n"],
+      ['#message 9 "Bye" ', "return;\n"],
+    ] as const) {
+      const { ctx, draft } = twoRooms();
+      const rooms = ["logic:1", "logic:2"].map((key) => {
+        const body = `${docText(draft, key)}// My own note\n`;
+        draft.edit(key, body + before + rest, draft.capture().version(key));
+        return { key, body };
+      });
+      const own = before.trim() === "";
+      const written = (op: PreparedGuidedOperation, key: string, first: string, last: string) => {
+        const source = op.changes.find((change) => change.key === key)!.content as string;
+        const body = rooms.find((room) => room.key === key)!.body;
+        const at = source.indexOf(first);
+        assert.equal(source.slice(0, at), own ? body : `${body}${before}\n`);
+        assert.equal(
+          source.slice(source.lastIndexOf(last) + last.length),
+          (own ? before : "") + rest,
+        );
+      };
+      const reply = prepareGuidedRespondToCommand(ctx, {
+        room: 1,
+        command: "wave",
+        response: "You wave.",
+      });
+      written(mustPrepare(reply), "logic:1", 'if (said("wave"))', 'print("You wave.");\n}\n');
+      const door = prepareGuidedConnectDoor(ctx, {
+        room: 2,
+        destination: 1,
+        box: { x1: 70, y1: 150, x2: 90, y2: 167 },
+      });
+      written(mustPrepare(door), "logic:2", "// @rule door-1", "// @end\n");
+    }
+  });
+
   test("refuses an existing command unless replacement is explicit", () => {
     const { ctx } = workspace("starter");
     const op = prepareGuidedRespondToCommand(ctx, {
@@ -580,12 +628,6 @@ describe("guided respond to command", () => {
 });
 
 describe("guided connect door", () => {
-  function twoRooms() {
-    const ws = workspace("starter");
-    mustPrepare(prepareGuidedAddRoom(ws.ctx, { egoView: "hero_view" })).apply();
-    return ws;
-  }
-
   test("writes an annotated posn/new.room exit and a mirrored return with arrival", () => {
     const { ctx, draft } = twoRooms();
     const op = mustPrepare(
