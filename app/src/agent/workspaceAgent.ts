@@ -486,6 +486,7 @@ export function borrowWorkspaceAgent(options: Options) {
   owned.set(session, { agent, options: own });
   return agent;
 }
+const LEFT_ERRORS = "This change left errors. Check Problems, or choose Undo this.";
 export function createWorkspaceAgent(options: Options) {
   const session = options.session;
   const store = session.chats();
@@ -586,6 +587,8 @@ export function createWorkspaceAgent(options: Options) {
   } | null = null;
   const reviewOutcomes = new Map<string, string>();
   let error = "";
+  /** The first error that the last applied change left, for the model to repair. */
+  let leftError = "";
   /** Plain sentences about parts of the game that cannot be read or are missing. */
   let notice: readonly string[] = [];
   /** What Discard left behind, until the next task or chat. */
@@ -928,7 +931,8 @@ export function createWorkspaceAgent(options: Options) {
             continue;
           throw error;
         }
-        if (!["committed", "unchanged", "restartRequired"].includes(result.status))
+        // A change that leaves errors is in the project all the same, so its message keeps Undo.
+        if (!["committed", "unchanged", "restartRequired", "diagnostics"].includes(result.status))
           throw new Error("The changes could not be applied. Check Problems and revise them.");
         const own = session.history
           .capture()
@@ -940,7 +944,7 @@ export function createWorkspaceAgent(options: Options) {
           );
         ownedCommit = own?.id;
         ownedParent = own?.parent ?? undefined;
-        if (gameChanged)
+        if (gameChanged && result.status !== "diagnostics")
           taskRuntime?.advanceRevision?.(
             current.lastAdmissibleBuild!.identity.revision,
             admittedRevision,
@@ -979,6 +983,8 @@ export function createWorkspaceAgent(options: Options) {
       delete chat.pendingReview;
       reviews.delete(approving.chatId);
       if (review === approving) review = null;
+      leftError = result.diagnostics.find((entry) => entry.severity === "error")?.message ?? "";
+      if (leftError) error = LEFT_ERRORS;
       notify();
       await save();
       return commit;
@@ -2095,7 +2101,7 @@ export function createWorkspaceAgent(options: Options) {
                     ? "Proposal retained for review: the project changed during this task."
                     : review
                       ? "Changes ready for creator review."
-                      : "Changes applied as one History commit. Read current documents before further changes.",
+                      : `Changes applied as one History commit. Read current documents before further changes. ${leftError}`.trim(),
                 };
               }
             } catch (cause) {
@@ -2715,6 +2721,7 @@ export function createWorkspaceAgent(options: Options) {
           : "This change needs a fresh room. Return to the room and retry.",
       );
     }
+    if (error === LEFT_ERRORS) error = "";
     action(chat, direction === "undo" ? "undo" : "restore", {
       messageId,
       checkpoint: to.id,

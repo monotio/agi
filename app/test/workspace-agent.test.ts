@@ -4154,6 +4154,36 @@ for (const [kind, { parts = {}, context = "", steps }] of Object.entries<{
     again.session.dispose();
   });
 
+test("a change that leaves an error goes in, says so, and has its Undo beside the message", async () => {
+  const { session } = fixture(undefined, false);
+  await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Mine", [
+      { key: "logic:0", content: 'if (said("look")) { new.room.v(v40); } return;' },
+      { key: "logic:1", content: "return;" },
+    ]),
+    label: "Mine",
+    origin: "logic",
+    author: "creator",
+  });
+  const before = session.model.capture().documents();
+  useAutoApply().setEnabled(true);
+  const { agent, results } = scriptedAgent(session, [
+    change("Remove the room", [{ key: "logic:1", content: null }]),
+    finishWith(),
+  ]);
+  await agent.send("Remove the room");
+  assert.equal(agent.pending(), null, JSON.stringify(results));
+  assert.equal(session.model.capture().read("logic:1"), undefined);
+  const message = agent.current().messages.find((entry) => entry.commit)!.id;
+  assert.equal(agent.reviewOutcome(message), "Applied automatically");
+  assert.equal(agent.error, "This change left errors. Check Problems, or choose Undo this.");
+  assert.match(String(results[0]!.message), /Changes applied .* computed room jump in LOGIC 0/);
+  await agent.undoMessage(message);
+  assert.deepEqual(session.model.capture().documents(), before);
+  assert.equal(agent.error, "");
+  session.dispose();
+});
+
 test("a change waits for Apply when the creator changed the game while the Agent worked", async () => {
   const { session } = fixture();
   const mine = 'print("Mine"); return;';
