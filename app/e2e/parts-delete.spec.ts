@@ -203,7 +203,7 @@ for (const [width, height] of [
       expect(await draftDocument(page, "tests")).toBe(tests);
       expect(await draftDocument(page, "logic:1")).toBe(before);
     });
-    test(`two deletions undo one at a time, and Undo brings a deletion back after Update and a reload${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    test(`two deletions undo one at a time, and Undo brings a deletion back after a reload, with or without an Update${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
       await start(page);
@@ -246,6 +246,18 @@ for (const [width, height] of [
       await expect(page.getByTestId("part-room:2")).toBeVisible();
       expect(await draftDocument(page, "world")).toBe(world);
       expect(await runningWorkspaceDocument(page, "logic:2")).toBe("return;");
+      await workspaceSaved(page);
+      await remove(page, "part-room:2", true);
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await workspaceSaved(page);
+      await page.reload();
+      await expect(page.getByTestId("workspace-undo")).toBeEnabled();
+      await parts(page);
+      await expect(page.getByTestId("part-room:3")).toBeVisible();
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await page.getByTestId("workspace-undo").click();
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
+      expect(await draftDocument(page, "world")).toBe(world);
     });
     test(`a room or a used part asks first when it holds edits that a reload would lose${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,

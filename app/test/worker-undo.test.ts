@@ -13,8 +13,10 @@ import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { createContainer } from "../../src/container/container.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
+import { PROFILES } from "../../src/runtime/profile.ts";
 import { createMainProjectAdmission } from "../src/engine/mainProjectAdmission.ts";
 import { saveAuthoredGame } from "../src/project/gameStorage.ts";
+import { preparePartDraftRemoval } from "../src/project/projectPartDrafts.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -286,6 +288,52 @@ test("after a reopen Undo takes back the edits that wait before any version of t
   const changed = documents();
   await assert.rejects(session.undo("logic:1"), /Choose which LOGIC 1 to keep first/);
   assert.deepEqual(documents(), changed);
+});
+
+test("a deleted room comes back whole with one Undo, also after a reopen before Update", async (t) => {
+  const projectId = await newSavedGame("reopen-deletion");
+  let session = await openSavedGame(t, projectId);
+  const submit = (label: string, changes: readonly ProjectChange[]) =>
+    session.submit({
+      proposal: session.model.propose(session.model.capture(), label, changes),
+      origin: "logic",
+      label,
+      author: "creator",
+    });
+  const spot = { title: "Lake", description: "", exits: {}, x: 40, y: 80 };
+  const launches = { "2": { entries: [{ id: "shore", name: "At the shore" }] } };
+  await submit("Lake", [
+    { key: "logic:2", content: "return;" },
+    {
+      key: "world",
+      content: JSON.stringify({ rooms: { "2": spot }, facts: {}, quests: {}, launches }),
+    },
+  ]);
+  const roomTest = { name: "Swim", room: 2, steps: [] };
+  const tests = JSON.stringify({ format: "monotio.agi.tests.v2", tests: [roomTest] });
+  await submit("Tests", [{ key: "tests", content: tests }]);
+  const game = session.model.capture().documents();
+  const removal = preparePartDraftRemoval(
+    session.workingSnapshot(),
+    "logic:2",
+    PROFILES["2.936"],
+    2,
+  );
+  session.drafts().stageTransaction(removal.changes);
+  await session.drafts().flush();
+  await session.flush();
+  session.dispose();
+
+  session = await openSavedGame(t, projectId);
+  const shown = () => session.workingSnapshot().documents();
+  assert.equal(shown()["logic:2"], undefined);
+  assert.doesNotMatch(`${shown()["world"]}${shown()["tests"]}`, /Lake|shore|Swim/);
+  assert.equal((await session.undo("problems"))?.status, "draft");
+  assert.deepEqual(shown(), game);
+  assert.deepEqual(session.model.capture().documents(), game);
+  assert.equal(session.drafts().status().canUndo, false, "one Undo took all of it back");
+  assert.equal((await session.redo())?.status, "draft");
+  assert.equal(shown()["logic:2"], undefined);
 });
 
 /**
