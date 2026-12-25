@@ -68,8 +68,8 @@ if (said("west")) { new.room(1); }
 if (said("north")) { new.room(3); }
 return;`;
 
-/** A reply that makes room 2 and finishes. */
-export function roomReply(id: string) {
+/** A reply that makes room 2, does what `also` names, and finishes. */
+export function roomReply(id: string, also: { name: string; arguments: string }[] = []) {
   return providerReply("openai", {
     id,
     usage: { input_tokens: 0, output_tokens: 0 },
@@ -86,6 +86,11 @@ export function roomReply(id: string) {
         name: "write_logic",
         arguments: JSON.stringify({ room: 2, source: room }),
       },
+      ...also.map((call, index) => ({
+        type: "function_call" as const,
+        call_id: `${id}-also-${index}`,
+        ...call,
+      })),
       {
         type: "function_call",
         call_id: `${id}-finish`,
@@ -103,14 +108,18 @@ export async function walkEast(page: Page) {
   await input.press("Enter");
 }
 
-/** From now on the running game does not hand over its files to this page, until `answer`. */
+/** From now on the running game leaves this page's questions about its files open, until `answer`. */
 export async function loseFileReads(page: Page) {
   await page.evaluate(() => {
     const post = Worker.prototype.postMessage;
     const silent = window as unknown as { answersReads?: boolean };
     Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
       const message = args[0] as { type?: string } | undefined;
-      if (silent.answersReads || message?.type !== "exportFiles") Reflect.apply(post, this, args);
+      if (
+        silent.answersReads ||
+        !["exportFiles", "previewUpdateStatus"].includes(message?.type ?? "")
+      )
+        Reflect.apply(post, this, args);
     };
   });
   return {
