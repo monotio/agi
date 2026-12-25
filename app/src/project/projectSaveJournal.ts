@@ -33,26 +33,26 @@ function readEntries(storage: Storage, key: string): JournalEntry[] {
   return decodeProjectSaveJournal(raw);
 }
 
+/** A newer app wrote these pending edits. They stay as they are. */
+export class UnsupportedJournalError extends Error {
+  override name = "ProjectJournalDecodeError";
+}
+
 /** Read the same envelope from browser storage or a pending-edits download. */
 export function decodeProjectSaveJournal(raw: string): JournalEntry[] {
   try {
     const journal = JSON.parse(raw) as { version: number; entries: unknown };
     if (journal.version !== 1 && journal.version !== 2)
-      throw new Error("This pending project write version is not supported.");
+      throw new UnsupportedJournalError("This pending project write version is not supported.");
     const entries = decodeJournalValue(journal.entries) as JournalEntry[];
     if (!Array.isArray(entries)) throw new Error("Invalid pending project writes.");
     return entries;
   } catch (cause) {
-    if (cause instanceof DOMException) throw cause;
+    if (cause instanceof DOMException || cause instanceof UnsupportedJournalError) throw cause;
     const message = cause instanceof Error ? cause.message : String(cause);
-    throw Object.assign(
-      new Error(
-        /version.*not supported/.test(message)
-          ? message
-          : `Invalid pending project write: ${message}`,
-      ),
-      { name: "ProjectJournalDecodeError" },
-    );
+    throw Object.assign(new Error(`Invalid pending project write: ${message}`), {
+      name: "ProjectJournalDecodeError",
+    });
   }
 }
 const PREFIX = "monotio_agi.project-writes.";

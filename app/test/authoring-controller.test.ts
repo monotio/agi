@@ -2760,7 +2760,7 @@ for (const fork of ["before the opening ends", "during the Save"] as const) {
       await project.flush();
       assert.notEqual(game.projectId, projectId, "the first chat save made the player's copy");
     }
-    engineState.reject(new Error("worker query state timed out"));
+    engineState.reject(new WorkerQueryTimeoutError(1, "state"));
     await opening;
     assert.equal(powerUp.error, "The game did not answer. Reopen the Agent to try again.");
     await applying;

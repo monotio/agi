@@ -8,7 +8,7 @@ import { PROFILES } from "../../../src/runtime/profile.ts";
 import { ProjectDraft } from "../../../src/authoring/projectDraft.ts";
 import { captureAgentWorkspace } from "../../../src/authoring/projectAgentCandidate.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
-import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
+import { StaleProposalError, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import { forkAgentState } from "./sessionState.ts";
@@ -116,8 +116,7 @@ export async function submitAgentState(input: {
           : { chatId: input.chatId, messageId: input.messageId! }),
       });
     } catch (error) {
-      if (attempt === 0 && error instanceof Error && error.message === "Project changes are stale.")
-        continue;
+      if (attempt === 0 && error instanceof StaleProposalError) continue;
       throw error;
     }
   }

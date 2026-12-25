@@ -1554,6 +1554,11 @@ export class Engine {
       issued.terminal = null;
       return outcome;
     };
+    const refuseUnbuilt = (): PreviewUpdateResult =>
+      settle({
+        ...result("refused", "The current room needs a LOGIC to re-enter."),
+        unbuiltRoom: this.vars[V_ROOM]!,
+      });
     if (this.previewSerial !== issued.generation) {
       return settle(
         result("refused", "preview plan is stale: the installed image changed after preparation"),
@@ -1572,7 +1577,7 @@ export class Engine {
       }
       if (issued.terminal.status === "unchanged" && roomReentry) {
         if (this.container.getResource("logic", this.vars[V_ROOM]!) === null)
-          return settle(result("refused", "The current room needs a LOGIC to re-enter."));
+          return refuseUnbuilt();
         beforeEntry?.();
         this.reenterRoom();
         return settle(result("committed"));
@@ -1598,7 +1603,7 @@ export class Engine {
       });
     if (roomReentry) {
       if (issued.staged.container.getResource("logic", this.vars[V_ROOM]!) === null)
-        return settle(result("refused", "The current room needs a LOGIC to re-enter."));
+        return refuseUnbuilt();
       beforeEntry?.();
     }
     if (!roomReentry && (this.roomReentryWaiting() || this.unendingPassWaiting()))

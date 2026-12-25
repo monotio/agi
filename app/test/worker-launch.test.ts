@@ -213,6 +213,17 @@ test("an invalid Launch refuses before changing the engine, history or host", (t
   assert.equal(presentation.length, count);
 });
 
+test("a Launch into a room without LOGIC names the room it needs", (t) => {
+  const { ctx, control } = workerHarness(game());
+  t.after(() => ctx.fns.stopTimers());
+  ctx.fns.tickEngine();
+  ctx.fns.onPlayHere({ type: "playHere", id: 2, room: 9, x: 0, y: 0, launch: {} });
+  const reply = control.findLast((m) => m.type === "playedHere");
+  assert.ok(reply?.type === "playedHere" && !reply.ok);
+  assert.equal(reply.reason, "Room 9 needs a LOGIC to enter.");
+  assert.equal(reply.unbuiltRoom, 9);
+});
+
 test("Launch validates its room and options before creating an entry", (t) => {
   const { ctx, presentation } = workerHarness(game());
   t.after(() => ctx.fns.stopTimers());

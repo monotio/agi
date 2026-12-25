@@ -614,7 +614,8 @@ test("no-key, preparation and plain file intake never touch the provider @webkit
         await intake_mod.decodeCreativeImage(new Blob([png], { type: "image/png" }));
         intakeReason = "ok";
       } catch (error) {
-        intakeReason = error instanceof intake_mod.CreativeImageError ? error.reason : "foreign";
+        intakeReason =
+          error instanceof intake_mod.CreativeImageIntakeError ? error.reason : "foreign";
       }
       return { refused, intakeReason };
     },

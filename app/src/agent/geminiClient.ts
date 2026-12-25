@@ -32,6 +32,7 @@ import type {
 } from "./llmTypes.ts";
 import {
   LlmRefusalError,
+  LlmLengthError,
   LlmResponseError,
   cacheHitShare,
   classifyGeminiHttpError,
@@ -198,6 +199,9 @@ export function createGeminiConversation(
               cause: error,
             });
           if (isAbortError(error, signal)) throw error;
+          // The service may charge for a request whose answer never came.
+          usageIncomplete = true;
+          run?.markUsageIncomplete();
           if (attempt < maxRetries) {
             await sleepWithAbort(retryDelayMs(null, attempt), signal);
             continue;
@@ -409,7 +413,7 @@ export function createGeminiConversation(
       const reason =
         "The provider response reached its output limit before completion. Partial tool arguments were not executed.";
       closePending(reason);
-      throw new LlmResponseError(reason, usage, telemetry);
+      throw new LlmLengthError(reason, usage, telemetry);
     }
 
     if (result.finishReason && result.finishReason !== "STOP") {
