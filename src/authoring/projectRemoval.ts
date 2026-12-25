@@ -15,7 +15,8 @@ import { numberedLabel, type NumberedLabelContext } from "../logic/numberedLabel
  * calling service.
  */
 import { pruneWorldLaunches, type WorldLaunches } from "./launches.ts";
-import { createRoomFlow, VAR_WRITES } from "../agent/roomFlow.ts";
+import { createRoomFlow } from "../agent/roomFlow.ts";
+import { VAR_WRITES } from "../logic/opcodes.ts";
 import { openContainer } from "../container/container.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 import { validateAuthoringState, type AuthoringState } from "./authoringState.ts";

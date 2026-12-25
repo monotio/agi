@@ -6,11 +6,12 @@
  */
 import { assembleLogic, AssemblerError, logicMistakes } from "./assembler.ts";
 import { commandReference } from "./commandReference.ts";
-import { readableSignature } from "./opcodes.ts";
+import { readableSignature, VAR_WRITES } from "./opcodes.ts";
 import { quoteLogicString } from "./quote.ts";
 import {
   analyzeLogicSyntax,
   commentsBetween,
+  MAX_DIAGNOSTICS,
   mistake,
   scanLogicTokens,
   type Token,
@@ -55,6 +56,7 @@ export function createLogicLanguageSnapshot(input: {
   let warnings: readonly ReturnType<typeof mistake>[] = [];
   try {
     ({ payload, diagnostics: warnings } = assembleLogic(source, { profile, dictionary, builtins }));
+    warnings = [...warnings, ...misreadings()];
   } catch (error) {
     if (!(error instanceof AssemblerError)) throw error;
     mistakes = logicMistakes(syntax, { profile, dictionary });
@@ -65,6 +67,28 @@ export function createLogicLanguageSnapshot(input: {
     ...mistakes.map((entry) => ({ ...entry, severity: "error" as const })),
     ...warnings.map((entry) => ({ ...entry, severity: "warning" as const })),
   ];
+
+  /** Lines that build, and do something else than they seem to say. */
+  function misreadings(): ReturnType<typeof mistake>[] {
+    const found: AssemblerError[] = [];
+    const variables = new Map(
+      operands.flatMap(({ kind, name, start, num }) =>
+        kind === "v" && !name ? [[start, num] as const] : [],
+      ),
+    );
+    for (const token of syntax.tokens) {
+      const { start, end } = token;
+      const num = token.type === "number" ? variables.get(start) : undefined;
+      if (num !== undefined) {
+        const { call } = contextAt(start);
+        if (!call || VAR_WRITES[call.name]?.includes(call.parameter)) continue;
+        const text = `v${num}`;
+        const message = `${call.name} reads a variable here. ${num} means ${text}.`;
+        found.push(new AssemblerError(message, token, { fix: { start, end, text } }));
+      }
+    }
+    return found.slice(0, MAX_DIAGNOSTICS).map(mistake);
+  }
 
   function checkOffset(offset: number): void {
     if (!Number.isInteger(offset) || offset < 0 || offset > source.length)

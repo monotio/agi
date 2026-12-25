@@ -1,5 +1,6 @@
 import { openContainer } from "../../../src/container/container.ts";
 import { decodeLogicInsns } from "../../../src/logic/disassembler.ts";
+import { VAR_WRITES } from "../../../src/logic/opcodes.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import type { Engine } from "../../../src/runtime/engine.ts";
 
@@ -56,10 +57,7 @@ export async function createRoomResourceUses(
   profile: AgiProfile,
   work?: { instructions: number },
 ): Promise<(key: string) => readonly string[]> {
-  const [{ resourceReferenceOperand }, { VAR_WRITES }] = await Promise.all([
-    import("../../../src/logic/commandReference.ts"),
-    import("../../../src/agent/roomFlow.ts"),
-  ]);
+  const { resourceReferenceOperand } = await import("../../../src/logic/commandReference.ts");
   const container = openContainer(files, { profile });
   const decoded = new Map<
     number,

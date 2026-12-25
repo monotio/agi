@@ -435,3 +435,38 @@ test("a language client shows dividing by zero as a warning", () => {
     [[2, "Line 1: Dividing by zero gives 0 here. Original interpreters may do something else."]],
   );
 });
+
+test("a plain number where a command reads a variable gets a hint, and stays legal", () => {
+  const warnings = (source: string) =>
+    editor(source).diagnostics.map(({ severity, message, start, end }) => [
+      severity,
+      message,
+      source.slice(start, end),
+    ]);
+  const source = "animate.obj(o3);\ncycle.time(o3, 5);";
+  assert.deepEqual(warnings(source), [
+    ["warning", "Line 2: cycle.time reads a variable here. 5 means v5.", "5"],
+  ]);
+  const [fix] = editor(source).quickFixes();
+  assert.equal(fix!.title, "Change to v5");
+  const fixed = apply(source, fix!.edits[0]!);
+  assert.equal(fixed, "animate.obj(o3);\ncycle.time(o3, v5);");
+  assert.deepEqual(
+    assembleLogic(fixed, { dictionary }).payload,
+    assembleLogic(source, { dictionary }).payload,
+  );
+  assert.deepEqual(warnings("if (greatern(5, 3)) { load.pic(v30); }"), [
+    ["warning", "Line 1: greatern reads a variable here. 5 means v5.", "5"],
+  ]);
+  // A number that is a value, a place for a result, or a name of the creator's own.
+  for (const plain of [
+    "cycle.time(o3, v5);",
+    "assignn(v30, 5);",
+    "assignn(30, 5);",
+    "random(1, 6, 30);",
+    "v30 = 5;",
+    "if (v30 == 5) { set(f30); }",
+    "#define pace 5\ncycle.time(o3, pace);",
+  ])
+    assert.deepEqual(warnings(plain), [], plain);
+});

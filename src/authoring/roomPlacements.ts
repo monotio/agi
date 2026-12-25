@@ -6,7 +6,7 @@ import {
   spliceText,
   type ParsedRoom,
 } from "./guidedSource.ts";
-import { VAR_WRITES } from "../agent/roomFlow.ts";
+import { VAR_WRITES } from "../logic/opcodes.ts";
 import type { Ref, Stmt, TestExpr } from "../logic/syntax.ts";
 
 /** One place the room may draw a figure, when the entry offers more than one. */

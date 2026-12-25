@@ -11,7 +11,8 @@
  * through call/call.v is shared — its transitions are recorded but never
  * attributed to the logic's own number. In-degree is not reachability.
  */
-import { createRoomFlow, VAR_WRITES } from "./roomFlow.ts";
+import { VAR_WRITES } from "../logic/opcodes.ts";
+import { createRoomFlow } from "./roomFlow.ts";
 import { decodeLogicInsns } from "../logic/disassembler.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 
