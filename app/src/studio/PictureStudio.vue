@@ -301,13 +301,15 @@ const ruleSession = computed<RuleSession | null>(() => {
   for (const [word, id] of walk.words) state.sources.words.set(word, id);
   return state;
 });
+/** The room's LOGIC with its unsaved edits. Typing in another tab asks no work of this one. */
+const roomSource = computed<string | undefined>((last) => (active ? currentRoomSource?.() : last));
 const logic = useRoomLogicDraft({
   base: () =>
     walk?.logicSource !== undefined && walk.logicBytes
       ? { source: walk.logicSource, bytes: walk.logicBytes }
       : null,
   session: () => ruleSession.value,
-  currentSource: () => currentRoomSource?.(),
+  currentSource: () => roomSource.value,
 });
 /** Doors that follow picture art: Group and Ungroup keep them following. */
 const followingDoors = computed(() =>
@@ -318,16 +320,24 @@ const followingDoors = computed(() =>
 /** The art a door follows, by name: an item, or a member inside a group. */
 const followLabel = (id: string): string =>
   followedItem(draft.document.value, id)?.label ?? labelOf(id);
-/** The picture as last kept: door boxes are stored in its frame. */
-const savedDocument = computed(() => parsePictureDocument(draft.saved.value.source).document);
-watch([draft.source, draft.gesturing], ([source, gesturing]) => {
+/** The room's LOGIC after an edit of art that doors follow, or undefined when it stays as it is. */
+function followedLogic(before: string): string | undefined {
+  if (before === draft.source.value || followingDoors.value.length === 0) return undefined;
+  const followed = logic.forCommit(parsePictureDocument(before).document, draft.document.value);
+  const text = followed.ok ? followed.stayed[0] : followed.error;
+  if (text !== undefined) editing.say({ tone: "warn", text });
+  return followed.ok && followed.source !== logic.source.value ? followed.source : undefined;
+}
+watch([draft.source, draft.gesturing], ([source, gesturing], [before]) => {
   if (readOnly || gesturing) return;
   // Receiving native bytes resets an untouched draft; it is not a drawing edit.
   // The Undo of a recolour can bring the saved text back, and that must reach the queue.
   if (!draft.edited.value) return;
   // The saved source can still match an Undo while a newer write is pending.
   localPictureSource = source;
-  emit("edit", source);
+  const room = followedLogic(before);
+  if (walk && room !== undefined) emit("room-edit", walk.room, room, logic.reserved.value, source);
+  else emit("edit", source);
   lesson.check({
     kind: "picture",
     num: pictureNumber,
@@ -339,17 +349,9 @@ watch([draft.source, draft.gesturing], ([source, gesturing]) => {
 /** Editing is blocked while the picture is view only (no revision to write to). */
 const frozen = (): boolean => readOnly || draft.saved.value.revision === undefined;
 
-watch(logic.source, () => {
-  if (readOnly) return;
-  if (walk && logic.editable.value && logic.dirty.value) {
-    const followed = logic.forCommit(savedDocument.value, draft.document.value);
-    if (!followed.ok) {
-      editing.say({ tone: "warn", text: followed.error });
-      return;
-    }
-    if ("source" in followed)
-      emit("room-edit", walk.room, followed.source, followed.newBindings, undefined);
-  }
+watch(logic.source, (source) => {
+  if (!readOnly && walk && logic.dirty.value)
+    emit("room-edit", walk.room, source, logic.reserved.value, undefined);
 });
 /** The selected items the agent's context chip follows: an item, a group's members, or several items. */
 const askTargets = computed<string[]>(() => {
@@ -467,7 +469,7 @@ const walker = useStudioWalk({
   files: () => files,
   profile: () => profile,
   pictureNumber: () => pictureNumber,
-  savedPicture: () => savedDocument.value,
+  settledPicture: () => draft.document.value,
   shownPicture: () => draft.preview.value?.document ?? draft.document.value,
   pictureBytes: () => draft.compiled.value.bytes,
   priority: () => shown.value.priority,

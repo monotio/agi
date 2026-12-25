@@ -150,34 +150,28 @@ describe("rules bound to picture items", () => {
     assert.deepEqual(follow(moved.document, ungrouped.document), { moved: [], detached: [] });
   });
 
-  it("refuses a move that puts a box off the picture or touches native logic", () => {
-    const wide = parseLogicDocument(
-      LOGIC.replace("posn(o0, 120, 125, 135, 130)", "posn(o0, 120, 125, 140, 130)"),
-    ).document;
-    assert.deepEqual(
-      followPictureEdit(
-        wide,
-        PICTURE,
-        edited({ type: "moveItem", itemId: "doorway", dx: 20, dy: 0 }),
-        session,
-      ),
-      { ok: false, error: "Moving 'doorway' by 20,0 would put rule 'door-east' off the picture." },
-    );
-    const native = parseLogicDocument(
+  it("leaves a door that cannot follow its art, says why, and still moves the others", () => {
+    const both = applyEdit(edited({ type: "moveItem", itemId: "doorway", dx: 20, dy: 0 }), {
+      type: "moveItem",
+      itemId: "bust",
+      dx: -19,
+      dy: 0,
+    });
+    if ("error" in both) assert.fail(both.error);
+    const stays = (text: string, reason: string) => {
+      const logic = parseLogicDocument(text).document;
+      const result = followPictureEdit(logic, PICTURE, both.document, session);
+      if (!result.ok) assert.fail(result.error);
+      assert.deepEqual(result.stayed, [reason]);
+      assert.equal(
+        result.source,
+        text.replace("posn(o0, 120, 125, 135, 130)", "posn(o0, 140, 125, 155, 130)"),
+      );
+    };
+    stays(LOGIC, "Moving 'bust' by -19,0 would put rule 'bust-spot' off the picture.");
+    stays(
       LOGIC.replace("  set(f40);", "  set(f40);\n  set(f41);"),
-    ).document;
-    assert.deepEqual(
-      followPictureEdit(
-        native,
-        PICTURE,
-        edited({ type: "moveItem", itemId: "bust", dx: 1, dy: 1 }),
-        session,
-      ),
-      {
-        ok: false,
-        error:
-          "Rule 'bust-spot' follows 'bust' but is written directly in the room's LOGIC; move its box in the LOGIC text.",
-      },
+      "Rule 'bust-spot' follows 'bust' but is written directly in the room's LOGIC; move its box in the LOGIC text.",
     );
   });
 });

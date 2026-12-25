@@ -375,8 +375,12 @@ export function useWorkspaceSession(input: {
         content: JSON.stringify({ ...(current ? readBindingsDocument(current) : {}), ...bindings }),
       });
     }
-    coordinatedChanges.set(`${key}\0${value}`, changes);
+    // LOGIC that waits for the creator's choice takes no edit: the art moves, and its doors stay.
+    if (pictureSource === undefined || !waitingEdits.value.includes(`logic:${room}`))
+      coordinatedChanges.set(`${key}\0${value}`, changes);
     edit(key, value);
+    // The other parts belong to this edit only: the same text later must not bring them back.
+    coordinatedChanges.delete(`${key}\0${value}`);
   }
   function editView(key: string, bytes: Uint8Array): void {
     const staged = stagedRequest(key);
