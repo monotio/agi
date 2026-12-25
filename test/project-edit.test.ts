@@ -541,8 +541,6 @@ test("a complete coordinated LOGIC, WORDS, bindings and OBJECT edit preserves me
   assert.equal(edit.compiled!.documents()["tests"], "[]");
   assert.deepEqual(edit.compiled!.documents()["references"], Uint8Array.of(9, 8));
   assert.equal(parseWordsTok(edit.compiled!.files().get("WORDS.TOK")!)[0]?.id, 200);
-  assert.ok(edit.dependencies["logic:1"]?.includes("inventory"));
-  assert.ok(edit.dependencies["logic:1"]?.includes("words"));
   model.apply(edit.application);
   assert.ok(openContainer(model.capture().lastAdmissibleBuild!.files()).getResource("view", 2));
 });

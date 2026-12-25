@@ -1,14 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { prepareGuidedPlaceEgo, type GuidedContext } from "../src/authoring/guidedProject.ts";
-import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
-import { compileProjectSelection } from "../src/authoring/projectSelection.ts";
 import { createStarterProject } from "../src/authoring/starterProject.ts";
-import { openContainer } from "../src/container/container.ts";
-import { parseWordsTok } from "../src/logic/words.ts";
 import { Engine, type EngineHost } from "../src/runtime/engine.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
+import { starterGame, type GuidedGame } from "./guided-game.ts";
 
 class ActorHost implements EngineHost {
   keys: number[] = [];
@@ -27,36 +22,10 @@ class ActorHost implements EngineHost {
   statusLine(): void {}
 }
 
-function boilerplateWorkspace() {
-  const project = createStarterProject("boilerplate");
-  const files = Object.fromEntries(project.files());
-  const sources: Record<string, string> = {};
-  for (const [num, source] of project.sources.logics) sources[`logic:${num}`] = source;
-  for (const [num, source] of project.sources.pictures) sources[`picture:${num}`] = source;
-  const read = readProjectDocuments({
-    files,
-    sources,
-    bindings: project.bindings,
-    profileId: project.profileId,
-  });
-  assert.deepEqual(read.diagnostics, []);
-  const draft = new ProjectDraft(read.documents);
-  const ctx: GuidedContext = { draft, files, profileId: project.profileId };
-  return { ctx, draft };
-}
-
-function play(ctx: GuidedContext) {
-  const built = compileProjectSelection({
-    ...ctx,
-    keys: ctx.draft.dirtyKeys(),
-  });
-  const files = built.compiled.files();
-  const dictionary = new Map(
-    parseWordsTok(files.get("WORDS.TOK")!).map(({ word, id }) => [word, id]),
-  );
-  const profile = PROFILES[ctx.profileId];
+function play(game: GuidedGame) {
+  const profile = PROFILES[game.profileId];
   const host = new ActorHost();
-  const engine = new Engine(openContainer(files, { profile }), host, dictionary, { profile });
+  const engine = new Engine(game.container(), host, game.words(), { profile });
   for (let cycle = 0; cycle < 6; cycle++) {
     // Acknowledge the template's welcome message through the real modal input.
     if (engine.modalKind === "print") engine.modalKey(13);
@@ -65,54 +34,45 @@ function play(ctx: GuidedContext) {
   return { engine, host };
 }
 
-function installExistingView(draft: ProjectDraft): void {
+/** The template with the hero of Starter drawn as VIEW 7, and nobody in its room. */
+function gameWithDrawing(parts: Record<string, string> = {}): GuidedGame {
   const view = createStarterProject("starter").sources.views.get(0);
   assert.ok(view);
-  const base = draft.capture();
-  draft.apply(draft.propose(base, "Draw hero", [{ key: "view:7", content: JSON.stringify(view) }]));
+  return starterGame("boilerplate", { "view:7": JSON.stringify(view), ...parts });
+}
+const place = (x: number, y: number) => ({ kind: "place-ego", room: 1, view: 7, x, y }) as const;
+function refusal(game: GuidedGame, x = 100, y = 120): string {
+  const outcome = game.prepare(place(x, y));
+  return outcome.ok ? "accepted" : outcome.message;
 }
 
 test("Boilerplate boots as an actor-free game until an author adds one", () => {
-  const { ctx, draft } = boilerplateWorkspace();
-  assert.equal(draft.capture().read("view:1"), undefined);
-  const { engine } = play(ctx);
+  const game = starterGame("boilerplate");
+  assert.equal(game.documents["view:1"], undefined);
+  const { engine } = play(game);
   assert.equal(engine.readState().room, 1);
   assert.equal(engine.readState().inputEnabled, true);
   assert.deepEqual(engine.readObjects(), []);
 });
 
 test("Place hero installs an existing drawn VIEW into an actor-free room as one undoable edit", () => {
-  const { ctx, draft } = boilerplateWorkspace();
-  installExistingView(draft);
-  const before = draft.capture();
-  const roomBefore = before.read("logic:1")!.content;
-  const viewBefore = before.read("view:7")!.content;
-  const operation = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x: 100, y: 120 });
-  assert.equal(draft.capture().revision, before.revision, "preparing leaves the draft untouched");
-  assert.ok(
-    operation.ok,
-    operation.ok ? "" : `Guided hero installation refused: ${operation.message}`,
-  );
+  const game = gameWithDrawing();
+  const before = game.documents;
+  const operation = game.add(place(100, 120));
   assert.deepEqual(operation.affectedKeys, ["logic:1"]);
   assert.ok(
     operation.showCode.some(({ key, text }) => key === "logic:1" && text.includes("set.view")),
   );
-  const transaction = operation.apply();
-  const roomAfter = draft.capture().read("logic:1")!.content;
-  assert.equal(typeof roomAfter, "string");
-  assert.match(roomAfter as string, /animate\.obj\(o0\)/);
-  assert.match(roomAfter as string, /load\.view\(7\)/);
-  assert.match(roomAfter as string, /set\.view\(o0,\s*7\)/);
-  assert.match(roomAfter as string, /position\(o0,\s*100,\s*120\)/);
-  assert.match(roomAfter as string, /draw\(o0\)/);
-  assert.match(roomAfter as string, /player\.control\(\)/);
-  assert.equal(
-    draft.capture().read("view:7")!.content,
-    viewBefore,
-    "placing preserves the drawn VIEW",
-  );
+  const roomAfter = game.text("logic:1");
+  assert.match(roomAfter, /animate\.obj\(o0\)/);
+  assert.match(roomAfter, /load\.view\(7\)/);
+  assert.match(roomAfter, /set\.view\(o0,\s*7\)/);
+  assert.match(roomAfter, /position\(o0,\s*100,\s*120\)/);
+  assert.match(roomAfter, /draw\(o0\)/);
+  assert.match(roomAfter, /player\.control\(\)/);
+  assert.equal(game.documents["view:7"], before["view:7"], "placing preserves the drawn VIEW");
 
-  const { engine, host } = play(ctx);
+  const { engine, host } = play(game);
   const ego = engine.readObjects().find(({ num }) => num === 0);
   assert.ok(ego, "the authored setup activates the hero");
   assert.equal(ego.view, 7);
@@ -125,25 +85,21 @@ test("Place hero installs an existing drawn VIEW into an actor-free room as one 
     "the hero walks to the right",
   );
 
-  draft.undo(transaction.id);
-  assert.equal(draft.capture().read("logic:1")!.content, roomBefore);
-  assert.equal(draft.capture().read("view:7")!.content, viewBefore);
+  game.undo();
+  assert.deepEqual(game.documents, before);
   assert.deepEqual(
-    play(ctx).engine.readObjects(),
+    play(game).engine.readObjects(),
     [],
     "Undo returns the room to its actor-free state",
   );
-  draft.redo(transaction.id);
-  assert.equal(draft.capture().read("logic:1")!.content, roomAfter);
+  game.redo();
+  assert.equal(game.text("logic:1"), roomAfter);
 });
 
 test("a placed hero moves its legs while walking and stands still otherwise", () => {
-  const { ctx, draft } = boilerplateWorkspace();
-  installExistingView(draft);
-  const operation = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x: 20, y: 120 });
-  assert.ok(operation.ok);
-  operation.apply();
-  const { engine, host } = play(ctx);
+  const game = gameWithDrawing();
+  game.add(place(20, 120));
+  const { engine, host } = play(game);
   const cels = () => {
     const seen = new Set<number>();
     for (let cycle = 0; cycle < 12; cycle++) {
@@ -161,89 +117,44 @@ test("a placed hero moves its legs while walking and stands still otherwise", ()
   assert.deepEqual(cels(), [0], "standing again");
 });
 
-test("partial hand-written hero setup stays intact when guided placement refuses", () => {
-  const { ctx, draft } = boilerplateWorkspace();
-  installExistingView(draft);
-  const base = draft.capture();
-  const original = base.read("logic:1")!.content as string;
-  const partial = original.replace("  accept.input();", "  set.view(o0, 7);\n  accept.input();");
-  draft.edit("logic:1", partial, base.version("logic:1"));
-  const before = draft.capture();
-  const operation = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x: 100, y: 120 });
-  assert.equal(operation.ok, false);
-  if (!operation.ok) assert.equal(operation.code, "custom-code");
-  assert.equal(draft.capture().revision, before.revision);
-  assert.equal(draft.capture().read("logic:1")!.content, partial);
+const UNSURE = "Studio cannot tell which VIEW the hero uses.";
+const VARIABLES =
+  "Studio cannot safely change the hero in this room because the hero setup uses variables.";
+for (const [statement, reason] of [
+  ["set.view(o0, 7);", "The room does not load VIEW 7 in a way Studio can change."],
+  ["animate.obj(o0);", UNSURE],
+  ["if (isset(f10)) { set.view(o0, 7); }", UNSURE],
+  ["set.view.v(o0, v30);", VARIABLES],
+  ["load.view.v(v30);", VARIABLES],
+] as const)
+  test(`Place hero refuses a room with a partial or computed setup: ${statement}`, () => {
+    const game = gameWithDrawing();
+    const room = game.text("logic:1");
+    const custom = room.replace("  accept.input();", `  ${statement}\n  accept.input();`);
+    assert.notEqual(custom, room);
+    game.write({ "logic:1": custom });
+    assert.equal(refusal(game), `${reason} Edit the room's LOGIC by hand.`);
+  });
+
+for (const [x, y, reason] of [
+  [159, 120, "The hero is 7 × 24 pixels and does not fit at (159, 120)."],
+  [100, 30, "The hero must stand lower than the horizon (Y 36)."],
+  [100, 168, "Choose X from 0 to 159 and Y from 0 to 167."],
+] as const)
+  test(`Place hero checks that the hero fits at ${x},${y}`, () => {
+    assert.equal(refusal(gameWithDrawing(), x, y), reason);
+  });
+
+test("Place hero refuses a place behind the walk barrier of the PICTURE as it is now", () => {
+  const game = gameWithDrawing();
+  game.write({ "picture:1": "pri 0\nfill 0,0\nend\n" });
+  assert.match(refusal(game), /walk barrier/);
 });
 
-for (const statement of [
-  "animate.obj(o0);",
-  "if (isset(f10)) { set.view(o0, 7); }",
-  "set.view.v(o0, v30);",
-  "load.view.v(v30);",
-]) {
-  test(`actor-free placement refuses partial or computed setup: ${statement}`, () => {
-    const { ctx, draft } = boilerplateWorkspace();
-    installExistingView(draft);
-    const base = draft.capture();
-    const source = (base.read("logic:1")!.content as string).replace(
-      "  accept.input();",
-      `  ${statement}\n  accept.input();`,
-    );
-    draft.edit("logic:1", source, base.version("logic:1"));
-    const before = draft.capture();
-    const outcome = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x: 100, y: 120 });
-    assert.equal(outcome.ok, false);
-    if (!outcome.ok) assert.equal(outcome.code, "custom-code");
-    assert.equal(draft.capture().revision, before.revision);
-  });
-}
-
-for (const [x, y] of [
-  [159, 120],
-  [100, 30],
-  [100, 168],
-] as const) {
-  test(`actor-free placement validates the hero footprint at ${x},${y}`, () => {
-    const { ctx, draft } = boilerplateWorkspace();
-    installExistingView(draft);
-    const before = draft.capture();
-    const outcome = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x, y });
-    assert.equal(outcome.ok, false);
-    if (!outcome.ok) assert.equal(outcome.code, "invalid-input");
-    assert.equal(draft.capture().revision, before.revision);
-  });
-}
-
-test("actor-free placement validates the current PICTURE walk barrier", () => {
-  const { ctx, draft } = boilerplateWorkspace();
-  installExistingView(draft);
-  const base = draft.capture();
-  draft.edit("picture:1", "pri 0\nfill 0,0\nend\n", base.version("picture:1"));
-  const before = draft.capture();
-  const outcome = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x: 100, y: 120 });
-  assert.equal(outcome.ok, false);
-  if (!outcome.ok) {
-    assert.equal(outcome.code, "invalid-input");
-    assert.match(outcome.message, /walk barrier/);
-  }
-  assert.equal(draft.capture().revision, before.revision);
-});
-
-test("actor-free placement asks for a drawn cel instead of installing a transparent VIEW", () => {
-  const { ctx, draft } = boilerplateWorkspace();
-  const base = draft.capture();
-  draft.apply(
-    draft.propose(base, "Empty VIEW", [
-      {
-        key: "view:7",
-        content: JSON.stringify({
-          loops: [{ cels: [{ width: 1, height: 1, transparentColor: 0, pixels: [0] }] }],
-        }),
-      },
-    ]),
+test("Place hero asks for a drawn cel instead of a transparent VIEW", () => {
+  const cel = { width: 1, height: 1, transparentColor: 0, pixels: [0] };
+  assert.equal(
+    refusal(gameWithDrawing({ "view:7": JSON.stringify({ loops: [{ cels: [cel] }] }) })),
+    "VIEW 7 has no drawable cel.",
   );
-  const outcome = prepareGuidedPlaceEgo(ctx, { room: 1, view: 7, x: 100, y: 120 });
-  assert.equal(outcome.ok, false);
-  if (!outcome.ok) assert.equal(outcome.code, "missing");
 });

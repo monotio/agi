@@ -1,4 +1,3 @@
-import { ProjectDraft } from "../../../src/authoring/projectDraft.ts";
 import { captureAgentWorkspace } from "../../../src/authoring/projectAgentCandidate.ts";
 import { runGameTests } from "../../../src/agent/gameTestsRunner.ts";
 import { GAME_TESTS_FILE, parseGameTests } from "../../../src/agent/gameTestFormat.ts";
@@ -29,7 +28,7 @@ export function installTestsWorker(port: TestsWorkerPort): void {
         files[GAME_TESTS_FILE] = bytes;
       }
       const candidate = captureAgentWorkspace({
-        draft: new ProjectDraft(input.documents),
+        documents: input.documents,
         files,
         profileId: input.profileId,
         allowMissingRooms: input.allowMissingRooms,

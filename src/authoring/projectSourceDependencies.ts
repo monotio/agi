@@ -1,8 +1,8 @@
 /**
- * Dependencies for selecting source drafts before strict project compilation.
+ * The parts one LOGIC source names, also while it is unfinished.
  * Uses the compiler's recoverable syntax and the native reference inventory's
  * operand roles. A recovered tree is never evidence that removal is safe: the
- * final selected image still needs strict compilation and reference admission.
+ * final image still needs strict compilation and reference admission.
  */
 import { actionSpec, conditionSpec } from "../logic/opcodes.ts";
 import { analyzeLogicSyntax, type Ref, type Stmt, type TestExpr } from "../logic/syntax.ts";
@@ -37,21 +37,8 @@ export function inspectProjectSourceDependencies(input: {
   const syntax = analyzeLogicSyntax(expansion.prelude + input.source);
   const base = expansion.authoredStart;
   const dependencies = new Set<string>();
-  const bindings = new Set<string>();
   const references: SourceReference[] = [];
   const unresolved: UnresolvedReference[] = [];
-  // Unresolved names also require the bindings draft: it may define a name
-  // which does not exist in the kept context. Strict compilation checks typos.
-  for (const reference of syntax.references) {
-    if (
-      reference.start >= base &&
-      reference.kind === "define" &&
-      (reference.definitionStart === undefined || reference.definitionStart < base)
-    ) {
-      bindings.add(reference.name);
-      dependencies.add("bindings");
-    }
-  }
 
   function inspectCall(
     call: { readonly name: string; readonly args: readonly Ref[]; readonly tok: { start: number } },
@@ -130,7 +117,6 @@ export function inspectProjectSourceDependencies(input: {
   inspectStatements(syntax.program);
   return {
     dependencies: [...dependencies].sort(),
-    bindings: [...bindings].sort(),
     references,
     unresolved,
     // Prelude and whole-input errors remain explicit, with no invented authored

@@ -1,19 +1,14 @@
 /**
- * Bounded portable envelope for unfinished ProjectDraft recovery state.
+ * Bounded portable envelope for edits the game does not have yet.
  * Persisted drafts are incomplete by definition: text stays exact (including
  * malformed source and unpaired UTF-16 surrogates), deletions and native bytes
  * are kept, and nothing here compiles or executes document content. The
- * envelope records the canonical connected operation partition from
- * ProjectDraft.captureRecovery, not an operation log. The base triple
- * (resource revision, kept editable-content digest, interpreter profile)
- * decides staleness; a mismatch refuses restoration instead of rebasing.
- *
- * This module is the pure codec: it never imports the ProjectDraft runtime.
- * The class-backed restoration stays in projectRecovery.ts, which re-exports
- * this codec's public API so existing consumers keep their import path.
+ * envelope records which documents were edited together, not an operation log.
+ * The base triple (resource revision, kept editable-content digest, interpreter
+ * profile) decides staleness.
  */
 import { checkProjectDocumentKey } from "./projectDocumentKey.ts";
-import type { DraftRecovery } from "./projectDraft.ts";
+import type { ProjectChange } from "./projectContent.ts";
 import { requireResourceRevision, type ResourceRevision } from "../gameIdentity.ts";
 import { PROFILES, type ProfileId } from "../runtime/profile.ts";
 
@@ -59,6 +54,13 @@ export interface PortableProjectRecovery {
   readonly operations: readonly { readonly keys: readonly string[] }[];
 }
 
+/** The decoded edits. */
+export interface DraftRecovery {
+  readonly changes: readonly (ProjectChange & { readonly version: number })[];
+  /** Documents that were edited together. */
+  readonly groups: readonly (readonly string[])[];
+}
+
 const AUTHORING_DIGEST = /^[0-9a-f]{64}$/;
 export const BASE_FIELDS = ["revision", "authoring", "profileId"] as const;
 const DOCUMENT_FIELDS = ["key", "version", "content"] as const;
@@ -70,7 +72,7 @@ function invalid(message: string): never {
   throw new Error(`Invalid project recovery: ${message}`);
 }
 
-export function plainObject(value: unknown, label: string): Record<string, unknown> {
+function plainObject(value: unknown, label: string): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     invalid(`${label} must be an object.`);
   const prototype = Object.getPrototypeOf(value);
@@ -79,11 +81,7 @@ export function plainObject(value: unknown, label: string): Record<string, unkno
   return value as Record<string, unknown>;
 }
 
-export function fields(
-  value: unknown,
-  label: string,
-  names: readonly string[],
-): Record<string, unknown> {
+function fields(value: unknown, label: string, names: readonly string[]): Record<string, unknown> {
   const record = plainObject(value, label);
   if (
     Object.keys(record).length !== names.length ||
@@ -99,7 +97,7 @@ function documentKey(value: unknown): string {
   return value;
 }
 
-export function readBase(value: unknown): RecoveryBase {
+function readBase(value: unknown): RecoveryBase {
   const record = fields(value, "base", BASE_FIELDS);
   const authoring = record["authoring"];
   if (typeof authoring !== "string" || !AUTHORING_DIGEST.test(authoring))
@@ -135,10 +133,8 @@ function readVersion(key: string, value: unknown): number {
 }
 
 /**
- * Group members are the canonical connected partition produced by
- * captureRecovery: each operation needs two or more distinct document keys and
- * a key may appear in one operation only. Members may name unchanged or
- * absent documents, which keeps earlier coupled operations whole.
+ * Each operation needs two or more distinct document keys and a key may appear
+ * in one operation only. Members may name unchanged or absent documents.
  */
 function memberPartition(
   list: unknown,
@@ -173,7 +169,7 @@ function memberPartition(
 }
 
 /**
- * Serialize one workspace's captured draft state. Validates keys, versions,
+ * Serialize one workspace's recovered edits. Validates keys, versions,
  * the operation partition and every payload bound before copying; the output
  * is a frozen JSON-safe structure that shares no mutable state with the input.
  */

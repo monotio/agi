@@ -23,11 +23,11 @@ import {
   AgentCandidateError,
   type AgentCandidateDiagnostic,
   type AgentWorkspace,
+  type AgentWorkspaceProposal,
 } from "../../../src/authoring/projectAgentCandidate.ts";
-import { checkProjectDocumentKey, type ProjectDraft } from "../../../src/authoring/projectDraft.ts";
+import { checkProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
 
-type WorkspaceProposal = ReturnType<ProjectDraft["propose"]>;
 type DocumentContent = string | Uint8Array;
 
 /** Largest single document read page, in UTF-16 code units. */
@@ -139,7 +139,6 @@ interface ProjectAgentReadView {
 
 /** One request's proposal bookkeeping behind the tool surface. */
 export interface ProjectAgentDriver {
-  readonly baseRevision: number;
   /** Dispatch one provider tool call. Names outside the catalog are denied. */
   execute(
     name: string,
@@ -147,7 +146,7 @@ export interface ProjectAgentDriver {
     readView?: () => ProjectAgentReadView,
   ): AgentToolResult;
   /** The currently pending issued proposal, or null. */
-  pending(): WorkspaceProposal | null;
+  pending(): AgentWorkspaceProposal | null;
   /** Successful propose_changes calls this request. */
   readonly proposals: number;
   /** Refused propose attempts this request. */
@@ -197,10 +196,10 @@ function documentNames(keys: readonly string[]): string {
 
 /** Create the per-request tool dispatcher over one captured workspace. */
 export function createProjectAgentDriver(
-  workspace: Pick<AgentWorkspace, "base" | "profileId" | "diagnostics" | "documents"> &
+  workspace: Pick<AgentWorkspace, "profileId" | "diagnostics" | "documents"> &
     Partial<Pick<AgentWorkspace, "compilable" | "propose">>,
 ): ProjectAgentDriver {
-  let pending: WorkspaceProposal | null = null;
+  let pending: AgentWorkspaceProposal | null = null;
   let proposals = 0;
   let refusals = 0;
   let lastDiagnostics: readonly AgentCandidateDiagnostic[] = [];
@@ -220,7 +219,6 @@ export function createProjectAgentDriver(
         typeof documents[key] === "string"
           ? (documents[key] as string).length
           : (documents[key] as Uint8Array).byteLength,
-      version: workspace.base.version(key),
     }));
     return {
       success: true,
@@ -233,7 +231,6 @@ export function createProjectAgentDriver(
           : "No proposal is pending."),
       details: {
         profileId: workspace.profileId,
-        baseRevision: workspace.base.revision,
         compilable: compilable ?? null,
         documentCount: keys.length,
         documents: listing,
@@ -391,7 +388,6 @@ export function createProjectAgentDriver(
   }
 
   return {
-    baseRevision: workspace.base.revision,
     execute(name, args, readView) {
       const definition = PROJECT_AGENT_TOOLS.find((tool) => tool.name === name);
       if (!definition)

@@ -382,12 +382,12 @@ test("Update never asks: a new item name keeps the moment, and a removed item st
 test("a download holds the last update whole while the game waits to restart", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await starter(page);
-  const submit = (name: string) =>
-    page.evaluate(async (object) => {
+  const submit = (...names: string[]) =>
+    page.evaluate(async (objects) => {
       const session = (
         window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
       ).__AGI_PROJECT__.getSession();
-      const content = JSON.stringify([{ name: object, startingRoom: 1 }]);
+      const content = JSON.stringify(objects.map((name) => ({ name, startingRoom: 1 })));
       const result = await session.submit({
         proposal: session.model.propose(session.model.capture(), "Name object", [
           { key: "inventory", content },
@@ -398,8 +398,9 @@ test("a download holds the last update whole while the game waits to restart", a
       });
       await session.flush();
       return result.status;
-    }, name);
-  expect(await submit("lantern")).toBe("committed");
+    }, names);
+  expect(await submit("lantern", "coin")).toBe("committed");
+  // The game goes on with a new name, but an item that is gone needs a restart.
   expect(await submit("brass lantern")).toBe("restartRequired");
   await expect(page.getByTestId("project-restart-notice")).toBeVisible();
 
