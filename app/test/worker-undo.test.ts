@@ -11,6 +11,7 @@ import {
 } from "../../src/authoring/projectContent.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { createContainer } from "../../src/container/container.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
@@ -648,7 +649,7 @@ for (const visit of ["this", "an earlier"] as const)
     const catalog = {
       version: 1,
       source: "catalog",
-      revision: "",
+      revision: computeResourceRevision({}),
       catalog: { id: "proof", version: "1" },
       validation: { status: "ready", message: "Ready" },
     } as const;
