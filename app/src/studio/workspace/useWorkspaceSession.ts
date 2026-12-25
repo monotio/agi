@@ -1249,27 +1249,20 @@ export function useWorkspaceSession(input: {
       return previous;
     return { allowMissingRooms, launch };
   });
-  /** The problems of the game with its unsaved edits, and without the part `removed`. */
-  function problems(removed?: string) {
+  const diagnostics = computed(() => {
+    void snapshot.value;
+    void optimistic.value;
     if (!session) return [];
-    const changes = pendingParts.changes(snapshot.value, session.drafts().changes());
     return prepareProjectEdit({
       model: session.model,
       proposal: session.model.propose(
         session.model.capture(),
         "Check working image",
-        removed === undefined
-          ? changes
-          : [...changes.filter(({ key }) => key !== removed), { key: removed, content: null }],
+        pendingParts.changes(snapshot.value, session.drafts().changes()),
       ),
       profileId: profile.value.id,
       policy: diagnosticPolicy.value,
     }).diagnostics;
-  }
-  const diagnostics = computed(() => {
-    void snapshot.value;
-    void optimistic.value;
-    return problems();
   });
   watch(
     diagnostics,
@@ -1501,7 +1494,6 @@ export function useWorkspaceSession(input: {
     workingDocuments,
     textTables,
     diagnostics,
-    problems,
     roomGeneration,
     content,
     native,

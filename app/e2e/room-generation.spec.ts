@@ -11,7 +11,13 @@ import {
   waitForCycles,
   workspaceSaved,
 } from "./engineProbe.ts";
-import { openGame, refuseSaves, roomReply, walkEast } from "./roomGenerationShared.ts";
+import {
+  loseFileReads,
+  openGame,
+  refuseSaves,
+  roomReply,
+  walkEast,
+} from "./roomGenerationShared.ts";
 
 for (const size of [
   { width: 1063, height: 815 },
@@ -376,6 +382,36 @@ test("a finished World map room that cannot be saved waits over the map, and Ret
   await walkEast(page);
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   expect(requests()).toBe(1);
+});
+
+test("a finished World map room waits in Create when the game does not answer, and Retry adds it without asking the model again", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create");
+  let requests = 0;
+  await page.route("**/api/openai/v1/responses", (route) => {
+    requests++;
+    return route.fulfill(roomReply("finished"));
+  });
+  const reads = await loseFileReads(page);
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect(map.getByTestId("room-generation-error")).toHaveText(
+    "The game did not answer. Retry or discard.",
+  );
+  await page.screenshot({ path: test.info().outputPath("map-room-no-answer.png") });
+  await reads.answer();
+  await map.getByTestId("room-generation-retry").click();
+  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await workspaceSaved(page);
+  expect(requests).toBe(1);
 });
 
 test("a World map room that waits for Retry keeps the game open after the map closes, and Create opens with it", async ({

@@ -718,7 +718,7 @@ function expectReplays(f: Opened): void {
 
 for (const [label, mend] of [
   ["an Agent edit", (f: Opened) => f.update("logic:1", MENDED)],
-  ["Update and keep playing", (f: Opened) => f.session.update(mended)],
+  ["Update", (f: Opened) => f.session.update(mended)],
   ["Update and restart", (f: Opened) => f.session.update(mended, true)],
 ] as const)
   test(`a recording with an endless loop and its fix replays the same: ${label}`, async () => {

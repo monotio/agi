@@ -11,6 +11,7 @@ import { readBindingsDocument } from "../../../../src/authoring/projectDocuments
 import { diffProjectDocuments } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectContent } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectEditDiagnostic } from "../../../../src/authoring/projectEdit.ts";
+import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import { preparePartDraftRemoval } from "../../project/projectPartDrafts.ts";
 import { changeEnd } from "../../project/projectTextMerge.ts";
 import { createWorkspaceResourceUses } from "./workspaceResourceUses.ts";
@@ -87,7 +88,6 @@ export function useWorkspaceParts(input: {
     madeRoomArt,
     buildErrorLocation,
     diagnostics,
-    problems,
   } = project;
   const removalQuestion = shallowRef<{ key: string; room: number | undefined }>();
   watch(session, () => (removalQuestion.value = undefined), { flush: "sync" });
@@ -819,8 +819,8 @@ export function useWorkspaceParts(input: {
 
   /**
    * Delete a part, and with a room its own metadata and tests, as one step that Undo brings back.
-   * Undo steps end with the page, so a room or a used part asks first when it holds edits that the
-   * game does not have yet: nothing could return those after a reload.
+   * After a reload, Undo returns the game's version. So a deletion asks first when it would erase
+   * something that the game does not have yet.
    */
   async function deletePart(key: string, room?: number, confirmed = false): Promise<void> {
     removalQuestion.value = undefined;
@@ -832,16 +832,17 @@ export function useWorkspaceParts(input: {
       if (!ownsConnection(active) || editingPaused.value) return;
       const captured = active.owner.workingSnapshot();
       if (!captured.read(key)) return;
-      if (
-        !confirmed &&
-        optimistic.value[key] !== undefined &&
-        (room !== undefined || problems(key).length > diagnostics.value.length)
-      ) {
-        removalQuestion.value = { key, room };
-        return;
+      const plan = (from: ProjectSnapshot) =>
+        preparePartDraftRemoval(from, key, profile.value, room);
+      const { changes, erased, testNotice } = plan(captured);
+      if (!confirmed) {
+        const saved = plan(active.owner.model.capture()).erased;
+        if (erased.some((entry) => !saved.includes(entry))) {
+          removalQuestion.value = { key, room };
+          return;
+        }
       }
       const before = diagnostics.value.length;
-      const { changes, testNotice } = preparePartDraftRemoval(captured, key, profile.value, room);
       active.owner.drafts().stageTransaction(changes);
       editor.error.value = testNotice;
       buildErrorLocation.value = undefined;

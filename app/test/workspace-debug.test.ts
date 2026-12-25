@@ -307,7 +307,7 @@ test("a breakpoint in a LOGIC with a waiting edit waits for the Update that brin
   h.debug.refresh();
   await setImmediate();
   assert.equal(h.requests.length, 0);
-  // Update and keep playing starts no new run, and still brings the breakpoint.
+  // An Update that keeps the moment starts no new run, and still brings the breakpoint.
   waiting = false;
   h.debug.refresh();
   await setImmediate();
