@@ -336,14 +336,19 @@ let contextMenu: monaco.IDisposable | undefined;
 function decorate(): void {
   if (!editor || !model) return;
   const exact = props.runningSource === undefined || model.getValue() === props.runningSource;
+  const off = props.debug?.state.breakpointsDisabled;
   // Line numbers of another build mislead only beside the line where the game is paused.
   const rows: monaco.editor.IModelDeltaDecoration[] =
     exact || !props.stoppedLine
       ? (props.breakpoints ?? []).map((line) => ({
           range: new monaco.Range(line, 1, line, 1),
           options: {
-            glyphMarginClassName: "workspace-breakpoint",
-            glyphMarginHoverMessage: { value: VOCABULARY.breakpoint.help },
+            glyphMarginClassName: `workspace-breakpoint${off ? " workspace-breakpoint-off" : ""}`,
+            glyphMarginHoverMessage: {
+              value: off
+                ? "Breakpoints are disabled. The game runs past this line."
+                : VOCABULARY.breakpoint.help,
+            },
           },
         }))
       : [];
@@ -640,7 +645,12 @@ watch(showRunning, (show) => {
   else if (editView) editor?.restoreViewState(editView);
 });
 watch(
-  () => [props.breakpoints, props.stoppedLine, props.runningSource],
+  () => [
+    props.breakpoints,
+    props.stoppedLine,
+    props.runningSource,
+    props.debug?.state.breakpointsDisabled,
+  ],
   () => {
     if (showRunning.value) {
       syncSource(props.runningSource ?? props.source);
@@ -856,6 +866,11 @@ defineExpose({
   background: var(--danger);
   border-radius: 50%;
   transform: scale(0.55);
+}
+/* A ring as well as grey: while breakpoints are disabled, no dot promises a pause. */
+:deep(.workspace-breakpoint-off) {
+  background: none;
+  box-shadow: inset 0 0 0 4px var(--ink-2);
 }
 :deep(.workspace-breakpoint-hint) {
   background: var(--danger);
