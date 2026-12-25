@@ -17,9 +17,7 @@ import {
   type GuidedOutcome,
   type PreparedGuidedOperation,
 } from "../src/authoring/guidedProject.ts";
-import { parseWordsTok } from "../src/logic/words.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
-import { openContainer } from "../src/container/container.ts";
 import { Engine, HostWait, type EngineHost } from "../src/runtime/engine.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import { GuidedGame, starterGame } from "./guided-game.ts";

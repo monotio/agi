@@ -20,7 +20,6 @@ import { createStarterProject, type StarterProject } from "../src/authoring/star
 import { disassembleLogic } from "../src/logic/disassembler.ts";
 import { buildLogicResource } from "../src/logic/resource.ts";
 import { buildWordsTok, parseWordsTok } from "../src/logic/words.ts";
-import { compilePictureSource } from "../src/picture/source.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import type { GameContainer, ResourceKind } from "../src/types.ts";
 
