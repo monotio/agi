@@ -58,6 +58,8 @@ export function useStudioSelection({
   const canvasCell = ref<ViewportPoint>();
   /** The last clicked cell; the inspector falls back to it when nothing is hovered. */
   const pinnedCell = ref<ViewportPoint>();
+  /** The cell whose click chose the one selected item; undefined when the selection came another way. */
+  const clickedCell = shallowRef<ViewportPoint>();
   /** The selected rows: one item or group, or several items. */
   const selectedIds = shallowRef<readonly string[]>([]);
   /** A run grown with Shift+Alt+arrows: the item it started at and the one it reaches. */
@@ -84,6 +86,7 @@ export function useStudioSelection({
     get: () => (selectedIds.value.length === 1 ? selectedIds.value[0] : undefined),
     set: (id) => {
       run = null;
+      clickedCell.value = undefined;
       selectedIds.value = id === undefined ? [] : [id];
     },
   });
@@ -121,6 +124,7 @@ export function useStudioSelection({
   /** Select exactly `ids` (items), in draw order; one item reads as that item. */
   function selectItems(ids: readonly string[]): void {
     run = null;
+    clickedCell.value = undefined;
     selectedIds.value = inOrder(ids);
   }
 
@@ -139,8 +143,9 @@ export function useStudioSelection({
   /** Click on the canvas: pin the cell and select its owner (or clear); with `extend`, toggle it. */
   function pick(cell: ViewportPoint, extend = false): void {
     pinnedCell.value = cell;
-    if (extend) toggle(rowAt(cell.x, cell.y));
-    else selectedId.value = rowAt(cell.x, cell.y);
+    if (extend) return toggle(rowAt(cell.x, cell.y));
+    selectedId.value = rowAt(cell.x, cell.y);
+    clickedCell.value = cell;
   }
 
   /**
@@ -215,6 +220,7 @@ export function useStudioSelection({
     listHover,
     canvasCell,
     pinnedCell,
+    clickedCell,
     selectedId,
     selectedIds,
     itemIds,

@@ -12,7 +12,7 @@
  */
 
 import { computed, reactive, shallowRef, watch, type Ref } from "vue";
-import type { EditOperation } from "../../../src/studio/editOperations.ts";
+import { STEP_HEADS, type EditOperation } from "../../../src/studio/editOperations.ts";
 import { commandHead } from "../../../src/studio/editState.ts";
 import { pictureItemAtLine } from "../../../src/studio/pictureDocument.ts";
 import { whyNotFilled, type FillExplanation } from "../../../src/studio/pictureQuery.ts";
@@ -73,19 +73,6 @@ export interface StudioToolsOptions {
   /** The display name of the item holding source `line`, for the recolour notice. */
   readonly nameOf?: (line: number) => string | null;
 }
-
-/** Command words that paint where the registers point: steps the bucket can recolour. */
-const STEP_HEADS = [
-  "line",
-  "polyline",
-  "polygon",
-  "rect",
-  "rel",
-  "xcorner",
-  "ycorner",
-  "fill",
-  "plot",
-];
 
 /** What the walk tools do with the canvas's presses and drags. */
 interface WalkGestures {

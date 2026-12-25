@@ -86,6 +86,35 @@ export function itemAt(
   return line === null ? undefined : pictureItemAtLine(document, line);
 }
 
+/**
+ * The source lines of the commands that painted the patch of one value around
+ * x,y on `plane`: its 4-connected cells that `item` owns. None where the item
+ * does not own the cell.
+ */
+export function patchLines(
+  compiled: CompiledPictureDocument,
+  item: PictureItem,
+  x: number,
+  y: number,
+  plane: PicturePlane,
+): number[] {
+  const value = compiled[plane][y * SCREEN_WIDTH + x];
+  const lines = new Set<number>();
+  const seen = new Uint8Array(SCREEN_WIDTH * SCREEN_HEIGHT);
+  const queue: [number, number][] = [[x, y]];
+  for (let next = queue.pop(); next; next = queue.pop()) {
+    const [cx, cy] = next;
+    const i = cy * SCREEN_WIDTH + cx;
+    if (!onSurface(cx, cy) || seen[i] === 1 || compiled[plane][i] !== value) continue;
+    seen[i] = 1;
+    const line = ownerLine(compiled, cx, cy, plane);
+    if (line === null || line <= item.openLine || line >= item.closeLine) continue;
+    lines.add(line);
+    queue.push([cx - 1, cy], [cx + 1, cy], [cx, cy - 1], [cx, cy + 1]);
+  }
+  return [...lines];
+}
+
 /** 160x168 mask: 1 where item `itemId` owns the final cell on `plane`. */
 export function itemMask(
   compiled: CompiledPictureDocument,
