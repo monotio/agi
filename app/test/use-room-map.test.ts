@@ -24,7 +24,7 @@ import type { RoomTransitionNotice } from "../src/worker/workerProtocol.ts";
 function makeHarness(
   storage?: Pick<Storage, "getItem" | "setItem">,
   /** Rooms are read off the page: the answer comes when this runs it. */
-  whenRead: (answer: () => void) => void = (answer) => answer(),
+  whenRead: (answer: (failed?: true) => void) => void = (answer) => answer(),
 ): {
   map: ReturnType<typeof useRoomMap>;
   state: EngineState;
@@ -69,9 +69,10 @@ function makeHarness(
   const map = useRoomMap({
     startAnalysis: ({ logics, profile }, answer) => {
       let cancelled = false;
-      whenRead(() => {
-        if (!cancelled)
-          answer({ phase: "resolved", ...scanContainerExits(logics, profile, { main: true }) });
+      whenRead((failed) => {
+        if (cancelled) return;
+        if (failed) answer({ phase: "failed", error: "Room paths could not be read." });
+        else answer({ phase: "resolved", ...scanContainerExits(logics, profile, { main: true }) });
       });
       return () => {
         cancelled = true;
@@ -454,7 +455,7 @@ test("rooms keep their small picture until the one after an Update is drawn", as
       );
     return Object.fromEntries(game.files);
   };
-  let read = () => {};
+  let read: (failed?: true) => void = () => {};
   const { map, state, boot } = makeHarness(undefined, (answer) => (read = answer));
   await boot(files({ 1: 3, 2: 3, 3: 3 }));
   map.openMap({ experience: "create" });
@@ -472,6 +473,15 @@ test("rooms keep their small picture until the one after an Update is drawn", as
   read();
   await nextTick();
   assert.deepEqual(colors(), [3, 4, undefined]);
+
+  await boot(files({ 2: 5 }));
+  state.patchTick++;
+  map.projectImageAdmitted(2);
+  await nextTick();
+  assert.deepEqual(colors(), [3, 4, undefined]);
+  read(true);
+  await nextTick();
+  assert.deepEqual(colors(), [undefined, undefined, undefined], "nor do old ones stay after it");
 });
 
 test("a stored test references its rooms but proves no traversal", async () => {

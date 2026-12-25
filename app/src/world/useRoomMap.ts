@@ -481,7 +481,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
         )
           return;
         analysisStatus.value = answer.phase;
-        if (answer.phase === "failed") return;
+        if (answer.phase === "failed") return prepareStaticThumbs();
         scanned = { ...scan, scans: answer.scans, shared: answer.shared };
         // Keep the same owner across both staged answers.
         scan = scanned;
