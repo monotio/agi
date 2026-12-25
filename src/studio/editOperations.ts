@@ -130,6 +130,8 @@ export type EditOperation =
       readonly plane: PicturePlane;
       /** 0..15, or null to turn the plane off for the item. */
       readonly value: number | null;
+      /** Only the item's drawing steps on these 1-based lines; all of the item without. */
+      readonly lines?: readonly number[] | undefined;
     }
   | {
       /**
@@ -382,8 +384,8 @@ const PLANE_COMMANDS: Record<PicturePlane, readonly number[]> = {
   priority: [0xf2, 0xf3],
 };
 
-/** Command words that paint where the registers point: a step `setStepColor` can recolour. */
-const STEP_HEADS = [
+/** Command words that paint where the registers point: the steps that can take a colour alone. */
+export const STEP_HEADS: readonly string[] = [
   "line",
   "polyline",
   "polygon",
@@ -394,6 +396,16 @@ const STEP_HEADS = [
   "fill",
   "plot",
 ];
+
+/** The source lines of the item's own drawing steps, without its derived priority. */
+export function stepLines(document: PictureDocument, item: PictureItem): number[] {
+  const { openLine = 0, closeLine = 0 } = item.priority ?? {};
+  return item.commandLines.filter(
+    (line) =>
+      (line <= openLine || line >= closeLine) &&
+      STEP_HEADS.includes(commandHead(document.lines[line - 1]!)),
+  );
+}
 
 function setStepColor(
   ctx: Context,
@@ -430,15 +442,49 @@ function setStepColor(
   );
 }
 
-function setItemColor(
+/** Recolour the item's steps on `lines` alone. Trying one colour after another adds no lines. */
+function setStepColors(
   ctx: Context,
-  itemId: string,
+  item: PictureItem,
   plane: PicturePlane,
   value: number | null,
+  lines: readonly number[],
+): EditResult {
+  const steps = stepLines(ctx.document, item);
+  const stray = lines.find((line) => !steps.includes(line));
+  if (stray !== undefined)
+    throw new EditRefusal(`line ${stray} is not a drawing step of item '${item.id}'`);
+  const slots: Slot[] = inputLines(ctx, 1, item.openLine);
+  for (const line of bodyOf(ctx, item)) {
+    if (!lines.includes(line.from!)) {
+      slots.push(line);
+      continue;
+    }
+    const expected = stateBefore(ctx, line.from!);
+    const state = newLine(ctx, registerLine(plane, { ...expected, [plane]: value }, ctx.profile));
+    const last = slots.at(-1)!;
+    // The step right before took the value too: it holds until after this one.
+    if (!("text" in last)) slots.pop();
+    else if (PLANE_HEADS[plane].includes(commandHead(last.text)))
+      slots[slots.length - 1] = {
+        ...last,
+        text: replaceTokens(last.text, commandTokens(state.text)),
+      };
+    else slots.push(state);
+    slots.push(line, { expected, scope: "document" });
+  }
+  slots.push(...inputLines(ctx, item.closeLine, ctx.lines.length));
+  return finish(slots, ctx);
+}
+
+function setItemColor(
+  ctx: Context,
+  { itemId, plane, value, lines }: Extract<EditOperation, { type: "setItemColor" }>,
 ): EditResult {
   requireValue(plane, value);
   const item = editableItem(ctx, itemId);
   refuseCopiesOf(ctx, item, "recolouring");
+  if (lines) return setStepColors(ctx, item, plane, value, lines);
   const heads = PLANE_HEADS[plane];
   const body = bodyOf(ctx, item).map((line) => {
     if (
@@ -848,7 +894,7 @@ function dispatch(ctx: Context, op: EditOperation, options?: EditOptions): EditR
     case "removePoint":
       return removePoint(ctx, op);
     case "setItemColor":
-      return setItemColor(ctx, op.itemId, op.plane, op.value);
+      return setItemColor(ctx, op);
     case "setStepColor":
       return setStepColor(ctx, op);
     case "deleteItem":

@@ -174,7 +174,9 @@ game** on the first page opens them.
 - Put something in a room for the player to see and take. **Add → Thing to pick up** makes the
   object and its drawing.
 - The [LOGIC cookbook](logic-cookbook.md) has points, timers, traps and more.
-- Open **hero_view** under **VIEWS** and use the **Pencil** to give your hero a hat.
+- Give your hero a new shirt. Open **hero_view** under **VIEWS**, choose **Recolour** and click the
+  shirt. Pick a colour beside **To**, choose **Whole view** and click **Recolour**. Then click the
+  lit button in the top bar.
 - Click **Saved** in the top bar to open **History**, which has every earlier version of your game.
 - The [Create guide](create.md) describes every editor, and the
   [LOGIC reference](logic-language.md) lists every command.
