@@ -790,7 +790,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         settleRefused(error instanceof Error ? error.message : String(error), error);
         return;
       }
-      followRooms(ctx.run.progress, rooms);
+      followRooms(ctx.run.progress, rooms, before);
       // Replacement starts only after complete native, document and reference validation.
       const next = newProjectAdmissionState(
         launch ? lane.runToken : mintPreviewRunToken(),
@@ -998,7 +998,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // revision untouched.
     const installed = result.status === "committed" || sourceAuthorityChanged || recorded !== null;
     if (installed) {
-      followRooms(ctx.run.progress, rooms);
+      followRooms(ctx.run.progress, rooms, before);
       if (ctx.run.projectAdmission === lane)
         ctx.boot.project = { documents: admittedDocuments!, documentId: documentId! };
       if (ctx.run.projectAdmission === lane && !roomReentry)

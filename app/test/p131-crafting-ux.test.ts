@@ -304,6 +304,51 @@ for (const [kind, from, to, enter, documents] of IN_USE)
     }
   });
 
+test("Play's moment is in the room's first number again after History brings that back", async () => {
+  const fixture = await renumberFixture("number-restored", ROOM_ENTRY(), {}, undefined, {
+    inventory: ITEMS,
+  });
+  const { ctx, session, ask, runs } = fixture;
+  const { history } = session;
+  const add = async (room: number) => {
+    const added = [{ key: `logic:${room}`, content: "return;" }];
+    assert.equal((await session.update(added, false)).status, "committed");
+    ctx.fns.stopTimers();
+  };
+  const back = () => [
+    runs({ visit: "back" }),
+    ctx.run.engine!.vars[0],
+    itemRooms(ctx.run.engine!)[0],
+  ];
+  try {
+    assert.ok(ask("projectCreate").type === "projectCreated");
+    const first = history.capture().cursor!;
+    await renumber(fixture, "logic:1", 9);
+    assert.deepEqual(back(), [9, 9, 9]);
+    await add(2);
+    const step = async (taken: Promise<unknown>) => {
+      await taken;
+      if (session.pendingRestart) await session.restartWithChanges();
+      ctx.fns.stopTimers();
+    };
+    await step(session.restore(first));
+    assert.deepEqual(back(), [1, 1, 1]);
+    await step(session.undo());
+    assert.deepEqual(back(), [9, 9, 9], "the number is not forgotten");
+    await step(session.redo());
+    await renumber(fixture, "logic:1", 5);
+    await add(9);
+    assert.deepEqual(back(), [5, 5, 5], "a later number counts, not the one that was taken back");
+    const played = ask("projectPlay");
+    ctx.fns.stopTimers();
+    assert.ok(played.type === "projectPlayed" && played.ok, JSON.stringify(played));
+    assert.equal(ctx.run.engine!.vars[0], 5);
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
+
 for (const waiting of ["", 'print("Hello");'])
   test(`a new number for the room the hero stands in starts that room again under it${waiting ? ", also while a message waits" : ""}`, async () => {
     const fixture = await renumberFixture(

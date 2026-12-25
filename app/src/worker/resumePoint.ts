@@ -118,18 +118,30 @@ export function enterCreateRun(ctx: WorkerContext): void {
   ctx.previewVisitSerial++;
 }
 
-/** The moment that Play returns to follows a room that gets another number. */
+/**
+ * Rooms of the moment that Play returns to that have another number in these files. A version from
+ * before the change has the first number again.
+ */
+export function movedRooms(
+  progress: RunSession["progress"],
+  files: GameContainer,
+): Map<number, number> {
+  const has = (room: number) => files.hasResource("logic", room);
+  const rooms = progress.mode === "create" ? [...(progress.rooms ?? [])] : [];
+  return new Map(rooms.filter(([from, to]) => from !== to && (has(to) || !has(from))));
+}
+
+/** That moment follows a room that gets another number; `files` still have the old one. */
 export function followRooms(
   progress: RunSession["progress"],
   numbers: ReadonlyMap<number, number>,
+  files: GameContainer,
 ): void {
-  if (progress.mode !== "create") return;
-  const rooms = (progress.rooms ??= new Map());
+  if (progress.mode !== "create" || !numbers.size) return;
+  progress.rooms = movedRooms(progress, files);
   for (const [from, to] of numbers) {
-    const then = [...rooms].find(([, now]) => now === from)?.[0];
-    if (then === to) rooms.delete(to);
-    else if (then !== undefined || !rooms.has(from)) rooms.set(then ?? from, to);
-    if (progress.room === from) progress.room = to;
+    const first = [...progress.rooms].find(([, now]) => now === from)?.[0];
+    if (first !== undefined || !progress.rooms.has(from)) progress.rooms.set(first ?? from, to);
   }
 }
 
@@ -249,12 +261,11 @@ export function adoptResumePoint(
   }
   let restarted = false;
   if (current && !cold) {
-    const { progress } = ctx.run;
-    const rooms = (progress.mode === "create" && progress.rooms) || new Map<number, number>();
-    const moved = rooms.get(candidate.vars[0]!);
-    const room = moved ?? candidate.vars[0]!;
     const { containerFiles } = current;
     const container = openContainer(containerFiles, { profile: current.profile });
+    const rooms = movedRooms(ctx.run.progress, container);
+    const moved = rooms.get(candidate.vars[0]!);
+    const room = moved ?? candidate.vars[0]!;
     if (!container.getResource("logic", room)) throw new UnbuiltRoomError(room);
     const edited = !filesIdentical(candidate.containerFiles, containerFiles);
     const start =
