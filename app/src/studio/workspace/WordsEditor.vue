@@ -14,7 +14,6 @@ import type { ProjectContent } from "../../../../src/authoring/projectContent.ts
 import type { PlayerSentence } from "../../project/playerSentences.ts";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import UiButton from "../../ui/UiButton.vue";
-import UiBanner from "../../ui/UiBanner.vue";
 import UiDisclosure from "../../ui/UiDisclosure.vue";
 import UiExplain from "../../ui/UiExplain.vue";
 import { wordGroups, nextWordGroup } from "./wordGroups.ts";
@@ -95,7 +94,9 @@ const sentence = ref("");
 watch(sentence, () => {
   more.value = false;
 });
+/** Why the word in the open field was refused. */
 const error = ref("");
+watch([drafts, sentence, adding], () => (error.value = ""), { deep: true, flush: "sync" });
 const groups = computed(() => {
   const rows = wordGroups(entries.value).map((group) => {
     const head =
@@ -353,7 +354,6 @@ function dismissPopovers(event: KeyboardEvent): void {
         >{{ VOCABULARY.meaningButton.label }}</UiButton
       >
     </template>
-    <UiBanner v-if="error" tone="warn" class="words-error">{{ error }}</UiBanner>
     <form
       v-if="moving"
       ref="moveForm"
@@ -450,6 +450,9 @@ function dismissPopovers(event: KeyboardEvent): void {
             <template v-if="unknown">
               <p>
                 {{ copy.unknown.replace("{word}", unknown) }}
+              </p>
+              <p v-if="error && adding === undefined" class="word-refused" role="alert">
+                {{ error }}
               </p>
               <div class="words-actions">
                 <UiButton
@@ -740,6 +743,9 @@ function dismissPopovers(event: KeyboardEvent): void {
               @keydown="wordKey($event, group.id, group.words)"
               @blur="blurAdd(group.id)"
             />
+            <span v-if="error && adding === group.id" class="word-refused" role="alert">{{
+              error
+            }}</span>
             <button
               class="words-link suggest row-action"
               :disabled="readOnly"
@@ -850,7 +856,7 @@ function dismissPopovers(event: KeyboardEvent): void {
             :placeholder="VOCABULARY.addWord.label"
             @keydown="wordKey($event, 0, skipped.words)"
             @blur="blurAdd(0)"
-          />
+          /><span v-if="error && adding === 0" class="word-refused" role="alert">{{ error }}</span>
         </div>
         <p class="words-note">{{ VOCABULARY.skippedWords.help }}</p>
       </section>
@@ -1160,8 +1166,9 @@ code {
 .words-choice p {
   width: 100%;
 }
-.words-error {
-  margin-bottom: var(--space-4);
+.word-refused {
+  color: var(--warn);
+  font-size: var(--text-xs);
 }
 .reserved-words {
   display: flex;

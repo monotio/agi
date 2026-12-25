@@ -467,4 +467,27 @@ for (const [width, height] of [
       await expect(editor.getByText("u", { exact: true })).toHaveCount(0);
       await expect(editor.getByText("look", { exact: true })).toBeVisible();
     });
+
+    test("a refused word says why beside its field until the person types on", async ({ page }) => {
+      const editor = await openWords(page, ["u", "up"]);
+      const row = editor.locator('[data-word-group="801"]');
+      await row.scrollIntoViewIfNeeded();
+      await row.hover();
+      await row.getByRole("button", { name: "Add word", exact: true }).click();
+      const field = row.getByRole("textbox");
+      await field.fill("look");
+      await field.press("Enter");
+      const reason = editor.getByRole("alert");
+      await expect(reason).toHaveText(
+        "“look” already has a meaning. Choose Move to… to change it.",
+      );
+      await expect(reason).toBeInViewport({ ratio: 1 });
+      const [at, below] = [(await field.boundingBox())!, (await reason.boundingBox())!];
+      expect(Math.abs(below.y - at.y)).toBeLessThanOrEqual(at.height + 24);
+      await page.screenshot({ path: test.info().outputPath(`word-refused-${width}.png`) });
+      await field.pressSequentially("s");
+      await expect(reason).toHaveCount(0);
+      await field.press("Enter");
+      await expect(row.getByText("looks", { exact: true })).toBeVisible();
+    });
   });
