@@ -938,6 +938,8 @@ export interface LogicModelHandle {
    * refresh leaves the previous markers for the next refresh to replace.
    */
   refreshDiagnostics(): Promise<void>;
+  /** The version of the text that the shown Problems are about. */
+  checkedVersion(): number | undefined;
   /**
    * Stop serving this model and clear only this registration's markers.
    * Other workspaces' registrations and the shared providers stay live.
@@ -1054,6 +1056,7 @@ export function registerLogicModel(
     registration.bindingTargets.clear();
   });
 
+  let checkedVersion: number | undefined;
   async function refreshDiagnostics(): Promise<void> {
     if (activeRegistration(model) !== registration) return;
     const versionId = model.getVersionId();
@@ -1083,6 +1086,7 @@ export function registerLogicModel(
         };
       }),
     );
+    checkedVersion = versionId;
   }
 
   function dispose(): void {
@@ -1104,6 +1108,7 @@ export function registerLogicModel(
 
   return {
     refreshDiagnostics,
+    checkedVersion: () => checkedVersion,
     dispose,
     refreshDebug() {
       registration.debugRevision++;
