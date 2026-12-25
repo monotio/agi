@@ -1164,7 +1164,7 @@ test("no order of edits, Agent changes and choices loses an edit on the way back
     undo: 0,
     redo: 0,
   };
-  for (const seed of [...Array(24).keys(), 117, 170]) {
+  for (const seed of [...Array(24).keys(), 117, 170, 234]) {
     const random = randomFrom(seed);
     const pick = <T>(list: readonly T[]) => list[random(list.length)]!;
     const projectId = await originalGame(`undo-agent-${seed}`);
