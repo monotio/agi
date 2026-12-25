@@ -97,6 +97,13 @@ export interface BootedGame {
   removed?: true | undefined;
 }
 
+/** The game took a change while its download was made; a download that starts again gets it whole. */
+export class DownloadMovedError extends Error {
+  constructor() {
+    super("The game kept changing. Wait until its changes are saved, then download again.");
+  }
+}
+
 export interface InstalledGameDescriptor {
   readonly hash: string;
   readonly alias: string;

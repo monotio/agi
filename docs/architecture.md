@@ -225,8 +225,10 @@ flowchart LR
 5. Conversation storage failures retain the answer and expose Retry save. `agentNavigation.ts` checks identities when a result opens its native editor; older results retain their own preview.
 
 AI settings wait for conversation startup. The controller rechecks the current
-owner and running task before accepting a change; a synchronous commit saves
-settings before publishing the runtime configuration.
+owner before accepting a change; a synchronous commit saves settings before
+publishing the runtime configuration. A task that runs keeps its model until it
+pauses: a conversation changes models only between two requests, never while a
+reply or its tool results are due. Each request reads the saved key itself.
 
 Game tests are project documents about a game. Saving, editing or deleting a test records History,
 Undo and autosave without sending a worker command or changing game admission. Validate test

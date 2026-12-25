@@ -42,7 +42,7 @@ import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
-import type { BootedGame } from "../src/project/gameTypes.ts";
+import { DownloadMovedError, type BootedGame } from "../src/project/gameTypes.ts";
 import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 
@@ -468,7 +468,7 @@ test("an export racing a save refuses rather than pair new files with a stale bi
   release();
 
   // Pairing the committed bytes with the captured stale binding is refused.
-  await assert.rejects(exporting, /changed during export/i);
+  await assert.rejects(exporting, DownloadMovedError);
 
   // A settled export still works and returns the rebound identity, coherent
   // with the bytes it carries.

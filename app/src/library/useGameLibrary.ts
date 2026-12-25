@@ -23,7 +23,12 @@ import { resolveGameHash } from "../../../src/games/knownGames.ts";
 import { clearGameSaves } from "../saves/gameSaves.ts";
 import { emptyMapSidecar, readMapSidecar, removeMapSidecar } from "../world/roomMapStore.ts";
 import { clearPlayerSentences } from "../project/playerSentenceKey.ts";
-import { findInstalledFolder, gameStorageKey } from "../project/gameTypes.ts";
+import {
+  DownloadMovedError,
+  findInstalledFolder,
+  gameStorageKey,
+  type BootedGame,
+} from "../project/gameTypes.ts";
 import type { EngineApi } from "../engine/engineContext.ts";
 import type { AiSettingsApi } from "../settings/useAiSettings.ts";
 import type { ShellBridge } from "../shell/shellBridge.ts";
@@ -117,6 +122,15 @@ function storedMap(locator: string) {
   } catch {
     return emptyMapSidecar();
   }
+}
+
+/** How many times a download starts when its game changes meanwhile. */
+const DOWNLOAD_ATTEMPTS = 3;
+
+/** A game that restarted or took a change is still the one that was running. */
+function sameRunningGame(before: BootedGame | null, now: BootedGame | null): boolean {
+  const locator = before?.progressTarget?.locator;
+  return before === now || (locator !== undefined && locator === now?.progressTarget?.locator);
 }
 
 /** The engine-reported profile, when it names a known interpreter. */
@@ -1674,11 +1688,6 @@ export function createGameLibrary(
     kind: DownloadKind = "game",
     card?: { id: ProjectId; selection: number },
   ): Promise<void> {
-    const project = kind === "project";
-    // The live capture is the runtime's own boot object — its immutable
-    // progress binding and the interpreter it runs under — never a fresh
-    // CurrentGame DTO, whose object identity says nothing.
-    const game = live ? getBootedGame() : null;
     if (exportBusy.value) {
       exportRefusal.value = "A download is already in progress.";
       return;
@@ -1686,12 +1695,51 @@ export function createGameLibrary(
     exportRefusal.value = "";
     if (card?.selection === selectionContext) libraryActionError.value = "";
     exportBusy.value = true;
+    const game = live ? getBootedGame() : null;
+    const storedId = card?.id ?? (selectedProjectId.value || undefined);
     let message = "";
+    try {
+      for (let attempt = 1; ; attempt++)
+        try {
+          message = await downloadZip(live, kind, storedId);
+          break;
+        } catch (error) {
+          if (!(error instanceof DownloadMovedError)) throw error;
+          if (live && (state.phase !== "running" || !sameRunningGame(game, getBootedGame())))
+            throw new Error(
+              "The game closed before its download was ready. Open it, then download again.",
+              { cause: error },
+            );
+          if (attempt === DOWNLOAD_ATTEMPTS) throw error;
+        }
+    } catch (error) {
+      message = `Download failed: ${String(error).replace(/^Error: /, "")}`;
+    } finally {
+      // The dialog evaluates the result as soon as the download stops being busy.
+      exportRefusal.value = message;
+      if (message && card?.selection === selectionContext) libraryActionError.value = message;
+      exportBusy.value = false;
+    }
+  }
+
+  /**
+   * Download one ZIP and answer what to say about it. The ZIP never mixes two versions: a game
+   * that changes meanwhile throws DownloadMovedError, and the caller starts again.
+   */
+  async function downloadZip(
+    live: boolean,
+    kind: DownloadKind,
+    storedId: ProjectId | undefined,
+  ): Promise<string> {
+    const project = kind === "project";
+    // The live capture is the runtime's own boot object — its immutable
+    // progress binding and the interpreter it runs under — never a fresh
+    // CurrentGame DTO, whose object identity says nothing.
+    const game = live ? getBootedGame() : null;
     if (live && project) engine.pauseEngine("backup");
     try {
       const exportResult = live ? await exportCurrentGame(project) : null;
-      if (live && getBootedGame() !== game)
-        throw new Error("The game changed during download. Try again.");
+      if (live && getBootedGame() !== game) throw new DownloadMovedError();
       const liveTarget = game?.progressTarget;
       const liveRevision = game?.revision;
       const liveProfile = live ? state.profile : null;
@@ -1708,8 +1756,7 @@ export function createGameLibrary(
         !(await flushAutosave(2000).catch(() => false))
       )
         notes.push("Your newest play position could not be saved first.");
-      if (live && getBootedGame() !== game)
-        throw new Error("The game changed during download. Try again.");
+      if (live && getBootedGame() !== game) throw new DownloadMovedError();
       if (live && exportResult) {
         // The assembled offer must be the captured runtime's own: the same
         // binding object it resolved at entry and the same full native
@@ -1719,13 +1766,12 @@ export function createGameLibrary(
           (liveRemoved !== true && exportResult.progressTarget !== liveTarget) ||
           computeResourceRevision(exportResult.data.files) !== liveRevision
         )
-          throw new Error("The game changed during download. Try again.");
+          throw new DownloadMovedError();
       }
       // A stored body's data and its live lifetime epoch are captured in one
       // atomic read — the epoch binds every sidecar to this exact
       // incarnation, so a same-id recreate after it can never inherit this
       // download's records.
-      const storedId = card?.id ?? (selectedProjectId.value || undefined);
       const stored =
         exportResult || storedId === undefined
           ? null
@@ -1928,8 +1974,7 @@ export function createGameLibrary(
         // replay a late accepted update, so draft verification comes after it.
         if (live) {
           const now = getBootedGame();
-          if (now !== game || game?.progressTarget !== liveTarget)
-            throw new Error("The game changed during download. Try again.");
+          if (now !== game || game?.progressTarget !== liveTarget) throw new DownloadMovedError();
           if (ownerTarget?.kind === "project") {
             const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
               (error: unknown) => {
@@ -1943,20 +1988,20 @@ export function createGameLibrary(
                 proof.lifetime !== ownerTarget.bodyEpoch ||
                 proof.data.generation !== data.generation)
             )
-              throw new Error("The saved project changed during download. Try again.");
+              throw new DownloadMovedError();
           }
         } else {
           const proof = await loadAuthoredGameWithHistoryLifetime(storedId!);
+          if (!proof || proof.lifetime !== stored!.lifetime)
+            throw new Error("The saved project was removed.");
           if (
-            !proof ||
-            proof.lifetime !== stored!.lifetime ||
             proof.data.projectId !== data.projectId ||
             proof.data.generation !== data.generation ||
             proof.data.library?.profile !== data.library?.profile ||
             proof.data.library?.source !== data.library?.source ||
             computeResourceRevision(proof.data.files) !== storedTarget!.identity.revision
           )
-            throw new Error("The saved project changed during download. Try again.");
+            throw new DownloadMovedError();
         }
         const draftWarning = verifyDraftCapture && (await verifyDraftCapture());
         if (
@@ -1971,7 +2016,7 @@ export function createGameLibrary(
             state.staleTab !== liveStale ||
             exportResult?.ownsDraftCapture?.() === false)
         )
-          throw new Error("The game changed during download. Try again.");
+          throw new DownloadMovedError();
         // The final body read also replays journals. Check what it left behind,
         // including accepted updates that arrived while the ZIP was built.
         if (backup === null) break;
@@ -2001,15 +2046,9 @@ export function createGameLibrary(
       a.download = downloadName(data.title, kind);
       a.click();
       URL.revokeObjectURL(url);
-      if (downloadNotes.length > 0) message = `Downloaded the game. ${downloadNotes.join(" ")}`;
-    } catch (error) {
-      message = `Download failed: ${String(error).replace(/^Error: /, "")}`;
+      return downloadNotes.length > 0 ? `Downloaded the game. ${downloadNotes.join(" ")}` : "";
     } finally {
       if (live && project) engine.resumeEngine("backup");
-      // The dialog evaluates the result as soon as the download stops being busy.
-      exportRefusal.value = message;
-      if (message && card?.selection === selectionContext) libraryActionError.value = message;
-      exportBusy.value = false;
     }
   }
 

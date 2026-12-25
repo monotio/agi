@@ -23,6 +23,7 @@ import {
   saveAuthoredGameCapture,
 } from "../project/gameStorage.ts";
 import {
+  DownloadMovedError,
   gameStorageKey,
   type BootedGame,
   type CurrentGame,
@@ -1524,7 +1525,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (game.removed && game.historyLifetime !== null)
       notes.push("The game is from this tab before the project was removed.");
     else if (needsReload(game)) notes.push("The game is from before the changes in the other tab.");
-    if (game !== booted) throw new Error("The game changed during download. Try again.");
+    if (game !== booted) throw new DownloadMovedError();
     const progressTarget = game.progressTarget;
     const session = options.authoring?.getSession() ?? null;
     const data: CachedGameData | null = game.installed
@@ -1565,7 +1566,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       bound?.identity.project !== progressTarget?.identity.project ||
       bound?.identity.revision !== progressTarget?.identity.revision
     )
-      throw new Error("The game changed during export. Try again.");
+      throw new DownloadMovedError();
     // The download is the running game as it stands; storage is not written.
     // Every resource write already saved its files before installing them,
     // so a running game that differs from the record is behind it (a commit
