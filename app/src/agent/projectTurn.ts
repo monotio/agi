@@ -4,11 +4,20 @@ import {
   mergeAgentTestChanges,
   sameNonTestDocuments,
 } from "../../../src/authoring/projectTestsMerge.ts";
-import { PROFILES } from "../../../src/runtime/profile.ts";
+import { PROFILES, type AgiProfile } from "../../../src/runtime/profile.ts";
 import { captureAgentWorkspace } from "../../../src/authoring/projectAgentCandidate.ts";
+import {
+  freeStateId,
+  occupiedIds,
+  sourceStateUse,
+  type AllocationContext,
+} from "../../../src/authoring/resourceAllocation.ts";
+import { readBindingsDocument } from "../../../src/authoring/projectBindings.ts";
+import { openContainer } from "../../../src/container/container.ts";
+import { RESOURCE_KINDS } from "../../../src/types.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import { documentLabel } from "../../../src/logic/numberedLabels.ts";
-import type { ProjectChange, ProjectContent } from "../../../src/authoring/projectContent.ts";
+import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import { StaleProposalError, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { mergeDocumentDraft } from "../project/projectDocumentMerge.ts";
 import { judgePartDraft, partBaseOf } from "../project/projectPartDraftRule.ts";
@@ -54,19 +63,6 @@ export function validateAgentState(
   return candidate.finish("Authored room").changes();
 }
 
-/** Whether the creator and the room each gave a new name to the same flag, variable or resource. */
-function sameSlotNamed(before: ProjectContent | undefined, mine: string, room: string): boolean {
-  type Names = Record<string, { readonly kind: string; readonly num: number }>;
-  const names = (text: unknown) => JSON.parse(String(text ?? "{}")) as Names;
-  const [old, own, theirs] = [names(before), names(mine), names(room)];
-  const slots = (side: Names, other: Names) =>
-    Object.entries(side)
-      .filter(([name]) => !(name in old) && !(name in other))
-      .map(([, { kind, num }]) => `${kind}:${num}`);
-  const taken = new Set(slots(own, theirs));
-  return slots(theirs, own).some((slot) => taken.has(slot));
-}
-
 /**
  * What a finished room changes in the project as it is now, beside what the creator changed since
  * the room was started. Documents without an editor of their own merge entry by entry, as unsaved
@@ -94,13 +90,95 @@ function besideCreator(
     if (verdict === "merge" && typeof content === "string" && typeof mine === "string") {
       const theirs = key === "world" ? copyWorldLaunches(content, mine) : content;
       const merged = mergeDocumentDraft(key, { content: before }, theirs, mine);
-      const overlap =
-        merged.overlap || (key === "bindings" && sameSlotNamed(before, mine, content));
-      if (key === "world" || !overlap) return [{ key, content: merged.content }];
+      if (key === "world" || !merged.overlap) return [{ key, content: merged.content }];
     }
     throw new Error(
       `You and the room both changed ${documentLabel(key)}. Your version stays. Undo it and Retry, or discard.`,
     );
+  });
+}
+
+/** What tells which numbers the game of `snapshot` uses. */
+function numbersOf(snapshot: ProjectSnapshot, profile: AgiProfile): AllocationContext {
+  return {
+    container: openContainer(snapshot.lastAdmissibleBuild!.files(), { profile }),
+    profile,
+    dictionary: new Map(),
+    bindings: readBindingsDocument(String(snapshot.read("bindings")?.content ?? "{}")),
+  };
+}
+
+/**
+ * Keep the numbers that a finished room started to use apart from those that the creator started to
+ * use meanwhile: both took the lowest free ones. A flag or variable that the room's LOGIC knows
+ * only by the room's own name moves to a free number. The room waits where its LOGIC has the number
+ * itself, where both named the same resource, and at the door, where the game has its LOGIC already.
+ */
+function apartFromCreator(
+  base: AllocationContext,
+  current: AllocationContext,
+  room: AllocationContext,
+  changes: readonly ProjectChange[],
+  atDoor: boolean,
+): readonly ProjectChange[] {
+  const named = changes.find(({ key }) => key === "bindings");
+  const names = JSON.parse(String(named?.content ?? "{}")) as Record<
+    string,
+    { readonly kind: string; num: number }
+  >;
+  const moved = new Map<string, number>();
+  for (const kind of [...RESOURCE_KINDS, "flag", "variable"] as const) {
+    const state = kind === "flag" || kind === "variable";
+    const used = (side: AllocationContext) =>
+      state
+        ? occupiedIds(side, kind, undefined, () => {})
+        : new Set(Object.values(side.bindings).flatMap((b) => (b.kind === kind ? b.num : [])));
+    const mine = used(current);
+    const theirs = used(room);
+    // The interpreter owns the lowest flags and variables, for every room.
+    const shared = [...theirs].filter((num) => mine.has(num) && !(state && num < 32));
+    const before = shared.length ? occupiedIds(base, kind, undefined, () => {}) : theirs;
+    for (const num of shared) {
+      if (before.has(num)) continue;
+      const own = Object.entries(names).filter(
+        ([name, { kind: is, num: at }]) =>
+          is === kind && at === num && !(name in base.bindings) && !(name in current.bindings),
+      );
+      const free =
+        state && !atDoor && own.length
+          ? freeStateId({ ...current, bindings: names }, kind, { named: theirs, byNumber: false })
+          : undefined;
+      for (const [, binding] of own) binding.num = free ?? num;
+      const byNumber = ({ key, content }: ProjectChange) => {
+        if (!key.startsWith("logic:") || content === null) return false;
+        if (typeof content !== "string") return true;
+        const use = sourceStateUse(content, names, room.profile);
+        return kind === "flag"
+          ? use.indirectFlag || use.flags.has(num)
+          : use.indirectVar || use.vars.has(num);
+      };
+      if (free === undefined || changes.some(byNumber))
+        throw new Error(
+          `You and the room both use ${state ? `${kind} ${num}` : documentLabel(`${kind}:${num}`)}. Your version stays. Undo it and Retry, or discard.`,
+        );
+      theirs.add(free);
+      moved.set(`${kind}:${num}`, free);
+    }
+  }
+  if (!moved.size) return changes;
+  return changes.map((change) => {
+    if (change === named) return { key: change.key, content: JSON.stringify(names) };
+    if (change.key !== "tests" || typeof change.content !== "string") return change;
+    // A stored test names a flag or variable by its number: `flag`, `flags`, `var` or `vars`.
+    const content = JSON.stringify(JSON.parse(change.content), (field, value: unknown) => {
+      const kind = /^(flag|var)s?$/.exec(field)?.[1]?.replace("var", "variable");
+      for (const entry of [value].flat() as ({ id?: number } | null)[]) {
+        const free = moved.get(`${kind}:${entry?.id}`);
+        if (free !== undefined) entry!.id = free;
+      }
+      return value;
+    });
+    return { key: change.key, content };
   });
 }
 
@@ -124,6 +202,8 @@ export async function submitAgentState(input: {
   };
 }) {
   const { session, base, room } = input;
+  const { container, sources, authoring } = input.state;
+  const profile = PROFILES[input.profileId];
   const changes =
     room?.changes ??
     validateAgentState(base, input.state, input.profileId, session.allowMissingRooms);
@@ -138,8 +218,16 @@ export async function submitAgentState(input: {
     const merged = mergeAgentTestChanges(
       base.documents(),
       current.documents(),
-      moved ? besideCreator(base, current, changes) : changes,
-      PROFILES[input.profileId],
+      moved
+        ? apartFromCreator(
+            numbersOf(base, profile),
+            numbersOf(current, profile),
+            { container, profile, dictionary: sources.words, bindings: authoring.bindings },
+            besideCreator(base, current, changes),
+            room!.atDoor,
+          )
+        : changes,
+      profile,
     );
     if (!merged.length) return;
     // The game at the door goes on with the bytes it has, so the project must still have them too.
