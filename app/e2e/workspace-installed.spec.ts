@@ -40,7 +40,6 @@ for (const viewport of [
       await page.getByTestId("boot-sample").click();
       await waitForRoom(page, 1);
       await enterCreateMode(page);
-      if (viewport.width === 390) await page.getByTestId("workspace-parts").click();
       const part = page.getByTestId("part-room:1:picture:1");
       await expect(part).toBeVisible();
       await part.click();

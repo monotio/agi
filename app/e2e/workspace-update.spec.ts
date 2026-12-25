@@ -19,7 +19,6 @@ async function starter(page: Page): Promise<void> {
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   await waitForRoom(page, 1, { coldBoot: true });
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await expect(page.getByTestId("parts-list")).toBeVisible({ timeout: DEADLINES.project });
   await expect
     .poll(() =>

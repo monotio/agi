@@ -291,7 +291,6 @@ test("a World map room that waits behind an editor shows its card there, and Dis
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openGame(page, "Create");
-  await page.getByTestId("workspace-parts").click();
   await page.getByTestId("part-notes").click();
   const { map, bodies, spend } = await buildFromMap(page);
   await map.getByTestId("map-close").click();

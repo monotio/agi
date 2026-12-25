@@ -15,7 +15,7 @@ import {
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { testProjectId } from "../test/identity.ts";
-import { openStoredWorkspace, openWorkspaceLogic } from "./workspaceShared.ts";
+import { openParts, openStoredWorkspace, openWorkspaceLogic } from "./workspaceShared.ts";
 
 const sizes = [
   { width: 1063, height: 815 },
@@ -184,7 +184,7 @@ for (const size of sizes) {
         .toContain("Rejected");
       await page.keyboard.press("ControlOrMeta+i");
       if (size.width === 390) {
-        await page.getByTestId("workspace-parts").click();
+        await openParts(page);
         await page.getByTestId("part-room:1:logic").click();
         await expect(
           page.getByTestId("workspace-logic-editor").locator(".monaco-editor"),
@@ -213,7 +213,6 @@ for (const size of sizes) {
       test(`${tab} ${size.width}${suites(size.width)}`, async ({ page, context }) => {
         await page.setViewportSize(size);
         await start(page);
-        if (size.width === 390) await page.getByTestId("workspace-parts").click();
         await page.getByTestId("part-notes").click();
         // A phone shows the editor alone, so it has no Focus.
         if (
@@ -297,7 +296,6 @@ for (const size of sizes) {
       page.on("pageerror", (error) => pageErrors.push(error.message));
       await page.setViewportSize(size);
       await start(page);
-      if (size.width === 390) await page.getByTestId("workspace-parts").click();
       await page.getByTestId("part-notes").click();
       const before = await page.getByLabel("Game notes", { exact: true }).boundingBox();
       await page.evaluate(() => {
@@ -388,7 +386,6 @@ for (const size of sizes) {
       expect
         .soft(boxes.filter((box) => Math.abs(box.y - settings.y) <= 2).length)
         .toBeGreaterThan(1);
-      await page.getByTestId("workspace-parts").click();
     }
     await shot(page, `parts-${size.width}`);
     await page.getByTestId("workspace-agent").click();
@@ -420,7 +417,6 @@ for (const size of sizes) {
       await shot(page, `tools-closed-${size.width}`);
       for (const control of await page.locator(".play-bar__actions button:visible").all())
         await inside(page, control);
-      if (size.width === 390) await page.getByTestId("workspace-parts").click();
       await page.getByTestId("part-room:1:logic").click();
       await expect(page.getByTestId("workspace-logic-editor")).toBeVisible();
       await shot(page, `tools-editor-${size.width}`);

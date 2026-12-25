@@ -315,9 +315,20 @@ const {
   applyNumber,
 } = numbering;
 const { phoneFrame } = editor;
-watch(phoneFrame, (phone) => {
-  if (phone) editor.partsOpen.value = false;
+watch(phoneFrame, () => {
+  editor.partsOpen.value = false;
 });
+// With no part open, a phone shows the parts to choose from. A new room's name keeps the list open,
+// and a game that stopped has a note under it.
+watch(
+  [() => props.creating && editor.selected.value === undefined, engine.gameStop],
+  ([choosing, stop], [chose]) => {
+    if (!phoneFrame.value || renamingRoom.value !== undefined) return;
+    if (stop) editor.partsOpen.value = false;
+    else if (choosing !== chose) editor.partsOpen.value = choosing;
+  },
+  { immediate: true },
+);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
 /**
  * The waiting parts to name in the notice. An open choice speaks for itself, so they are named

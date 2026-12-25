@@ -39,8 +39,9 @@ beside it.
   game.
 - **Stacked** puts the editor below the game. A narrow window starts that way, and so does a tablet
   held upright.
-- A phone switches between **Edit** and **Game**. Parts, Undo, Redo and the Agent are at the bottom
-  of the screen, and **Keyboard shortcuts** is in the editor's ⋯ menu.
+- A phone switches between **Edit** and **Game**, and shows the parts list while no part is open.
+  Parts, Undo, Redo and the Agent are at the bottom of the screen, and **Keyboard shortcuts** is in
+  the editor's ⋯ menu.
 - **Focus**, on a tablet or computer, gives an editor the whole workspace while the game keeps
   running. Toggle it again, or press Escape twice, to return. A PICTURE opens the way you last chose
   for one, until you close the game.

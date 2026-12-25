@@ -12,7 +12,6 @@ test("phone Edit shows LOGIC and Playtest keeps game controls in the play pane @
   await page.getByTestId("catalog-play-adventure-department").click();
   await waitForRoom(page, 1);
   await enterCreateMode(page);
-  await page.getByTestId("workspace-parts").click();
   await page.getByTestId("part-room:1:logic").click();
   const editor = page.getByTestId("workspace-logic-editor").filter({ visible: true });
   await expect(editor.locator(".view-lines")).toBeVisible();

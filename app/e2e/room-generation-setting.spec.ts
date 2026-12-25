@@ -30,7 +30,6 @@ for (const width of [1440, 390]) {
     await page.getByTestId("local-create-submit").click();
     await waitForRoom(page, 1);
     await workspaceUpdated(page);
-    if (width === 390) await page.getByTestId("workspace-parts").click();
     await expect(page.getByTestId("parts-list")).toBeVisible();
     await page.screenshot({
       animations: "disabled",

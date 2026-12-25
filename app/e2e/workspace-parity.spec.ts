@@ -19,7 +19,6 @@ async function picture(page: Page) {
   await page.getByTestId("catalog-play-adventure-department").click();
   await waitForRoom(page, 1, { coldBoot: true });
   await enterCreateMode(page);
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await page.getByTestId("part-room:1:picture:1").click();
   const studio = page.getByTestId("picture-studio");
   await expect(studio).toBeVisible();

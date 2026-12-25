@@ -8,7 +8,6 @@ async function picture(page: Page) {
   await page.goto("/#create-adventure");
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await page.getByTestId("part-room:1:picture:1").click();
   const studio = page.getByTestId("picture-studio");
   await expect(studio).toBeVisible();
