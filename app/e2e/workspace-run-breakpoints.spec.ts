@@ -6,13 +6,16 @@ import {
   textHook,
   waitForCycles,
   waitForRoom,
+  workspaceSaved,
 } from "./engineProbe.ts";
 import type { Page } from "@playwright/test";
 import {
   findWorkspaceLogic,
   openParts,
+  openWorkspaceLogic,
   replaceWorkspaceDocument,
   runningWorkspaceDocument,
+  workspaceDocumentEnd,
 } from "./workspaceShared.ts";
 
 async function starterLogic(page: Page): Promise<void> {
@@ -298,6 +301,33 @@ test("a reloaded game stops at its breakpoint, or plays on and is recorded while
   await expect(disable).toHaveAttribute("aria-checked", "true");
   await disable.click();
   await expect(status).toContainText("Paused at first_room · LOGIC 1");
+});
+
+test("breakpoints go along when a catalog game becomes your own copy", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  const editor = await openWorkspaceLogic(page);
+  const dots = editor.locator(".workspace-breakpoint");
+  // A line that runs only after LOOK PLAQUE, so the game plays on.
+  await findWorkspaceLogic(page, "print(22)");
+  await page.keyboard.press("F9");
+  await expect(dots).toHaveCount(1);
+  await workspaceDocumentEnd(page);
+  await page.keyboard.type(" // Mine.");
+  await workspaceSaved(page);
+  await page.getByTestId("workspace-update-menu").click();
+  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await expect(page.getByTestId("play-origin")).toHaveText("Your copy of Adventure Department");
+  await workspaceSaved(page);
+  await page.reload();
+  await expect(page.getByTestId("play-origin")).toHaveText("Your copy of Adventure Department");
+  await openWorkspaceLogic(page);
+  await findWorkspaceLogic(page, "print(22)");
+  await reviewShot(page, "breakpoint-own-copy");
+  await expect(dots).toHaveCount(1);
 });
 
 test("the dots are grey rings while breakpoints are disabled, and red once they work again", async ({

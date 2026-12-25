@@ -28,11 +28,11 @@ export function useWorkspaceDebug(input: {
       }>
     | undefined;
   let retired = false;
-  const project = engine.currentGame()?.projectId;
-  const storageKey = project ? `monotio_agi.workspaceBreakpoints.${project}` : undefined;
+  let project: string | undefined = engine.currentGame()?.projectId;
+  const storageKey = () => `monotio_agi.workspaceBreakpoints.${project}`;
   let points: DebugBreakpointSpec[] = [];
   try {
-    const saved = JSON.parse(storageKey ? (localStorage.getItem(storageKey) ?? "null") : "null");
+    const saved = JSON.parse((project && localStorage.getItem(storageKey())) || "null");
     if (Array.isArray(saved?.breakpoints))
       points = saved.breakpoints.filter(
         (point: DebugBreakpointSpec) =>
@@ -53,12 +53,21 @@ export function useWorkspaceDebug(input: {
     points = breakpoints.map((point) => ({ ...point }));
     editor.breakpointsDisabled.value = disabled;
     try {
-      if (storageKey)
-        localStorage.setItem(storageKey, JSON.stringify({ breakpoints: points, disabled }));
+      if (project)
+        localStorage.setItem(storageKey(), JSON.stringify({ breakpoints: points, disabled }));
     } catch {
       /* Keep this session's breakpoints when storage is unavailable. */
     }
   }
+  // An open catalog game becomes the person's own copy; its breakpoints go along.
+  watch(
+    () => engine.state.copyCreated?.projectId,
+    (copy) => {
+      if (!copy) return;
+      project = copy;
+      remember(points, editor.breakpointsDisabled.value);
+    },
+  );
   async function reveal(logic: number, line: number): Promise<void> {
     const key = `logic:${logic}`;
     if (!snapshot.value?.keys.includes(key)) return;
