@@ -12,6 +12,9 @@ import {
 import {
   clickContextAction,
   focusWorkspaceLogic,
+  openWorkspaceLogic,
+  replaceWorkspaceDocument,
+  runningWorkspaceDocument,
   workspaceDocument,
   workspaceDocumentEnd,
 } from "./workspaceShared.ts";
@@ -186,6 +189,34 @@ test("Add reads the LOGIC as typed, not its first keystroke", async ({ page }) =
   const logic = await workspaceDocument(page, "logic:1");
   expect(logic).toContain("// My first comment");
   expect(logic).toContain('print("You take it.")');
+});
+
+test("Add works while another LOGIC is half typed, and waits with it for Update", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  const other = await workspaceDocument(page, "logic:255");
+  await replaceWorkspaceDocument(page, "logic:255", `${other}\nif (`, false);
+  await openWorkspaceLogic(page, 1);
+  await clickContextAction(page, "room-action-response");
+  const form = page.getByTestId("workspace-guided-form");
+  await form.getByLabel("When the player types…", { exact: true }).fill("take key");
+  await form.getByLabel("The game says…", { exact: true }).fill("You take it.");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  const answer = 'print("You take it.")';
+  expect(await workspaceDocument(page, "logic:1")).toContain(answer);
+  expect(await workspaceDocument(page, "logic:255")).toBe(`${other}\nif (`);
+
+  // Update says what is wrong in the other LOGIC, and takes both once it is finished.
+  await page.getByTestId("workspace-update").click();
+  await expect(
+    page.getByText("LOGIC 255 has errors. Fix them to update the game.").first(),
+  ).toBeVisible();
+  expect(await runningWorkspaceDocument(page, "logic:1")).not.toContain(answer);
+  await replaceWorkspaceDocument(page, "logic:255", `${other}\n`);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toContain(answer);
 });
 
 test("WORDS teaches a new thing and its sentence reply in one Undo", async ({ page }) => {

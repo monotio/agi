@@ -44,7 +44,10 @@ export class GuidedGame implements GuidedContext {
   }
   /** The files of the last game that built. */
   get files() {
-    return Object.fromEntries(this.built());
+    return Object.fromEntries(this.image().files());
+  }
+  get built() {
+    return this.image().documents();
   }
 
   text(key: string): string {
@@ -83,14 +86,16 @@ export class GuidedGame implements GuidedContext {
   }
 
   container(): GameContainer {
-    return openContainer(this.built(), { profile: PROFILES[this.profileId] });
+    return openContainer(this.image().files(), { profile: PROFILES[this.profileId] });
   }
   words(): Map<string, number> {
-    return new Map(parseWordsTok(this.built().get("WORDS.TOK")!).map(({ word, id }) => [word, id]));
+    return new Map(
+      parseWordsTok(this.image().files().get("WORDS.TOK")!).map(({ word, id }) => [word, id]),
+    );
   }
 
-  private built() {
-    return this.model.capture().lastAdmissibleBuild!.files();
+  private image() {
+    return this.model.capture().lastAdmissibleBuild!;
   }
   private move(action: ReturnType<ProjectHistory["undo"]>): void {
     assert.ok(action, "History has a step to go to");

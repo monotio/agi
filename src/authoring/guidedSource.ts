@@ -232,19 +232,6 @@ export function linesText(
     .join("\n");
 }
 
-/** Byte offset of the start of a 1-based line. */
-export function lineStartOffset(text: string, line: number): number {
-  if (line <= 1) return 0;
-  let current = 1;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\n") {
-      current++;
-      if (current === line) return i + 1;
-    }
-  }
-  return text.length;
-}
-
 /**
  * Insert complete lines before a 0-based line index (or a "split" variant:
  * when the insertion point shares its line with code, the splice lands at the

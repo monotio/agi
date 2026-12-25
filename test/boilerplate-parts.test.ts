@@ -143,8 +143,8 @@ describe("game-owned bindings", () => {
     );
     const op = prepareGuidedPlaySound(game, {
       room: 1,
-      sound: "chime_sound",
-      on: { type: "command", command: "wave" },
+      sound: 1,
+      command: "wave",
     });
     assert.ok(op.ok);
     const bindings = JSON.parse(
