@@ -50,7 +50,7 @@ function authoredSpan(base: number, start: number, end: number): { start: number
 }
 
 /** The tokens of one statement, in source order (expansion positions). */
-export function stmtTokens(room: ParsedRoom, stmt: Stmt): Token[] {
+function stmtTokens(room: ParsedRoom, stmt: Stmt): Token[] {
   return room.tokens.filter(
     (token) => token.start >= stmt.tok.start && token.end <= stmt.end && token.type !== "eof",
   );

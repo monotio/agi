@@ -244,6 +244,36 @@ export const CONDITIONS: readonly ConditionSpec[] = [
   { code: 0x13, name: "click.move.pending", operands: [] },
 ] as const;
 
+/** Argument positions whose variables receive a value from the interpreter. */
+export const VAR_WRITES: Readonly<Record<string, readonly number[]>> = {
+  increment: [0],
+  decrement: [0],
+  assignn: [0],
+  assignv: [0],
+  addn: [0],
+  addv: [0],
+  subn: [0],
+  subv: [0],
+  muln: [0],
+  mulv: [0],
+  divn: [0],
+  divv: [0],
+  rindirect: [0],
+  random: [2],
+  "get.posn": [1, 2],
+  "mouse.posn": [0, 1],
+  "last.cel": [1],
+  "current.cel": [1],
+  "current.loop": [1],
+  "current.view": [1],
+  "number.of.loops": [1],
+  "get.priority": [1],
+  "get.dir": [1],
+  "get.room.v": [1],
+  "get.num": [1],
+  distance: [2],
+};
+
 /** Structural bytes in the bytecode stream. */
 export const RETURN = 0x00;
 export const GOTO = 0xfe;

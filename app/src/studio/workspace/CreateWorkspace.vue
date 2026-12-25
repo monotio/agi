@@ -916,6 +916,7 @@ onBeforeUnmount(() => {
         :initial-command="guidedCommand"
         :busy="actionBusy || editingPaused"
         :snapshot="guidedSnapshot ?? snapshot"
+        :text
         :profile-id="profile.id"
         :groups
         :thumbnails

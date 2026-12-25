@@ -5,6 +5,7 @@ import { analyzeLogicSyntax, changesVariable } from "./syntax.ts";
 import { rangeAt, type Range } from "./lspTypes.ts";
 import type { LogicLanguageProject } from "./lspServer.ts";
 import { BINDING_KINDS } from "./languageOperands.ts";
+import { VAR_WRITES } from "./opcodes.ts";
 import { systemBindingInfos } from "./systemNames.ts";
 
 export interface BindingInfo {
@@ -23,34 +24,10 @@ export interface BindingInfo {
 }
 // Destination operands of AGI actions; sound/cycle callbacks set flags later.
 const WRITES: Record<string, readonly number[]> = {
+  ...VAR_WRITES,
   set: [0],
   reset: [0],
   toggle: [0],
-  assignn: [0],
-  assignv: [0],
-  increment: [0],
-  decrement: [0],
-  addn: [0],
-  addv: [0],
-  subn: [0],
-  subv: [0],
-  muln: [0],
-  mulv: [0],
-  divn: [0],
-  divv: [0],
-  rindirect: [0],
-  "get.posn": [1, 2],
-  "get.priority": [1],
-  "get.dir": [1],
-  "get.cel": [1],
-  "get.loop": [1],
-  "get.view": [1],
-  "last.cel": [1],
-  "number.of.loops": [1],
-  distance: [2],
-  "get.room.v": [1],
-  "get.num": [1],
-  random: [2],
   sound: [1],
   "end.of.loop": [1],
   "reverse.loop": [1],
