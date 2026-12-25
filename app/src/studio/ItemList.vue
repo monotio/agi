@@ -304,7 +304,8 @@ function onDrop(entry: Entry, event: DragEvent): void {
 </script>
 
 <template>
-  <UiPanel title="Items" flush class="item-list">
+  <!-- The tab above the list already names it, so its two buttons have the row. -->
+  <UiPanel aria-label="Items" flush class="item-list">
     <template #actions>
       <span class="item-list__meta"
         ><UiButton
@@ -519,6 +520,9 @@ function onDrop(entry: Entry, event: DragEvent): void {
 .item-list {
   min-height: 0;
   height: 100%;
+}
+.item-list :deep(.ui-panel__actions) {
+  flex-wrap: wrap;
 }
 .item-list :deep(.ui-panel__body) {
   display: flex;

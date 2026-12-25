@@ -17,7 +17,6 @@ const {
   title,
   busy,
   unbuiltExits = [],
-  scanStatus = "complete",
   error = "",
   canSealExits = false,
   testId = "game-download-dialog",
@@ -28,8 +27,6 @@ const {
   busy: boolean;
   /** Compiled LOGIC `new.room` exits targeting absent rooms. */
   unbuiltExits?: readonly UnbuiltRoomExit[];
-  /** Status of the asynchronous unbuilt-exit inspection. */
-  scanStatus?: "pending" | "complete" | "incomplete" | "failed";
   /** Export failure message; keeps the dialog open when non-empty. */
   error?: string;
   /** True when the dialog can hand the unbuilt exits straight to the Agent. */
@@ -142,14 +139,6 @@ watch(
         Ask Agent to seal unfinished exits
       </UiButton>
     </UiBanner>
-    <p
-      v-else-if="scanStatus === 'incomplete' || scanStatus === 'failed'"
-      class="download-scan-note"
-      role="status"
-      data-testid="export-scan-incomplete"
-    >
-      Could not check every exit automatically.
-    </p>
     <UiBanner v-if="error" tone="danger" class="download-error" data-testid="download-error">
       {{ error }}
     </UiBanner>
@@ -256,12 +245,6 @@ watch(
 }
 .download-warning__action {
   margin-top: var(--space-3);
-}
-.download-scan-note {
-  margin: var(--space-3) 0 0;
-  color: var(--ink-3);
-  font-size: var(--text-xs);
-  line-height: var(--leading);
 }
 .download-error {
   margin: var(--space-3) 0 0;

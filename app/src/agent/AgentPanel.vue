@@ -34,6 +34,7 @@ import { useWorkspaceEditor } from "../shell/workspaceEditor.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import { useShell } from "../shell/useShell.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
+import { useAutoApply } from "../settings/autoApply.ts";
 import { useOptionalCommands } from "../shell/commands/commandContext.ts";
 import { VOCABULARY } from "../../../src/vocabulary.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
@@ -84,6 +85,7 @@ const labels = useProjectLabels();
 const engine = useEngineApi();
 const editor = useWorkspaceEditor();
 const settings = useAiSettings();
+const { enabled: autoApply, setEnabled: setAutoApply } = useAutoApply();
 const bridge = useShellBridge();
 const shell = useShell();
 const creating = computed(() => props.session !== undefined || shell.mode.value === "create");
@@ -555,7 +557,7 @@ watch(
 );
 const review = computed(() => {
   void tick.value;
-  return agent.value?.autoApprove && agent.value.busy ? null : agent.value?.pending();
+  return autoApply.value && agent.value?.busy ? null : agent.value?.pending();
 });
 /** The message that says its change waits, unless the open review says so itself. */
 const waitingMessageId = computed(() => {
@@ -645,15 +647,6 @@ const taskRequestId = computed(() => {
     agent.value?.activeRequest?.id ??
     current.value?.messages.findLast((message) => message.request)?.request?.id
   );
-});
-const autoApprove = computed({
-  get() {
-    void tick.value;
-    return agent.value?.autoApprove ?? false;
-  },
-  set(value: boolean) {
-    if (agent.value) agent.value.autoApprove = value;
-  },
 });
 const roomName = computed(() => {
   if (engine.state.phase !== "running") return null;
@@ -1071,15 +1064,10 @@ onBeforeUnmount(() => {
         type="button"
         class="agent-panel__status"
         data-testid="agent-header-status"
-        :title="
-          creating && autoApprove
-            ? `${settings.aiModelLabel.value} · ${VOCABULARY.autoApprove.label}`
-            : settings.aiModelLabel.value
-        "
+        :title="settings.aiModelLabel.value"
         @click="toggleSettings"
       >
         <span class="agent-panel__status-model">{{ settings.aiModelLabel.value }}</span>
-        <span v-if="creating && autoApprove" class="agent-panel__status-mode">Auto-apply</span>
       </button>
       <UiIconButton
         icon="history"
@@ -1106,10 +1094,10 @@ onBeforeUnmount(() => {
     <div v-if="settingsOpen" class="agent-panel__mode">
       <UiSwitch
         v-if="creating"
-        v-model="autoApprove"
+        :model-value="autoApply"
         size="sm"
-        :disabled="!agent || editor.readOnly.value"
         data-testid="agent-auto-approve"
+        @update:model-value="setAutoApply"
       >
         {{ VOCABULARY.autoApprove.label }}<small>{{ VOCABULARY.autoApprove.help }}</small>
       </UiSwitch>

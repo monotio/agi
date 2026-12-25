@@ -5,6 +5,7 @@ import { providerReply } from "../../test/provider-stream.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import {
+  agentAsksFirst,
   configureAi,
   enterCreateMode,
   downloadFromSettings,
@@ -128,6 +129,7 @@ test("Tests never block edits: record a playthrough, Apply a failing game edit, 
     await route.fulfill(respond(turns[Math.min(requests - 1, turns.length - 1)]));
   });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.addInitScript(() => localStorage.setItem("monotio_agi.touchControls", "on"));
   await page.goto("/");
   await page.getByTestId("catalog-play-adventure-department").click();

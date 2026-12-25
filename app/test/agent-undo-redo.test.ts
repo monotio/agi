@@ -1,6 +1,6 @@
 /** An applied change can be undone and brought back from its message, and the message says which. */
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { beforeEach, test, type TestContext } from "node:test";
 import { borrowWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import {
@@ -11,6 +11,10 @@ import {
   write,
   type Step,
 } from "./agentTaskFixture.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';

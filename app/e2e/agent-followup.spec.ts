@@ -1,5 +1,11 @@
 import { test, expect } from "./test.ts";
-import { configureAi, isolateStorage, openWorkspaceAgent, waitForRoom } from "./engineProbe.ts";
+import {
+  agentAsksFirst,
+  configureAi,
+  isolateStorage,
+  openWorkspaceAgent,
+  waitForRoom,
+} from "./engineProbe.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 
 for (const inline of [false, true]) {
@@ -9,6 +15,7 @@ for (const inline of [false, true]) {
   }) => {
     await page.setViewportSize(inline ? { width: 390, height: 844 } : { width: 1440, height: 900 });
     await isolateStorage(page);
+    await agentAsksFirst(page);
     await page.goto("/");
     await configureAi(page, { provider: "openai", key: "test-placeholder" });
     const question = "Which part of my game will change?";

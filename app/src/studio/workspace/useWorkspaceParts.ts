@@ -476,9 +476,11 @@ export function useWorkspaceParts(input: {
       registered ??
       (key.includes(":")
         ? native(key)?.length
-        : ["words", "inventory", "notes", "bindings"].includes(key)
-          ? text(key)?.length
-          : undefined);
+        : key === "words" || key === "inventory"
+          ? project.container.value?.files.get(key === "words" ? "WORDS.TOK" : "OBJECT")?.length
+          : ["notes", "bindings"].includes(key)
+            ? text(key)?.length
+            : undefined);
     return [
       size === undefined
         ? ""

@@ -212,11 +212,11 @@ The audience includes children building their first game, so copy is plain and c
 - Budgets are a heads-up: a bundle over budget warns and fails only 10% beyond it. Raise a budget
   when its warning recurs, not by the size of one change.
 - In-app agent authority lives in code: tools are deny-by-default, the assembler and container
-  validate last, and destructive or uncertain changes go to manual review. Protect the creator with
-  transactional validation and review rather than heuristic subsystems trying to infer creative
-  intent from tool-call history. Validate model and prompt changes against the stored bad cases
-  within the authorized spend, and report paid-run limits. Limits on agents (rounds, reads, tokens)
-  follow evidence about the task.
+  validate last, and what Undo cannot take back, or is uncertain, waits for Apply. Protect the
+  creator with transactional validation, Undo and review rather than heuristic subsystems trying to
+  infer creative intent from tool-call history. Validate model and prompt changes against the stored
+  bad cases within the authorized spend, and report paid-run limits. Limits on agents (rounds,
+  reads, tokens) follow evidence about the task.
 
 ## Game fixtures and provenance
 

@@ -9,6 +9,7 @@ import { buildProjectZip } from "../src/archive/projectArchive.ts";
 import { buildZip } from "../src/archive/zip.ts";
 import { testProjectId } from "../test/identity.ts";
 import {
+  agentAsksFirst,
   configureAi,
   enterCreateMode,
   gameHint,
@@ -406,6 +407,7 @@ test("the offline tutorial has a cached thumbnail and fits a phone", async ({ pa
 
 test("the first catalog edit forks a remix and preserves the original", async ({ page }) => {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   const card = page.getByTestId("catalog-adventure-department");
   await expect(card.getByRole("button", { name: "Play", exact: true })).toBeEnabled();

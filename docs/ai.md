@@ -89,11 +89,11 @@ The same conversation follows you between Play and Create.
   cels or pick one pose on each side and overlay them. Both versions use the same scale,
   left edge and baseline, so a jump between poses stays visible.
 - Previews of pictures, animation frames, sounds and source appear beside the conversation.
-  **Apply** puts a coordinated change in the game as one History commit. **Apply changes
-  automatically** lets changes in without asking for the current game session. Some still wait for
-  **Apply**, such as changes to your own tests. **Undo this** takes an applied change back and marks
-  it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says why
-  and points to Project history.
+  A coordinated change goes into the game as one History commit. **Undo this** takes it back and
+  marks it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says
+  why and points to Project history. Some changes wait for **Apply**, such as changes to your own
+  tests. Turn off **Apply changes automatically** in the agent's settings and every change waits;
+  the choice is kept in this browser.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
   rules. Private project backups keep the chats. When you open a Project file, its chats are in the
   list and the agent starts a new one. A conversation that is too long for the model offers
@@ -115,7 +115,7 @@ When handing over game changes, the agent runs all stored [game tests](create.md
 against its proposed game. Its reply opens with the test status, naming any
 failing tests, and gives a reason for each failure, including tests that already
 failed before the task and tests you wrote. With no tests, it omits the status.
-A missing reason prevents handover; explained failures go to review as usual.
+A missing reason prevents handover; a change with explained failures goes in like any other.
 
 The agent is instructed to fix the game or explain a failing test. It must not
 weaken an expectation or delete a test just to make it pass. If you ask it to
