@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import { testProjectId } from "../test/identity.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -15,17 +16,11 @@ import {
 
 const TUTORIAL_PROJECT_ID = "catalog-adventure-department-1.2.0";
 
-test("the tutorial shelf offers Resume and restores the progress entry exactly", async ({
-  page,
-}) => {
-  await isolateStorage(page);
-  await page.goto("/");
-  await page.getByTestId("catalog-play-adventure-department").click();
-  await waitForRoom(page, 1, { coldBoot: true });
-  await waitForCycles(page, 2);
+/** Walk east and stop there, until a progress entry holds that place. */
+async function walkEast(page: Page) {
   const spawnX = (await textHook(page)).egoX;
 
-  // Walk east, then stop, so the checkpoint holds a position that differs from the spawn.
+  // The checkpoint must hold a position that differs from the spawn.
   await page.getByTestId("input-line").focus();
   await page.keyboard.press("ArrowRight");
   await expect.poll(async () => (await textHook(page)).egoX).toBeGreaterThan(spawnX + 12);
@@ -40,6 +35,18 @@ test("the tutorial shelf offers Resume and restores the progress entry exactly",
 
   // The host must have STORED a checkpoint taken after the walk before it is relied on.
   await waitForAutosaveAfter(page, stopped.cycle);
+  return stopped;
+}
+
+test("the tutorial shelf offers Resume and restores the progress entry exactly", async ({
+  page,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await waitForCycles(page, 2);
+  const stopped = await walkEast(page);
   const checkpoint = await storedAutosave(page, TUTORIAL_PROJECT_ID);
   expect(checkpoint?.room).toBe(1);
 
@@ -61,6 +68,28 @@ test("the tutorial shelf offers Resume and restores the progress entry exactly",
     .toBe(stopped.egoX);
   await waitForCycles(page, 2);
   expect((await textHook(page)).egoX).toBe(stopped.egoX);
+});
+
+test("Continue at the top of Home resumes the place that another tab has stored since", async ({
+  page,
+  context,
+}) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await waitForAutosaveAfter(page, (await textHook(page)).cycle);
+  const home = await context.newPage();
+  await home.goto("/");
+  const proceed = home.getByTestId("intro-primary");
+  await expect(proceed).toHaveText("Continue Adventure Department");
+
+  await page.bringToFront();
+  const stopped = await walkEast(page);
+  await home.bringToFront();
+  await proceed.click();
+  await waitForRoom(home, stopped.room);
+  await expect.poll(async () => (await textHook(home)).egoX).toBe(stopped.egoX);
 });
 
 test("a caption drawn only on room entry survives a browser reload", async ({ page }) => {

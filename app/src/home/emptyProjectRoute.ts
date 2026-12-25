@@ -33,7 +33,8 @@ export async function followEmptyProjectRoute(): Promise<boolean> {
     return false;
   }
   const id = projectId(route.key);
-  const opened = id ? await openEmptyProject(id, hash) : false;
+  // After a failed read the ordinary opening reads the project again, or says why it cannot.
+  const opened = id ? await openEmptyProject(id, hash).catch(() => false) : false;
   // A newer route owns the shared state; a stale resolution changes nothing.
   if (location.hash !== hash) return false;
   if (!opened) emptyProject.value = null;
