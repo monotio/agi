@@ -41,6 +41,8 @@ This is how you find your way:
 - Each room's LOGIC has the room's number. LOGIC 0 runs all the time and calls the room.
 - Search for `said(` to find what the room answers. It is a good first change: edit a message,
   click the lit button in the top bar and type the words in the game.
+- The **Add** menu of a room works here too. It writes its lines into this text, and **Undo** takes
+  them out again.
 
 The [LOGIC reference](logic-language.md) explains every command, and the
 [cookbook](logic-cookbook.md) shows how the common ones are used together.

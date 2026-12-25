@@ -63,7 +63,6 @@ import {
   parseRoomSource,
   saidWordIds,
   spliceText,
-  stmtTokens,
   testConds,
   type ParsedRoom,
   type SplicedText,
@@ -87,6 +86,7 @@ import {
 } from "./projectDocuments.ts";
 import type { ProjectDraft } from "./projectDraft.ts";
 import { expandProjectLogic } from "./projectLogic.ts";
+import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
 import { allocateProjectIds } from "./resourceAllocation.ts";
@@ -1409,16 +1409,21 @@ function roomSourceOf(env: Env, num: number): RoomSource | GuidedRefusal {
   const doc = env.documents[key];
   if (doc === undefined)
     return refuse(env.kind, env.label, "missing", `There is no room LOGIC ${num}.`, key);
-  if (typeof doc !== "string")
+  // An untouched LOGIC of an imported game takes part as the text that its editor shows.
+  const source =
+    typeof doc === "string"
+      ? doc
+      : projectLogicReader(env.documents, env.profile).exact(key, env.bindings)?.expansion.authored;
+  if (source === undefined)
     return refuse(
       env.kind,
       env.label,
       "custom-code",
-      `LOGIC ${num} is retained native bytes with no source; edit it by hand.`,
+      `Studio cannot read all of LOGIC ${num}, so it cannot add lines there. Choose another room.`,
       key,
     );
   try {
-    return { ok: true, key, source: doc, room: parseRoomSource(doc, env.bindings) };
+    return { ok: true, key, source, room: parseRoomSource(source, env.bindings) };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return refuse(
@@ -2211,12 +2216,20 @@ export function prepareGuidedRespondToCommand(
     const print = only;
     const arg = print.args[0]!;
     const quoted = quoteLogicString(response);
+    // A message that another line shows as well keeps its text.
+    const shared =
+      arg.kind === "m" &&
+      everyStatement(room.program).filter(
+        (stmt) =>
+          stmt.type === "action" &&
+          stmt.args.some((other) => other.kind === "m" && other.index === arg.index),
+      ).length > 1;
     let edit: TextEdit;
-    if (arg.kind === "str") {
-      const span = stmtTokens(room, print).find((t) => t.type === "string") ?? null;
+    if (arg.kind === "str" || shared) {
+      const span = callArgSpan(room, print, 0);
       if (!span)
         return refuse(kind, label, "custom-code", "The reply text is not a plain string.", key);
-      edit = { start: span.start - room.base, end: span.end - room.base, text: quoted };
+      edit = { ...span, text: quoted };
     } else {
       const num = arg.kind === "m" ? arg.index : numRef(arg);
       if (num === null)
@@ -3086,11 +3099,12 @@ function freeScreenObject(env: Env, room: number): number {
   return free;
 }
 
-/** Whether a LOGIC names an object, by its slot or by its own name. */
+/** Whether a LOGIC names an object, by its slot, its plain number or its own name. */
 export function namesItem(source: string, bindings: Bindings, item: number): boolean {
   const words = new Set(source.match(/\w+/g));
   return (
     words.has(`i${item}`) ||
+    new RegExp(`\\b(get|drop|put|has|obj\\.in\\.room)\\(\\s*${item}\\b`).test(source) ||
     Object.entries(bindings).some(
       ([name, binding]) => binding.kind === "inventory" && binding.num === item && words.has(name),
     )
