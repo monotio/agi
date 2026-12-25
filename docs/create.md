@@ -25,8 +25,9 @@ When a room calls the shared game-over code, the room freezes. Press **F7** to r
 **F9** to restart or **Esc** to open the menu. You can also type `restore`, `restart` or
 `quit`. Saving becomes available again when you return to play.
 
-To go on with a game you made, choose **Edit** on its card. A game you added has **Edit in Create**
-in its ⋯ menu, and [Open an existing game](existing-games.md) shows how to work with it.
+To go on with a game you made, choose **Edit** on its card. The parts you had open are open again. A
+game you added has **Edit in Create** in its ⋯ menu, and [Open an existing game](existing-games.md)
+shows how to work with it.
 
 ## The workspace
 

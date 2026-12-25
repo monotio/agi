@@ -94,6 +94,18 @@ export interface WorkspaceFrameAction {
   readonly run: () => void;
 }
 
+export const tabsStorageKey = (project: string): string => `monotio_agi.workspaceTabs.${project}`;
+
+/** The parts a game had open: in this page, or else the latest list of any page. */
+export function readSavedTabs(project: string): { tabs?: string[]; selected?: string } | null {
+  const key = tabsStorageKey(project);
+  try {
+    return JSON.parse(sessionStorage.getItem(key) ?? localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 export function createWorkspaceEditor(engine: EngineApi) {
   const debugCommand =
     shallowRef<
