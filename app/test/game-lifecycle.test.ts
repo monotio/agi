@@ -28,7 +28,7 @@ import { EGA_PALETTE } from "../src/render/palette.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import type { BootMessage } from "../src/worker/workerProtocol.ts";
 
-installIndexedDbFixture();
+const records = installIndexedDbFixture();
 // The project index lives in localStorage; each test file runs in its own process.
 const localValues = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
@@ -1075,6 +1075,27 @@ test("a refused opening keeps the running game's picture; leaving the game drops
   assert.equal(state.phase, "idle");
   state.phase = "running";
   assert.equal(screen.corner(), null, "the next screen waits for its own game's frame");
+});
+
+test("a game that the browser cannot read says how to try again", async (t) => {
+  const projectId = testProjectId("boot-unread");
+  await saveAuthoredGame(projectId, {
+    title: "Unread",
+    files: { "VOL.0": Uint8Array.of(1) },
+    words: [],
+  });
+  t.after(() => clearCachedGame(projectId));
+  const { lifecycle, state } = bootHarness();
+  const refuse = t.mock.method(records, "get", () => {
+    throw new DOMException("Internal error.", "UnknownError");
+  });
+  await lifecycle.bootAuthoredGame("", STUB_CONFIG, { projectId, useCached: true });
+  refuse.mock.restore();
+  assert.equal(state.phase, "error");
+  assert.equal(
+    state.error,
+    "Browser storage could not read this game. Reload the page and try again.",
+  );
 });
 
 for (const mode of ["play", "create"] as const) {

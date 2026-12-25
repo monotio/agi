@@ -2690,12 +2690,14 @@ async function classifyStoredProject(
   id: ProjectId,
   raw: unknown,
 ): Promise<StoredProjectClassification> {
+  // Outside the try: a browser that fails to read says nothing about the project.
+  const lifetime = await readHistoryLifetime(id);
   try {
     const data = readStoredBody(raw, id);
     data.library = readLibrary(data);
     const history = (raw as StoredGameBody).editHistory;
     if (history !== undefined) historyBlobKeys(id, history);
-    const rejected = rememberedProjectReadError(id, data.generation, await readHistoryLifetime(id));
+    const rejected = rememberedProjectReadError(id, data.generation, lifetime);
     if (rejected !== undefined) throw rejected;
     return { state: "readable", data };
   } catch (error) {
