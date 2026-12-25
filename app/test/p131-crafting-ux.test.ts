@@ -399,6 +399,7 @@ function guidedWorkspace(roomSource: string): GuidedContext {
   return {
     documents: compiled.documents(),
     files: Object.fromEntries(compiled.files()),
+    built: compiled.documents(),
     profileId: project.profileId,
   };
 }
