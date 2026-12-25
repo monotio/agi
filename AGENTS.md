@@ -191,6 +191,8 @@ The audience includes children building their first game, so copy is plain and c
 - A test protects a product decision, not the current code. Name the player-visible rule in the
   test or cite it in `docs/`, and assert what the player sees; internal state agreeing with itself
   proves only the implementation.
+- Tests use the path the app uses. Code that only tests call is deleted, or moves to `test/` or
+  `evals/`.
 - When changing the behavior an existing test promises, get the owner's decision before changing
   the expectation. Reuse an explicit decision already given. Otherwise ask directly in the working
   conversation, explain the old and proposed behavior, and recommend a choice with its trade-off.
