@@ -40,6 +40,7 @@ import type { InstalledGameDescriptor } from "../src/project/gameTypes.ts";
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import type { AiSettingsApi } from "../src/settings/useAiSettings.ts";
 import { createShellBridge } from "../src/shell/shellBridge.ts";
+import { waitUntil } from "./async.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 
@@ -428,6 +429,88 @@ for (const place of [true, false])
     assert.equal(engine.calls.bootAuthoredGame + engine.calls.resumeFromRecord.length, 0);
     assert.equal(lib.libraryActionBusy.value, false);
   });
+
+for (const [way, fails] of [
+  ["Resume at the top of Home", "as the game opens"],
+  ["The game's own link", "at once"],
+  ["The game's own link", "as the game opens"],
+  ["Play on the card", "as the game opens"],
+] as const)
+  test(`${way} says so when the browser cannot read the game ${fails}, and the player's place stays`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const engine = fakeEngine();
+    const id = testProjectId(`unread-${way}-${fails}`.toLowerCase().replaceAll(/[^a-z]+/g, "-"));
+    assert.equal(await saveAuthoredGame(id, savedProjectBody({})), true);
+    const target = (await bindSavedProgressTarget(id))!;
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    const place = JSON.stringify(autosaveFor(target, 4));
+    localStorage.setItem(autosaveKey(target.locator), place);
+    assert.equal(writeResumePointer(localStorage, target.locator), true);
+    let unread = false;
+    const read = <T>(answer: () => Promise<T>) =>
+      unread ? Promise.reject(new DOMException("Internal error.", "UnknownError")) : answer();
+    const { resumeFromRecord } = engine.api;
+    engine.api.resumeFromRecord = (...given) => read(() => resumeFromRecord(...given));
+    const lib = createGameLibrary(engine.api, ai, createShellBridge(), {
+      bindSavedProgressTarget: (project) =>
+        fails === "at once"
+          ? read(() => bindSavedProgressTarget(project))
+          : bindSavedProgressTarget(project),
+    });
+    await waitUntil(() => lib.savedProgress(id).status === "ready", "the shelf reads the game");
+    lib.refreshPendingAutosave();
+    const act = () =>
+      way === "The game's own link"
+        ? lib.routedResume(id)
+        : way === "Play on the card"
+          ? lib.onPlayLibraryGame(lib.savedGames.value.find((game) => game.projectId === id)!)
+          : lib.onResumeAutosave();
+
+    unread = true;
+    assert.notEqual(await act(), "resumed");
+    assert.equal(
+      lib.libraryActionError.value,
+      "Browser storage could not read this game. Reload the page and try again.",
+    );
+    assert.equal(engine.calls.resumeFromRecord.length + engine.calls.bootAuthoredGame, 0);
+    assert.equal(localStorage.getItem(autosaveKey(target.locator)), place);
+
+    unread = false;
+    await act();
+    assert.equal(engine.calls.resumeFromRecord.length, 1);
+    assert.equal(lib.libraryActionError.value, "");
+  });
+
+test("a failed read never calls a sound game damaged, so Play does not start it from the beginning", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const engine = fakeEngine();
+  const id = testProjectId("sound-game");
+  assert.equal(await saveAuthoredGame(id, savedProjectBody({})), true);
+  const target = (await bindSavedProgressTarget(id))!;
+  cleanup.later(() => removeProjectWithProgress(target, []));
+  const place = JSON.stringify(autosaveFor(target, 4));
+  localStorage.setItem(autosaveKey(target.locator), place);
+  const lib = library(engine.api);
+  await waitUntil(() => lib.savedProgress(id).status === "ready", "the shelf reads the game");
+
+  // The browser reads the game itself, and fails on the record beside it.
+  const { get } = records;
+  const refuse = t.mock.method(records, "get", (key: IDBValidKey) => {
+    if (key === `lifetime/${id}`) throw new DOMException("Internal error.", "UnknownError");
+    return get.call(records, key);
+  });
+  await lib.onPlayLibraryGame(lib.savedGames.value.find((game) => game.projectId === id)!);
+  const played = lib.libraryActionError.value;
+  await lib.refreshUnsupportedProjects();
+  refuse.mock.restore();
+  assert.equal(played, "Browser storage could not read this game. Reload the page and try again.");
+  assert.deepEqual(lib.unsupportedProjects.value, []);
+  assert.ok(lib.savedGames.value.some((game) => game.projectId === id));
+  assert.equal(engine.calls.bootAuthoredGame, 0);
+  assert.equal(localStorage.getItem(autosaveKey(target.locator)), place);
+});
 
 test("Remove still clears a saved copy that this version cannot read", async (t) => {
   installLocalStorage(t);

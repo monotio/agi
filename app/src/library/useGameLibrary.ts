@@ -50,7 +50,7 @@ import {
   updateGamePreview,
   type CachedGameMeta,
 } from "../project/gameStorage.ts";
-import { StorageFullError } from "../project/gameBodyStorage.ts";
+import { readFailure } from "../project/gameBodyStorage.ts";
 import { bindSavedProgressTarget } from "../project/progressBinding.ts";
 import { earlierProgressReceiptKey } from "../project/earlierProgressReceipt.ts";
 import { readEarlierProgress } from "../project/earlierProgress.ts";
@@ -137,13 +137,6 @@ function sameRunningGame(before: BootedGame | null, now: BootedGame | null): boo
 /** The engine-reported profile, when it names a known interpreter. */
 function liveProfileToProfileId(profile: string | null): ProfileId | undefined {
   return profile !== null && Object.hasOwn(PROFILES, profile) ? (profile as ProfileId) : undefined;
-}
-
-/** Why the browser gave no answer about a stored game, in plain words. */
-function readFailure(error: unknown): string {
-  return error instanceof DOMException && !(error instanceof StorageFullError)
-    ? "Browser storage could not read this game. Reload the page and try again."
-    : String(error).replace(/^Error: /, "");
 }
 
 export function createGameLibrary(
@@ -742,6 +735,24 @@ export function createGameLibrary(
   }
 
   /**
+   * Resume a proven place: false when the runtime refused it. After the browser itself failed to
+   * read the game it is undefined: nothing starts, the place stays, and Home says why.
+   */
+  async function resumePlace(
+    record: AutosaveRecord,
+    target: ProgressTarget,
+  ): Promise<boolean | undefined> {
+    const context = selectionContext;
+    libraryActionError.value = "";
+    try {
+      return await resumeFromRecord(record, llmConfig(), target.locator);
+    } catch (error) {
+      if (selectionContext === context) libraryActionError.value = readFailure(error);
+      return undefined;
+    }
+  }
+
+  /**
    * Resume the pending offer under the exact target that proved it. The pair
    * is captured before the audio wait and re-checked after, so a pointer or
    * binding that moved during the wait ends this resume rather than handing
@@ -779,7 +790,7 @@ export function createGameLibrary(
     const proof = readGameProgress(localStorage, target).autosave;
     if (proof === null || JSON.stringify(proof) !== JSON.stringify(record)) return;
     const resumeContext = selectionContext;
-    if (!(await resumeFromRecord(record, llmConfig(), target.locator))) {
+    if ((await resumePlace(record, target)) === false) {
       if (target.kind === "project" && selectionContext === resumeContext) {
         const live = await bindSaved(target.project).catch(() => null);
         if (
@@ -814,24 +825,23 @@ export function createGameLibrary(
     if (pointer === null) return null;
     if (pointer.legacy) {
       if (key !== pointer.value) return null;
-      const target = await bindSaved(key).catch(() => null);
+      const target = await bindStored(key);
       const live = readResumePointer(localStorage);
-      if (live === null || !live.legacy || live.value !== pointer.value || target === null)
-        return null;
+      if (live === null || !live.legacy || live.value !== pointer.value || !target) return null;
       const record = readGameProgress(localStorage, target).autosave;
       return record === null ? null : { record, target };
     }
     const parsed = parseProgressLocator(pointer.value);
     if (parsed?.kind === "project") {
       if (key !== parsed.project) return null;
-      const target = await bindSaved(parsed.project).catch(() => null);
+      const target = await bindStored(parsed.project);
       // The bind is awaited: re-read the pointer before offering. One that
       // cleared, turned legacy or moved to another locator in the wait no
       // longer names this offer — the proof it once made dies here, with
       // bytes and pointer left exactly as the writer left them.
       const live = readResumePointer(localStorage);
       if (live === null || live.legacy || live.value !== pointer.value) return null;
-      if (target === null || target.locator !== live.value) return null;
+      if (!target || target.locator !== live.value) return null;
       const record = readGameProgress(localStorage, target).autosave;
       return record === null ? null : { record, target };
     }
@@ -856,8 +866,8 @@ export function createGameLibrary(
   async function routedResume(key: string): Promise<"resumed" | "absent" | "refused"> {
     const offer = await routedResumeOffer(key);
     if (offer === null) return "absent";
-    const resumed = await resumeFromRecord(offer.record, llmConfig(), offer.target.locator);
-    if (!resumed && offer.target.kind === "project") {
+    const resumed = await resumePlace(offer.record, offer.target);
+    if (resumed === false && offer.target.kind === "project") {
       const live = await bindSaved(offer.target.project).catch(() => null);
       if (
         live !== null &&
@@ -1222,7 +1232,7 @@ export function createGameLibrary(
         refreshLibrary();
       }
     } catch (error) {
-      libraryActionError.value = String(error).replace(/^Error: /, "");
+      libraryActionError.value = readFailure(error);
     } finally {
       libraryActionBusy.value = false;
     }
@@ -1635,7 +1645,7 @@ export function createGameLibrary(
       if (target !== null && autosave !== null) {
         await resumeAudio();
         if (selectionContext !== context) return;
-        await resumeFromRecord(autosave, llmConfig(), target.locator);
+        await resumePlace(autosave, target);
       } else await onBootSavedGame(true, context);
     } catch (error) {
       libraryActionError.value = String(error).replace(/^Error: /, "");
