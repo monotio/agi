@@ -110,17 +110,25 @@ function numbersOf(snapshot: ProjectSnapshot, profile: AgiProfile): AllocationCo
 
 /**
  * Keep the numbers that a finished room started to use apart from those that the creator started to
- * use meanwhile: both took the lowest free ones. A flag or variable that the room's LOGIC knows
- * only by the room's own name moves to a free number. The room waits where its LOGIC has the number
- * itself, where both named the same resource, and at the door, where the game has its LOGIC already.
+ * use meanwhile: both took the lowest free ones. A flag or variable that the room knows only by its
+ * own name moves to a free number, in that name and in the tests that the room adds. The room waits
+ * where it has the number itself in a LOGIC, a Launch or a text, where both named the same resource,
+ * and at the door, where the game has its LOGIC already.
  */
 function apartFromCreator(
-  base: AllocationContext,
-  current: AllocationContext,
+  was: ProjectSnapshot,
+  now: ProjectSnapshot,
   room: AllocationContext,
   changes: readonly ProjectChange[],
   atDoor: boolean,
 ): readonly ProjectChange[] {
+  const [base, current] = [numbersOf(was, room.profile), numbersOf(now, room.profile)];
+  // No LOGIC shows the numbers in tests and Launches, which stay as they are. A few too many is fine.
+  const listed = ["tests", "world"]
+    .flatMap((key) => [now.read(key)?.content, changes.find((it) => it.key === key)?.content])
+    .flatMap((text) =>
+      [...String(text).matchAll(/"(?:id"\s*:\s*)?(\d+)/g)].map((it) => Number(it[1])),
+    );
   const named = changes.find(({ key }) => key === "bindings");
   const names = JSON.parse(String(named?.content ?? "{}")) as Record<
     string,
@@ -146,12 +154,16 @@ function apartFromCreator(
       );
       const free =
         state && !atDoor && own.length
-          ? freeStateId({ ...current, bindings: names }, kind, { named: theirs, byNumber: false })
+          ? freeStateId({ ...current, bindings: names }, kind, {
+              named: new Set([...theirs, ...listed]),
+              byNumber: false,
+            })
           : undefined;
       for (const [, binding] of own) binding.num = free ?? num;
+      const text = `"${kind}s"\\s*:\\s*\\{[^}]*"${num}"${kind === "variable" ? `|%[vo]0*${num}(?!\\d)` : ""}`;
       const byNumber = ({ key, content }: ProjectChange) => {
-        if (!key.startsWith("logic:") || content === null) return false;
-        if (typeof content !== "string") return true;
+        if (!key.startsWith("logic:")) return new RegExp(text).test(String(content));
+        if (typeof content !== "string") return content !== null;
         const use = sourceStateUse(content, names, room.profile);
         return kind === "flag"
           ? use.indirectFlag || use.flags.has(num)
@@ -169,16 +181,21 @@ function apartFromCreator(
   return changes.map((change) => {
     if (change === named) return { key: change.key, content: JSON.stringify(names) };
     if (change.key !== "tests" || typeof change.content !== "string") return change;
+    const added = gameTestChanges(was.read("tests")?.content, change.content, room.profile)
+      .filter((it) => it.kind === "added")
+      .map(({ name }) => name);
     // A stored test names a flag or variable by its number: `flag`, `flags`, `var` or `vars`.
-    const content = JSON.stringify(JSON.parse(change.content), (field, value: unknown) => {
+    const renumber = (field: string, value: unknown) => {
       const kind = /^(flag|var)s?$/.exec(field)?.[1]?.replace("var", "variable");
       for (const entry of [value].flat() as ({ id?: number } | null)[]) {
         const free = moved.get(`${kind}:${entry?.id}`);
         if (free !== undefined) entry!.id = free;
       }
       return value;
-    });
-    return { key: change.key, content };
+    };
+    const all = JSON.parse(change.content) as { tests: { name: string }[] };
+    for (const test of all.tests) if (added.includes(test.name)) JSON.stringify(test, renumber);
+    return { key: change.key, content: JSON.stringify(all) };
   });
 }
 
@@ -215,20 +232,16 @@ export async function submitAgentState(input: {
       throw new Error(
         "The project changed while the agent worked. Retry the task with its current documents.",
       );
-    const merged = mergeAgentTestChanges(
-      base.documents(),
-      current.documents(),
-      moved
-        ? apartFromCreator(
-            numbersOf(base, profile),
-            numbersOf(current, profile),
-            { container, profile, dictionary: sources.words, bindings: authoring.bindings },
-            besideCreator(base, current, changes),
-            room!.atDoor,
-          )
-        : changes,
-      profile,
-    );
+    const offered = moved
+      ? apartFromCreator(
+          base,
+          current,
+          { container, profile, dictionary: sources.words, bindings: authoring.bindings },
+          besideCreator(base, current, changes),
+          room!.atDoor,
+        )
+      : changes;
+    const merged = mergeAgentTestChanges(base.documents(), current.documents(), offered, profile);
     if (!merged.length) return;
     // The game at the door goes on with the bytes it has, so the project must still have them too.
     if (
@@ -245,7 +258,7 @@ export async function submitAgentState(input: {
       const latestChanges = mergeAgentTestChanges(
         base.documents(),
         latest.documents(),
-        changes,
+        offered,
         PROFILES[input.profileId],
       );
       const tests = latestChanges.find((change) => change.key === "tests");
@@ -260,7 +273,7 @@ export async function submitAgentState(input: {
           ).some((change) => change.kind !== "added") ||
           gameTestChanges(
             base.read("tests")?.content,
-            changes.find((change) => change.key === "tests")?.content,
+            offered.find((change) => change.key === "tests")?.content,
             PROFILES[input.profileId],
           ).some((change) => change.kind !== "added");
       } catch {

@@ -21,6 +21,7 @@ import {
 import { openContainer } from "../../src/container/container.ts";
 import { disassembleLogic } from "../../src/logic/disassembler.ts";
 import { sha256Hex } from "../../src/crypto.ts";
+import { parseGameTests } from "../../src/agent/gameTestFormat.ts";
 import { executeAgentTool } from "../../src/agent/tools.ts";
 import { submitAgentState, validateAgentState } from "../src/agent/projectTurn.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
@@ -176,14 +177,18 @@ const world = (rooms: Record<string, unknown>, rest: Record<string, unknown> = {
   JSON.stringify({ rooms, facts: {}, quests: {}, ...rest });
 
 /** A project with a finished room 2 that waits to go in, and what the creator does meanwhile. */
-function finishedRoom(id: string, extra: Record<string, string> = {}) {
+function finishedRoom(
+  id: string,
+  extra: Record<string, string> = {},
+  tests: readonly unknown[] = [],
+) {
   const f = fixture(
     {
       world: world({ 1: { title: "Meadow", description: "Green.", exits: {} } }),
       "logic:9": "return;\n",
       ...extra,
     },
-    [],
+    tests,
   );
   const session = openRealSession(id, f.base);
   const base = session.model.capture();
@@ -370,6 +375,115 @@ for (const [why, source, atDoor] of [
       await f.session.undo();
       assert.equal((await f.land({ atDoor }))?.status, "committed");
       assert.equal(JSON.parse(String(f.read("bindings"))).hall_seen.num, 60);
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+/** A test as the game stores it. */
+const expects = (name: string, field: string, id: number, value: unknown) => {
+  const test = { ...entry(name), expect: { [field]: [{ id, value }] } };
+  return parseGameTests(new TextEncoder().encode(document([test]))).tests[0]!;
+};
+for (const [kind, { field, value, set }] of Object.entries(KINDS))
+  test(`a finished room that takes another ${kind} changes no test that the game had, and takes no number that a test or Launch names`, async () => {
+    const old = expects("Lamp stays off", field, 60, kind === "variable" ? 0 : false);
+    const f = finishedRoom(`room-old-test-${kind}`, {}, [old]);
+    try {
+      await f.session.ready;
+      f.tool("reserve_name", reserve("hall_seen", kind, 60));
+      f.tool("write_logic", { room: 2, source: set("hall_seen") + enter("The hall.") });
+      const seen = expects("Hall seen", field, 60, value);
+      f.tool("write_game_tests", { mode: "merge", names: null, tests: [seen] });
+      const read = () =>
+        (JSON.parse(String(f.read("tests"))) as { tests: ReturnType<typeof expects>[] }).tests;
+      const text = (name: string) => JSON.stringify(read().find((test) => test.name === name));
+      // Meanwhile: a LOGIC with the number, a test for the lowest free one, a Launch with the next.
+      const mine = expects("Later", field, 32, value);
+      const start = { id: "start", name: "Start", [`${kind}s`]: { 33: value } };
+      const rooms = { 1: { title: "Meadow", description: "Green.", exits: {} } };
+      await f.creator(
+        { key: "logic:9", content: set(kind === "flag" ? "f60" : "v60") + "return;\n" },
+        { key: "tests", content: document([old, mine]) },
+        { key: "world", content: world(rooms, { launches: { 1: { entries: [start] } } }) },
+      );
+      const before = [text("Lamp stays off"), text("Later")];
+      assert.equal((await f.land())?.status, "committed");
+      const stored = read();
+      assert.deepEqual(
+        stored.map(({ name }) => name),
+        ["Lamp stays off", "Later", "Hall seen"],
+      );
+      const { num } = (JSON.parse(String(f.read("bindings"))) as Record<string, { num: number }>)[
+        "hall_seen"
+      ]!;
+      assert.ok(![32, 33, 60].includes(num), `${kind} ${num} is free`);
+      assert.match(text("Hall seen"), new RegExp(`"id":${num}\\b`));
+      assert.deepEqual([text("Lamp stays off"), text("Later")], before, "byte for byte");
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+test("a finished room does not change the creator's new test that is the same as its own", async () => {
+  const f = finishedRoom("room-equal-test");
+  try {
+    await f.session.ready;
+    const seen = expects("Hall seen", "flags", 60, true);
+    f.tool("reserve_name", reserve("hall_seen", "flag", 60));
+    f.tool("write_logic", { room: 2, source: "set(hall_seen);\n" + enter("The hall.") });
+    f.tool("write_game_tests", { mode: "merge", names: null, tests: [seen] });
+    await f.creator(
+      { key: "logic:9", content: "set(f60);\nreturn;\n" },
+      { key: "tests", content: document([seen]) },
+    );
+    await assert.rejects(f.land(), /Existing test edits need creator review/);
+    assert.equal(f.read("tests"), document([seen]));
+  } finally {
+    f.session.dispose();
+  }
+});
+
+for (const [part, kind, name, args] of [
+  [
+    "a Launch",
+    "flag",
+    "configure_launch",
+    { room: 2, action: "create", id: null, name: "Seen", flags: [{ id: 60, value: true }] },
+  ],
+  [
+    "a Launch",
+    "variable",
+    "configure_launch",
+    { room: 2, action: "create", id: null, name: "Seen", variables: [{ id: 60, value: 1 }] },
+  ],
+  [
+    "the text of a VIEW",
+    "variable",
+    "write_view",
+    {
+      num: 77,
+      source: `view\ndescription "You see %v60 coins."\ncel a 1 1 0\n1\nendcel\nloop 0 a\nendview`,
+    },
+  ],
+  [
+    "the name of an item",
+    "variable",
+    "write_objects",
+    { mode: "merge", item: { id: null, name: "%v60 coins", location: "room", room: 2 } },
+  ],
+] as const)
+  test(`a finished room waits when ${part} that it brought names the ${kind} that the creator started to use`, async () => {
+    const f = finishedRoom(`room-names-${part.replaceAll(" ", "-").toLowerCase()}-${kind}`);
+    try {
+      await f.session.ready;
+      f.tool("reserve_name", reserve("hall_seen", kind, 60));
+      f.tool("write_logic", { room: 2, source: KINDS[kind].set("hall_seen") + enter("The hall.") });
+      f.tool(name, args);
+      await f.creator({ key: "bindings", content: bindings({ lamp_lit: [kind, 60] }) });
+      await assert.rejects(f.land(), bothUse(`${kind} 60`));
+      await f.session.undo();
+      assert.equal((await f.land())?.status, "committed");
     } finally {
       f.session.dispose();
     }
