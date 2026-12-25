@@ -19,7 +19,8 @@ export interface RoomPatch {
   /** Stored game tests written while authoring the room (TESTS.JSON). */
   tests?: Uint8Array;
   resources: { kind: ResourceKind; num: number; payload: Uint8Array }[];
-  words: [string, number][];
+  /** The whole dictionary, when the room adds to it. */
+  words?: [string, number][];
 }
 
 /**
@@ -127,5 +128,10 @@ export function prepareRoomPatch(
     tests = new Uint8Array(raw.tests);
     parseGameTests(tests);
   }
-  return { resources, words, ...(objects ? { objects } : {}), ...(tests ? { tests } : {}) };
+  return {
+    resources,
+    ...(nextDictionary.size !== dictionary.size ? { words } : {}),
+    ...(objects ? { objects } : {}),
+    ...(tests ? { tests } : {}),
+  };
 }

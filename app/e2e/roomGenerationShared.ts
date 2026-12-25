@@ -6,10 +6,16 @@ import { testProjectId } from "../test/identity.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import { configureAi, enterCreateMode, isolateStorage, textHook } from "./engineProbe.ts";
 
-/** Open a game with one room, whose exit east leads to a room that AI makes. */
-export async function openGame(page: Page, mode: "Play" | "Create") {
+/**
+ * Open a game with one room, whose exit east leads to a room that AI makes. With `otherTools` its
+ * words and items were written by other tools than ours, as in an original game.
+ */
+export async function openGame(page: Page, mode: "Play" | "Create", otherTools = false) {
   const session = new AgentSession({ provider: "stub", apiKey: "", model: "stub" }, () => {});
   const resources = await session.startGenesis("A clearing and a hall.");
+  if (otherTools)
+    for (const name of ["WORDS.TOK", "OBJECT"])
+      resources.files[name] = Uint8Array.from([...resources.files[name]!, 0]);
   const zip = await buildProjectZip({
     projectId: testProjectId("room-overlay"),
     title: "Room overlay",

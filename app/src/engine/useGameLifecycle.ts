@@ -1556,8 +1556,13 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         }
       : ((notes.length > 0
           ? game.authoredGame
-          : ((await loadAuthoredGame(game.projectId!).catch(() => null)) ?? game.authoredGame)) ??
-        null);
+          : ((await loadAuthoredGame(game.projectId!).catch(() => {
+              if (privateProject)
+                notes.push(
+                  "Browser storage could not read this game, so its History may be missing from this ZIP. Keep this tab open and try downloading again.",
+                );
+              return null;
+            })) ?? game.authoredGame)) ?? null);
     if (!data) throw new Error("The current game metadata is unavailable.");
     const files = await link.query("exportFiles");
     // The binding captured before the storage and worker reads must still

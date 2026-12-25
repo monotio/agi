@@ -223,7 +223,15 @@ test("a game that stopped in Play goes back in its timeline, and Undo rewind ret
   await expect(note).toBeHidden();
 
   // The word the player typed still waits there, so the game stops again.
-  await page.getByTestId("btn-undo-rewind").click();
+  const undo = page.getByTestId("btn-undo-rewind");
+  await undo.click();
+  await expect(note).toBeVisible();
+
+  // From there, with the timeline closed, it goes to the earlier game and back again.
+  await undo.click();
+  await expect(note).toBeHidden();
+  await waitForCycles(page, 5);
+  await undo.click();
   await expect(note).toBeVisible();
   await expect(page.getByTestId("history-error")).toHaveCount(0);
 });

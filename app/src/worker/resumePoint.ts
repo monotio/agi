@@ -241,7 +241,7 @@ export function adoptResumePoint(
     if (!container.getResource("logic", room)) throw new UnbuiltRoomError(room);
     const edited = !filesIdentical(candidate.containerFiles, containerFiles);
     const start = options.returnToPlay
-      ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng)
+      ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now)
       : "same";
     // When nobody can tell how the room starts, a change to a part it has in use restarts it.
     restarted =

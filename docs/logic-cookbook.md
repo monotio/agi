@@ -17,7 +17,7 @@ The Agent reads these same recipes and notes when it builds a game with you.
 3. Change the messages and words to fit your story. **Words** lists what the player types. A word
    the game has not learned yet goes in **WORDS**: choose **Add meaning**, type the word and press
    Enter. Put words that mean the same in one row, like `get` and `take`.
-4. Click the lit button in the top bar to try it.
+4. Click **Update** in the top bar to try it.
 
 A line that starts with `//` is a note to yourself. `f40` is a flag, a switch the game remembers.
 `v40` is a variable, a number it remembers. Every recipe uses different ones, so you can use several

@@ -345,12 +345,13 @@ export function createHistoryView(
 
   /**
    * A game that stopped on an error stands inside the pass that threw. The moment to keep is the
-   * one before it, where its timeline ends, and the open timeline can play it again.
+   * one before it, where its timeline ends: the open timeline can play it again, or the segment
+   * the page sends.
    */
-  function lastGoodMoment(): HistoryBoot | null {
+  function lastGoodMoment(sent?: HistorySegment): HistoryBoot | null {
     const end = ctx.history.resumedFrom;
-    const segment = ctx.view.recording?.segments.find(({ id }) => id === end?.segment);
-    if (end === null || segment === undefined) return null;
+    const segment = sent ?? ctx.view.recording?.segments.find(({ id }) => id === end?.segment);
+    if (end === null || segment?.end === undefined) return null;
     const drive = openDrive(segment, end.tick);
     drive.ctx.replay.isSeeking = true;
     while (!drive.halted) drive.step();
@@ -370,7 +371,7 @@ export function createHistoryView(
     const h = ctx.history;
     const engine = ctx.run.engine;
     const stopped = ctx.run.cycle.stopped !== null;
-    const boot = stopped ? lastGoodMoment() : ctx.fns.historySnapshot(runUnstarted(ctx));
+    const boot = stopped ? lastGoodMoment(msg.segment) : ctx.fns.historySnapshot(runUnstarted(ctx));
     // A room still starting (a re-entry owed, or a started game that has not
     // drawn its first room) has no moment a history boot can verify; the
     // refusal says so instead of naming a prompt.

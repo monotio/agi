@@ -729,7 +729,9 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
     const startsAgain = stopped
       ? roomStays && !launchMetadataOnly
-      : keeping !== null &&
+      : // LOGIC 0 can run a room that has no LOGIC of its own: nothing there can start again.
+        (roomStays || removedCurrentRoom) &&
+        keeping !== null &&
         !(
           engine.previewKeepsMoment(keeping) &&
           (asked ||
@@ -739,6 +741,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
               candidate.files,
               ctx.boot.selectedSoundDevice,
               ctx.run.rng.word,
+              ctx.ports.now,
             ) === "same")
         );
     /** Replace the run: the whole game, or the room of a launch, on the new files. */
@@ -1020,7 +1023,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       if (segment === "resume") ctx.fns.historyResume();
       ctx.fns.postFrame(true);
     }
-    if (recorded) ctx.fns.onReenter({ type: "reenter", room: recorded.room });
+    if (recorded) ctx.fns.onReenter({ type: "reenter", room: recorded.room }, true);
     // A reload needs progress for these admitted bytes, even when the last
     // periodic checkpoint belongs to the image before the edit.
     if (ctx.run.projectAdmission === lane && result.status === "committed") ctx.fns.autosave(true);

@@ -128,18 +128,29 @@ function start(t: TestContext, mode: "Play" | "Create") {
 }
 type Game = ReturnType<typeof start>;
 
+/** The game asks "How many?", and the answer sets off the mistake. */
+function answer(h: Game, response: string, before = () => {}): void {
+  h.send({ type: "input", text: "count" });
+  h.run(500);
+  const { generation, id } = h.last("hostRequest");
+  before();
+  h.send({ type: "hostAnswer", generation, id, response });
+}
+
 const STOPS: [string, (h: Game) => void][] = [
   ["a mistake some cycles later", (h) => h.send({ type: "input", text: "look" })],
   ["a room without LOGIC", (h) => h.send({ type: "input", text: "leave" })],
+  ["the answer to its question", (h) => answer(h, "4")],
+  // The timeline goes to storage in batches: one closes at 256 events, or at 256 KB.
   [
-    "the answer to its question",
-    (h) => {
-      h.send({ type: "input", text: "count" });
-      h.run(500);
-      const { generation, id } = h.last("hostRequest");
-      h.send({ type: "hostAnswer", generation, id, response: "4" });
-    },
+    "an answer that fills a batch",
+    (h) =>
+      answer(h, "4", () => {
+        const { history } = h.ctx;
+        while (history.open.events.length < 255) h.send({ type: "soundEnabled", enabled: true });
+      }),
   ],
+  ["an answer as large as a batch", (h) => answer(h, "4".padEnd(300_000))],
   [
     "the key it waits for",
     (h) => {
@@ -201,6 +212,24 @@ for (const [mode, name, stop] of [
     assert.ok(h.last("historyViewRestored").ok);
     assert.deepEqual(game(h.ctx), good);
     resumeFrom(h, recording, end);
+    assert.deepEqual(game(h.ctx), good);
+  });
+
+for (const mode of ["Play", "Create"] as const)
+  test(`in ${mode} Undo rewind keeps the last good moment of a stopped game whose timeline is closed`, (t) => {
+    const h = start(t, mode);
+    STOPS[1]![1](h);
+    h.run(500);
+    const { tick, ...good } = h.good();
+    const [segment] = h.timeline().segments;
+    h.send({ type: "historyRetain", id: 11 });
+    const { boot, from, reason } = h.last("historyRetained");
+    assert.deepEqual([boot, from?.segment, reason], [null, segment!.id, "stopped"]);
+    h.send({ type: "historyRetain", id: 12, segment: segment! });
+    const kept = h.last("historyRetained");
+    assert.ok(kept.boot, kept.reason);
+    assert.equal(kept.from?.tick, tick);
+    h.send({ type: "historyViewRestore", id: 13, boot: kept.boot, from: kept.from });
     assert.deepEqual(game(h.ctx), good);
   });
 
