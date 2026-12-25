@@ -12,12 +12,9 @@ import { detachedHost, replaceRun } from "./runSession.ts";
  * caller supplies the context factory — context.ts's createWorkerContext —
  * so this module never imports the context it runs inside.
  */
-import type { ProfileId } from "../../../src/runtime/profile.ts";
-import type { HistoryProjectDocuments } from "../../../src/agent/history.ts";
 import { Engine } from "../../../src/runtime/engine.ts";
 import { fingerprintMatchesRecorded, recordedHostImageVersion } from "./releasedHostImage.ts";
 import { openContainer } from "../../../src/container/container.ts";
-import type { GameContainer } from "../../../src/types.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
 import {
@@ -27,7 +24,6 @@ import {
   historyAnchorSemantic,
   historyBootSemantic,
   type HistoryAnchor,
-  type HistoryCommittedPatch,
   type HistoryEvent,
   type HistorySemanticState,
   type HistorySegment,
@@ -35,6 +31,7 @@ import {
 } from "../../../src/agent/history.ts";
 import { resourceSetHint } from "../../../src/agent/authoringState.ts";
 import type { WorkerContext, WorkerPorts } from "./context.ts";
+import { openRecordedImage, type RecordedImage } from "./recordedImage.ts";
 import { createEngineHost } from "./host.ts";
 import { replayTick } from "./replay.ts";
 import type { WorkerControl, WorkerPresentation } from "./workerProtocol.ts";
@@ -58,67 +55,6 @@ export interface HistoryReplayOptions {
   maxTicks?: number;
   /** Format version of the enclosing HistoryRecording (defaults to HISTORY_FORMAT_VERSION). */
   recordingVersion?: number;
-}
-
-/** Fold container mutations the recorded events committed before `seq`. */
-function foldFiles(
-  container: GameContainer,
-  dictionary: Map<string, number>,
-  events: readonly HistoryEvent[],
-  seq: number,
-  profile: ProfileId | undefined,
-  initialProject: HistoryProjectDocuments | undefined,
-): {
-  project: HistoryProjectDocuments | undefined;
-  wordsPatched: boolean;
-  files: ReadonlyMap<string, Uint8Array>;
-} {
-  let wordsPatched = false;
-  let project = initialProject;
-  const applyCommitted = (patch: HistoryCommittedPatch): void => {
-    for (const r of patch.resources) container.putResource(r.kind, r.num, base64ToBytes(r.data));
-    if (patch.words !== undefined) {
-      const words = base64ToBytes(patch.words);
-      dictionary.clear();
-      for (const { word, id } of parseWordsTok(words)) dictionary.set(word, id);
-      container.putFile("WORDS.TOK", words);
-      wordsPatched = true;
-    }
-    if (patch.object !== undefined) container.putFile("OBJECT", base64ToBytes(patch.object));
-    if (patch.tests !== undefined) container.putFile("TESTS.JSON", base64ToBytes(patch.tests));
-  };
-  for (const event of events) {
-    if (event.seq >= seq) break;
-    const cause = event.cause;
-    if (cause.kind === "projectImage") {
-      container = openContainer(
-        new Map(Object.entries(cause.files).map(([name, data]) => [name, base64ToBytes(data)])),
-        profile === undefined ? {} : { profile },
-      );
-      project = { documents: cause.documents, documentId: cause.documentId };
-      const words = container.files.get("WORDS.TOK");
-      if (words !== undefined) {
-        dictionary.clear();
-        for (const { word, id } of parseWordsTok(words)) dictionary.set(word, id);
-        wordsPatched = true;
-      }
-    } else if (cause.kind === "patch")
-      container.putResource(cause.resource, cause.num, base64ToBytes(cause.data));
-    else if (cause.kind === "patchMeta") {
-      if (cause.words !== undefined) {
-        const words = base64ToBytes(cause.words);
-        dictionary.clear();
-        for (const { word, id } of parseWordsTok(words)) dictionary.set(word, id);
-        container.putFile("WORDS.TOK", words);
-        wordsPatched = true;
-      }
-      if (cause.object !== undefined) container.putFile("OBJECT", base64ToBytes(cause.object));
-      if (cause.tests !== undefined) container.putFile("TESTS.JSON", base64ToBytes(cause.tests));
-    } else if (cause.kind === "answer" && cause.patch !== undefined && cause.prepared === true) {
-      applyCommitted(cause.patch);
-    }
-  }
-  return { project, wordsPatched, files: container.files };
 }
 
 /** Ports the drive's scratch session posts through; `now` stays drive-owned. */
@@ -286,6 +222,7 @@ export function openHistoryDrive(
   let endSeq = 0;
   let endTick = 0;
   let engine: Engine | null = null;
+  let image: RecordedImage;
   let replay: { tick: number; revision: number } | null = null;
   const appliedSeq = () => (ei < events.length ? events[ei]!.seq : endSeq);
   const nextDue = () =>
@@ -329,19 +266,21 @@ export function openHistoryDrive(
     const baseFiles = new Map<string, Uint8Array>();
     for (const [name, data] of Object.entries(segment.boot.files))
       baseFiles.set(name, base64ToBytes(data));
-    const foldContainer = openContainer(
-      baseFiles,
-      segment.boot.profile ? { profile: segment.boot.profile } : {},
-    );
-    const { files: foldedFiles, project } = foldFiles(
-      foldContainer,
-      dictionary,
-      segment.events,
-      startSeq,
-      segment.boot.profile,
-      segment.boot.project,
-    );
-    const files = new Map(foldedFiles);
+    image = openRecordedImage({
+      files: baseFiles,
+      profile: segment.boot.profile,
+      project: segment.boot.project,
+    });
+    for (const event of events) {
+      if (event.seq >= startSeq) break;
+      image.record(event.cause);
+    }
+    const words = image.words();
+    if (words !== null) {
+      dictionary.clear();
+      for (const { word, id } of parseWordsTok(words)) dictionary.set(word, id);
+    }
+    const files = new Map(image.files());
     const recordedSet = anchor ? anchor.resourceSet : segment.boot.resourceSet;
     if (resourceSetHint({ getFiles: () => files }) !== recordedSet) {
       outcome.error =
@@ -401,12 +340,12 @@ export function openHistoryDrive(
     ctx.replay.reseedCursor = 0;
     ctx.replay.historyReplay = true;
 
-    const image = anchor ? anchor.image : segment.boot.image;
+    const savedImage = anchor ? anchor.image : segment.boot.image;
     // The recorded presentation is the state at this resume point — the
     // live-restore redraw (status and input rows re-stamped) would rewrite
     // the text ages the snapshot carries.
-    if (image !== undefined)
-      candidate.restoreImage(base64ToBytes(image), { preservePresentation: true });
+    if (savedImage !== undefined)
+      candidate.restoreImage(base64ToBytes(savedImage), { preservePresentation: true });
     const menus = anchor ? undefined : segment.boot.menus;
     if (menus !== undefined) candidate.restoreMenuState(menus);
     const replayState = anchor ? anchor.replay : segment.boot.replay;
@@ -416,7 +355,7 @@ export function openHistoryDrive(
     replaceRun(ctx, "history", {
       engine: candidate,
       admission: null,
-      project,
+      project: image.project(),
       dictionary,
       settings: {
         authorRooms: segment.boot.authorRooms,
@@ -561,6 +500,7 @@ export function openHistoryDrive(
 
   function applyEvent(event: HistoryEvent): void {
     const cause = event.cause;
+    image.record(cause);
     switch (cause.kind) {
       case "key":
         ctx.fns.onKey({ type: "key", code: cause.code });
@@ -626,10 +566,8 @@ export function openHistoryDrive(
         });
         return;
       case "projectImage": {
-        ctx.boot.project = { documents: cause.documents, documentId: cause.documentId };
-        const files = new Map(
-          Object.entries(cause.files).map(([name, data]) => [name, base64ToBytes(data)]),
-        );
+        ctx.boot.project = image.project()!;
+        const files = image.files();
         const result = engine!.commitPreviewUpdate(engine!.preparePreviewUpdate({ files }), {
           messageWaiting: true,
         });
