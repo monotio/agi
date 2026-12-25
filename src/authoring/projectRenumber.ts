@@ -71,7 +71,12 @@ export function occupiedProjectNumbers(
   const logics = projectLogicReader(documents, profile);
   for (const key of Object.keys(documents))
     if (key.startsWith("logic:")) {
-      const source = logics.text(key)!;
+      let source: string;
+      try {
+        source = logics.text(key)!;
+      } catch {
+        continue; // Nobody can tell what a damaged LOGIC names.
+      }
       const expanded = expandProjectLogic(source, bindings, true);
       for (const use of collectLogicResourceUses(expanded.prelude + source, profile))
         if (use.kind === kind && use.number !== undefined) used.add(use.number);

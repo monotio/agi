@@ -35,7 +35,7 @@ import {
   walkableMask,
   type WalkableInput,
 } from "../runtime/walkable.ts";
-import { createPictureSurface, type GameContainer } from "../types.ts";
+import { createPictureSurface, type GameContainer, type ResourceKind } from "../types.ts";
 import { buildView, parseView, type AgiView, type BuildViewInput } from "../view/view.ts";
 import {
   createAuthoringState,
@@ -79,7 +79,6 @@ import { copyProjectDocuments, sameProjectContent } from "./projectContent.ts";
 import { compileProjectLogic, expandProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
-import { inspectProjectSourceDependencies } from "./projectSourceDependencies.ts";
 import { freeStateId } from "./resourceAllocation.ts";
 import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import {
@@ -340,76 +339,44 @@ function inUnfinished(img: GuidedImage, word: string | number): boolean {
   return [...img.unfinished.values()].some((text) => text.has(`${word}`));
 }
 
-/** The lowest number for a VIEW or a SOUND that a form makes. */
-export function freeDrawingNumber(ctx: GuidedContext, kind: "view" | "sound"): number | undefined {
-  const image = consult(ctx, "add-item", "");
-  for (let num = 1; num < 256; num++)
-    if (!ctx.documents[`${kind}:${num}`] && ("code" in image || !inUnfinished(image, num)))
-      return num;
-  return undefined;
-}
-
 // ---------- Allocation (real context) ----------
 
-/**
- * Numbers already spoken for: document keys, named binding reservations, kept
- * indexed resources, compiled references, and references inside sources
- * (scanned with the recoverable analyzer).
- */
-function occupiedResourceIds(img: GuidedImage, kind: "logic" | "picture" | "view" | "sound") {
-  const used = new Set<number>();
-  const docRef = new RegExp(`^${kind}:(\\d+)$`);
-  for (const key of Object.keys(img.documents)) {
-    const match = docRef.exec(key);
-    if (match) used.add(Number(match[1]));
-  }
-  for (const binding of Object.values(img.bindings))
-    if (binding.kind === kind) used.add(binding.num);
+/** The number for a new part: `preferred` when it is free, and else the lowest free one. */
+function allocateResourceId(
+  env: Env,
+  kind: ResourceKind,
+  preferred?: number,
+): { id: number } | GuidedRefusal {
+  const used = new Set(occupiedProjectNumbers(env.documents, kind, env.profile));
+  // The last game that built counts too: its parts, damaged ones as well, and what its LOGICs name.
   for (let num = 0; num < 256; num++) {
     try {
-      if (img.savedContainer.getResource(kind, num)) used.add(num);
+      if (env.savedContainer.getResource(kind, num)) used.add(num);
     } catch {
       used.add(num);
     }
   }
-  const analysis = inspectProjectReferences({
-    container: img.savedContainer,
-    profile: img.profile,
-    bindings: img.bindings,
+  const { references } = inspectProjectReferences({
+    container: env.savedContainer,
+    profile: env.profile,
+    bindings: env.bindings,
   });
-  for (const reference of analysis.references)
-    if (reference.target.kind === kind && "num" in reference.target) used.add(reference.target.num);
-  const numbers = img.bindings;
-  for (const key of Object.keys(img.documents)) {
-    if (!key.startsWith("logic:")) continue;
-    const source = img.documents[key];
-    if (typeof source !== "string") continue;
-    const dependencies = inspectProjectSourceDependencies({
-      source,
-      profile: img.profile,
-      bindings: numbers,
-    });
-    for (const dependency of dependencies.dependencies) {
-      const match = docRef.exec(dependency);
-      if (match) used.add(Number(match[1]));
-    }
-  }
-  return used;
-}
-
-function allocateResourceId(
-  env: Env,
-  kind: "logic" | "picture" | "sound",
-  preferred?: number,
-): { id: number } | GuidedRefusal {
-  const used = occupiedResourceIds(env, kind);
-  for (const number of occupiedProjectNumbers(env.documents, kind, env.profile)) used.add(number);
+  for (const { target } of references)
+    if (target.kind === kind && "num" in target) used.add(target.num);
   const free = (id: number) => !used.has(id) && !inUnfinished(env, id);
   if (preferred !== undefined && free(preferred)) return { id: preferred };
   // Resources use the lowest free slot, including 255.
   for (let candidate = 1; candidate <= 255; candidate++)
     if (free(candidate)) return { id: candidate };
   return refuse(env.kind, env.label, "occupied", `No free ${kind.toUpperCase()} ids remain.`);
+}
+
+/** The number for a VIEW or a SOUND that the app makes for a form. */
+export function freeResourceNumber(ctx: GuidedContext, kind: "view" | "sound") {
+  const label = `New ${kind.toUpperCase()}`;
+  const consulted = consult(ctx, "add-item", label);
+  if ("code" in consulted) return consulted;
+  return allocateResourceId({ ...consulted, kind: "add-item", label }, kind);
 }
 
 const INDIRECT_VAR_OPS: Record<string, boolean> = {

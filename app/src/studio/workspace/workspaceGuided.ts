@@ -6,7 +6,7 @@ import { parseWordsTok } from "../../../../src/logic/words.ts";
 import { buildView } from "../../../../src/view/view.ts";
 import { nextWordGroup } from "./wordGroups.ts";
 import {
-  freeDrawingNumber,
+  freeResourceNumber,
   prepareGuidedAddRoom,
   prepareGuidedBoilerplate,
   prepareGuidedPlaceEgo,
@@ -59,6 +59,12 @@ export function undrawnThing(): Uint8Array {
   return buildView({ loops: [{ cels: [cel] }] });
 }
 
+/** One search for each state of the game: a large one takes a moment, and a form asks per letter. */
+const freeNumbers = new WeakMap<
+  ProjectSnapshot,
+  Partial<Record<"view" | "sound", ReturnType<typeof freeResourceNumber>>>
+>();
+
 /** Guided kernels prepare detached changes; ProjectSession owns their admission and History. */
 export function prepareWorkspaceAction(
   snapshot: ProjectSnapshot,
@@ -70,6 +76,12 @@ export function prepareWorkspaceAction(
     files: Object.fromEntries(snapshot.lastAdmissibleBuild!.files()),
     built: snapshot.lastAdmissibleBuild!.documents(),
     profileId,
+  };
+  const freeNumber = (kind: "view" | "sound", full: string) => {
+    const found = freeNumbers.get(snapshot) ?? {};
+    freeNumbers.set(snapshot, found);
+    const free = (found[kind] ??= freeResourceNumber(context, kind));
+    return "id" in free || free.code !== "occupied" ? free : { ...free, message: full };
   };
   switch (action.kind) {
     case "add-room":
@@ -141,8 +153,9 @@ export function prepareWorkspaceAction(
     case "add-item": {
       if (action.view !== undefined)
         return prepareGuidedItem(context, { ...action, view: action.view });
-      const view = freeDrawingNumber(context, "view");
-      if (!view) return { ok: false as const, message: "VIEWS is full. Pick a VIEW." };
+      const free = freeNumber("view", "VIEWS is full. Pick a VIEW.");
+      if (!("id" in free)) return free;
+      const view = free.id;
       const drawing = { key: `view:${view}`, content: undrawnThing() };
       context.documents = { ...context.documents, [drawing.key]: drawing.content };
       const prepared = prepareGuidedItem(context, { ...action, view, newView: true });
@@ -151,12 +164,12 @@ export function prepareWorkspaceAction(
     case "boilerplate":
       return prepareGuidedBoilerplate(context, { part: action.part });
     case "play-sound": {
-      let sound: number | undefined = action.sound;
+      let { sound } = action;
       let cue: { key: string; content: Uint8Array } | undefined;
       if (action.preset) {
-        sound = freeDrawingNumber(context, "sound");
-        if (!sound)
-          return { ok: false as const, message: "SOUNDS is full. Edit an existing sound." };
+        const free = freeNumber("sound", "SOUNDS is full. Edit an existing sound.");
+        if (!("id" in free)) return free;
+        sound = free.id;
         cue = {
           key: `sound:${sound}`,
           content: applySoundPreset(createSoundDocument({ profileId }), action.preset).encode(),
