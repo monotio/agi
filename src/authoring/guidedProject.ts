@@ -1138,6 +1138,7 @@ function doorFor(env: Env, room: ParsedRoom, drawn: RuleBox): RuleBox | null {
   const loops = viewOf(env, [...views][0] ?? first)?.loops;
   const entry = recognizeEgoSetup(room);
   if (!loops?.length || !entry.ok || entry.setup.horizon === "dynamic") return drawn;
+  const { init, position } = entry.setup;
   const horizon = hero("ignore.horizon").length > 0 ? null : entry.setup.horizon;
   // Loop 0 walks right and loop 3 away.
   const box = doorWithinReach(drawn, {
@@ -1145,13 +1146,20 @@ function doorFor(env: Env, room: ParsedRoom, drawn: RuleBox): RuleBox | null {
     egoHeight: Math.max(...(loops[3] ?? loops[0]!).cels.map((cel) => cel.height)),
     horizon,
   });
-  const pic = roomPicture(room, entry.setup.init);
+  // Walls rule a box out only if this LOGIC alone, on every way in, places the hero.
+  const always = room.program.filter(({ type }) => type === "action");
+  const elsewhere = [...everyStatement(init.then), ...always].some((stmt) =>
+    /^(return|goto|call(\.v)?)$/.test("name" in stmt ? stmt.name : stmt.type),
+  );
+  if (!position || elsewhere) return box;
+  const pic = roomPicture(room, init);
   const priority = pic === null ? null : pictureSurface(env, pic);
   const pictures = actionsNamed(actions, "draw.pic").length;
   if (
     !priority ||
     pictures > 1 ||
-    actions.some((stmt) => "name" in stmt && PASSES_WALLS.test(stmt.name))
+    actions.some((stmt) => "name" in stmt && PASSES_WALLS.test(stmt.name)) ||
+    actionsNamed(actions, "set.horizon").some((stmt) => !init.then.includes(stmt))
   )
     return box;
   const cels = loops.flatMap((loop) => loop.cels);
@@ -1164,7 +1172,7 @@ function doorFor(env: Env, room: ParsedRoom, drawn: RuleBox): RuleBox | null {
     horizon,
   });
   const starts = hero("position").map(({ args }) => numRef(args[2])! * 160 + numRef(args[1])!);
-  if (starts.length === 0 || !starts.every((cell) => open[cell])) return box;
+  if (!starts.every((cell) => open[cell])) return box;
   const reached = reachableCells(starts, 1, (cell) => open[cell] === 1);
   return reached.some((hit, cell) => hit && insideBox(cell % 160, Math.floor(cell / 160), box))
     ? box
