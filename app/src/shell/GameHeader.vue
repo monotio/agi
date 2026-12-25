@@ -287,6 +287,7 @@ async function onEjectGame(
   }
 }
 bridge.leaveGame = () => void onEjectGame();
+bridge.roomKeepsGame = roomKeepsGame;
 const ejectRefusal = ref<string>("");
 watch(ejectRefusal, (message) => {
   workspaceEditor.exitRefusal.value = message.length > 0;
