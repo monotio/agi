@@ -260,9 +260,10 @@ test("a mirrored actor is repaired without changing its source loop, saved, relo
   // One pixel in loop 1: it becomes a separate copy, and loop 0 is as it was.
   await paintCentre(page, studio, 1);
   await workspaceSaved(page);
-  await expect(page.getByTestId("studio-notice")).toHaveText(
-    "Loop 1 is now a separate copy; the loop it mirrored kept its pixels.",
-  );
+  const chip = studio.getByTestId("view-mirror-text");
+  await expect(chip).toHaveText("Loop 1 is its own copy now");
+  await expect(chip).toBeInViewport();
+  await expect(page.getByTestId("studio-notice")).toHaveCount(0);
   await expect(studio.getByTestId("view-loop-1-mirror")).toHaveCount(0);
   const kept = await draftBytes(page);
   const edited = open(kept);
@@ -370,8 +371,8 @@ test("a loop's cyan recoloured to blue by keys is saved, and the walking ego sho
   await expect(recolor.getByTestId("view-recolor-apply")).toBeFocused();
   await page.keyboard.press("Enter");
   await workspaceSaved(page);
-  // The edit's notice shows in the status line while the popover is still open.
-  await expect(page.locator(".view-studio__status").getByTestId("studio-notice")).toBeVisible();
+  // The chip beside the canvas says what became of the loop while the popover is still open.
+  await expect(studio.getByTestId("view-mirror-text")).toHaveText("Loop 0 is its own copy now");
   await expect(recolor.getByTestId("view-recolor-count")).toHaveText(
     "colour 3, cyan is unused in this loop. Choose a colour used here.",
   );
