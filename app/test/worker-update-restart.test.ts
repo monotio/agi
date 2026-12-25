@@ -13,6 +13,7 @@ import {
   stored,
 } from "./updated-game.ts";
 import { replayHistorySegment } from "./worker-ctx.ts";
+import { readProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import type { RoomLaunchRequest } from "../src/worker/roomLaunch.ts";
 import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
 
@@ -144,6 +145,33 @@ test("a room that stops on an error in its first pass says so at once", async (t
   const drive = replayHistorySegment(recorded!);
   assert.deepEqual([drive.error, drive.diverged, drive.incompatible], [null, null, null]);
 });
+
+for (const paused of [false, true])
+  test(`a game that stops when an Update breaks the start of its room can go on from just before${paused ? ", also when it was paused" : ""}`, async (t) => {
+    const h = await create(t);
+    h.cycles(5);
+    h.send({ type: "pause", paused });
+    const before = structuredClone(game(h.ctx));
+    const broken = "if (isset(f5)) { random(77,77,v86); load.pic(v86); } return;";
+    h.update({ ...DOCUMENTS, "logic:1": broken }, restart());
+    assert.ok(h.ctx.run.cycle.stopped);
+    h.send({ type: "pause", paused: true });
+
+    const recording = stored(h.segments());
+    const { tick } = recording.segments[0]!.end!;
+    h.send({ type: "historyViewStart", id: 9, recording, segment: 0, tick });
+    const view = h.control.findLast((message) => message.type === "historyView");
+    assert.ok(view?.type === "historyView" && view.error === null);
+    assert.ok(view.canResume, "Undo start over and Resume from here work at the end");
+    h.send({ type: "historyRetain", id: 10 });
+    const kept = h.control.findLast((message) => message.type === "historyRetained");
+    assert.ok(kept?.type === "historyRetained" && kept.boot, "Undo rewind has a moment to keep");
+    const { generation, seq } = view;
+    h.send({ type: "historyViewTake", id: 11, generation, segment: 0, tick, seq });
+    assert.deepEqual(game(h.ctx), before);
+    // What the creator wrote stays in the game.
+    assert.equal(readProjectWorkspace(h.ctx.boot.project!.documents)["logic:1"], broken);
+  });
 
 for (const [what, entry, answer] of [
   ["a question", 'get.string(s1, "Name?", 5, 5, 10);', "Ada"],

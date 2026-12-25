@@ -309,7 +309,8 @@ export function createCycle(ctx: WorkerContext) {
     // The recorded tick axis is the host poll, not the sound tick: a poll
     // carries as many sound ticks as elapsed wall time discharges — the
     // post-pause backlog burst replays inside this one boundary.
-    ctx.fns.historyMoment();
+    // A room entry and its first pass are one: a game that stops there ends before both.
+    if (!entering) ctx.fns.historyMoment();
     ctx.run.cycle.tickCount++;
     const cycleFired = stepHostTick(now, entering ? { cycle: true } : undefined);
     // The poll's clock observation: the sound ticks wall time discharged

@@ -133,7 +133,8 @@ recording batches.
 
 A game that stops on an error ends its segment at the last moment outside the pass that threw
 (`historyStop`, `app/src/worker/history.ts`), so the timeline plays to its end, and a rewind keeps
-that moment for Undo rewind.
+that moment for Undo rewind. When an Update starts a room that stops at once, the room entry leaves
+the timeline with its pass, and the changed files stay.
 
 The timeline keeps an Update by the resources and project parts it changed, against what its
 segment recorded before it. `app/src/worker/recordedImage.ts` writes that short form and rebuilds
