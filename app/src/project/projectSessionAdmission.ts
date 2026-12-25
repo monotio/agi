@@ -40,7 +40,7 @@ export interface ApplySessionEditOptions {
   readonly action?: ProjectHistoryAction | undefined;
   readonly preparedRoom?: boolean | undefined;
   readonly beforeCommit?: (() => void) | undefined;
-  readonly updateMode?: "keep" | "reenter" | "update" | undefined;
+  readonly updateMode?: "reenter" | "update" | undefined;
   readonly launch?: RoomLaunchRequest | undefined;
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
   readonly beforeRenumber?: readonly ProjectChange[] | undefined;
@@ -110,7 +110,6 @@ export function createProjectSessionAdmission(input: {
     admit(
       compiled: ProjectDocumentsCompile,
       versions: { key: string; version: number }[],
-      mode?: "keep",
       launch?: RoomLaunchRequest,
     ): Promise<PreviewUpdateOutcome>;
     admitPreparedRoom?(
@@ -314,30 +313,27 @@ export function createProjectSessionAdmission(input: {
       },
       admit: (compiled, documents) => {
         beforeCommit?.();
-        if (updateMode === "keep" || updateMode === "reenter") {
-          const admit = updateMode === "reenter" ? input.admission.reenter : input.admission.admit;
-          if (admit === undefined)
-            throw new Error("This game cannot restart its room. Choose Update.");
-          return (async () => {
-            if (prepareDrafts !== undefined) await prepareDrafts();
+        const { reenter } = input.admission;
+        if (updateMode === "reenter" && reenter === undefined)
+          throw new Error("This game cannot restart its room. Choose Update.");
+        const admit = async (): Promise<PreviewUpdateOutcome> => {
+          if (updateMode === "reenter") {
             let outcome: PreviewUpdateOutcome;
             do {
               if (!input.current() || input.writeBlock() !== undefined)
                 throw new Error("Reopen this game before updating.");
-              outcome =
-                updateMode === "keep"
-                  ? await input.admission.admit(compiled, documents, "keep")
-                  : launch
-                    ? await input.admission.reenter!(compiled, documents, launch)
-                    : await admit(compiled, documents);
+              outcome = launch
+                ? await reenter!(compiled, documents, launch)
+                : await reenter!(compiled, documents);
               if (outcome.status === "deferred") await boundary();
             } while (outcome.status === "deferred");
             return outcome;
-          })();
-        }
-        return preparedRoom && input.admission.admitPreparedRoom
-          ? input.admission.admitPreparedRoom(compiled, documents)
-          : input.admission.admit(compiled, documents, undefined, launch);
+          }
+          return preparedRoom && input.admission.admitPreparedRoom
+            ? input.admission.admitPreparedRoom(compiled, documents)
+            : input.admission.admit(compiled, documents, launch);
+        };
+        return prepareDrafts === undefined ? admit() : prepareDrafts().then(admit);
       },
     }).catch((cause: unknown) => {
       if (prepareDrafts !== undefined) renumberStore?.cancelRenumber();
@@ -355,7 +351,8 @@ export function createProjectSessionAdmission(input: {
       (prepared.compiled === undefined ||
         (outcome !== undefined &&
           !["committed", "unchanged"].includes(outcome.status) &&
-          !(updateMode === "update" && outcome.status === "deferred")))
+          !(updateMode === "update" && outcome.status === "deferred") &&
+          !(reviewedRenumbering && outcome.status === "restartRequired")))
     ) {
       if (prepareDrafts !== undefined) renumberStore?.cancelRenumber();
       input.setDiagnostics(prepared.diagnostics);
@@ -547,7 +544,7 @@ export function createProjectSessionAdmission(input: {
         apply({
           proposal: input.model.propose(input.model.capture(), "Update game", changes),
           metadata: { label: "Update game", origin: "logic", author: "creator", time: Date.now() },
-          updateMode: restartRoom ? "reenter" : reviewedRenumbering ? "keep" : "update",
+          updateMode: restartRoom ? "reenter" : "update",
           launch,
           reviewedRenumbering,
           beforeRenumber,

@@ -155,6 +155,7 @@ import {
   analyzeInventoryAppend,
   canonicalizeCandidateFiles,
   diffResources,
+  renumberedRooms,
   filesIdentical,
   imageLayout,
   inventoryInitials,
@@ -1460,7 +1461,7 @@ export class Engine {
    */
   preparePreviewUpdate(
     candidate: PreviewUpdateCandidate,
-    options: { readonly refit?: boolean } = {},
+    options: { readonly refit?: boolean; readonly rooms?: ReadonlyMap<number, number> } = {},
   ): PreviewUpdatePlan {
     const plan = new PreviewUpdatePlan();
     const issued: IssuedPreviewPlan = {
@@ -1471,7 +1472,7 @@ export class Engine {
     };
     this.previewPlans.set(plan, issued);
     try {
-      issued.staged = this.stagePreviewUpdate(candidate, options.refit === true);
+      issued.staged = this.stagePreviewUpdate(candidate, options.refit === true, options.rooms);
       if (issued.staged === null) {
         issued.terminal = { status: "unchanged", patchGeneration: this.patchGen };
       }
@@ -1655,6 +1656,7 @@ export class Engine {
   private stagePreviewUpdate(
     candidate: PreviewUpdateCandidate,
     refit: boolean,
+    rooms?: ReadonlyMap<number, number>,
   ): StagedPreviewUpdate | null {
     if (candidate === null || typeof candidate !== "object" || candidate.files == null) {
       throw new PreviewBlock("refused", "preview candidate carries no file image");
@@ -1807,6 +1809,7 @@ export class Engine {
     }
     return {
       refit,
+      rooms: rooms ?? renumberedRooms(this.container, staged),
       container: staged,
       changed: changes,
       logicParses,
@@ -2119,6 +2122,10 @@ export class Engine {
         this.itemLocations[staged.inventory.firstNew + i] = staged.inventory.initials[i]!;
       }
     }
+    // What lies in a room keeps lying there under the room's new number.
+    this.itemLocations.forEach((at, item) => {
+      this.itemLocations[item] = staged.rooms.get(at) ?? at;
+    });
     if (staged.surface !== null) {
       this.surface.visual.set(staged.surface.visual);
       // A recomposed picture carries no add.to.pic stamps (previewPictureComposition.ts).

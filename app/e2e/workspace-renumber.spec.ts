@@ -66,6 +66,12 @@ async function roomTwo(page: Page): Promise<void> {
   await workspaceSaved(page);
   await open(page, "part-room:2:logic");
 }
+/** Types the command that walks through the door. */
+async function walk(page: Page, room: number): Promise<void> {
+  await page.getByTestId("input-line").fill("look");
+  await page.getByTestId("input-line").press("Enter");
+  await expect.poll(async () => (await textHook(page)).room).toBe(room);
+}
 async function shot(page: Page, name: string, browserName: string): Promise<void> {
   const bytes = await page.screenshot({
     path: test.info().outputPath(`${name}.png`),
@@ -96,12 +102,19 @@ for (const [width, height] of [
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
     });
-    test(`Tests never block game numbers: room 2 moves to future-test room 7 and Undo restores it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    test(`Tests never block game numbers: room 2 moves to future-test room 7 with the hero in it and Undo restores it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
       browserName,
     }) => {
       await page.setViewportSize({ width, height });
       await roomTwo(page);
+      const showGame = async () => {
+        if (width === 390) await page.getByRole("button", { name: "Game", exact: true }).click();
+        await focusGame(page);
+      };
+      await showGame();
+      await walk(page, 2);
+      await open(page, "part-room:2:logic");
       await shot(page, `before-field-${width}`, browserName);
       const more = page.getByTestId("workspace-more");
       const button = page.getByRole("menuitem", { name: "Change number…", exact: true });
@@ -137,13 +150,12 @@ for (const [width, height] of [
       await number.fill("7");
       await dialog.getByRole("button", { name: "Continue", exact: true }).click();
       await dialog.getByRole("button", { name: "Change number", exact: true }).click();
-      const restart = dialog.getByRole("button", { name: "Update and restart", exact: true });
-      await expect(restart).toBeVisible();
-      await expect(dialog.getByRole("alert")).toContainText("This change removes LOGIC 2");
-      await expect(dialog.getByRole("alert")).toContainText("Choose Update and restart.");
-      expect(await runningWorkspaceDocument(page, "logic:1")).toContain("new.room(2)");
-      await restart.click();
       await expect(dialog).toBeHidden();
+      await expect.poll(async () => (await textHook(page)).room).toBe(7);
+      if (width === 1440)
+        await expect(page.getByTestId("workspace-updated")).toContainText(
+          "Updated · Room 7 restarted",
+        );
       await workspaceSaved(page);
       expect(await runningWorkspaceDocument(page, "logic:1")).toContain("new.room(7)");
       const testsDocument = await page.evaluate(() => {
@@ -157,22 +169,11 @@ for (const [width, height] of [
         { name: "Moved room", room: 7, steps: [], expect: { room: 7 } },
       ]);
       await expect(page.getByTestId("project-tab-logic:7")).toBeVisible();
-      // Return from the selected room, then enter through its door.
-      if (width === 390) {
-        const game = page.getByRole("button", { name: "Game", exact: true });
-        await expect(game).toBeVisible();
-        await game.click();
-      }
-      await focusGame(page);
-      await page.getByTestId("input-line").fill("look");
-      await page.getByTestId("input-line").press("Enter");
-      await expect.poll(async () => (await textHook(page)).room).toBe(1);
-      await page.getByTestId("input-line").fill("look");
-      await page.getByTestId("input-line").press("Enter");
-      await expect.poll(async () => (await textHook(page)).room).toBe(7);
-      await page.getByTestId("input-line").fill("look");
-      await page.getByTestId("input-line").press("Enter");
-      await expect.poll(async () => (await textHook(page)).room).toBe(1);
+      // Leave the room, then enter it through its door.
+      await showGame();
+      await walk(page, 1);
+      await walk(page, 7);
+      await walk(page, 1);
       await page.getByTestId("workspace-undo").click();
       await workspaceSaved(page);
       expect(await runningWorkspaceDocument(page, "logic:1")).toContain("new.room(2)");
@@ -183,12 +184,8 @@ for (const [width, height] of [
       await update.click();
       await expect.poll(async () => (await textHook(page)).room).toBe(2);
       await focusGame(page);
-      await page.getByTestId("input-line").fill("look");
-      await page.getByTestId("input-line").press("Enter");
-      await expect.poll(async () => (await textHook(page)).room).toBe(1);
-      await page.getByTestId("input-line").fill("look");
-      await page.getByTestId("input-line").press("Enter");
-      await expect.poll(async () => (await textHook(page)).room).toBe(2);
+      await walk(page, 1);
+      await walk(page, 2);
     });
   });
 }

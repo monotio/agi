@@ -63,7 +63,6 @@ function createSession(
       admit(
         compiled: ProjectDocumentsCompile,
         versions: { key: string; version: number }[],
-        mode?: "keep",
         launch?: RoomLaunchRequest,
       ): Promise<PreviewUpdateOutcome>;
       admitPreparedRoom?(

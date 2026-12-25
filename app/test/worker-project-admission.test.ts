@@ -496,14 +496,13 @@ test("keep-playing Update settles during a message and resumes the old pass befo
   ctx.fns.stopTimers();
   ctx.fns.tickEngine();
   const edited = candidate(
-    'if(isset(f5)){print("Changed");assignn(v80,2);}assignn(v81,9);return;',
+    'if(isset(f5)){print("Waiting");assignn(v80,1);}if(v82==1){assignn(v81,9);}return;',
     "{}",
     initial.files,
   );
   onWorkerMessage(ctx, {
     type: "previewUpdate",
     id: 301,
-    mode: "keep",
     runToken: ctx.run.projectAdmission!.runToken,
     expected: projectAdmissionIdentity(ctx, ctx.run.projectAdmission)!,
     candidate: edited,
@@ -523,6 +522,7 @@ test("keep-playing Update settles during a message and resumes the old pass befo
   ctx.run.engine!.ackPrint();
   ctx.fns.tickEngine();
   assert.equal(ctx.run.engine!.vars[80], 1, "the parked pass completes its own instructions");
+  ctx.run.engine!.vars[82] = 1;
   ctx.fns.tickEngine();
   assert.equal(ctx.run.engine!.vars[81], 9, "the following cycle runs the new instructions");
 });

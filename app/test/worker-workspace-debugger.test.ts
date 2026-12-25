@@ -239,8 +239,7 @@ function admissionFor(h: Awaited<ReturnType<typeof main>>) {
   });
 }
 const UPDATES = [
-  ["Update", (a, b) => a.admit(b, [], undefined, { room: 0 })],
-  ["a changed number", (a, b) => a.admit(b, [], "keep")],
+  ["Update", (a, b) => a.admit(b, [], { room: 0 })],
   ["a change from the Agent", (a, b) => a.admit(b, [])],
   ["Update and re-enter the room", (a, b) => a.reenter(b, [])],
   ["Update and restart the room", (a, b) => a.reenter(b, [], { room: 0 })],
@@ -333,7 +332,7 @@ for (const [way, update] of UPDATES)
         profileId: "2.936",
       });
     const first = build(h.build, withWords("sword"));
-    assert.equal((await admission.admit(first, [], "keep")).status, "committed");
+    assert.equal((await admission.admit(first, [])).status, "committed");
     const second = await update(admission, build(first, withWords("sword", "crown")));
     assert.equal(second.status, "committed", second.reason);
     assert.equal(h.last("debugSessionReset").breakpoints[0]?.binding.bound, true);
@@ -363,7 +362,7 @@ test("Update leaves a game that stands at a breakpoint there, and goes in after 
     profileId: "2.936",
   });
   const admission = admissionFor(h);
-  const press = () => admission.admit(next, [], undefined, { room: 0 });
+  const press = () => admission.admit(next, [], { room: 0 });
   assert.equal((await press()).status, "deferred");
   assert.equal(h.ctx.run.engine, h.engine);
   assert.equal(h.last("debugStopped").stopId, stop.stopId);

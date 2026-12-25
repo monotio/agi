@@ -1265,8 +1265,8 @@ function renumberHarness(owner: ProjectSession) {
           opened.push(key);
           h.editor.open(key);
         },
+        roomName: (room) => `Room ${room}`,
       },
-      launches: { selectedRoom: computed(() => undefined) },
     }),
   )!;
   h.editor.open(logicKey);
@@ -1310,7 +1310,7 @@ for (const pause of ["before submission", "during the flush"] as const) {
       const plan = renumberPlan(owner);
       if (pause === "before submission") h.engine.state.otherTab = true;
       const gate = pause === "during the flush" ? blockDraftAction(owner, "flush") : undefined;
-      const operation = h.numbering.applyNumber(plan, false);
+      const operation = h.numbering.applyNumber(plan);
       try {
         if (gate) {
           await gate.waitFor(operation);
@@ -1347,7 +1347,7 @@ test("Retry saves an accepted number change, clears the applied draft and opens 
     const clear = t.mock.method(owner.drafts(), "clear");
     const appliedVersion = owner.drafts().editVersion();
     h.numbering.changeNumber();
-    await h.numbering.applyNumber(renumberPlan(owner), false);
+    await h.numbering.applyNumber(renumberPlan(owner));
 
     assert.equal(owner.saveStatus().state, "failed");
     assert.equal(owner.model.capture().read(renumberedKey)?.content, draft);
@@ -1398,7 +1398,7 @@ test("a renumber save moves a later draft to the new number and preserves an unr
   try {
     await saveDraft(owner, applied);
     h.numbering.changeNumber();
-    const operation = h.numbering.applyNumber(renumberPlan(owner), false);
+    const operation = h.numbering.applyNumber(renumberPlan(owner));
     try {
       await Promise.race([
         saving.promise,
@@ -1444,7 +1444,7 @@ for (const laterEdit of [false, true])
     try {
       await saveDraft(owner, "// applied edit\nreturn;");
       h.numbering.changeNumber();
-      await h.numbering.applyNumber(renumberPlan(owner), false);
+      await h.numbering.applyNumber(renumberPlan(owner));
       assert.ok(saved, "the project write committed before closing");
       const reopened = openSession(saved.projectId, "reopened", undefined, { data: saved });
       try {
@@ -1528,7 +1528,7 @@ for (const fork of [false, true])
     try {
       await saveDraft(owner, "// applied edit\nreturn;");
       h.numbering.changeNumber();
-      await h.numbering.applyNumber(renumberPlan(owner), false);
+      await h.numbering.applyNumber(renumberPlan(owner));
       assert.ok(owner.closed, "the owner closed immediately after its durable save");
       assert.equal(savedProjectId !== projectId, fork);
       const saved = await loadAuthoredGameWithHistoryLifetime(savedProjectId);
@@ -1567,7 +1567,7 @@ test("reopening after a refused project write keeps the original number and draf
   try {
     await saveDraft(owner, draft);
     h.numbering.changeNumber();
-    await h.numbering.applyNumber(renumberPlan(owner), false);
+    await h.numbering.applyNumber(renumberPlan(owner));
     assert.equal(owner.saveStatus().state, "failed");
     owner.dispose();
     const reopened = openSession(projectId, "reopened");
@@ -1610,7 +1610,7 @@ test("Retry finishes renumber recovery after draft cleanup fails on reopen", asy
       return remove(key);
     });
     h.numbering.changeNumber();
-    await h.numbering.applyNumber(renumberPlan(owner), false);
+    await h.numbering.applyNumber(renumberPlan(owner));
     assert.equal(owner.saveStatus().state, "saved");
     assert.match(h.editor.error.value, /Draft cleanup failed/);
     assert.ok(saved);
@@ -1660,7 +1660,7 @@ test("a second tab cannot clean up the number change while the first tab still o
       await original(...args);
     });
     h.numbering.changeNumber();
-    const operation = h.numbering.applyNumber(renumberPlan(owner), false);
+    const operation = h.numbering.applyNumber(renumberPlan(owner));
     try {
       const data = await Promise.race([
         saved.promise,
@@ -1706,7 +1706,7 @@ test("a finished renumber leaves the replacement game's tabs and new dialog alon
     numbering.changeNumber();
     const plan = renumberPlan(first);
     const gate = blockDraftAction(first, "clear");
-    const operation = numbering.applyNumber(plan, false);
+    const operation = numbering.applyNumber(plan);
     try {
       await gate.waitFor(operation);
       h.switchSession(second);

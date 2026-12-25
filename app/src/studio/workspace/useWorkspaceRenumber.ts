@@ -1,28 +1,24 @@
-/** The Change number dialog's validation, restart choice and coordinated resource move. */
+/** The Change number dialog's validation and coordinated resource move. */
 import { computed, ref, shallowRef, watch } from "vue";
 import { diffProjectDocuments } from "../../../../src/authoring/projectContent.ts";
 import type { prepareProjectRenumber } from "../../../../src/authoring/projectRenumber.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
 import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
-import { renumberLaunch } from "./changeNumberLaunch.ts";
 import type { useWorkspaceSession } from "./useWorkspaceSession.ts";
 import type { useWorkspaceParts } from "./useWorkspaceParts.ts";
-import type { useWorkspaceLaunches } from "./useWorkspaceLaunches.ts";
 
 export function useWorkspaceRenumber(input: {
   engine: EngineApi;
   editor: ReturnType<typeof createWorkspaceEditor>;
   project: ReturnType<typeof useWorkspaceSession>;
-  parts: Pick<ReturnType<typeof useWorkspaceParts>, "openPart">;
-  launches: Pick<ReturnType<typeof useWorkspaceLaunches>, "selectedRoom">;
+  parts: Pick<ReturnType<typeof useWorkspaceParts>, "openPart" | "roomName">;
 }) {
-  const { engine, editor, project, parts, launches } = input;
+  const { engine, editor, project, parts } = input;
   const numberDialog = ref(false);
   const numberResource = ref("");
   const numberSnapshot = shallowRef<ProjectSnapshot>();
   const numberError = ref("");
-  const numberRestart = ref(false);
   let numberConnection: ReturnType<typeof project.getConnection>;
   watch(project.session, () => {
     if (project.ownsConnection(numberConnection)) return;
@@ -43,12 +39,10 @@ export function useWorkspaceRenumber(input: {
     numberConnection = active;
     numberSnapshot.value = active.owner.workingSnapshot();
     numberError.value = "";
-    numberRestart.value = false;
     numberDialog.value = true;
   }
   async function applyNumber(
     plan: Extract<ReturnType<typeof prepareProjectRenumber>, { ok: true }>,
-    restart: boolean,
   ): Promise<void> {
     const active = numberConnection;
     const snapshot = numberSnapshot.value;
@@ -76,30 +70,22 @@ export function useWorkspaceRenumber(input: {
         return;
       }
       const changes = diffProjectDocuments(owner.model.capture().documents(), plan.documents);
-      const launch = renumberLaunch({
-        key: resource,
-        targetKey: plan.key,
-        selectedRoom: launches.selectedRoom.value,
-        actionRoom: editor.actionRoom.value,
-        currentRoom: engine.roomMap.currentRoom.value,
-        beginning: editor.actionBeginning.value,
-      });
+      const waiting = engine.state.modal !== null || engine.state.waitingForKey;
+      const here = engine.roomMap.currentRoom.value;
+      const number = Number(plan.key.split(":")[1]);
       const saveUpdate = project.prepareUpdateSave(active, { from: resource, to: plan.key });
-      const result = await owner.update(changes, restart, restart ? launch : undefined, {
+      const result = await owner.update(changes, false, undefined, {
         key: resource,
-        number: Number(plan.key.split(":")[1]),
+        number,
       });
       if (!project.ownsConnection(active)) return;
-      if (!["committed", "unchanged"].includes(result.status)) {
-        numberRestart.value = result.status === "restartRequired";
+      // The game shows its own Restart where nothing less can take the change.
+      if (!["committed", "unchanged", "restartRequired"].includes(result.status)) {
         const reason = "reason" in result && typeof result.reason === "string" ? result.reason : "";
-        numberError.value = numberRestart.value
-          ? reason
-            ? `${reason.replace(/[.]+$/, "")}. Choose Update and restart.`
-            : "The game needs a fresh room. Choose Update and restart."
-          : reason ||
-            (result.diagnostics.find((entry) => entry.severity === "error")?.message ??
-              "The change could not apply. Try again.");
+        numberError.value =
+          reason ||
+          (result.diagnostics.find((entry) => entry.severity === "error")?.message ??
+            "The change could not apply. Try again.");
         return;
       }
       try {
@@ -115,6 +101,15 @@ export function useWorkspaceRenumber(input: {
           project.placementPreviews.value = {};
           parts.openPart(plan.key);
           project.refresh();
+          editor.updateResult.value =
+            result.status === "restartRequired"
+              ? ""
+              : project.updateNote(
+                  owner,
+                  result,
+                  parts.roomName(resource === `logic:${here}` ? number : (here ?? 0)),
+                  waiting,
+                );
           project.draftChanged(true);
         });
       } finally {
@@ -136,7 +131,6 @@ export function useWorkspaceRenumber(input: {
     numberResource,
     numberSnapshot,
     numberError,
-    numberRestart,
     numberedPart,
     changeNumber,
     applyNumber,

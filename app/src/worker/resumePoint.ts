@@ -17,7 +17,7 @@ import { newRunSession } from "./runState.ts";
 import { configureSessionTiming } from "./session.ts";
 import { createHistory } from "./history.ts";
 import { UnbuiltRoomError } from "./gameStop.ts";
-import type { CreateProgress, WorkerContext } from "./context.ts";
+import type { CreateProgress, RunSession, WorkerContext } from "./context.ts";
 
 /** A Create boot owns its return point before any callback can execute the candidate. */
 export function prepareCreateProgress(ctx: WorkerContext, prepared: PreparedRun): CreateProgress {
@@ -116,6 +116,21 @@ export function enterCreateRun(ctx: WorkerContext): void {
   ctx.run.progress = progress;
   ctx.run.scratchSlots = {};
   ctx.previewVisitSerial++;
+}
+
+/** The moment that Play returns to follows a room that gets another number. */
+export function followRooms(
+  progress: RunSession["progress"],
+  numbers: ReadonlyMap<number, number>,
+): void {
+  if (progress.mode !== "create") return;
+  const rooms = (progress.rooms ??= new Map());
+  for (const [from, to] of numbers) {
+    const then = [...rooms].find(([, now]) => now === from)?.[0];
+    if (then === to) rooms.delete(to);
+    else if (then !== undefined || !rooms.has(from)) rooms.set(then ?? from, to);
+    if (progress.room === from) progress.room = to;
+  }
 }
 
 /** Name a loaded part that the committed files no longer have. */
@@ -234,18 +249,24 @@ export function adoptResumePoint(
   }
   let restarted = false;
   if (current && !cold) {
-    const room = candidate.vars[0]!;
+    const { progress } = ctx.run;
+    const rooms = (progress.mode === "create" && progress.rooms) || new Map<number, number>();
+    const moved = rooms.get(candidate.vars[0]!);
+    const room = moved ?? candidate.vars[0]!;
     const { containerFiles } = current;
     const container = openContainer(containerFiles, { profile: current.profile });
     if (!container.getResource("logic", room)) throw new UnbuiltRoomError(room);
     const edited = !filesIdentical(candidate.containerFiles, containerFiles);
-    const start = options.returnToPlay
-      ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now)
-      : "same";
+    const start =
+      moved !== undefined
+        ? "different"
+        : options.returnToPlay
+          ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now)
+          : "same";
     restarted = start !== "broken" && roomStartsAgain(start, candidate, containerFiles);
     if (edited && !restarted) {
       const taken = candidate.commitPreviewUpdate(
-        candidate.preparePreviewUpdate({ files: containerFiles }, { refit: true }),
+        candidate.preparePreviewUpdate({ files: containerFiles }, { refit: true, rooms }),
         { messageWaiting: true, anyWindow: true },
       );
       if (taken.status !== "committed") {
@@ -257,7 +278,7 @@ export function adoptResumePoint(
     }
     if (restarted) {
       const fresh = detachedEngine(candidate, containerFiles, candidate.profile, facade.host);
-      enterFrom(candidate, fresh);
+      enterFrom(candidate, fresh, rooms);
       candidate = fresh;
     }
   }

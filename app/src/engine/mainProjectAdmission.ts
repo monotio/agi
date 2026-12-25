@@ -28,8 +28,8 @@ export function createMainProjectAdmission(input: {
   async function admit(
     image: ProjectDocumentsCompile | ProjectImage,
     origins: { key: string; version: number }[],
-    mode?: "restart" | "reenter" | "keep",
     launch?: RoomLaunchRequest,
+    mode?: "restart" | "reenter",
     preparedRoom = false,
   ): Promise<PreviewUpdateOutcome> {
     // A Launch validates a replacement without executing the abandoned stopped run.
@@ -152,14 +152,14 @@ export function createMainProjectAdmission(input: {
       return admit(image, origins, undefined, undefined, true);
     },
     restart(compiled: ProjectDocumentsCompile, origins: { key: string; version: number }[]) {
-      return admit(compiled, origins, "restart");
+      return admit(compiled, origins, undefined, "restart");
     },
     reenter(
       compiled: ProjectDocumentsCompile,
       origins: { key: string; version: number }[],
       launch?: RoomLaunchRequest,
     ) {
-      return admit(compiled, origins, "reenter", launch);
+      return admit(compiled, origins, launch, "reenter");
     },
     dispose() {
       disposed = true;

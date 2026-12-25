@@ -230,7 +230,7 @@ async function create(t: TestContext, saved?: { breakpoints: object[]; disabled:
         if (way === "restart") await workspace.armRun(() => true);
         const outcome = await (way === "restart"
           ? admission.restart(build, [])
-          : admission.admit(build, [], "keep"));
+          : admission.admit(build, []));
         assert.equal(outcome.status, "committed", outcome.reason);
         for (const [key, content] of applied) if (drafts.get(key) === content) drafts.delete(key);
         session.pendingRestart = null;

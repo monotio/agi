@@ -1,7 +1,7 @@
 import { Engine, type EngineHost } from "../../../src/runtime/engine.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { roomEntryProblem, type RoomEntryState } from "../../../src/runtime/roomEntry.ts";
-import { stageDictionary } from "../../../src/runtime/previewAdmission.ts";
+import { renumberedRooms, stageDictionary } from "../../../src/runtime/previewAdmission.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { detachedHost } from "./runSession.ts";
 import type { HostRngState } from "../../../src/runtime/rng.ts";
@@ -75,12 +75,16 @@ export function detachedEngine(
   return engine;
 }
 
-/** Enter a room of a detached engine from the running game's state; its LOGIC runs next. */
+/**
+ * Enter a room of a detached engine from the running game's state; its LOGIC runs next. `rooms`
+ * names those that have another number there, with everything that lies in them.
+ */
 export function enterFrom(
   prior: Engine,
   engine: Engine,
-  room: number = prior.vars[0]!,
-  state: RoomEntryState = {},
+  rooms: ReadonlyMap<number, number> = new Map(),
+  room: number = rooms.get(prior.vars[0]!) ?? prior.vars[0]!,
+  state: RoomEntryState = rooms.has(prior.vars[0]!) ? { cameFrom: { room } } : {},
 ): void {
   const { containerFiles: files, profile } = engine;
   const priorItems = prior.readState().inventory.length;
@@ -97,6 +101,8 @@ export function enterFrom(
   engine.restoreReplayState(replay);
   engine.abortInteraction();
   for (const item of added) engine.setItemLocation(item.num, item.room);
+  for (const { num, room } of engine.readState().inventory)
+    engine.setItemLocation(num, rooms.get(room) ?? room);
   engine.reenterRoom(room, state);
 }
 
@@ -115,18 +121,15 @@ export function prepareRoomLaunch(
   for (const option of [request.beginning, request.debug])
     if (option !== undefined && typeof option !== "boolean")
       throw new Error("Launch options must be true or false");
+  const before = openContainer(prior.containerFiles, { profile: prior.profile });
+  const after = openContainer(files, { profile });
+  const room = prior.vars[0]!;
+  const rooms = renumberedRooms(before, after);
   if (
-    openContainer(prior.containerFiles, { profile: prior.profile }).getResource(
-      "logic",
-      prior.vars[0]!,
-    ) !== null &&
-    openContainer(files, { profile }).getResource("logic", prior.vars[0]!) === null
+    before.getResource("logic", room) !== null &&
+    after.getResource("logic", rooms.get(room) ?? room) === null
   )
-    request = {
-      ...request,
-      room: prior.vars[0]!,
-      beginning: true,
-    };
+    request = { ...request, room, beginning: true };
   if (!request.beginning && profile.id !== prior.profile.id)
     throw new Error("Choose From the beginning to change the interpreter profile");
   if (request.debug && !ctx.run.debugger.epoch)
@@ -137,10 +140,10 @@ export function prepareRoomLaunch(
   if (request.beginning) replacement.flags[9] = 1;
   const problem = roomEntryProblem(state, replacement.readState().inventory.length);
   if (problem) throw new Error(problem);
-  if (!request.beginning && !openContainer(files, { profile }).getResource("logic", request.room))
+  if (!request.beginning && !after.getResource("logic", request.room))
     throw new UnbuiltRoomError(request.room, `Room ${request.room} needs a LOGIC to enter`);
   try {
-    if (!request.beginning) enterFrom(prior, replacement, request.room, state);
+    if (!request.beginning) enterFrom(prior, replacement, rooms, request.room, request.state);
   } catch (cause) {
     throw new Error(
       `Launch could not start: ${cause instanceof Error ? cause.message : String(cause)}`,
