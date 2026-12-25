@@ -647,26 +647,32 @@ describe("guided respond to command", () => {
 });
 
 describe("guided connect door", () => {
-  test("writes an annotated posn/new.room exit and a mirrored return with arrival", () => {
+  test("writes an annotated posn/new.room exit, and the door back where the hero stands", () => {
     const { ctx, draft } = twoRooms();
-    const op = mustPrepare(
+    const there = mustPrepare(
       prepareGuidedConnectDoor(ctx, {
         room: 1,
         destination: 2,
         box: { x1: 70, y1: 150, x2: 90, y2: 167 },
-        returnDoor: { box: { x1: 90, y1: 150, x2: 110, y2: 167 } },
         arrival: { x: 100, y: 140 },
       }),
     );
-    assert.ok(op.affectedKeys.includes("logic:1"));
-    assert.ok(op.affectedKeys.includes("logic:2"));
-    assert.ok(op.affectedKeys.includes("world"));
-    const room1 = op.changes.find((c) => c.key === "logic:1")!.content as string;
+    assert.deepEqual([...there.affectedKeys].sort(), ["logic:1", "logic:2", "world"]);
+    there.apply();
+    mustPrepare(
+      prepareGuidedConnectDoor(ctx, {
+        room: 2,
+        destination: 1,
+        box: { x1: 90, y1: 150, x2: 110, y2: 167 },
+        arrival: { x: 60, y: 140 },
+      }),
+    ).apply();
+    const room1 = docText(draft, "logic:1");
     assert.match(
       room1,
       /\/\/ @rule door-2 "To room 2" exit\nif \(posn\(o0, 70, 150, 90, 167\)\) \{\n {2}new\.room\(2\);\n\}\n\/\/ @end\n$/,
     );
-    const room2 = op.changes.find((c) => c.key === "logic:2")!.content as string;
+    const room2 = docText(draft, "logic:2");
     assert.match(
       room2,
       /\/\/ @rule door-1 "To room 1" exit\nif \(posn\(o0, 90, 150, 110, 167\)\) \{\n {2}new\.room\(1\);\n\}\n\/\/ @end\n$/,
@@ -675,18 +681,15 @@ describe("guided connect door", () => {
       room2,
       /if \(equaln\(prev_room, 1\)\) \{\n {4}position\(o0, 100, 140\);\n {4}assignn\(ego_direction, 0\);\n {2}\}/,
     );
-    // The reciprocal landing drops ego at room 1's own spawn (80,140) and
-    // stops carried direction so the forward doorway cannot retrigger.
+    // The hero who comes back stands still too, so the first door cannot take him again.
     assert.match(
       room1,
-      /if \(equaln\(prev_room, 2\)\) \{\n {4}position\(o0, 80, 140\);\n {4}assignn\(ego_direction, 0\);\n {2}\}/,
+      /if \(equaln\(prev_room, 2\)\) \{\n {4}position\(o0, 60, 140\);\n {4}assignn\(ego_direction, 0\);\n {2}\}/,
     );
-    const world = JSON.parse(op.changes.find((c) => c.key === "world")!.content as string);
+    const world = JSON.parse(docText(draft, "world"));
     assert.equal(world.rooms["1"].title, "Meadow");
     assert.equal(world.rooms["1"].exits["door-2"], 2);
     assert.equal(world.rooms["2"].exits["door-1"], 1);
-    op.apply();
-    assert.match(docText(draft, "logic:2"), /new\.room\(1\)/);
   });
 
   test("a door into a room without a hero puts one where it leads", () => {
@@ -767,22 +770,6 @@ describe("guided connect door", () => {
     );
     const room = op.changes.find((c) => c.key === "logic:1")!.content as string;
     assert.match(room, /position\(o0, 59, 140\);/);
-  });
-
-  test("refuses an arrival point inside the return doorway", () => {
-    const { ctx } = twoRooms();
-    const op = prepareGuidedConnectDoor(ctx, {
-      room: 1,
-      destination: 2,
-      box: { x1: 70, y1: 150, x2: 90, y2: 167 },
-      returnDoor: { box: { x1: 90, y1: 150, x2: 110, y2: 167 } },
-      arrival: { x: 100, y: 160 },
-    });
-    assert.equal(op.ok, false);
-    if (!op.ok) {
-      assert.equal(op.code, "invalid-input");
-      assert.match(op.message, /inside the return doorway/);
-    }
   });
 
   test("refuses the same doorway twice rather than shadowing it", () => {
