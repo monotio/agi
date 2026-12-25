@@ -32,6 +32,14 @@ const V_SCORE = 3;
 /** Wall-clock budget per drive chunk so a long seek never starves the worker. */
 const CHUNK_BUDGET_MS = 12;
 
+/** The project a segment ends with: its last Update's, or the one it started with. */
+function lastDocumentId({ boot, events }: HistorySegment): string | undefined {
+  const updates = events.flatMap(({ cause }) =>
+    cause.kind === "projectImage" ? [cause.documentId] : [],
+  );
+  return updates.at(-1) ?? boot.project?.documentId;
+}
+
 export function createHistoryView(
   ctx: WorkerContext,
   /** Builds each scratch session's context: createWorkerContext, which passes itself. */
@@ -534,6 +542,9 @@ export function createHistoryView(
     let session: Record<string, unknown> | undefined;
     scan: for (let s = view.segment; s >= 0; s--) {
       const seg = view.recording!.segments[s]!;
+      // An Update may have started the later segment, whose sources are then not these.
+      const later = view.recording!.segments[s + 1]?.boot.project;
+      if (s < view.segment && lastDocumentId(seg) !== later?.documentId) break;
       const last = s === view.segment ? drive.seq : Number.MAX_SAFE_INTEGER;
       for (let i = seg.events.length - 1; i >= 0; i--) {
         const event = seg.events[i]!;
@@ -546,6 +557,7 @@ export function createHistoryView(
         if (
           cause.kind === "patch" ||
           cause.kind === "patchMeta" ||
+          cause.kind === "projectImage" ||
           (cause.kind === "answer" && cause.prepared === true)
         )
           break scan;
