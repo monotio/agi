@@ -270,12 +270,18 @@ export function useStudioTools(options: StudioToolsOptions) {
     return true;
   }
 
+  let drawn: { id: string; tool: StudioTool } | undefined;
+  /** The selected item is one that the tool in hand drew. */
+  const drew = (): boolean =>
+    drawn !== undefined && drawn.tool === tool.value && drawn.id === options.selectedId.value;
+
   /**
    * After an insert: select the new item, and when it went in the middle of
    * the draw order keep the playhead just after it, so the next one follows.
    */
   function settle(id: string, drawnAt: InsertionPoint, commandsBefore: number): void {
     options.selectedId.value = id;
+    drawn = { id, tool: tool.value };
     if (drawnAt.index >= commandsBefore) return;
     const item = draft.document.value.items.find((candidate) => candidate.id === id);
     if (!item) return;
@@ -664,6 +670,7 @@ export function useStudioTools(options: StudioToolsOptions) {
     overlay,
     insertion,
     drawing,
+    drew,
     busy,
     press,
     pressAt,

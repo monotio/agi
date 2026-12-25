@@ -655,6 +655,8 @@ async function revealLocation(): Promise<void> {
   await nextTick();
   addedLines?.clear();
   if (!props.location || !editor || !props.active) return;
+  // A tab opened again takes its size now: a later change would hide the mistake's words.
+  editor.layout();
   const { line, lines } = props.location;
   if (lines)
     addedLines?.set([
@@ -675,6 +677,23 @@ async function revealLocation(): Promise<void> {
   } else editor.setPosition({ lineNumber: props.location.line, column: 1 });
   editor.revealLineInCenter(props.location.line);
   if (!lines) editor.focus();
+  if (props.location.start === undefined || said === props.location) return;
+  said = props.location;
+  sayMistake();
+}
+/** The place whose mistake was said: coming back from Play says nothing twice. */
+let said: typeof props.location;
+let checked: monaco.IDisposable | undefined;
+/** The mistake's words stand at its place, as on hover, once this text has been checked. */
+function sayMistake(version = model?.getVersionId()): void {
+  checked?.dispose();
+  const line = editor?.getPosition()?.lineNumber;
+  if (!props.active || !model || !line || model.getVersionId() !== version) return;
+  const current = language?.checkedVersion() === version;
+  const marks = current ? monaco.editor.getModelMarkers({ resource: model.uri }) : [];
+  if (marks.some((mark) => mark.startLineNumber <= line && line <= mark.endLineNumber))
+    editor?.trigger("agi-logic", "editor.action.showHover", { focus: "noAutoFocus" });
+  else if (!marks.length) checked = monaco.editor.onDidChangeMarkers(() => sayMistake(version));
 }
 watch(() => [props.location, props.active], revealLocation, { flush: "post" });
 function revealName(): void {
@@ -700,6 +719,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", outsideValue, true);
   cancelAnimationFrame(layoutFrame);
   observer?.disconnect();
+  checked?.dispose();
   // Model-change listeners cancel their work before markers and providers retire.
   editor?.setModel(null);
   contextMenu?.dispose();

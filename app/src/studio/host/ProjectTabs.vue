@@ -143,10 +143,14 @@ watch(
   { flush: "post" },
 );
 
+/** The word a tab shows beside the name of a document the saved game lacks. */
+function tabState(tab: ProjectStudioTab): string | undefined {
+  if (!tab.missing) return undefined;
+  return tab.dirty ? (pending ? "Draft" : "Not saved") : "Missing";
+}
 function tabLabel(tab: ProjectStudioTab): string {
-  const base = tab.name ?? tab.label;
-  const state = `${tab.missing && !tab.dirty ? ", missing" : ""}${tab.dirty ? (pending ? ", pending change" : ", unsaved changes") : ""}`;
-  return `${base}${state}`;
+  const change = tab.dirty ? (pending ? "pending change" : "unsaved changes") : undefined;
+  return [tab.name ?? tab.label, tabState(tab) ?? change].filter(Boolean).join(", ");
 }
 </script>
 
@@ -185,9 +189,7 @@ function tabLabel(tab: ProjectStudioTab): string {
           :aria-label="pending && tab.dirty ? 'Pending change' : undefined"
         ></span>
         <span class="project-tabs__text">{{ tab.name ?? tab.label }}</span>
-        <UiChip v-if="tab.missing" tone="warn">{{
-          tab.dirty ? (pending ? "Draft" : "Not saved") : "Missing"
-        }}</UiChip>
+        {{ " " }}<UiChip v-if="tab.missing" tone="warn">{{ tabState(tab) }}</UiChip>
       </button>
     </div>
     <!-- A tab list holds only tabs, so each × follows the list and is drawn over its tab's end. -->

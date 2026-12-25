@@ -144,6 +144,80 @@ for (const [width, height, focus] of [
     expect(await box(studio)).toEqual(still);
   });
 
+for (const [width, height] of [
+  [393, 659],
+  [320, 640],
+  [844, 390],
+] as const)
+  test.describe(`a phone of ${width}×${height}`, () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    test("a message stands in the status line, over no button, and moves nothing @phone", async ({
+      page,
+    }) => {
+      const studio = await picture(page, false);
+      await page.setViewportSize({ width, height });
+      const notice = page.getByTestId("studio-notice");
+      const tool = (id: string) => studio.locator(`button[data-tool="${id}"]`).tap();
+      const colour = (name: string) =>
+        studio.getByTestId("studio-current-values").getByRole("radio", { name }).tap();
+      /** Where every control of the editor stands, but the message's own. */
+      const controls = () =>
+        page.getByTestId("workspace-editor").evaluate((editor) =>
+          [...editor.querySelectorAll("button, [role=radio]")]
+            .filter((control) => control.checkVisibility() && !control.closest(".status-notice"))
+            .map((control) => {
+              const { x, y } = control.getBoundingClientRect();
+              const name = control.getAttribute("aria-label") ?? control.textContent;
+              return `${name.split(":")[0]} ${x},${y}`;
+            }),
+        );
+      await tool("line");
+      const still = await box(studio);
+      const at = (x: number, y: number) =>
+        page.touchscreen.tap(
+          Math.round(still.x + ((x + 0.5) * still.width) / 160),
+          Math.round(still.y + ((y + 0.5) * still.height) / 168),
+        );
+      await at(40, 110);
+      await at(60, 120);
+      await page.getByTestId("studio-path").getByRole("button", { name: "Done" }).tap();
+      // The second row of colours comes wholly into sight for the first one picked there.
+      await colour("Colour 14: yellow");
+      await page.getByTestId("studio-notice-close").tap();
+      await expect(notice).toHaveCount(0);
+      const before = await controls();
+      await colour("Colour 13: light magenta");
+      await expect(notice).toHaveText(
+        "Your next line is light magenta. Press Select to change the one you drew.",
+      );
+      expect(await controls()).toEqual(before);
+      const line = (await page.getByTestId("workspace-status").boundingBox())!;
+      const message = (await page.locator(".status-notice").boundingBox())!;
+      const zoom = (await page
+        .getByTestId("workspace-status")
+        .getByRole("button", { name: "Zoom out", exact: true })
+        .boundingBox())!;
+      expect(message.y).toBeGreaterThanOrEqual(line.y);
+      expect(message.y + message.height).toBeLessThanOrEqual(line.y + line.height);
+      expect(message.x + message.width).toBeLessThanOrEqual(zoom.x);
+      await page.screenshot({ path: test.info().outputPath("phone-message.png") });
+      // Two lines hold it from 390 up. On a smaller screen a tap shows the rest.
+      const cut = () => notice.evaluate((text) => text.scrollHeight > text.clientHeight + 2);
+      expect(await cut()).toBe(width === 320);
+      await notice.tap();
+      expect(await cut()).toBe(false);
+      await expect(notice).toBeInViewport({ ratio: 1 });
+      expect((await page.locator(".status-notice").boundingBox())!.height).toBeLessThanOrEqual(40);
+      await page.getByTestId("studio-notice-close").tap();
+      await expect(notice).toHaveCount(0);
+      expect(await controls()).toEqual(before);
+      // The line is no fill, so a colour for the next fill needs no words.
+      await tool("fill");
+      await colour("Colour 9: light blue");
+      await expect(notice).toHaveCount(0);
+    });
+  });
+
 test("in Focus on a laptop the picture gets close to half the screen, under one bar", async ({
   page,
 }) => {

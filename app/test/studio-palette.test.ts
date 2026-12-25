@@ -52,6 +52,7 @@ function setup(lens: StudioLens, ids: string[]) {
     });
     const current = ref(defaultValues(lens));
     const busy = ref(false);
+    const drew = ref(ids.length > 0);
     const palette = useStudioPalette({
       tool,
       lens: view,
@@ -63,9 +64,10 @@ function setup(lens: StudioLens, ids: string[]) {
         current.value = { ...current.value, ...patch };
       },
       busy: () => busy.value,
+      drew: () => drew.value,
       frozen: () => false,
     });
-    return { palette, draft, editing, current, tool, busy };
+    return { palette, draft, editing, current, tool, busy, drew };
   })!;
   return { ...result, stop: () => scope.stop() };
 }
@@ -140,6 +142,16 @@ it("a colour chosen with the drawn shape still selected says it is for the next 
     s.busy.value = false;
     s.palette.choose({ visual: 2 });
     assert.match(said() ?? "", /^Your next line is green\./);
+    // The selected shape is another tool's work: there is no fill to speak of.
+    s.tool.value = "fill";
+    s.drew.value = false;
+    await nextTick();
+    s.palette.choose({ visual: 9 });
+    assert.equal(said(), undefined);
+    assert.equal(s.current.value.visual, 9);
+    s.tool.value = "line";
+    s.drew.value = true;
+    s.palette.choose({ visual: 2 });
     s.tool.value = "select";
     await nextTick();
     assert.equal(said(), undefined);

@@ -235,6 +235,25 @@ function setup(lens: StudioLens, source = SOURCE) {
 const at = (x: number, y: number) => y * 160 + x;
 
 describe("useStudioTools", () => {
+  it("knows the selected shape for the work of the tool in hand", () => {
+    const { tools, selectedId, press, draft } = setup("visual");
+    const other = draft.document.value.items[0]!.id;
+    selectedId.value = other;
+    tools.setTool("line");
+    assert.equal(tools.drew(), false, "it was selected before the tool was taken up");
+    tools.press(press(40, 110));
+    tools.press(press(60, 120));
+    tools.finish();
+    assert.equal(selectedId.value, "line-1");
+    assert.equal(tools.drew(), true);
+    tools.setTool("fill");
+    assert.equal(tools.drew(), false, "a line is no fill");
+    tools.setTool("line");
+    assert.equal(tools.drew(), true);
+    selectedId.value = other;
+    assert.equal(tools.drew(), false);
+  });
+
   it("draws a filled rect in the Visual lens as one undo step that leaves priority alone", () => {
     const { draft, tools, selectedId, flush, press } = setup("visual");
     const before = draft.compiled.value;

@@ -35,6 +35,8 @@ export function useStudioPalette(options: {
   setValues: (patch: Partial<CurrentValues>) => void;
   /** A shape is being drawn right now, and takes the colour picked. */
   busy: () => boolean;
+  /** The selected shape is one that the tool in hand drew. */
+  drew: () => boolean;
   frozen: () => boolean;
 }) {
   /** The plane the colour row offers: the lens's own until the other swatch is pressed. */
@@ -89,7 +91,7 @@ export function useStudioPalette(options: {
     if (context.value.action === "draw") {
       options.setValues(patch);
       const value = patch[plane.value];
-      if (value !== undefined && options.selected() && drawsNext()) sayNextShape(value);
+      if (value !== undefined && options.drew() && drawsNext()) sayNextShape(value);
       return;
     }
     if (options.editing.targets.value.length === 0) {

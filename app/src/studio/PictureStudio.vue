@@ -683,6 +683,7 @@ const palette = useStudioPalette({
   current: tools.current,
   setValues: tools.setValues,
   busy: () => tools.busy.value,
+  drew: tools.drew,
   frozen,
 });
 

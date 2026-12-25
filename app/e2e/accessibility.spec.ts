@@ -78,6 +78,21 @@ for (const [width, height] of [
     });
   });
 
+test("the tab of a new part is spoken as it reads", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openStarter(page);
+  await page
+    .getByTestId("parts-list")
+    .getByRole("button", { name: "Add a room", exact: true })
+    .click();
+  await page.getByTestId("room-rename-input").press("Enter");
+  const tab = page.getByTestId("project-tab-picture:2");
+  await expect(tab).toHaveText(/PICTURE 2\s+Draft/);
+  await expect(tab).toHaveAccessibleName("PICTURE 2, Draft");
+  const findings = (await pageAudit(page)).filter((line) => line.includes("project-tabs"));
+  expect(findings).toEqual([]);
+});
+
 test.describe("desktop Sound", () => {
   test.use({ viewport: { width: 1063, height: 815 } });
 

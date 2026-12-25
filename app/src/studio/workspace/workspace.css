@@ -448,8 +448,10 @@ p.workspace-build-error {
 .workspace-game-bar {
   align-self: stretch;
   display: flex;
+  /* In a narrow column the keys' line goes under the room, which keeps its name. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: 0 var(--space-3);
   flex: none;
   padding: var(--space-1) var(--space-3);
   border-top: 1px solid var(--hairline);
@@ -672,6 +674,10 @@ p.workspace-build-error {
     flex: 0 100 auto;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* The zoom keeps the line's end, so a message can take the rest of it. */
+  .workspace-status:has(.studio-zoom) > .workspace-status__right {
+    order: -1;
   }
   .workspace-editor > .workspace-status {
     order: 2;
