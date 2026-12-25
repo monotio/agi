@@ -102,8 +102,7 @@ const FORMS: Record<string, (ctx: GuidedContext) => GuidedOutcome> = {
     prepareGuidedPlaySound(ctx, {
       room: 1,
       sound: 1,
-      on: { type: "command", command: "ring bell" },
-      createCommand: true,
+      command: "ring bell",
     }),
 };
 
@@ -141,7 +140,7 @@ for (const [form, prepare] of Object.entries(FORMS))
 
 test("Place hero moves the hero of an untouched room, and a door reaches one", () => {
   const ctx = imported();
-  const moved = prepareGuidedPlaceEgo(ctx, { room: 1, x: 90, y: 130 });
+  const moved = prepareGuidedPlaceEgo(ctx, { room: 1, view: 1, x: 90, y: 130 });
   assert.ok(moved.ok, moved.ok ? "" : moved.message);
   assert.match(moved.changes[0]!.content as string, /\n {2}position\(o0, 90, 130\);\n/);
   const door = prepareGuidedConnectDoor(ctx, {
@@ -161,7 +160,6 @@ test("a new answer leaves other lines that show the same message alone", () => {
       room: 1,
       command,
       response: "Bright.",
-      replaceExisting: true,
     });
     assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
     return prepared.changes[0]!.content as string;
@@ -189,7 +187,6 @@ if (said("look", "door")) { assignn(v72, 1); assignn(v73, 5); ${line} }
       room: 1,
       command: "look lamp",
       response: "Bright.",
-      replaceExisting: true,
     });
     assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
     const text = prepared.changes[0]!.content as string;
@@ -275,7 +272,6 @@ if (said("look", "lamp")) { print("Bright."); }`;
       room: 1,
       command,
       response: "It creaks.",
-      replaceExisting: true,
     });
     assert.ok(prepared.ok, prepared.ok ? "" : prepared.message);
     assert.match(prepared.changes[0]!.content as string, /print\("It creaks\."\)|"It creaks\."/);

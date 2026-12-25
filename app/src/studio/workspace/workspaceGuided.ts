@@ -112,7 +112,6 @@ export function prepareWorkspaceAction(
         prepared = prepareGuidedRespondToCommand(context, {
           ...action,
           command,
-          replaceExisting: true,
         });
         if (!prepared.ok) return prepared;
         for (const change of prepared.changes) {
@@ -169,8 +168,7 @@ export function prepareWorkspaceAction(
       const prepared = prepareGuidedPlaySound(context, {
         room: action.room,
         sound,
-        on: { type: "command", command: action.command },
-        createCommand: true,
+        command: action.command,
       });
       return prepared.ok && cue ? { ...prepared, changes: [...prepared.changes, cue] } : prepared;
     }

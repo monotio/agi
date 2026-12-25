@@ -8,7 +8,6 @@ import {
   prepareGuidedPlaySound,
   prepareGuidedRespondToCommand,
   type GuidedChange,
-  type GuidedCueTarget,
   type GuidedFailureCode,
   type GuidedLineRange,
   type GuidedOutcome,
@@ -40,7 +39,8 @@ function bindNames(game: GuidedGame, added: Record<string, { kind: string; num: 
 
 function twoRooms(): GuidedGame {
   const game = starterGame();
-  game.add(prepareGuidedAddRoom(game, { egoView: "hero_view" }));
+  game.add(prepareGuidedAddRoom(game, {}));
+  game.add(prepareGuidedPlaceEgo(game, { room: 2, view: 0, x: 80, y: 140 }));
   return game;
 }
 
@@ -120,63 +120,22 @@ if (isset(new_room)) {
     }
   });
 
-  test("honors explicit ids and names bindings only when asked", () => {
-    const game = starterGame("blank");
-    const op = mustPrepare(
-      prepareGuidedAddRoom(game, {
-        logicId: 37,
-        pictureId: 91,
-        roomName: "hall",
-        pictureName: "hall_pic",
-      }),
-    );
-    assert.ok(op.affectedKeys.includes("logic:37"));
-    assert.ok(op.affectedKeys.includes("picture:91"));
-    assert.match(
-      op.changes.find((c) => c.key === "logic:37")!.content as string,
-      /assignn\(pic_num, hall_pic\)/,
-    );
-    game.add(op);
-    const bindings = JSON.parse(game.text("bindings"));
-    assert.deepEqual(bindings.hall, { kind: "logic", num: 37 });
-    assert.deepEqual(bindings.hall_pic, { kind: "picture", num: 91 });
-    assert.equal(bindings.pic_num.kind, "variable");
-    assert.ok(bindings.pic_num.num >= 32, "a free slot above the interpreter band");
-  });
-
-  test("refuses occupied and out-of-range ids precisely", () => {
-    const game = starterGame();
-    const occupied = prepareGuidedAddRoom(game, { logicId: 1 });
-    assert.equal(occupied.ok, false);
-    if (!occupied.ok) {
-      assert.equal(occupied.code, "occupied");
-      assert.equal(occupied.key, "logic:1");
-    }
-    const bad = prepareGuidedAddRoom(game, { logicId: 0 });
-    assert.equal(bad.ok, false);
-    if (!bad.ok) assert.equal(bad.code, "invalid-input");
-  });
-
-  test("refuses an id only reserved by a binding, not a document", () => {
+  test("a new room leaves a number alone that only a name reserves", () => {
     const game = starterGame();
     const bindings = JSON.parse(game.text("bindings"));
-    bindings.secret_room = { kind: "logic", num: 37 };
+    bindings.secret_room = { kind: "logic", num: 2 };
     game.write({ bindings: JSON.stringify(bindings) });
-    const op = prepareGuidedAddRoom(game, { logicId: 37 });
-    assert.equal(op.ok, false);
-    if (!op.ok) assert.equal(op.code, "occupied");
+    assert.ok(game.add(prepareGuidedAddRoom(game, {})).affectedKeys.includes("logic:3"));
   });
 
-  test("places a supplied existing view as the hero with a runnable entry", () => {
+  test("Place hero gives a new room a runnable entry", () => {
     const game = starterGame();
-    const op = mustPrepare(
-      prepareGuidedAddRoom(game, { egoView: "hero_view", spawn: { x: 76, y: 110 } }),
-    );
-    const room = op.changes.find((c) => c.key === "logic:2")!.content as string;
+    game.add(prepareGuidedAddRoom(game, {}));
+    game.add(prepareGuidedPlaceEgo(game, { room: 2, view: 0, x: 76, y: 110 }));
+    const room = game.text("logic:2");
     assert.match(room, /animate\.obj\(o0\);/);
-    assert.match(room, /load\.view\(hero_view\);\n {2}set\.view\(o0, hero_view\);/);
+    assert.match(room, /load\.view\(0\);\n {2}set\.view\(o0, 0\);/);
     assert.match(room, /position\(o0, 76, 110\);\n {2}draw\(o0\);\n {2}player\.control\(\);/);
-    assert.match(room, /set\.horizon\(36\);/);
   });
 
   test("the picture variable avoids slots another LOGIC already uses", () => {
@@ -215,7 +174,7 @@ if (isset(new_room)) {
       game.write({ "logic:9": source });
       const refusal = (form: GuidedOutcome) => (form.ok ? "accepted" : form.message);
       assert.equal(refusal(prepareGuidedAddRoom(game, { title: "Safe room" })), room);
-      assert.equal(refusal(prepareGuidedPlaceEgo(game, { room: 1, x: 90 })), hero);
+      assert.equal(refusal(prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 90, y: 140 })), hero);
     });
 
   test("a variable binding reservation keeps the picture variable off it", () => {
@@ -291,71 +250,60 @@ if (isset(new_room)) {
     const op = mustPrepare(
       prepareGuidedPlaySound(game, {
         room: 1,
-        sound: "chime_sound",
-        on: { type: "command", command: "wave" },
+        sound: 1,
+        command: "wave",
       }),
     );
     const bindings = JSON.parse(op.changes.find((c) => c.key === "bindings")!.content as string);
     assert.deepEqual(bindings.cue_done, { kind: "flag", num: 33 }, "f32 stays with LOGIC 9");
   });
 
-  test("refuses a missing hero view and an off-picture spawn", () => {
+  test("refuses a missing hero VIEW and a hero beside the picture", () => {
     const game = starterGame();
-    const missing = prepareGuidedAddRoom(game, { egoView: 42 });
+    game.add(prepareGuidedAddRoom(game, {}));
+    const missing = prepareGuidedPlaceEgo(game, { room: 2, view: 42, x: 80, y: 140 });
     assert.equal(missing.ok, false);
     if (!missing.ok) {
       assert.equal(missing.code, "missing");
       assert.equal(missing.key, "view:42");
     }
-    const offscreen = prepareGuidedAddRoom(game, { egoView: 0, spawn: { x: 158, y: 100 } });
+    const offscreen = prepareGuidedPlaceEgo(game, { room: 2, view: 0, x: 158, y: 100 });
     assert.equal(offscreen.ok, false);
     if (!offscreen.ok) assert.equal(offscreen.code, "invalid-input");
   });
 });
 
 describe("guided place hero", () => {
-  test("rewrites only the position literals of the recognized entry block", () => {
+  test("rewrites only the position and the VIEW of the recognized entry block", () => {
     const game = starterGame();
     const before = game.text("logic:1");
-    const op = mustPrepare(prepareGuidedPlaceEgo(game, { room: 1, x: 100, y: 130 }));
-    const after = op.changes[0]!.content as string;
-    assert.equal(
-      after,
-      before.replace("position(o0, 80, 140)", "position(o0, 100, 130)"),
-      "exactly the position arguments change",
-    );
-    assert.deepEqual(op.affectedKeys, ["logic:1"]);
-    const preview = op.showCode.find((p) => p.key === "logic:1")!;
-    assert.equal(preview.lines.length, 1);
-    assert.equal(preview.lines[0]!.start, roomLines(after, "position(o0, 100, 130)"));
-    assert.match(preview.text, /position\(o0, 100, 130\);/);
-  });
-
-  test("rebinds the hero view through the room's own literal references", () => {
-    const game = starterGame();
-    const bindings = JSON.parse(game.text("bindings"));
-    bindings.shadow_view = { kind: "view", num: 0 };
-    game.write({ bindings: JSON.stringify(bindings) });
-    const before = game.text("logic:1");
-    const op = mustPrepare(prepareGuidedPlaceEgo(game, { room: 1, view: 0 }));
+    const op = mustPrepare(prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 100, y: 130 }));
     const after = op.changes[0]!.content as string;
     assert.equal(
       after,
       before
         .replace("load.view(hero_view)", "load.view(0)")
-        .replace("set.view(o0, hero_view)", "set.view(o0, 0)"),
-      "only the view references change",
+        .replace("set.view(o0, hero_view)", "set.view(o0, 0)")
+        .replace("position(o0, 80, 140)", "position(o0, 100, 130)"),
+      "nothing else changes",
     );
+    assert.deepEqual(op.affectedKeys, ["logic:1"]);
+    const preview = op.showCode.find((p) => p.key === "logic:1")!;
+    assert.ok(
+      preview.lines.some(({ start }) => start === roomLines(after, "position(o0, 100, 130)")),
+    );
+    assert.match(preview.text, /position\(o0, 100, 130\);/);
   });
 
   test("refuses an entry block without a literal ego position", () => {
-    const game = starterGame("boilerplate");
-    const op = prepareGuidedPlaceEgo(game, { room: 1, x: 10, y: 100 });
+    const game = starterGame();
+    game.write({ "logic:1": game.text("logic:1").replace("  position(o0, 80, 140);\n", "") });
+    const op = prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 10, y: 100 });
     assert.equal(op.ok, false);
     if (!op.ok) {
       assert.equal(op.code, "custom-code");
       assert.equal(op.key, "logic:1");
-      assert.match(op.message, /position/);
+      assert.match(op.message, /does not place the hero with plain numbers/);
     }
   });
 
@@ -365,7 +313,7 @@ describe("guided place hero", () => {
       .text("logic:1")
       .replace("  position(o0, 80, 140);", "  position(o0, 80, 140);\n  position(o0, 10, 140);");
     game.write({ "logic:1": doubled });
-    const op = prepareGuidedPlaceEgo(game, { room: 1, x: 5 });
+    const op = prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 5, y: 140 });
     assert.equal(op.ok, false);
     if (!op.ok) assert.equal(op.code, "custom-code");
   });
@@ -373,14 +321,14 @@ describe("guided place hero", () => {
   test("refuses an unparseable room without rewriting it", () => {
     const game = starterGame();
     game.write({ "logic:1": "if (isset(f5) {\n" });
-    const op = prepareGuidedPlaceEgo(game, { room: 1, x: 5 });
+    const op = prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 5, y: 140 });
     assert.equal(op.ok, false);
     if (!op.ok) assert.equal(op.code, "uncompilable");
   });
 
   test("refuses a position that cannot hold the hero below the horizon", () => {
     const game = starterGame();
-    const op = prepareGuidedPlaceEgo(game, { room: 1, x: 80, y: 30 });
+    const op = prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 80, y: 30 });
     assert.equal(op.ok, false);
     if (!op.ok) {
       assert.equal(op.code, "invalid-input");
@@ -476,28 +424,13 @@ describe("guided respond to command", () => {
     }
   });
 
-  test("refuses an existing command unless replacement is explicit", () => {
-    const game = starterGame();
-    const op = prepareGuidedRespondToCommand(game, {
-      room: 1,
-      command: "look",
-      response: "Trees.",
-    });
-    assert.equal(op.ok, false);
-    if (!op.ok) {
-      assert.equal(op.code, "conflict");
-      assert.ok(op.lines, "the refusal names the existing handler's lines");
-    }
-  });
-
-  test("replaceExisting rewrites only inline reply text and keeps other handlers", () => {
+  test("a new answer rewrites only inline reply text and keeps other handlers", () => {
     const game = starterGame();
     const op = mustPrepare(
       prepareGuidedRespondToCommand(game, {
         room: 1,
         command: "look",
         response: "A quiet clearing.",
-        replaceExisting: true,
       }),
     );
     const room = op.changes.find((c) => c.key === "logic:1")!.content as string;
@@ -506,7 +439,7 @@ describe("guided respond to command", () => {
     assert.equal(op.affectedKeys.includes("words"), false, "no reseeded vocabulary");
   });
 
-  test("replaceExisting rewrites only the reply text and keeps its message number", () => {
+  test("a new answer rewrites only the reply text and keeps its message number", () => {
     const game = starterGame();
     const source = game.text("logic:1");
     const classic =
@@ -517,7 +450,6 @@ describe("guided respond to command", () => {
         room: 1,
         command: "look",
         response: "A quiet clearing.",
-        replaceExisting: true,
       }),
     );
     const room = op.changes.find((c) => c.key === "logic:1")!.content as string;
@@ -674,7 +606,7 @@ describe("guided connect door", () => {
 
   test("connects arbitrary resource ids", () => {
     const game = starterGame("boilerplate");
-    game.add(prepareGuidedAddRoom(game, { logicId: 37, pictureId: 40 }));
+    game.write({ "logic:37": "if (isset(new_room)) {\n  accept.input();\n}\n" });
     const op = mustPrepare(
       prepareGuidedConnectDoor(game, {
         room: 1,
@@ -759,7 +691,7 @@ describe("guided connect door", () => {
 describe("world metadata keeps the names the creator gave", () => {
   test("a door never resets the title or description of either room", () => {
     const game = starterGame();
-    game.add(prepareGuidedAddRoom(game, { egoView: "hero_view" }));
+    game.add(prepareGuidedAddRoom(game, {}));
     // The creator renamed the new room and wrote a description for room 1.
     const world = JSON.parse(game.text("world"));
     world.rooms["1"] = {
@@ -835,9 +767,8 @@ describe("guided play sound", () => {
     const op = mustPrepare(
       prepareGuidedPlaySound(game, {
         room: 1,
-        sound: "chime_sound",
-        on: { type: "command", command: "wave" },
-        completionMessage: "The tune fades.",
+        sound: 1,
+        command: "wave",
       }),
     );
     assert.deepEqual([...op.affectedKeys].sort(), ["bindings", "logic:1"]);
@@ -845,12 +776,9 @@ describe("guided play sound", () => {
     // The cue starts before the modal print window opens, matching the seeded convention.
     assert.match(
       room,
-      /if \(said\("wave"\)\) \{\n {2}load\.sound\(chime_sound\);\n {2}sound\(chime_sound, cue_done\);\n {2}print\("You wave politely\."\);\n\}/,
+      /if \(said\("wave"\)\) \{\n {2}load\.sound\(1\);\n {2}sound\(1, cue_done\);\n {2}print\("You wave politely\."\);\n\}/,
     );
-    assert.match(
-      room,
-      /if \(isset\(cue_done\)\) \{\n {2}print\("The tune fades\."\);\n {2}reset\(cue_done\);\n\}\n$/,
-    );
+    assert.match(room, /if \(isset\(cue_done\)\) \{\n {2}reset\(cue_done\);\n\}\n$/);
     const bindings = JSON.parse(op.changes.find((c) => c.key === "bindings")!.content as string);
     assert.equal(bindings.cue_done.kind, "flag");
     assert.equal(bindings.cue_done.num, 32, "lowest free flag above the interpreter-owned band");
@@ -862,8 +790,8 @@ describe("guided play sound", () => {
     const game = starterGame();
     const op = prepareGuidedPlaySound(game, {
       room: 1,
-      sound: "chime_sound",
-      on: { type: "command", command: "listen" },
+      sound: 1,
+      command: "listen",
     });
     assert.equal(op.ok, false);
     if (!op.ok) {
@@ -872,187 +800,21 @@ describe("guided play sound", () => {
     }
   });
 
-  test("refuses a missing sound, an unknown command and an ambiguous one", () => {
+  test("refuses a missing sound, and answers a sentence that the room does not know", () => {
     const game = starterGame();
     const noSound = prepareGuidedPlaySound(game, {
       room: 1,
       sound: 7,
-      on: { type: "command", command: "listen" },
+      command: "listen",
     });
     assert.equal(noSound.ok, false);
     if (!noSound.ok) {
       assert.equal(noSound.code, "missing");
       assert.equal(noSound.key, "sound:7");
     }
-    const noCommand = prepareGuidedPlaySound(game, {
-      room: 1,
-      sound: 1,
-      on: { type: "command", command: "zzyzx" },
-    });
-    assert.equal(noCommand.ok, false);
-    if (!noCommand.ok) assert.equal(noCommand.code, "missing");
-    const noHandler = prepareGuidedPlaySound(game, {
-      room: 1,
-      sound: 1,
-      on: { type: "command", command: "key" },
-    });
-    // "key" may exist in the dictionary but no handler answers it.
-    assert.equal(noHandler.ok, false);
-    if (!noHandler.ok) assert.equal(noHandler.code, "missing");
-  });
-
-  test("binds a region rule and guards against retriggering", () => {
-    const game = starterGame();
-    const regionRoom = `// Room 3 — test room.
-if (isset(f5)) {
-  assignn(v50, 1);
-  load.pic(v50);
-  draw.pic(v50);
-  show.pic();
-  accept.input();
-}
-// @rule grove "The grove" region
-if (!isset(f40) && posn(o0, 20, 100, 60, 130)) {
-  set(f40);
-  print("You found the grove.");
-}
-// @end
-return;
-`;
-    game.write({ "logic:3": regionRoom });
-    const op = mustPrepare(
-      prepareGuidedPlaySound(game, {
-        room: 3,
-        sound: 1,
-        on: { type: "region", rule: "grove" },
-      }),
-    );
-    const room = op.changes.find((c) => c.key === "logic:3")!.content as string;
-    assert.match(
-      room,
-      /\/\/ @end\nif \(isset\(f40\) && !isset\(cue_started\)\) \{\n {2}set\(cue_started\);\n {2}load\.sound\(1\);\n {2}sound\(1, cue_done\);\n\}/,
-    );
-    assert.match(room, /if \(isset\(cue_done\)\) \{\n {2}reset\(cue_done\);\n\}\nreturn;/);
-    const bindings = JSON.parse(op.changes.find((c) => c.key === "bindings")!.content as string);
-    assert.equal(bindings.cue_done.num, 32);
-    assert.equal(bindings.cue_started.num, 33);
-    assert.equal(bindings.cue_done.kind, "flag");
-  });
-
-  test("keeps an explicit existing completion flag when it is genuinely safe", () => {
-    const game = starterGame();
-    game.add(
-      prepareGuidedRespondToCommand(game, {
-        room: 1,
-        command: "wave",
-        response: "You wave politely.",
-      }),
-    );
-    const op = mustPrepare(
-      prepareGuidedPlaySound(game, {
-        room: 1,
-        sound: "chime_sound",
-        on: { type: "command", command: "wave" },
-        flag: "chime_done",
-      }),
-    );
-    // The seeded f204 binding is reused: no new reservation appears.
-    assert.equal(
-      op.changes.some((c) => c.key === "bindings"),
-      false,
-      "an existing flag needs no new reservation",
-    );
-    const room = op.changes.find((c) => c.key === "logic:1")!.content as string;
-    assert.match(room, /sound\(chime_sound, chime_done\);/);
-    assert.match(room, /if \(isset\(chime_done\)\) \{\n {2}reset\(chime_done\);\n\}/);
-  });
-
-  test("refuses a completion flag that is the region's own latch", () => {
-    const game = starterGame();
-    const regionRoom = `// Room 3 — test room.
-if (isset(f5)) {
-  assignn(v50, 1);
-  load.pic(v50);
-  draw.pic(v50);
-  show.pic();
-  accept.input();
-}
-// @rule grove "The grove" region
-if (!isset(f40) && posn(o0, 20, 100, 60, 130)) {
-  set(f40);
-}
-// @end
-return;
-`;
-    game.write({ "logic:3": regionRoom });
-    bindNames(game, { grove_seen: { kind: "flag", num: 40 } });
-    const op = prepareGuidedPlaySound(game, {
-      room: 3,
-      sound: 1,
-      on: { type: "region", rule: "grove" },
-      flag: "grove_seen",
-    });
-    assert.equal(op.ok, false);
-    if (!op.ok) {
-      assert.equal(op.code, "conflict");
-      assert.match(op.message, /latch/);
-      assert.equal(op.key, "logic:3");
-    }
-    assert.equal(game.text("logic:3"), regionRoom, "the refusal changed nothing");
-  });
-
-  test("refuses interpreter-owned flags as cue state", () => {
-    const game = starterGame();
-    bindNames(game, { newroom_flag: { kind: "flag", num: 5 } });
-    game.write({
-      "logic:1": game.text("logic:1").replace("isset(new_room)", "isset(newroom_flag)"),
-    });
-    game.add(
-      prepareGuidedRespondToCommand(game, {
-        room: 1,
-        command: "wave",
-        response: "You wave politely.",
-      }),
-    );
-    const op = prepareGuidedPlaySound(game, {
-      room: 1,
-      sound: 1,
-      on: { type: "command", command: "wave" },
-      flag: "newroom_flag",
-    });
-    assert.equal(op.ok, false);
-    if (!op.ok) {
-      assert.equal(op.code, "invalid-input");
-      assert.match(op.message, /interpreter-owned/);
-    }
-  });
-
-  test("refuses a region written in custom code without touching it", () => {
-    const game = starterGame();
-    const custom = `if (isset(f5)) {
-  assignn(v50, 1);
-  load.pic(v50);
-  draw.pic(v50);
-  show.pic();
-  accept.input();
-}
-// @rule pond "The pond" region
-if (!isset(f40) && posn(o0, 20, 100, 60, 130)) {
-  set(f40);
-  set(f41);
-  print("Splash.");
-}
-// @end
-return;
-`;
-    game.write({ "logic:3": custom });
-    const op = prepareGuidedPlaySound(game, {
-      room: 3,
-      sound: 1,
-      on: { type: "region", rule: "pond" },
-    });
-    assert.equal(op.ok, false);
-    if (!op.ok) assert.equal(op.code, "custom-code");
+    game.add(prepareGuidedPlaySound(game, { room: 1, sound: 1, command: "zzyzx" }));
+    assert.match(game.text("logic:1"), /if \(said\("zzyzx"\)\) \{\n {2}load\.sound\(1\);/);
+    assert.ok(game.words().has("zzyzx"));
   });
 });
 
@@ -1061,14 +823,14 @@ describe("guided operation surface", () => {
     const game = starterGame();
     const boot = game.text("logic:0") + "\n// custom note\n";
     game.write({ "logic:0": boot });
-    game.add(prepareGuidedPlaceEgo(game, { room: 1, x: 90 }));
+    game.add(prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 90, y: 140 }));
     assert.match(game.text("logic:1"), /position\(o0, 90, 140\)/);
     assert.equal(game.text("logic:0"), boot, "unrelated custom source is preserved");
   });
 
   test("exposes the reviewable contract the caller renders", () => {
     const game = starterGame();
-    const op = mustPrepare(prepareGuidedPlaceEgo(game, { room: 1, x: 90 }));
+    const op = mustPrepare(prepareGuidedPlaceEgo(game, { room: 1, view: 0, x: 90, y: 140 }));
     const kind: GuidedOperationKind = op.kind;
     assert.equal(kind, "place-ego");
     const changes: readonly GuidedChange[] = op.changes;
@@ -1077,16 +839,13 @@ describe("guided operation surface", () => {
     assert.ok(changes.length > 0 && ranges.length > 0);
     assert.ok(ranges.every((r) => r.start >= 1 && r.end >= r.start));
 
-    const refusal = prepareGuidedPlaceEgo(game, { room: 9, x: 90 });
+    const refusal = prepareGuidedPlaceEgo(game, { room: 9, view: 0, x: 90, y: 140 });
     assert.equal(refusal.ok, false);
     if (!refusal.ok) {
       const failure: GuidedRefusal = refusal;
       const code: GuidedFailureCode = failure.code;
       assert.equal(code, "missing");
     }
-
-    const on: GuidedCueTarget = { type: "command", command: "wave" };
-    assert.equal(on.type, "command");
   });
 });
 
@@ -1097,9 +856,8 @@ test("a call with a name that every object has is an ordinary mistake", () => {
       game.write({ "logic:3": `${call}\nreturn;` });
       const result = prepareGuidedPlaySound(game, {
         room: 1,
-        sound: "chime_sound",
-        on: { type: "command", command: "wave" },
-        createCommand: true,
+        sound: 1,
+        command: "wave",
       });
       assert.match(
         result.ok ? "accepted" : result.message,

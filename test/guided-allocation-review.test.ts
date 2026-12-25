@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
-import { prepareGuidedPlaySound } from "../src/authoring/guidedProject.ts";
 import { Engine } from "../src/runtime/engine.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import { starterGame } from "./guided-game.ts";
@@ -44,32 +43,3 @@ test("a guided room preserves a reserved gameplay variable when drawing its pict
   assert.equal(engine.readState().pictureShown, true);
   assert.equal(engine.readState().vars[50], 7, "drawing the new picture must preserve coins");
 });
-
-for (const aliases of [false, true]) {
-  test(`a region cue refuses ${aliases ? "aliased" : "identical"} completion and started flags`, () => {
-    const game = gameWithNames({
-      done: { kind: "flag", num: 60 },
-      started: { kind: "flag", num: aliases ? 60 : 61 },
-    });
-    const source = `// @rule grove "The grove" region
-if (!isset(f40) && posn(o0, 20, 100, 60, 130)) {
-  set(f40);
-}
-// @end
-return;
-`;
-    game.write({ "logic:3": source });
-    const operation = prepareGuidedPlaySound(game, {
-      room: 3,
-      sound: 1,
-      on: { type: "region", rule: "grove" },
-      flag: "done",
-      startFlag: aliases ? "started" : "done",
-    });
-    assert.equal(
-      !operation.ok && operation.code,
-      "conflict",
-      "sound clears its completion flag, so it cannot hold the started guard",
-    );
-  });
-}
