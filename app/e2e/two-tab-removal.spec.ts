@@ -13,7 +13,7 @@ import {
   progressStorageKey,
   textHook,
 } from "./engineProbe.ts";
-import { expect, keepDetectedProfile, test } from "./test.ts";
+import { expect, test } from "./test.ts";
 
 /**
  * Two tabs of one browser share its storage. Tab B plays a game; tab A
@@ -155,7 +155,6 @@ test("a game removed in another tab stops storing, says so once, and never comes
 
   // Tab B plays it until it has a checkpoint.
   const tabB = await page.context().newPage();
-  await keepDetectedProfile(tabB);
   await countWorkerOffers(tabB);
   await tabB.goto("/");
   await savedGameCard(tabB, TITLE).getByTestId("btn-resume-cached").click();

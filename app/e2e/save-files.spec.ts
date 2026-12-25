@@ -12,14 +12,13 @@ import { PROFILES, type ProfileId } from "../../src/runtime/profile.ts";
 import { decodeOriginalSav } from "../../src/runtime/savFile.ts";
 import { buildZip } from "../src/archive/zip.ts";
 import {
+  chooseInterpreter,
   enterCreateMode,
   isolateStorage,
   openGameOptions,
   savedGameCard,
   textHook,
 } from "./engineProbe.ts";
-
-test.use({ keepDetectedProfileOption: false });
 
 function buildSyntheticZip(profileId: ProfileId = "2.936"): Buffer {
   const profile = PROFILES[profileId];
@@ -70,14 +69,9 @@ async function importAndLaunch(
     mimeType: "application/zip",
     buffer: buildSyntheticZip(profile),
   });
-  await expect(page.getByTestId("profile-picker-dialog")).toBeVisible();
-  if (profile === "2.936") {
-    await page.getByTestId("profile-picker-keep").click();
-  } else {
-    await page.getByTestId("profile-picker-select").selectOption(profile);
-    await page.getByTestId("profile-picker-confirm").click();
-  }
-  await savedGameCard(page, name).getByTestId("btn-resume-cached").click();
+  const card = savedGameCard(page, name);
+  if (profile !== "2.936") await chooseInterpreter(card, profile);
+  await card.getByTestId("btn-resume-cached").click();
   const rows = async () => (await textHook(page)).rows.join("\n");
   await expect.poll(rows).toContain("READY");
   return { rows };

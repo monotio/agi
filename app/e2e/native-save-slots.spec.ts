@@ -3,9 +3,13 @@ import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { buildZip } from "../src/archive/zip.ts";
-import { enterCreateMode, isolateStorage, savedGameCard, textHook } from "./engineProbe.ts";
-
-test.use({ keepDetectedProfileOption: false });
+import {
+  chooseInterpreter,
+  enterCreateMode,
+  isolateStorage,
+  savedGameCard,
+  textHook,
+} from "./engineProbe.ts";
 
 for (const mode of ["Play", "Create"] as const) {
   test(`IIgs ${mode} lists and restores a native numbered save`, async ({ page }) => {
@@ -38,10 +42,9 @@ for (const mode of ["Play", "Create"] as const) {
       mimeType: "application/zip",
       buffer: Buffer.from(buildZip([...game.files].map(([name, data]) => ({ name, data })))),
     });
-    await expect(page.getByTestId("profile-picker-dialog")).toBeVisible();
-    await page.getByTestId("profile-picker-select").selectOption("iigs-1.014");
-    await page.getByTestId("profile-picker-confirm").click();
-    await savedGameCard(page, "native-save").getByTestId("btn-resume-cached").click();
+    const card = savedGameCard(page, "native-save");
+    await chooseInterpreter(card, "iigs-1.014");
+    await card.getByTestId("btn-resume-cached").click();
     const rows = async () => (await textHook(page)).rows.join("\n");
     await expect.poll(rows).toContain("READY");
     if (mode === "Create") await enterCreateMode(page);

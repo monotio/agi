@@ -20,8 +20,6 @@ import {
   waitForRoom,
 } from "./engineProbe.ts";
 
-test.use({ keepDetectedProfileOption: false });
-
 /**
  * The game card's play split button and ⋯ menu (S6). The primary button
  * plays or resumes; a ▾ "More ways to play" menu appears only when the game

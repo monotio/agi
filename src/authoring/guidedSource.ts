@@ -261,30 +261,6 @@ export function insertLinesEdit(
   return { start: insertAtOffset, end: insertAtOffset, text };
 }
 
-/**
- * Where to insert top-level statements before a statement's line, mirroring
- * the room convention: on its own line inserts cleanly; after a finished
- * statement on a shared line splits at the token; anything else refuses.
- * Returns the insertion offset and the trailing indentation to re-add.
- */
-function topLevelInsertPoint(
-  source: string,
-  stmt: Stmt,
-  base: number,
-): { offset: number; indent: string; midLine: boolean } | "shared-line" {
-  const start = stmt.tok.start - base;
-  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
-  const before = source.slice(lineStart, start);
-  if (before.trim() === "") {
-    return { offset: lineStart, indent: "", midLine: false };
-  }
-  if (/[;}]\s*$/.test(before)) {
-    const indent = /^\s*/.exec(before)![0];
-    return { offset: start, indent, midLine: true };
-  }
-  return "shared-line";
-}
-
 /** Insert statement lines at the start of an if-statement's then-block. */
 export function insertAtThenStart(
   room: ParsedRoom,
@@ -345,31 +321,20 @@ export function insertAtThenEnd(
   };
 }
 
-/** Insert top-level statement lines before the last `return;`, or append at end. */
-export function insertBeforeFinalReturn(
-  room: ParsedRoom,
-  lines: readonly string[],
-): TextEdit | "shared-line" {
-  const ret = finalReturn(room.program);
-  const source = room.source;
-  if (!ret) {
-    const needsNewline = source.length > 0 && !source.endsWith("\n");
-    return {
-      start: source.length,
-      end: source.length,
-      text: `${needsNewline ? "\n" : ""}${lines.map((line) => `${line}\n`).join("")}`,
-    };
+/**
+ * Insert top-level statement lines before the last `return;`, or append at end. When the return
+ * shares its line, the break comes right before it: a label or comment there stays as written.
+ */
+export function insertBeforeFinalReturn(room: ParsedRoom, lines: readonly string[]): TextEdit {
+  const { source, program, base } = room;
+  const ret = finalReturn(program);
+  let at = source.length;
+  if (ret) {
+    const start = ret.tok.start - base;
+    const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+    at = source.slice(lineStart, start).trim() === "" ? lineStart : start;
   }
-  const point = topLevelInsertPoint(source, ret, room.base);
-  if (point === "shared-line") return "shared-line";
-  if (point.midLine) {
-    return {
-      start: point.offset,
-      end: point.offset,
-      text: `\n${lines.join("\n")}\n`,
-    };
-  }
-  return { start: point.offset, end: point.offset, text: lines.map((l) => `${l}\n`).join("") };
+  return insertLinesEdit(source, at, "", lines);
 }
 
 // ---------- Conditions and handlers ----------
