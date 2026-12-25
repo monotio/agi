@@ -11,6 +11,7 @@ import { buildObjectFile } from "../src/authoring/inventory.ts";
 import { buildView } from "../src/view/view.ts";
 import type { GameContainer } from "../src/types.ts";
 import { Engine, type EngineHost } from "../src/runtime/engine.ts";
+import { PROFILES } from "../src/runtime/profile.ts";
 
 const fill = (colour: number) => new Uint8Array([0xf0, colour, 0xf8, 80, 80, 0xff]);
 const cels = (...sizes: [width: number, height: number, colour: number][]) =>
@@ -125,6 +126,64 @@ test("an actor whose cel is gone takes the first one", () => {
   keepsTheMoment(engine, next);
   const hero = engine["objects"][0]!;
   assert.deepEqual([hero.cel, hero.width, hero.height, hero.celCount], [0, 5, 7, 1]);
+});
+
+/** A VIEW as an imported file can hold it: one loop, with these cels or none. */
+const raw = (...sizes: [width: number, height: number][]) => {
+  const at = 7 + 1 + sizes.length * 2;
+  const cel = (height: number) => 3 + height;
+  const offsets = sizes.map(
+    (_, i) => at - 7 + sizes.slice(0, i).reduce((n, [, h]) => n + cel(h), 0),
+  );
+  return Uint8Array.from([
+    ...[1, 1, 1, 0, 0, 7, 0, sizes.length],
+    ...offsets.flatMap((offset) => [offset & 0xff, offset >> 8]),
+    ...sizes.flatMap(([width, height]) => [width, height, 0, ...new Array<number>(height).fill(0)]),
+  ]);
+};
+for (const [what, view] of [
+  ["wider than the screen", raw([200, 4], [200, 4])],
+  ["higher than the screen", raw([4, 4], [4, 200])],
+  ["gone, with every other cel", raw()],
+] as const)
+  test(`an actor whose new cel is ${what} never takes it where it stands`, () => {
+    const next = game((c) => c.putResource("view", 0, view));
+    const engine = playing();
+    const before = { ...engine["objects"][0]! };
+    const plan = engine.preparePreviewUpdate({ files: next.files }, { refit: true });
+    assert.equal(engine.previewKeepsMoment(plan), false, "the room starts again");
+    assert.equal(
+      engine.commitPreviewUpdate(plan, { messageWaiting: true }).status,
+      "restartRequired",
+    );
+    assert.deepEqual({ ...engine["objects"][0]! }, before);
+  });
+
+test("an early game's actor still faces its way when only its colours change", () => {
+  const profile = PROFILES["2.230"];
+  const start = (colour: number) => {
+    const container = createContainer();
+    const cel = { width: 3, height: 1, transparentColor: 0, pixels: [1, colour, 0] };
+    container.putResource(
+      "view",
+      0,
+      buildView({ loops: [{ cels: [cel] }, { mirrorLoop: 0 }] }, profile),
+    );
+    const source = `if (!isset(f200)) {
+      set(f200); load.view(0); animate.obj(o0); set.view(o0, 0); fix.loop(o0);
+      stop.cycling(o0); position(o0, 20, 80); set.loop(o0, 1); draw(o0);
+    } return;`;
+    const logic = assembleLogic(source, { dictionary: new Map(), profile });
+    container.putResource("logic", 0, logic.payload);
+    const engine = new Engine(container, HOST, new Map(), { profile });
+    engine.tick();
+    return engine;
+  };
+  const row = (engine: Engine) => [...engine.getFrame().visual.slice(80 * 160 + 20, 80 * 160 + 23)];
+  const engine = start(2);
+  assert.deepEqual(row(engine), [15, 2, 1]);
+  assert.equal(update(engine, { files: start(3).containerFiles }, true).status, "committed");
+  assert.deepEqual(row(engine), [15, 3, 1]);
 });
 
 test("an item's new name shows and the item stays where the player put it", () => {

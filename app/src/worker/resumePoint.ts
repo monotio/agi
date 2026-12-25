@@ -10,13 +10,12 @@ import {
 import type { GameContainer } from "../../../src/types.ts";
 import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
 import { filesIdentical, stageDictionary } from "../../../src/runtime/previewAdmission.ts";
-import { compareRoomStart } from "./roomArrival.ts";
+import { compareRoomStart, roomStartsAgain } from "./roomArrival.ts";
 import { detachedEngine, enterFrom, prepareRoomLaunch, runRoomLaunch } from "./roomLaunch.ts";
 import { detachedHost, replaceRun, type PreparedRun } from "./runSession.ts";
 import { newRunSession } from "./runState.ts";
 import { configureSessionTiming } from "./session.ts";
 import { createHistory } from "./history.ts";
-import { roomResourcesChanged } from "./roomChange.ts";
 import { UnbuiltRoomError } from "./gameStop.ts";
 import type { CreateProgress, WorkerContext } from "./context.ts";
 
@@ -243,15 +242,11 @@ export function adoptResumePoint(
     const start = options.returnToPlay
       ? compareRoomStart(candidate, containerFiles, boot.soundDevice, boot.rng, ctx.ports.now)
       : "same";
-    // When nobody can tell how the room starts, a change to a part it has in use restarts it.
-    restarted =
-      start === "different" ||
-      (start === "unsure" &&
-        roomResourcesChanged(candidate, candidate.containerFiles, containerFiles));
+    restarted = start !== "broken" && roomStartsAgain(start, candidate, containerFiles);
     if (edited && !restarted) {
       const taken = candidate.commitPreviewUpdate(
         candidate.preparePreviewUpdate({ files: containerFiles }, { refit: true }),
-        { messageWaiting: true },
+        { messageWaiting: true, anyWindow: true },
       );
       if (taken.status !== "committed") {
         const removed = removedPart(candidate, container);
@@ -377,5 +372,9 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   if (!restarted && engine.modalKind !== null)
     ctx.run.progress = { mode: "play", held: { engine, message: engine.modalSerial, progress } };
   ctx.fns.autosave(true);
-  return restarted ? { restartedRoom: engine.vars[0]! } : {};
+  if (!restarted) return {};
+  const restartedRoom = engine.vars[0]!;
+  // A paused game has no next cycle to draw the room.
+  if (ctx.livePause) ctx.fns.poll(true);
+  return { restartedRoom };
 }
