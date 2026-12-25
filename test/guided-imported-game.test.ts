@@ -5,7 +5,6 @@ import {
   compileProjectDocuments,
   readProjectDocuments,
 } from "../src/authoring/projectDocuments.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { projectLogicReader } from "../src/authoring/projectLogicText.ts";
 import { compileProjectLogic } from "../src/authoring/projectLogic.ts";
 import {
@@ -20,6 +19,7 @@ import {
 import { createContainer } from "../src/container/container.ts";
 import { buildLogicResource, parseLogicResource } from "../src/logic/resource.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
+import { GuidedGame } from "./guided-game.ts";
 
 /**
  * A game opened from its AGI files keeps every LOGIC as bytes until somebody edits it. The forms
@@ -51,9 +51,7 @@ if (said("get", "coin")) { get(1); }
 `;
 
 /** The game as an import opens it: no text, only bytes. */
-function imported(
-  logics: Record<string, string> = {},
-): GuidedContext & { documents: Record<string, string | Uint8Array> } {
+function imported(logics: Record<string, string> = {}): GuidedGame {
   const cel = { width: 4, height: 8, transparentColor: 15, pixels: Array(32).fill(1) };
   const files = Object.fromEntries(
     compileProjectDocuments({
@@ -86,7 +84,7 @@ function imported(
   );
   const { documents, diagnostics } = readProjectDocuments({ files, profileId: profile.id });
   assert.deepEqual(diagnostics, []);
-  return { draft: new ProjectDraft(documents), files, profileId: profile.id, documents };
+  return new GuidedGame({ documents, files, profileId: profile.id });
 }
 
 const FORMS: Record<string, (ctx: GuidedContext) => GuidedOutcome> = {
@@ -136,9 +134,9 @@ for (const [form, prepare] of Object.entries(FORMS))
       }).assembly.payload,
       original,
     );
-    const done = prepared.apply();
-    ctx.draft.undo(done.id);
-    assert.deepEqual(ctx.draft.capture().read("logic:1")!.content, original, "Undo brings it back");
+    ctx.add(prepared);
+    ctx.undo();
+    assert.deepEqual(ctx.documents["logic:1"], original, "Undo brings it back");
   });
 
 test("Place hero moves the hero of an untouched room, and a door reaches one", () => {
@@ -217,8 +215,11 @@ test("a LOGIC whose text does not give its bytes back is left alone, in plain wo
   const { code, messages } = parseLogicResource(ctx.documents["logic:1"] as Uint8Array);
   // 0xfa is no command of this interpreter.
   const damaged = buildLogicResource(Uint8Array.of(...code, 0xfa, 0), messages);
-  const draft = new ProjectDraft({ ...ctx.documents, "logic:1": damaged });
-  const refused = FORMS["Answer a sentence"]!({ ...ctx, draft });
+  const refused = FORMS["Answer a sentence"]!({
+    files: ctx.files,
+    profileId: ctx.profileId,
+    documents: { ...ctx.documents, "logic:1": damaged },
+  });
   assert.equal(
     !refused.ok && refused.message,
     "Studio cannot read all of LOGIC 1, so it cannot add lines there. Choose another room.",

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { containerFromResources, openContainer } from "../src/container/container.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
+import {
+  containerFromResources,
+  createContainer,
+  openContainer,
+} from "../src/container/container.ts";
 import {
   compileProjectDocuments,
   ProjectDocumentCompileError,
@@ -17,7 +20,6 @@ import { createStarterProject, type StarterProject } from "../src/authoring/star
 import { disassembleLogic } from "../src/logic/disassembler.ts";
 import { buildLogicResource } from "../src/logic/resource.ts";
 import { buildWordsTok, parseWordsTok } from "../src/logic/words.ts";
-import { compilePictureSource } from "../src/picture/source.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 import type { GameContainer, ResourceKind } from "../src/types.ts";
 
@@ -211,32 +213,6 @@ describe("readProjectDocuments", () => {
 // ---------- compile ----------
 
 describe("compileProjectDocuments", () => {
-  test("a selected picture edit builds while an unrelated broken logic draft stays out", () => {
-    const project = createStarterProject("boilerplate");
-    const files = filesRecord(project);
-    const read = readAll(project);
-    const draft = new ProjectDraft(read.documents);
-    const painted = "vis 14\nfill 10,10\nend\n";
-    draft.apply(
-      draft.propose(draft.capture(), "Paint the clearing", [
-        { key: "picture:1", content: painted },
-      ]),
-    );
-    draft.edit("logic:1", "if (broken", draft.capture().version("logic:1"));
-    const documents = draft.select(["picture:1"]).documents();
-    const result = compileProjectDocuments({ files, profileId: PROFILE_ID, documents });
-    const container = openContainer(result.files());
-    assert.deepEqual(
-      [...container.getResource("picture", 1)!],
-      [...compilePictureSource(painted, { profile: PROFILE }).bytes],
-    );
-    assert.notEqual(result.build.identity.revision, project.seed.digest);
-    const disassembled = disassembleLogic(container.getResource("logic", 1)!, {
-      profile: PROFILE,
-    });
-    assert.match(disassembled, /load\.pic\(v50\)/, "the kept room logic still compiles");
-  });
-
   test("coordinated vocabulary and logic documents recompile said() ids", () => {
     const project = createStarterProject("starter");
     const files = filesRecord(project);
@@ -771,4 +747,64 @@ test("readProjectDocuments, compileProjectDocuments, and prepareProjectEdit pres
         /A variable holds a number/.test(d.message),
     ),
   );
+});
+
+// ---------- a refusal names its document ----------
+
+describe("a document that cannot be built is named by its key", () => {
+  const documents: Documents = {
+    "logic:0": "return;",
+    "view:1": JSON.stringify({
+      loops: [{ cels: [{ width: 1, height: 1, transparentColor: 0, pixels: [1] }] }],
+    }),
+    words: '[["look",1]]',
+    inventory: "[]",
+    bindings: "{}",
+  };
+  const files = Object.fromEntries(
+    compileProjectDocuments({
+      files: Object.fromEntries(createContainer().files),
+      profileId: PROFILE_ID,
+      documents,
+    }).files(),
+  );
+  /** The offset of the words that begin with 'a' points past the end of the file. */
+  const corruptWords = new Uint8Array(files["WORDS.TOK"]!);
+  corruptWords.set([0x7f, 0xff]);
+
+  const CASES: readonly [key: string, content: string | Uint8Array, cause?: RegExp][] = [
+    ["words", "not json"],
+    ["words", JSON.stringify([["", 1]])],
+    ["words", Uint8Array.of(1, 2, 3)],
+    ["words", corruptWords, /past end of file/],
+    ["inventory", "not json"],
+    ["inventory", JSON.stringify([{ name: "lamp€", startingRoom: 1 }])],
+    ["inventory", Uint8Array.of(1, 2, 3)],
+    ["bindings", "{"],
+    ["bindings", JSON.stringify({ "bad-name": { kind: "logic", num: 1 } })],
+    ["bindings", JSON.stringify({ art: { kind: "logic", num: 300 } })],
+    ["bindings", Uint8Array.of(1)],
+    ["logic:0", "if (broken"],
+    ["view:1", "{"],
+    ["view:1", Uint8Array.of(1, 2, 3)],
+  ];
+  for (const [key, content, cause] of CASES)
+    test(`${key}: ${String(content).slice(0, 40)}`, () => {
+      assert.throws(
+        () =>
+          compileProjectDocuments({
+            files: content === corruptWords ? { ...files, "WORDS.TOK": corruptWords } : files,
+            profileId: PROFILE_ID,
+            documents: { ...documents, [key]: content },
+          }),
+        (error: unknown) => {
+          assert.ok(error instanceof ProjectDocumentCompileError, String(error));
+          assert.equal(error.key, key);
+          assert.match(error.message, new RegExp(`^Cannot compile ${key}`));
+          assert.ok(error.cause instanceof Error);
+          assert.match(error.cause.message, cause ?? /./);
+          return true;
+        },
+      );
+    });
 });

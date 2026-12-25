@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { mergeAgentTestChanges, sameNonTestDocuments } from "../src/authoring/projectTestsMerge.ts";
 import { parseGameTests, GAME_TESTS_FORMAT } from "../src/agent/gameTestFormat.ts";
 import { captureAgentWorkspace } from "../src/authoring/projectAgentCandidate.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { createStarterProject } from "../src/authoring/starterProject.ts";
 import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
 import { executeAgentTool } from "../src/agent/tools.ts";
@@ -119,7 +118,7 @@ test("Tests are documents: an Agent can propose tests before a broken game build
     "logic:1": "not valid AGI logic",
   };
   const workspace = captureAgentWorkspace({
-    draft: new ProjectDraft(documents),
+    documents,
     files,
     profileId: "2.936",
   });
@@ -142,7 +141,7 @@ test("Tests are documents: an Agent write never resurrects a deleted document fr
   const documents = { ...readProjectDocuments({ files, profileId: "2.936" }).documents };
   files["TESTS.JSON"] = new TextEncoder().encode(document([entry("Deleted")]));
   const candidate = captureAgentWorkspace({
-    draft: new ProjectDraft(documents),
+    documents,
     files,
     profileId: "2.936",
   }).openToolState();

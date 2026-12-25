@@ -1,5 +1,5 @@
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
-import type { DraftRecovery } from "../../../src/authoring/projectDraft.ts";
+import type { DraftRecovery } from "../../../src/authoring/projectRecoveryCodec.ts";
 import { checkProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
 
 /** A part's content hash, or `null` when the game had no such part. */

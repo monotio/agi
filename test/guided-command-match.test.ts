@@ -1,27 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readProjectDocuments } from "../src/authoring/projectDocuments.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
-import { compileProjectSelection } from "../src/authoring/projectSelection.ts";
-import { createStarterProject } from "../src/authoring/starterProject.ts";
-import {
-  prepareGuidedRespondToCommand,
-  type GuidedContext,
-} from "../src/authoring/guidedProject.ts";
-import { createContainer, openContainer } from "../src/container/container.ts";
+import { createContainer } from "../src/container/container.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
-import { parseWordsTok } from "../src/logic/words.ts";
 import { Engine, type EngineHost } from "../src/runtime/engine.ts";
 import { PROFILES, type AgiProfile } from "../src/runtime/profile.ts";
+import { starterGame } from "./guided-game.ts";
 
 /**
  * Command matching under real said() semantics. The bare-logic cases pin the
  * interpreter rules the guided shadow check defers to — operand 1 matches any
  * one retained word, 9999 ends the pattern only where the profile recognizes
  * the rest-of-line terminator, and a literal pattern must consume every
- * retained word exactly — then the guided respond-to-command prepare → apply
- * → compile path lands a two-word handler the real engine answers, next to
- * the seeded literal it does not shadow.
+ * retained word exactly — then the form "Answer a sentence" lands a two-word
+ * handler the real engine answers, next to the seeded literal it does not
+ * shadow.
  */
 
 const ENTER = 0x0d;
@@ -108,45 +100,18 @@ test("a 9999 tail consumes the rest of the line only where the profile allows it
 });
 
 test("a prepared two-word command is answered by the real interpreter", () => {
-  const project = createStarterProject("starter");
-  const files = Object.fromEntries(project.files());
-  const sources: Record<string, string> = {};
-  for (const [num, source] of project.sources.logics) sources[`logic:${num}`] = source;
-  for (const [num, source] of project.sources.pictures) sources[`picture:${num}`] = source;
-  const read = readProjectDocuments({
-    files,
-    profileId: project.profileId,
-    sources,
-    bindings: project.bindings,
-  });
-  assert.deepEqual(read.diagnostics, []);
-  const draft = new ProjectDraft(read.documents);
-  const ctx: GuidedContext = { draft, files, profileId: project.profileId };
-
+  const game = starterGame();
   // The seeded said("look") is a literal one-word pattern; it must not block
   // the longer command.
-  const op = prepareGuidedRespondToCommand(ctx, {
+  game.add({
+    kind: "response",
     room: 1,
     command: "look north",
     response: "Trees to the north.",
   });
-  assert.ok(op.ok, `prepare refused: ${op.ok ? "" : op.message}`);
-  op.apply();
-
-  const built = compileProjectSelection({
-    draft,
-    files,
-    profileId: project.profileId,
-    keys: draft.dirtyKeys(),
-  });
-  const gameFiles = built.compiled.files();
-  const dictionary = new Map(
-    parseWordsTok(gameFiles.get("WORDS.TOK")!).map(({ word, id }) => [word, id]),
-  );
-  const container = openContainer(gameFiles, { profile: PROFILES[project.profileId] });
   const host = new MatchHost();
-  const engine = new Engine(container, host, dictionary, {
-    profile: PROFILES[project.profileId],
+  const engine = new Engine(game.container(), host, game.words(), {
+    profile: PROFILES[game.profileId],
   });
   const tickUntil = (want: () => boolean, limit: number, what: string) => {
     for (let i = 0; i < limit && !want(); i++) engine.tick();

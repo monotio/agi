@@ -35,13 +35,6 @@ test("native references identify resource families and exact operand PCs without
     ],
   );
   assert.equal(result.diagnostics.filter((entry) => entry.code === "missing-resource").length, 5);
-  assert.deepEqual(result.dependencies["logic:0"], [
-    "logic:2",
-    "logic:9",
-    "sound:7",
-    "view:3",
-    "view:4",
-  ]);
 });
 
 test("variable targets remain explicitly unknown instead of being mistaken for numbered resources", () => {
@@ -66,7 +59,6 @@ test("variable targets remain explicitly unknown instead of being mistaken for n
     result.diagnostics.some((entry) => entry.severity === "error"),
     false,
   );
-  assert.deepEqual(result.dependencies["logic:0"], ["inventory"]);
 });
 
 test("a local picture assignment identifies the picture loaded and drawn in the same block", () => {
@@ -76,7 +68,6 @@ test("a local picture assignment identifies the picture loaded and drawn in the 
   container.putResource("picture", 7, Uint8Array.of(0xff));
   const result = inspectProjectReferences({ container, profile });
   assert.deepEqual(result.diagnostics, []);
-  assert.deepEqual(result.dependencies["logic:0"], ["picture:7"]);
   assert.deepEqual(
     result.references.map(({ target }) => target),
     [
@@ -142,8 +133,6 @@ test("said groups and item references resolve condition operands; inventory loca
     result.diagnostics.some((entry) => entry.document === "inventory"),
     false,
   );
-  assert.equal(result.dependencies["inventory"], undefined);
-  assert.deepEqual(result.dependencies["logic:0"], ["inventory", "words"]);
 });
 
 test("a missing word group and a corrupt logic stay visible without suppressing valid references elsewhere", () => {
@@ -181,7 +170,10 @@ test("missing future rooms are distinct from missing callable logic and reserved
     undefined,
   );
   assert.equal(result.diagnostics.find((entry) => entry.command === "call")?.severity, "error");
-  assert.deepEqual(result.dependencies["bindings"], ["view:9"]);
+  assert.deepEqual(result.references.find((entry) => entry.document === "bindings")?.target, {
+    kind: "view",
+    num: 9,
+  });
   assert.equal(
     result.diagnostics.some((entry) => entry.document === "bindings" && entry.severity === "error"),
     false,
