@@ -1777,6 +1777,33 @@ test("the store names the unsaved edits a change would clash with, and changes n
   }
 });
 
+test("a change to a part whose choice between two versions still waits is a clash, wherever it falls", async () => {
+  const saved = game({ "logic:1": roomBase, "logic:2": roomBase });
+  const drafts = open("parts-clash-waiting", journal(), saved);
+  try {
+    await drafts.ready;
+    const mine = lines("one", "two", "three", "four", "five", "MINE");
+    const first = lines("one", "two", "three", "four", "five", "AGENT");
+    drafts.stage([{ key: "logic:1", content: mine }]);
+    changeLive(drafts, saved, { "logic:1": first });
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    const clash = (content: string) => drafts.clashes([{ key: "logic:1", content }]);
+    const again = lines("one", "two", "three", "four", "five", "AGAIN");
+    assert.deepEqual(clash(again), ["logic:1"], "the same line");
+    const elsewhere = lines("AGAIN", "two", "three", "four", "five", "AGENT");
+    assert.deepEqual(clash(elsewhere), ["logic:1"], "another line");
+    assert.deepEqual(clash(first), [], "the game's own text");
+    assert.deepEqual(clash(mine), [], "the creator's own text");
+    assert.deepEqual(drafts.clashes([{ key: "logic:2", content: again }]), [], "another part");
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    drafts.choose("logic:1", "game");
+    assert.deepEqual(clash(again), [], "after the choice");
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
 test("typing undone before the game changed the text comes back on top of that change", async () => {
   const saved = game({ "logic:1": roomBase, words: "[]" });
   const drafts = open("parts-carry-steps", journal(), saved);
