@@ -102,3 +102,26 @@ export async function walkEast(page: Page) {
   await input.fill("east");
   await input.press("Enter");
 }
+
+type FullStorage = { refusedSaves?: number; hasSpace?: boolean };
+
+/** From now on the browser has no space left for this page's games, until `makeSpace`. */
+export async function refuseSaves(page: Page) {
+  await page.evaluate(() => {
+    const storage = window as unknown as FullStorage;
+    storage.refusedSaves = 0;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (storage.hasSpace || this.name !== "projects") return put.apply(this, args);
+      storage.refusedSaves!++;
+      throw new DOMException("Full storage", "QuotaExceededError");
+    };
+  });
+  return {
+    refused: () => page.evaluate(() => (window as unknown as FullStorage).refusedSaves!),
+    makeSpace: () =>
+      page.evaluate(() => {
+        (window as unknown as FullStorage).hasSpace = true;
+      }),
+  };
+}

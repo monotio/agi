@@ -1,7 +1,7 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
 import { openWorldRoom, savedGameCard, textHook, waitForRoom } from "./engineProbe.ts";
-import { openGame, roomReply, walkEast } from "./roomGenerationShared.ts";
+import { openGame, refuseSaves, roomReply, walkEast } from "./roomGenerationShared.ts";
 import { expect, test } from "./test.ts";
 
 // A room that AI makes lives in its tab only until it is saved. While it is being made, or waits
@@ -159,9 +159,13 @@ test("a tab that closes while it builds a room leaves the game to the tab that t
   await expect(second.getByTestId("error-panel")).toHaveCount(0);
 });
 
-test("a room built from the World map keeps the game in its tab too", async ({ page, context }) => {
+test("a room built from the World map keeps the game in its tab too, also while it waits to be saved", async ({
+  page,
+  context,
+}) => {
   await openGame(page, "Play");
   const rooms = await answerRooms(context);
+  const storage = await refuseSaves(page);
   await page.getByTestId("btn-world-map").click();
   await page.getByTestId("btn-world-plan").click();
   const map = page.getByTestId("world-map");
@@ -173,8 +177,14 @@ test("a room built from the World map keeps the game in its tab too", async ({ p
 
   const second = await openAgain(page);
   await expectKept(second);
+  // The finished room waits for Retry here, and the game stays with it.
   rooms.finish();
-  await expect(page.getByTestId("map-detail")).toContainText("logic");
+  await expect(map.getByTestId("room-generation-retry")).toBeVisible();
+  await expectKept(await openAgain(page));
+  await expect(page.getByTestId("other-tab-notice")).toHaveCount(0);
+  await storage.makeSpace();
+  await map.getByTestId("room-generation-retry").click();
+  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
   expect(rooms.requests.length).toBe(2);
 
   await tryAgain(second);

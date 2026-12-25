@@ -27,6 +27,7 @@ import { onWorkerMessage as dispatchWorkerMessage } from "../src/worker/dispatch
 import { gameContainer, workerHarness } from "./worker-ctx.ts";
 import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
 import { useWorkspaceSession } from "../src/studio/workspace/useWorkspaceSession.ts";
+import type { RoomMapDeps } from "../src/world/useRoomMap.ts";
 import { PC_APPEARANCE } from "../src/render/appearance.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 
@@ -52,6 +53,8 @@ interface TestFaultHooks {
   authoringDeps: AuthoringDepsCapture | null;
   prepareConversationTransferImpl: (() => Promise<undefined>) | null;
   roomAuthoringImpl: ((owner: RoomProjectOwner) => Promise<string>) | null;
+  mapBuildImpl: (() => Promise<void>) | null;
+  buildRoomFromMap: RoomMapDeps["buildRoomFromMap"] | null;
   historyViewDeps: HistoryViewDepsCapture | null;
   audioGate: PromiseWithResolvers<void> | null;
   audioImportStarted: boolean;
@@ -69,6 +72,8 @@ const hooks: TestFaultHooks = {
   authoringDeps: null,
   prepareConversationTransferImpl: null,
   roomAuthoringImpl: null,
+  mapBuildImpl: null,
+  buildRoomFromMap: null,
   historyViewDeps: null,
   audioGate: null,
   audioImportStarted: false,
@@ -175,7 +180,7 @@ registerHooks({
               getConversationAgent: async () => null,
               adoptSessionState: async () => {},
               persistSessionState: async () => {},
-              buildRoomFromMap: async () => {},
+              buildRoomFromMap: async () => hooks.mapBuildImpl?.(),
               handleRoomAuthoring: async (_req, _agent, _sendDirection, owner) =>
                 (await hooks.roomAuthoringImpl?.(owner)) ?? "",
               roomAnswered: () => {},
@@ -253,8 +258,9 @@ registerHooks({
         shortCircuit: true,
         source: `
           const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
-          export function useRoomMap() {
+          export function useRoomMap(deps) {
             if (hooks.roomMapThrow) throw hooks.roomMapThrow;
+            hooks.buildRoomFromMap = deps.buildRoomFromMap;
             return {
               select() {},
               observeFrame() {},
@@ -428,6 +434,8 @@ function resetHooks(): void {
   hooks.authoringDeps = null;
   hooks.prepareConversationTransferImpl = null;
   hooks.roomAuthoringImpl = null;
+  hooks.mapBuildImpl = null;
+  hooks.buildRoomFromMap = null;
   hooks.historyViewDeps = null;
   hooks.audioGate = null;
   hooks.audioImportStarted = false;
@@ -684,6 +692,62 @@ for (const project of ["live", "idle"] as const) {
     }
   });
 }
+
+for (const first of ["room", "project"] as const)
+  test(`a World map room and the opening of its project wait for each other (${first} first)`, async () => {
+    resetHooks();
+    const data = makeAuthoredData(`map-room-before-${first}`);
+    await saveAuthoredGame(data.projectId, data);
+    const modules = Promise.withResolvers<void>();
+    hooks.projectSessionGate = modules;
+    const scope = effectScope();
+    try {
+      const engine = scope.run(() => useEngine(() => {}))!;
+      onWorkerMessage = (worker, msg) => {
+        if (msg.type === "boot") worker.emit({ type: "booted", profile: "2.936", kind: "default" });
+        else if (msg.type === "projectCreate")
+          worker.emit({
+            type: "projectCreated",
+            id: msg.id,
+            grant: { runToken: "map-room", identity: makeIdentity() },
+          });
+      };
+      await bootCached(engine, data);
+      const finished = Promise.withResolvers<void>();
+      const steps: string[] = [];
+      hooks.mapBuildImpl = async () => {
+        steps.push(engine.getProjectSession() ? "room starts in the project" : "room starts");
+        await finished.promise;
+        steps.push(engine.getProjectSession() ? "room ends in the project" : "room ends");
+      };
+      const settle = async () => {
+        for (let turn = 0; turn < 50; turn++) await scheduler.yield();
+      };
+      const build = () => hooks.buildRoomFromMap!(2, 1, []);
+      const built = first === "room" ? build() : undefined;
+      await settle();
+      const entering = engine.setProjectMode("create");
+      await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
+      const later = built ?? build();
+      await settle();
+      if (first === "project") assert.deepEqual(steps, []);
+      modules.resolve();
+      await settle();
+      finished.resolve();
+      await later;
+      assert.equal(await entering, true);
+      assert.ok(engine.getProjectSession());
+      assert.deepEqual(
+        steps,
+        first === "room"
+          ? ["room starts", "room ends"]
+          : ["room starts in the project", "room ends in the project"],
+      );
+    } finally {
+      modules.resolve();
+      scope.stop();
+    }
+  });
 
 test("disposing the engine during project opening leaves no project session", async () => {
   resetHooks();

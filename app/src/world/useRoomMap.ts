@@ -232,7 +232,7 @@ export interface RoomMap {
   retryPlanSave(): Promise<void>;
   /** Room a map-triggered build is authoring, if any. */
   readonly buildingRoom: Ref<number | undefined>;
-  /** That build is paused: its card offers Continue and Discard, over the map or the workspace. */
+  /** That build waits for the player: its card says why, over the map or the workspace. */
   readonly buildWaits: ComputedRef<boolean>;
   setBuilding(room: number | undefined): void;
   /** Author one planned room's resources just-in-time from the map. */
@@ -289,7 +289,9 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   const planError = ref("");
   const buildingRoom = ref<number>();
   const buildWaits = computed(
-    () => buildingRoom.value !== undefined && state.agentTask?.status === "paused",
+    () =>
+      buildingRoom.value !== undefined &&
+      (state.agentTask?.status === "paused" || !!state.roomGeneration?.error),
   );
   /** Bumped when a map edit changes the plan — the graph re-merges intent. */
   const planVersion = ref(0);
@@ -1266,7 +1268,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
 
   /**
    * The bubble stood in for the closed map's progress. A landed build hands control back, a failed
-   * one keeps its error, and the card of a paused one takes over.
+   * one keeps its error, and the card of one that waits takes over.
    */
   function settleBubble(room: number): void {
     if (buildBubble && state.powerUp.mode === "room" && state.powerUp.room === room) {
