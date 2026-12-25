@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Engine } from "../../src/runtime/engine.ts";
-import { create, DOCUMENTS, game, image, picture, restart } from "./updated-game.ts";
+import { create, DOCUMENTS, game, image, NEW_ROOM, picture, restart } from "./updated-game.ts";
 import { replayHistorySegment } from "./worker-ctx.ts";
 
 const { "logic:1": _room, "logic:2": _other, ...SHARED } = DOCUMENTS;
@@ -133,4 +133,23 @@ for (const [what, again] of [
     h.update(both, restart(), "ordinary");
     h.cycles(1);
     assert.ok(h.ctx.run.engine!.vars[83]! > 1);
+  });
+
+const { "logic:2": _gone, ...FEWER } = DOCUMENTS;
+for (const [what, also] of [
+  [
+    "gives an item another name",
+    { ...DOCUMENTS, inventory: DOCUMENTS["inventory"]!.replace("key", "brass key") },
+  ],
+  ["removes a room nobody is in", FEWER],
+] as const)
+  test(`a change to how the room starts goes in when it also ${what}`, async (t) => {
+    const h = await create(t);
+    h.update({ ...also, "logic:1": NEW_ROOM["logic:1"]! }, undefined, "ordinary");
+    h.cycles(2);
+    const { vars } = h.ctx.run.engine!;
+    assert.deepEqual([vars[0], vars[81], vars[83]], [1, 2, 2], "the new start ran");
+    const drive = replayHistorySegment(h.segments().at(-1)!);
+    assert.deepEqual([drive.error, drive.diverged], [null, null]);
+    assert.deepEqual(game(drive.ctx), game(h.ctx));
   });

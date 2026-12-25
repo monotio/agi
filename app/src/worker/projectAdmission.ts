@@ -895,9 +895,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // broke.
     let plan: PreviewUpdatePlan;
     try {
-      plan =
-        recorded?.plan ??
-        (keeping !== null && !startsAgain ? keeping : engine.preparePreviewUpdate(image));
+      plan = recorded?.plan ?? keeping ?? engine.preparePreviewUpdate(image, { refit: true });
     } catch (error) {
       settleRefused(
         `preview staging failed: ${String(error instanceof Error ? error.message : error)}`,
