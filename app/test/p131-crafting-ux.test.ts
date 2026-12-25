@@ -304,6 +304,29 @@ for (const [kind, from, to, enter, documents] of IN_USE)
     }
   });
 
+test("Create visits another room while a mistake keeps the game's own from starting", async () => {
+  const room = (line: string) =>
+    ROOM_ENTRY(line).replace("return;", "set.scan.start(); increment(v121); return;");
+  const fixture = await renumberFixture("visit-broken", room(""), {}, undefined, {
+    "logic:2": ROOM_ENTRY(),
+  });
+  const { ctx, session, ask, runs } = fixture;
+  try {
+    // Only the running game knows that this picture is missing.
+    ctx.run.engine!.vars[122] = 77;
+    assert.ok(ask("projectCreate").type === "projectCreated");
+    const edit = [{ key: "logic:1", content: room("load.pic(v122);") }];
+    assert.equal((await session.update(edit, false)).status, "committed");
+    runs({ visit: "start" }, 2);
+    assert.equal(ctx.run.engine!.vars[0], 2);
+    const played = ask("projectPlay");
+    assert.ok(played.type === "projectPlayed" && !played.ok, "Play says so and stays in Create");
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
+
 test("Play's moment is in the room's first number again after History brings that back", async () => {
   const fixture = await renumberFixture("number-restored", ROOM_ENTRY(), {}, undefined, {
     inventory: ITEMS,

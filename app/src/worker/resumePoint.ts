@@ -279,8 +279,10 @@ export function adoptResumePoint(
         { messageWaiting: true, anyWindow: true },
       );
       if (taken.status !== "committed") {
-        if (start === "broken")
-          throw new Error(removedPart(candidate, container) ?? "The room cannot start.");
+        const removed = removedPart(candidate, container);
+        // In Create the room starts and its mistake is named there, or another room is visited.
+        if (start === "broken" && (removed || options.returnToPlay))
+          throw new Error(removed ?? "The room cannot start.");
         restarted = true;
       }
     }
