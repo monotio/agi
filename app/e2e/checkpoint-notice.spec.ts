@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import {
@@ -179,4 +179,130 @@ test("leaving Create reports no failure when a second tab holds the newer progre
   await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
   await expect(page.getByTestId("eject-refusal")).toBeHidden();
   expect((await storedAutosave(page, TUTORIAL))!.cycle).toBeGreaterThanOrEqual(newer!.cycle);
+});
+
+type Write = "place" | "timeline";
+
+/** Refuse these writes from now on. With an empty list the browser has space again. */
+async function refuseWrites(page: Page, writes: readonly Write[]): Promise<void> {
+  await page.evaluate((writes) => {
+    const fault = window as unknown as { refusedWrites?: readonly Write[] };
+    const patched = fault.refusedWrites !== undefined;
+    fault.refusedWrites = writes;
+    if (patched) return;
+    const refuse = (write: Write) => {
+      if (fault.refusedWrites!.includes(write))
+        throw new DOMException("Injected full storage", "QuotaExceededError");
+    };
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      refuse("place");
+      setItem.call(this, key, value);
+    };
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const { projectId } = args[0] as { projectId?: string };
+      refuse(projectId?.startsWith("history/") ? "timeline" : "place");
+      return put.apply(this, args);
+    };
+  }, writes);
+}
+
+/** Play the tutorial past a saved place, then fill the browser and choose Exit. */
+async function exitFullBrowser(page: Page): Promise<number> {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForGameInput(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  const saved = await waitForAutosaveAfter(page, -1);
+  await refuseWrites(page, ["place", "timeline"]);
+  await waitForCycles(page, 2);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect(page.getByTestId("checkpoint-notice")).toBeVisible();
+  await expect(page.getByTestId("history-unsaved")).toBeVisible();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("eject-refusal")).toBeVisible();
+  return saved;
+}
+
+/** Every message on the page about the running game: above its picture and over it. */
+function gameNotices(page: Page): Locator {
+  return page.locator(".shell-notices > :not(dialog), .screen-notes > *").filter({ visible: true });
+}
+
+// Rule: when Exit asks about work the browser cannot save, its question is the only message, and
+// it holds every way out. The messages it stands in for come back with Cancel.
+test("Exit on a full browser asks in one message, and each choice does what it says", async ({
+  page,
+}) => {
+  const saved = await exitFullBrowser(page);
+  const question = page.getByTestId("eject-refusal");
+  await expect(question).toContainText("Browser storage could not save latest progress.");
+  await expect(question.getByRole("button")).toHaveText([
+    "Retry",
+    "Download game",
+    "Discard and exit",
+    "Cancel",
+  ]);
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 720],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(gameNotices(page)).toHaveCount(1);
+    await expect(question.getByRole("button", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: test.info().outputPath(`exit-asks-${width}.png`) });
+  }
+
+  const download = page.waitForEvent("download");
+  await question.getByRole("button", { name: "Download game", exact: true }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+  await expect(question).toBeVisible();
+
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toBeHidden();
+  await expect(page.getByTestId("checkpoint-notice")).toBeVisible();
+  await expect(page.getByTestId("history-unsaved")).toBeVisible();
+  await waitForCycles(page, 2);
+
+  await page.getByTestId("btn-exit").click();
+  await question.getByRole("button", { name: "Discard and exit", exact: true }).click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
+  expect((await storedAutosave(page, TUTORIAL))!.cycle).toBe(saved);
+});
+
+test("Retry asks only about the timeline when the place is saved, and leaves when both are", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const saved = await exitFullBrowser(page);
+  const question = page.getByTestId("eject-refusal");
+  await question.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(question.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
+  await expect(gameNotices(page)).toHaveCount(1);
+
+  await refuseWrites(page, ["timeline"]);
+  await question.getByRole("button", { name: "Retry", exact: true }).click();
+  const timeline = page.getByTestId("eject-history");
+  await expect(timeline).toContainText("This session's rewind timeline is not saved yet.", {
+    timeout: 20_000,
+  });
+  await expect(question).toBeHidden();
+  await expect(page.getByTestId("checkpoint-notice")).toBeHidden();
+  expect((await storedAutosave(page, TUTORIAL))!.cycle).toBeGreaterThan(saved);
+  await page.screenshot({ path: test.info().outputPath("exit-asks-timeline.png") });
+  await timeline.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await refuseWrites(page, ["place", "timeline"]);
+  await waitForCycles(page, 2);
+  await page.getByTestId("btn-exit").click();
+  await expect(question).toBeVisible();
+  const refused = (await storedAutosave(page, TUTORIAL))!.cycle;
+  await refuseWrites(page, []);
+  await question.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("catalog-play-adventure-department")).toHaveText("Resume");
+  expect((await storedAutosave(page, TUTORIAL))!.cycle).toBeGreaterThan(refused);
 });
