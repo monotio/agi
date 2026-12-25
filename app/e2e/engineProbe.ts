@@ -231,6 +231,33 @@ export async function waitForRoom(
 }
 
 /**
+ * The canvas reaches its size a pass after the game opens or the viewport
+ * changes — the stage's fit lands through a resize observer — so a point
+ * computed from a box read mid-pass lands on the wrong frame pixel. Settled
+ * means the screen's box held still across two animation frames.
+ */
+export async function settleScreen(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const el = document.querySelector(".screen");
+        if (!el) return resolve();
+        let last = "";
+        let stable = 0;
+        const sample = () => {
+          const r = el.getBoundingClientRect();
+          const box = `${r.x},${r.y},${r.width},${r.height}`;
+          stable = box === last ? stable + 1 : 0;
+          last = box;
+          if (stable >= 2) resolve();
+          else requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      }),
+  );
+}
+
+/**
  * The frame once the picture has stopped changing: boot and room re-entry
  * draw over several cycles, so a hash sampled at a fixed delay can catch the
  * screen mid-draw and make an "unchanged" comparison order-dependent. Settled

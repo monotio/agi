@@ -10,7 +10,7 @@
  */
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
-import { isolateStorage, textHook, waitForCycles } from "./engineProbe.ts";
+import { isolateStorage, settleScreen, textHook, waitForCycles } from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
@@ -69,6 +69,7 @@ async function bootConfirmGame(page: Page, name: string): Promise<void> {
   await expect.poll(async () => (await textHook(page)).profile).toBe(PROFILE);
   await expect.poll(async () => (await textHook(page)).rows[2] ?? "").toContain("READY");
   await waitForCycles(page, 2);
+  await settleScreen(page);
 }
 
 /** The page position of frame pixel (x, y), offset by half a pixel so the floor lands on it. */

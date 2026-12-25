@@ -10,7 +10,7 @@
  */
 import { test, expect } from "./test.ts";
 import type { Page } from "@playwright/test";
-import { isolateStorage, textHook, waitForCycles } from "./engineProbe.ts";
+import { isolateStorage, settleScreen, textHook, waitForCycles } from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildZip } from "../src/archive/zip.ts";
@@ -110,34 +110,6 @@ async function framePoint(page: Page, x: number, y: number): Promise<{ x: number
     x: box.x + ((x + 0.5) * box.width) / 320,
     y: box.y + ((y + 0.5) * box.height) / 200,
   };
-}
-
-/**
- * The canvas reaches its size a pass after the game opens or the viewport
- * changes — the stage's fit lands through a resize observer — so a point
- * computed from a box read mid-pass lands on the wrong frame pixel and the
- * strip opens on no title. Settled means the screen's box held still across
- * two animation frames.
- */
-async function settleScreen(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        const el = document.querySelector(".screen");
-        if (!el) return resolve();
-        let last = "";
-        let stable = 0;
-        const sample = () => {
-          const r = el.getBoundingClientRect();
-          const box = `${r.x},${r.y},${r.width},${r.height}`;
-          stable = box === last ? stable + 1 : 0;
-          last = box;
-          if (stable >= 2) resolve();
-          else requestAnimationFrame(sample);
-        };
-        requestAnimationFrame(sample);
-      }),
-  );
 }
 
 /** A probe-canvas pixel as [r, g, b], after the presented frame count settles. */
