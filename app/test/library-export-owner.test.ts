@@ -1577,6 +1577,83 @@ test("Studio's private download carries edits held only in its owning editor and
   assert.deepEqual(retried.project?.recoveryDraft, archive.project?.recoveryDraft);
 });
 
+for (const [kind, own] of [
+  ["project", true],
+  ["source", true],
+  ["game", true],
+  ["project", false],
+] as const)
+  test(`a ${kind} download holds the last update whole when ${own ? "it waits for a restart" : "another tab saved it unheard"}`, async (t) => {
+    const cleanup = cleanupAfter(t);
+    installLocalStorage(t);
+    const { downloads } = installDownloads(t);
+    const { files: running } = gameContainer();
+    const { files: updated } = gameContainer(
+      "load.pic(v0); draw.pic(v0); show.pic(); accept.input(); if (isset(f200)) { new.room(7); } return;",
+    );
+    const id = testProjectId(`live-waiting-${kind}-${own}`);
+    const save = (files: Record<string, Uint8Array>, notes: string) =>
+      saveAuthoredGame(id, {
+        title: "Lantern",
+        files,
+        words: [],
+        workspace: writeProjectWorkspace({ notes }),
+      });
+    assert.equal(await save(running, "First"), true);
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    // The position belongs to the running version.
+    writeAutosave(localStorage, target, autosaveFor(target, 3, checkpointImage(running)));
+    const { engine, game } = liveEngine({
+      files: running,
+      image: checkpointImage(running),
+      target,
+      projectId: id,
+      bootProfile: "2.917",
+    });
+    assert.equal(await save(updated, "Second"), true);
+    const stored = (await loadAuthoredGameWithHistoryLifetime(id))!.data;
+    if (own) (game.booted as BootedGame).authoredGame = stored;
+    const lifecycle = useGameLifecycle({
+      state: engine.state,
+      authoring: {
+        getSession: () => null,
+        assembleExportData: (
+          data: object,
+          _game: BootedGame,
+          _session: null,
+          files: Record<string, Uint8Array>,
+        ) => ({ ...data, files }),
+      },
+      link: { query: async () => running },
+    } as unknown as GameLifecycleOptions);
+    lifecycle.setBootedGame(game.booted as BootedGame);
+    engine.exportCurrentGame = lifecycle.exportCurrentGame;
+    if (own) {
+      // The Download dialog names the unbuilt rooms of the version it downloads.
+      const exits = await lifecycle.inspectUnbuiltExits();
+      assert.deepEqual(
+        exits.map(({ to }) => to),
+        [7],
+      );
+    }
+
+    const lib = library(engine);
+    await lib.onExportAgiZip(true, kind);
+    assert.equal(downloads.length, 1, lib.exportRefusal.value);
+    const archive = await readGameZip(await downloads[0]!.bytes());
+    assert.equal(computeResourceRevision(archive.files), computeResourceRevision(updated));
+    assert.equal(archive.profile, undefined, "the running game's interpreter stays out");
+    if (kind !== "project") return assert.equal(lib.exportRefusal.value, "");
+    assert.deepEqual(archive.project?.workspace?.documents, stored.workspace?.documents);
+    assert.equal(archive.progress?.autosave ?? null, null);
+    assert.equal(
+      lib.exportRefusal.value,
+      "Downloaded the game. Your play position is from before the last update, so this ZIP leaves it out.",
+    );
+  });
+
 test("a live download won't use a replacement runtime's sidecars after collecting game files", async (t) => {
   installLocalStorage(t);
   const { downloads } = installDownloads(t);

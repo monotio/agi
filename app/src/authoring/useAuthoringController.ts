@@ -71,7 +71,7 @@ import type { LogAgentFn } from "../play/useInputController.ts";
 import type { WorkerInbound, WorkerQueryFn } from "../worker/workerProtocol.ts";
 import type { ConversationAgent } from "../agent/installedConversation.ts";
 import type { borrowWorkspaceAgent, WorkspaceAgentRuntime } from "../agent/workspaceAgent.ts";
-import type { AwaitPatchedFn } from "../engine/workerQueries.ts";
+import { WorkerQueryTimeoutError, type AwaitPatchedFn } from "../engine/workerQueries.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
 import { base64ToBytes } from "../project/bytes.ts";
 import { pendingReferences, removePendingReference } from "../references/referenceUploadState.ts";
@@ -850,7 +850,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       if (currentOpening()) {
         const message = e instanceof Error ? e.message : String(e);
         state.powerUp.error =
-          message === "worker query state timed out"
+          e instanceof WorkerQueryTimeoutError
             ? "The game did not answer. Reopen the Agent to try again."
             : message;
       }

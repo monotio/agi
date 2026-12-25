@@ -707,8 +707,10 @@ export function useWorkspaceSession(input: {
   editor.historyStep.value = stepHistory;
 
   const buildErrorLocation = ref<{ problem: ProjectEditDiagnostic; message: string }>();
-  const missingRoomNotice = computed(() =>
-    /needs a LOGIC to (enter|re-enter)/.test(editor.error.value),
+  /** The refusal to enter a room without LOGIC; only another start helps. */
+  const missingRoomMessage = ref("");
+  const missingRoomNotice = computed(
+    () => !!editor.error.value && missingRoomMessage.value === editor.error.value,
   );
   const buildErrorNotice = computed(() => buildErrorLocation.value?.message === editor.error.value);
   const restartMessage = ref("");
@@ -861,8 +863,10 @@ export function useWorkspaceSession(input: {
           editor.partsOpen.value = false;
         }
         if (first) refuseBuild(first);
-        else if (result.status === "refused" && reason) editor.error.value = reason;
-        else
+        else if (result.status === "refused" && reason) {
+          if (result.unbuiltRoom !== undefined) missingRoomMessage.value = reason;
+          editor.error.value = reason;
+        } else
           editor.error.value = restartMessage.value = reason
             ? `${reason.replace(/[.]+$/, "")}. Choose Update and restart.`
             : "The game needs a fresh room. Choose Update and restart.";
@@ -1486,6 +1490,7 @@ export function useWorkspaceSession(input: {
     placementPreviews,
     buildErrorLocation,
     missingRoomNotice,
+    missingRoomMessage,
     buildErrorNotice,
     restartNotice,
     container,

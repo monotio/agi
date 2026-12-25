@@ -26,6 +26,7 @@ import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { createSoundDocument } from "../../src/sound/document.ts";
+import { buildView } from "../../src/view/view.ts";
 import { soundProjectChanges } from "../src/studio/sound/soundEdits.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import {
@@ -726,6 +727,73 @@ test("a deletion without unsaved edits of its own never asks, whatever else is u
     }
     await parts.deletePart("logic:3", 3);
     assert.deepEqual(parts.removalQuestion.value, { key: "logic:3", room: 3 });
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+/** A game where Add and Delete work as in Create. */
+async function gameToAddTo(projectId: string) {
+  const { owner } = await gameToDeleteFrom(projectId);
+  const h = harness(owner, {}, { submitProjectEdit: ({ changes }) => owner.stage(changes) });
+  return { owner, h, parts: mountParts(h) };
+}
+const ADDED = [
+  { group: "PICTURES", key: "picture:2", edited: "vis 4\nend\n" },
+  {
+    group: "VIEWS",
+    key: "view:1",
+    edited: buildView({
+      loops: [
+        { cels: [{ width: 1, height: 1, transparentColor: 15, pixels: new Uint8Array([4]) }] },
+      ],
+    }),
+  },
+  { group: "SOUNDS", key: "sound:2", edited: createSoundDocument().encode() },
+  { group: "SHARED LOGIC", key: "logic:4", edited: "// Mine\nreturn;\n" },
+  { group: "ROOMS", key: "logic:4", room: 4, edited: "// Mine\nreturn;\n" },
+];
+for (const { group, key, room, edited } of ADDED)
+  test(`a part that Add just made goes without a question, and asks once it was edited: ${group}`, async () => {
+    const { owner, h, parts } = await gameToAddTo(
+      `workspace-delete-added-${group.replace(" ", "-")}`,
+    );
+    try {
+      await parts.add(group);
+      assert.ok(owner.workingSnapshot().read(key), h.editor.error.value);
+      await parts.deletePart(key, room);
+      assert.equal(parts.removalQuestion.value, undefined);
+      assert.equal(owner.workingSnapshot().read(key), undefined);
+
+      await parts.add(group);
+      h.workspace.edit(key, edited);
+      await parts.deletePart(key, room);
+      assert.deepEqual(parts.removalQuestion.value, { key, room });
+      assert.ok(owner.workingSnapshot().read(key));
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+test("a new room asks before its deletion once it has a name of its own, and never takes its picture", async () => {
+  const { owner, h, parts } = await gameToAddTo("workspace-delete-added-named");
+  try {
+    const picture = "vis 4\nend\n";
+    // Enter on the suggested name keeps it.
+    await parts.add("ROOMS");
+    parts.renameRoom(4, "Room 4");
+    h.workspace.edit("picture:4", picture);
+    await parts.deletePart("logic:4", 4);
+    assert.equal(parts.removalQuestion.value, undefined);
+    assert.equal(owner.workingSnapshot().read("logic:4"), undefined);
+    assert.equal(owner.workingSnapshot().read("picture:4")?.content, picture);
+
+    await parts.add("ROOMS");
+    parts.renameRoom(4, "Lagoon");
+    await parts.deletePart("logic:4", 4);
+    assert.deepEqual(parts.removalQuestion.value, { key: "logic:4", room: 4 });
   } finally {
     h.scope.stop();
     owner.dispose();

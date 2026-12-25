@@ -33,6 +33,7 @@ import type {
 } from "./llmTypes.ts";
 import {
   LlmRefusalError,
+  LlmLengthError,
   LlmResponseError,
   cacheHitShare,
   fnv1a,
@@ -66,6 +67,13 @@ export function createOpenAiConversation(
   catalog?: readonly ToolDefinition[],
 ): UnifiedConversation {
   let client: Promise<OpenAI> | undefined;
+  let usageIncomplete = false;
+  /** The service may charge for a request whose answer never came, and the SDK sends it again. */
+  const noAnswer = (error: unknown): never => {
+    usageIncomplete = true;
+    run?.markUsageIncomplete();
+    throw error;
+  };
   const getClient = () =>
     (client ??= import("openai").then(
       ({ default: OpenAI }) =>
@@ -77,6 +85,7 @@ export function createOpenAiConversation(
           // transient 429, 5xx or overload before the turn and its staged work fail.
           maxRetries: 2,
           timeout: 600000,
+          fetch: (url, init) => fetch(url, init).catch(noAnswer),
         }),
     ));
 
@@ -130,7 +139,7 @@ export function createOpenAiConversation(
     pendingToolContent = { textBytes: 0, imageCount: 0, imagePixels: 0 };
     let firstEventMs: number | undefined;
     let responseMs = 0;
-    let usageIncomplete = false;
+    usageIncomplete = false;
     const send = async (
       signal?: AbortSignal,
       maxTokens = modelCapability(config.model, config.provider).maxOutputTokens,
@@ -263,12 +272,12 @@ export function createOpenAiConversation(
       input.push(item as OpenAI.Responses.ResponseInputItem);
     }
     if (response.status !== "completed") {
-      const reason =
-        response.incomplete_details?.reason === "max_output_tokens"
-          ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
-          : `The model stopped before completing the turn (${response.incomplete_details?.reason ?? response.status}). ${cleanProviderText(response.error?.message ?? "", config.apiKey)}`;
+      const cutShort = response.incomplete_details?.reason === "max_output_tokens";
+      const reason = cutShort
+        ? "The provider response reached its output limit before completion. Partial tool arguments were not executed."
+        : `The model stopped before completing the turn (${response.incomplete_details?.reason ?? response.status}). ${cleanProviderText(response.error?.message ?? "", config.apiKey)}`;
       closePending(reason);
-      throw new LlmResponseError(reason, usage, telemetry);
+      throw new (cutShort ? LlmLengthError : LlmResponseError)(reason, usage, telemetry);
     }
     const assistantMessages: AssistantMessage[] = [];
     const refusals: string[] = [];

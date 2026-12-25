@@ -1,5 +1,6 @@
 /** The recorder and Tests panel share one transactional project edit. */
 import { editGameTests, type GameTestsEditOperation } from "../../../src/agent/gameTestsEdit.ts";
+import { StaleProposalError } from "../../../src/authoring/projectModel.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 
@@ -81,8 +82,7 @@ export async function saveTests(
         throw new Error(`${reason}. Try saving the test again.`);
       }
     } catch (error) {
-      if (attempt === 0 && error instanceof Error && error.message === "Project changes are stale.")
-        continue;
+      if (attempt === 0 && error instanceof StaleProposalError) continue;
       throw error;
     }
     try {

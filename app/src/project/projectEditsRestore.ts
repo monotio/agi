@@ -6,6 +6,7 @@ import {
   readProjectSaveRecoveries,
   discardProjectSaveRecoveries,
   PROJECT_SAVE_JOURNAL_EVENT,
+  UnsupportedJournalError,
   type JournalEntry,
 } from "./projectSaveJournal.ts";
 import { encodeJournalValue } from "./projectJournalCapture.ts";
@@ -119,7 +120,7 @@ export async function restoreProjectEdits(
       }
     }
   } catch (error) {
-    if (error instanceof Error && /version.*not supported/.test(error.message))
+    if (error instanceof UnsupportedJournalError)
       throw new Error(
         "This version of the pending edits cannot be read by this app. Keep the file and open it with a newer version.",
         { cause: error },

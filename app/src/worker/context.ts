@@ -354,6 +354,8 @@ interface HistoryState {
   segment: string | null;
   /** Next event sequence number within the open segment. */
   seq: number;
+  /** The last moment outside every pass: where the segment ends when the game stops in one. */
+  moment: { seq: number; tick: number };
   /** tickCount/cycleCount at segment start — event stamps are relative. */
   tickBase: number;
   cycleBase: number;
@@ -565,6 +567,8 @@ export interface WorkerFns {
   historyAnchor(reason: HistoryAnchor["reason"]): void;
   historyBoundary(): void;
   historyEnd(reason: HistoryEndReason): void;
+  historyMoment(): void;
+  historyStop(): void;
   historyResume(): void;
   historyFlush(reason?: HistoryAnchor["reason"]): void;
   /** The parked live session's resume point — the retained original. */
@@ -780,6 +784,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
       segmentSerial: 0,
       segment: null,
       seq: 0,
+      moment: { seq: 0, tick: 0 },
       tickBase: 0,
       cycleBase: 0,
       open: { events: [], marks: [], sync: [], clock: [] },

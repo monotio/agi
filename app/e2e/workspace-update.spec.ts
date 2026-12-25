@@ -1,7 +1,17 @@
+import { readFile } from "node:fs/promises";
 import { DEADLINES } from "./deadlines.ts";
 import type { Page } from "@playwright/test";
+import { readInventoryObjects } from "../../src/authoring/inventory.ts";
+import { PROFILES } from "../../src/runtime/profile.ts";
+import { readGameZip } from "../src/archive/gameZip.ts";
 import { test, expect, reviewShot } from "./test.ts";
-import { isolateStorage, waitForRoom, workspaceSaved, textHook } from "./engineProbe.ts";
+import {
+  downloadFromSettings,
+  isolateStorage,
+  waitForRoom,
+  workspaceSaved,
+  textHook,
+} from "./engineProbe.ts";
 import {
   openWorkspaceLogic,
   replaceWorkspaceDocument,
@@ -367,4 +377,51 @@ test("Update never asks: a new item name keeps the moment, and a removed item st
       .poll(async () => JSON.parse(await runningWorkspaceDocument(page, "inventory")).length)
       .toBe(names.length);
   }
+});
+
+test("a download holds the last update whole while the game waits to restart", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  const submit = (name: string) =>
+    page.evaluate(async (object) => {
+      const session = (
+        window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+      ).__AGI_PROJECT__.getSession();
+      const content = JSON.stringify([{ name: object, startingRoom: 1 }]);
+      const result = await session.submit({
+        proposal: session.model.propose(session.model.capture(), "Name object", [
+          { key: "inventory", content },
+        ]),
+        origin: "inventory",
+        author: "creator",
+        label: "Name object",
+      });
+      await session.flush();
+      return result.status;
+    }, name);
+  expect(await submit("lantern")).toBe("committed");
+  expect(await submit("brass lantern")).toBe("restartRequired");
+  await expect(page.getByTestId("project-restart-notice")).toBeVisible();
+
+  const dialog = page.getByTestId("settings-download-dialog");
+  const download = async (project: boolean) => {
+    const pending = page.waitForEvent("download");
+    await downloadFromSettings(page, project);
+    const archive = await readGameZip(new Uint8Array(await readFile(await (await pending).path())));
+    expect(
+      readInventoryObjects(archive.files["OBJECT"]!, PROFILES["2.936"]).map(({ name }) => name),
+    ).toEqual(["brass lantern"]);
+    return archive;
+  };
+  await download(false);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  const { project } = await download(true);
+  expect(
+    JSON.stringify(project?.workspace?.documents.find(({ key }) => key === "inventory")),
+  ).toContain("brass lantern");
+  await expect(page.getByRole("alert").filter({ hasText: "Downloaded the game." })).toContainText(
+    "Your play position is from before the last update, so this ZIP leaves it out.",
+  );
+  await page.screenshot({ path: test.info().outputPath("download-waiting-update.png") });
 });

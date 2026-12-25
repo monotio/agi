@@ -22,6 +22,7 @@ import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { validateCompleteImage } from "../../../src/runtime/projectImageValidation.ts";
 import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
 import { commitRoomReentry, restartInSegment } from "./hostRequests.ts";
+import { UnbuiltRoomError } from "./gameStop.ts";
 import { enterCreateRun } from "./resumePoint.ts";
 import { compareRoomStart } from "./roomArrival.ts";
 import { installProjectRestart } from "./projectRestart.ts";
@@ -487,13 +488,14 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       }
       post(outcome);
     };
-    const settleRefused = (reason: string): void =>
+    const settleRefused = (reason: string, cause?: unknown): void =>
       settle({
         status: "refused",
         expected,
         current: projectAdmissionIdentity(ctx, liveLane()),
         patchGeneration: engine.patchGeneration,
         reason,
+        ...(cause instanceof UnbuiltRoomError ? { unbuiltRoom: cause.room } : {}),
       });
 
     // The expected identity must equal the live lane identity exactly — a
@@ -740,7 +742,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
             ) === "same")
         );
     /** Replace the run: the whole game, or the room of a launch, on the new files. */
-    const replaceRunWith = (request: RoomLaunchRequest | null): string | null => {
+    const replaceRunWith = (request: RoomLaunchRequest | null): void => {
       let replacement;
       let launch: PreparedRoomLaunch | undefined;
       let debugSession: PreviewPreparedSession | undefined;
@@ -770,7 +772,8 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
             debugSession = ctx.fns.prepareDebugReplacement(replacement, authority);
         }
       } catch (error) {
-        return error instanceof Error ? error.message : String(error);
+        settleRefused(error instanceof Error ? error.message : String(error), error);
+        return;
       }
       // Replacement starts only after complete native, document and reference validation.
       const next = newProjectAdmissionState(
@@ -826,7 +829,6 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         patchGeneration: replacement.patchGeneration,
         replacementRunToken: next.runToken,
       });
-      return null;
     };
     // Undo, the Agent and Change number name no room, so a stopped game starts the one it is in.
     const launch =
@@ -841,10 +843,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       (launches && !recorded) ||
       (msg.mode === "reenter" && removedCurrentRoom)
     ) {
-      const problem = replaceRunWith(
-        msg.mode === "restart" ? null : (launch ?? { room, beginning: true }),
-      );
-      if (problem !== null) settleRefused(problem);
+      replaceRunWith(msg.mode === "restart" ? null : (launch ?? { room, beginning: true }));
       return;
     }
 
@@ -970,6 +969,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         patchGeneration: result.patchGeneration,
         ...(result.reason !== undefined ? { reason: result.reason } : {}),
         ...(result.roomReentry === true ? { roomReentry: true } : {}),
+        ...(result.unbuiltRoom === undefined ? {} : { unbuiltRoom: result.unbuiltRoom }),
       });
       return;
     }

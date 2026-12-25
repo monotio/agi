@@ -5,7 +5,7 @@ import { stageDictionary } from "../../../src/runtime/previewAdmission.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { detachedHost } from "./runSession.ts";
 import type { HostRngState } from "../../../src/runtime/rng.ts";
-import { interpreterFailed } from "./gameStop.ts";
+import { interpreterFailed, UnbuiltRoomError } from "./gameStop.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 import type { PreviewPreparedSession } from "./debuggerState.ts";
@@ -138,7 +138,7 @@ export function prepareRoomLaunch(
   const problem = roomEntryProblem(state, replacement.readState().inventory.length);
   if (problem) throw new Error(problem);
   if (!request.beginning && !openContainer(files, { profile }).getResource("logic", request.room))
-    throw new Error(`Room ${request.room} needs a LOGIC to enter`);
+    throw new UnbuiltRoomError(request.room, `Room ${request.room} needs a LOGIC to enter`);
   try {
     if (!request.beginning) enterFrom(prior, replacement, request.room, state);
   } catch (cause) {
@@ -194,12 +194,19 @@ export function runRoomLaunch(ctx: WorkerContext, prepared: PreparedRoomLaunch):
   ctx.fns.postFrame(true);
 }
 
-export function launchRoom(ctx: WorkerContext, msg: Inbound<"playHere">): string | null {
+/** Null once the room runs, or why it does not. */
+export function launchRoom(
+  ctx: WorkerContext,
+  msg: Inbound<"playHere">,
+): { reason: string; unbuiltRoom?: number } | null {
   let prepared: PreparedRoomLaunch;
   try {
     prepared = prepareRoomLaunch(ctx, { room: msg.room, ...msg.launch });
   } catch (cause) {
-    return `${cause instanceof Error ? cause.message : String(cause)}.`;
+    return {
+      reason: `${cause instanceof Error ? cause.message : String(cause)}.`,
+      ...(cause instanceof UnbuiltRoomError ? { unbuiltRoom: cause.room } : {}),
+    };
   }
   ctx.fns.autosave(true);
   installProjectRestart(ctx, prepared.engine, prepared.beginning ? "beginning" : "launch", {

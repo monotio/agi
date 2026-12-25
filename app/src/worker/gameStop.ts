@@ -1,11 +1,11 @@
 import type { WorkerContext } from "./context.ts";
 import type { GameStop, WorkerControl } from "./workerProtocol.ts";
 
-/** Play's own game stands in a room without LOGIC, so Create cannot hand it back. */
+/** The room to enter has no LOGIC. */
 export class UnbuiltRoomError extends Error {
   readonly room: number;
-  constructor(room: number) {
-    super(`Room ${room} needs a LOGIC.`);
+  constructor(room: number, message = `Room ${room} needs a LOGIC.`) {
+    super(message);
     this.room = room;
   }
 }
