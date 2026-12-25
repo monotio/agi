@@ -10,6 +10,7 @@ import { numberedSlot } from "../../../src/logic/numberedLabels.ts";
 import UiButton from "../ui/UiButton.vue";
 import UiToast from "../ui/UiToast.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
+import { gameStoppedText } from "../engine/gameStopped.ts";
 import { gameStorageKey } from "../project/gameTypes.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShell } from "../shell/useShell.ts";
@@ -28,17 +29,11 @@ const fault = computed(() => {
   if (!stop?.fault || !creating.value || room.value !== null) return null;
   const { logic } = stop.fault;
   const line = editor.stoppedLine.value;
-  const missing = /^Error: (logic|picture|view|sound) resource (\d+) not in container$/.exec(
-    stop.message,
-  );
-  const reason = missing
-    ? `${numberedSlot(missing[1]!, Number(missing[2]))} is missing`
-    : stop.message.replace(/^Error: /, "").replace(/\.$/, "");
   const at =
     logic === undefined
       ? ""
       : ` at ${numberedSlot("logic", logic)}${line === undefined ? "" : `, line ${line}`}`;
-  return { logic, line, text: `The game stopped${at}: ${reason}.` };
+  return { logic, line, text: gameStoppedText(stop.message, "", at) };
 });
 const leaving = ref(false);
 async function startOver(): Promise<void> {

@@ -368,6 +368,22 @@ test("automatic Apply waits when an unsaved edit clashes, and says why", async (
   await expect(page.getByTestId("agent-review-outcome")).toHaveText("Applied");
   const applied = await runningWorkspaceDocument(page, "logic:1");
   expect(applied).toContain(AGENT);
+
+  // While I still have two versions to choose from, the next change to that part waits too.
+  await page.getByTestId("agent-message").fill("Add a welcome sign that answers look at sign");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(question).toContainText(
+    "These changes wait for your answer. Your unsaved edit to first_room · LOGIC 1 clashes with them. Apply, then choose which version to keep.",
+  );
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(applied);
+  expect(await unsavedEdits(page)).toEqual({ pending: {}, waiting: { "logic:1": mine } });
+  await page.screenshot({
+    path: test.info().outputPath("second-clash-1280.png"),
+    animations: "disabled",
+  });
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByTestId("agent-reject").filter({ visible: true }).click();
+  await expect(page.getByTestId("agent-review")).toHaveCount(0);
   // The game keeps the Agent's text and my edit keeps waiting across a reopening.
   await workspaceSaved(page);
   await page.reload();

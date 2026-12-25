@@ -12,6 +12,7 @@ import {
   stored,
 } from "./updated-game.ts";
 import { replayHistorySegment } from "./worker-ctx.ts";
+import { interpreterFailed } from "../src/worker/gameStop.ts";
 import type { RoomLaunchRequest } from "../src/worker/roomLaunch.ts";
 import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
 
@@ -139,6 +140,19 @@ const own: [string, (h: Awaited<ReturnType<typeof create>>) => RoomLaunchRequest
     ({ ctx, send }) => {
       send({ type: "startRecording", id: 70 });
       assert.ok(ctx.run.recording.recording);
+      return restart();
+    },
+  ],
+  [
+    "a game that stopped on an error",
+    ({ ctx, tick, update }) => {
+      const source = "if (isset(f5)) { random(77,77,v86); load.pic(v86); } return;";
+      update({ ...NEW_ROOM, "logic:1": source }, restart());
+      assert.throws(
+        () => tick(5),
+        (error) => interpreterFailed(ctx, error, true).message.includes("picture resource 77"),
+      );
+      assert.ok(ctx.run.cycle.stopped);
       return restart();
     },
   ],

@@ -135,7 +135,7 @@ async function findReferences(): Promise<void> {
     );
   } catch (cause) {
     if (queriedModel.isDisposed() || queriedModel.getVersionId() !== version) return;
-    workspace.error.value = `Could not find references: ${cause instanceof Error ? cause.message : String(cause)}. Try again.`;
+    workspace.error.value = `Could not find references: ${cause instanceof Error ? cause.message : String(cause)}`;
   }
 }
 function onBinding(info: BindingInfo, action: "open" | "rename"): void {

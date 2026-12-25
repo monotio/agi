@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { waitUntil } from "./async.ts";
 import { LogicAnalysisClient } from "../src/studio/logic/analysisClient.ts";
 import { attachLogicLanguageServer } from "../src/studio/logic/analysisService.ts";
 import type { LogicAnalysisProject } from "../src/studio/logic/analysisClient.ts";
@@ -33,6 +34,12 @@ class FakeWorker {
     this.port.onmessage!({ data: this.requests[index]! });
   }
 }
+/** Fail the worker that has the request, and the one that gets it next. */
+async function failTwice(worker: FakeWorker): Promise<void> {
+  worker.onerror!({} as ErrorEvent);
+  await waitUntil(() => worker.onerror !== null, "the request never went to another worker");
+  worker.onerror!({} as ErrorEvent);
+}
 function project(source = "set(door); return;", revision = 1): LogicAnalysisProject {
   return {
     revision,
@@ -59,10 +66,10 @@ test("typing supersession is distinguishable from a failed worker", async () => 
   const current = client.request("logic:1", "textDocument/completion");
   const failed = assert.rejects(current, (error: Error) => {
     assert.notEqual(error.name, "LogicAnalysisSupersededError");
-    assert.match(error.message, /worker failed/);
+    assert.match(error.message, /analysis stopped/);
     return true;
   });
-  worker.onerror!({} as ErrorEvent);
+  await failTwice(worker);
   await failed;
   client.dispose();
 });
@@ -235,10 +242,13 @@ test("cancellation, disposal and a dead worker settle promises and allow clean r
   controller.abort();
   await cancelledCheck;
   const stalled = client.request("logic:1", "textDocument/diagnostic");
-  await assert.rejects(stalled, /timed out/);
-  assert.equal(workers[0]!.terminated, true);
+  await assert.rejects(stalled, /took too long/);
+  assert.deepEqual(
+    workers.map((worker) => worker.terminated),
+    [true, true],
+  );
   const restarted = client.request("logic:1", "textDocument/diagnostic");
-  workers[1]!.reply();
+  workers[2]!.reply();
   assert.deepEqual((await restarted).items, []);
   const pending = client.request("logic:1", "textDocument/diagnostic");
   const disposal = assert.rejects(pending, /closed/);
@@ -246,6 +256,25 @@ test("cancellation, disposal and a dead worker settle promises and allow clean r
   await disposal;
   await assert.rejects(client.request("logic:1", "textDocument/diagnostic"), /closed/);
 });
+
+for (const failure of ["crashes", "does not answer"])
+  test(`a LOGIC question whose worker ${failure} is answered by the next worker`, async () => {
+    const workers: FakeWorker[] = [];
+    const client = new LogicAnalysisClient(() => {
+      const worker = new FakeWorker();
+      workers.push(worker);
+      return worker;
+    }, 20);
+    client.setProject(project());
+    const hover = client.request("logic:1", "textDocument/hover", {
+      position: { line: 0, character: 4 },
+    });
+    if (failure === "crashes") workers[0]!.onerror!({} as ErrorEvent);
+    await waitUntil(() => workers.length === 2, "the question was not asked again");
+    workers[1]!.reply();
+    assert.match((await hover)?.contents.value ?? "", /#define door 50/);
+    client.dispose();
+  });
 
 test("project snapshots own mutable inputs and worker failures never become successful results", async () => {
   const worker = new FakeWorker();
@@ -259,8 +288,8 @@ test("project snapshots own mutable inputs and worker failures never become succ
   worker.reply();
   assert.match((await hover)?.contents.value ?? "", /#define door 50/);
   const pending = client.request("logic:1", "textDocument/diagnostic");
-  const failed = assert.rejects(pending, /worker failed/);
-  worker.onerror?.({} as ErrorEvent);
+  const failed = assert.rejects(pending, /analysis stopped/);
+  await failTwice(worker);
   await failed;
   assert.equal(worker.terminated, true);
   client.dispose();

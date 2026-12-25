@@ -8,7 +8,6 @@ import { computed, inject, nextTick, provide, ref, watch } from "vue";
 import type { InjectionKey, Ref } from "vue";
 import type { EngineApi } from "../engine/engineContext.ts";
 import type { LlmConfig, ProviderType } from "../agent/llmClient.ts";
-import type { PauseKind } from "../agent/taskPause.ts";
 import { DEFAULT_MODELS, MODEL_OPTIONS } from "../../../src/agent/modelEffort.ts";
 import {
   AI_SETTINGS_KEY,
@@ -21,14 +20,6 @@ import {
   type AiSettingsProvider,
 } from "./aiSettings.ts";
 import { DEFAULT_TASK_BUDGET_USD } from "./aiSettings.ts";
-
-/** A room or a new game that waits for one of these goes on with other AI settings. */
-const ENDED_BY_SETTINGS: ReadonlySet<PauseKind | undefined> = new Set([
-  "key",
-  "permission",
-  "model",
-  "refused",
-]);
 
 export type AiSettingsContext = "header" | "create" | "agent";
 
@@ -77,12 +68,9 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
   const aiSettingsError = ref("");
   const aiSettingsNote = ref("");
   const aiSettingsContext = ref<AiSettingsContext>("header");
-  const aiSettingsUnavailable = computed(
-    () =>
-      (state.powerUp.busy && !state.powerUp.opening) ||
-      state.agentTask?.status === "running" ||
-      (state.agentTask?.status === "paused" && !ENDED_BY_SETTINGS.has(state.agentTask.pause)),
-  );
+  /** Whether the Agent answers a request in a chat; its panel says so. */
+  const chatRunning = ref(false);
+  const aiTaskRunning = computed(() => chatRunning.value || state.agentTask?.status === "running");
   let aiSettingsReturnFocus: HTMLElement | null = null;
   let aiSettingsOwnedPause = false;
 
@@ -102,7 +90,6 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
   }
 
   async function openAiSettings(event: Event | null, context: AiSettingsContext): Promise<void> {
-    if (aiSettingsUnavailable.value) return;
     aiSettingsContext.value = context;
     aiSettingsError.value = "";
     aiSettingsNote.value = "";
@@ -191,7 +178,9 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       effort: profile.effort,
       budgetUsd,
     };
+    let accepted = false;
     const commit = () => {
+      accepted = true;
       // Another tab can have removed or saved a key while this save waited.
       const merged = withStoredKeys(localStorage, opened, settings);
       saveAiSettings(localStorage, merged);
@@ -203,17 +192,28 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
       effort.value = merged.profiles[merged.provider].effort;
       config.apiKey = apiKey.value.trim();
     };
-    await updateAiConfig(config, commit, keyRemoved);
-    if (state.powerUp.open) await openPowerUp(llmConfig());
+    // The settings belong to no game: when it changed or closed meanwhile, they are saved again.
+    await updateAiConfig(config, commit, keyRemoved).catch((error: unknown) => {
+      if (accepted) throw error;
+      return updateAiConfig(config, commit, keyRemoved);
+    });
+    if (state.powerUp.open && !state.powerUp.busy) await openPowerUp(llmConfig());
   }
 
-  // A key that another tab saves or removes counts here at once, and a task that would go on
-  // without one stops. Requests read the saved key themselves (requireKey).
+  // A key that another tab saves or removes counts here at once. Requests read the saved key
+  // themselves (requireKey).
   window.addEventListener("storage", ({ key }) => {
     if (key !== AI_SETTINGS_KEY) return;
     aiSettings.value = withStoredKeys(localStorage, aiSettings.value, aiSettings.value);
     apiKey.value = aiSettings.value.profiles[provider.value].apiKey;
-    if (!aiConfigured.value && state.agentTask?.status === "running") stopAgent();
+  });
+
+  /** Counts removals of the key in use, here or in another tab. Work that runs on it stops. */
+  const keyRemovals = ref(0);
+  watch(aiSettings, ({ profiles }, before) => {
+    if (!before.profiles[before.provider].apiKey || profiles[before.provider].apiKey) return;
+    keyRemovals.value++;
+    if (state.agentTask?.status === "running") stopAgent();
   });
 
   // Development only: fill missing keys from the dev server's environment
@@ -255,7 +255,9 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     aiSettingsError,
     aiSettingsNote,
     aiSettingsContext,
-    aiSettingsUnavailable,
+    aiTaskRunning,
+    chatRunning,
+    keyRemovals,
     openAiSettings,
     applyAiSettings,
     removeAiKey,

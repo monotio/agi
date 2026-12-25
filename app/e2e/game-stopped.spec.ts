@@ -162,18 +162,26 @@ test("a game that stops before its first room still opens in Create, and its rep
   await waitForCycles(page, 5);
 });
 
-test("Edit in Create opens a game that stopped in Play", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await addGame(page);
-  const card = savedGameCard(page, "mistakes");
-  await card.getByTestId("btn-resume-cached").click();
-  await waitForRoom(page, 1);
-  await waitForAutosaveAfter(page, (await textHook(page)).cycle);
-  await say(page, "picture");
-  await expect(page.getByText("picture resource 77 not in container")).toBeVisible();
-  await reviewShot(page, "game-stopped-play");
-  await editFromCard(page, card);
-  await expect(page.getByTestId("parts-list")).toBeVisible();
-  await waitForRoom(page, 1);
-  await waitForCycles(page, 5);
-});
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test(`a game that stops in Play says why on Home, and Edit in Create opens it ${width}${width === 390 ? " @phone" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await addGame(page);
+    const card = savedGameCard(page, "mistakes");
+    await card.getByTestId("btn-resume-cached").click();
+    await waitForRoom(page, 1);
+    await waitForAutosaveAfter(page, (await textHook(page)).cycle);
+    await say(page, "picture");
+    const says = page.getByTestId("error-panel");
+    await expect(says).toHaveText("mistakes stopped: PICTURE 77 is missing.");
+    await expect(says).toBeInViewport({ ratio: 1 });
+    await reviewShot(page, `game-stopped-play-${width}`);
+    await editFromCard(page, card);
+    await expect(page.getByTestId("project-tab-logic:1")).toHaveAttribute("aria-selected", "true");
+    await waitForRoom(page, 1);
+    await waitForCycles(page, 5);
+  });

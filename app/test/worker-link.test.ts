@@ -1194,3 +1194,37 @@ for (const retirement of ["cancel", "replace", "terminate"] as const) {
     assert.equal(signal.aborted, true, "leaving the request stops its authoring work");
   });
 }
+
+test("a game that stops while it plays says its name and what stopped it", () => {
+  for (const [title, message, says] of [
+    [
+      "My adventure",
+      "Error: picture resource 77 not in container",
+      "My adventure stopped: PICTURE 77 is missing.",
+    ],
+    ["", "Error: sound resource 5 not in container", "The game stopped: SOUND 5 is missing."],
+    [
+      "Harbor",
+      "Error: LOGIC 3: random divides by a zero range.",
+      "Harbor stopped: LOGIC 3: random divides by a zero range.",
+    ],
+  ] as const) {
+    const booted = { installed: false, title } as BootedGame;
+    const { link, state } = makeLink({ getBootedGame: () => booted });
+    const w = fakeWorker();
+    link.wireWorker(w as unknown as Worker);
+    state.phase = "running";
+    deliver(w, { type: "error", message });
+    assert.equal(state.phase, "error");
+    assert.equal(state.error, says);
+  }
+});
+
+test("a game that never started keeps the reason as it came", () => {
+  const { link, state } = makeLink();
+  const w = fakeWorker();
+  link.wireWorker(w as unknown as Worker);
+  state.phase = "loading";
+  deliver(w, { type: "error", message: "This game's screen could not load." });
+  assert.equal(state.error, "This game's screen could not load.");
+});

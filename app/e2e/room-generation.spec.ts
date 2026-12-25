@@ -3,6 +3,7 @@ import type { Page, Request } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
   enterCreateMode,
+  openAiSettings,
   openGameOptions,
   openWorldMap,
   openWorldRoom,
@@ -652,6 +653,56 @@ test("a room that the model declined goes on with another model", async ({ page 
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   expect(models[2]).toBe(other);
 });
+
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+])
+  test(`AI settings save while a room is made, and the next room uses them ${size.width}${size.width === 390 ? " @phone" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await openGame(page, "Play");
+    const release = Promise.withResolvers<void>();
+    const models: string[] = [];
+    await page.route("**/api/openai/v1/responses", async (route) => {
+      const request = models.push((route.request().postDataJSON() as { model: string }).model);
+      if (request > 1) return; // The next room is still being made.
+      await release.promise;
+      await route.fulfill(roomReply("room"));
+    });
+    await walkEast(page);
+    await expect.poll(() => models.length).toBe(1);
+    await openAiSettings(page);
+    const dialog = page.getByTestId("ai-settings-dialog");
+    await expect(dialog.getByTestId("ai-task-running")).toHaveText(
+      "The current task keeps its model and budget.",
+    );
+    await page.screenshot({ path: test.info().outputPath(`settings-room-${size.width}.png`) });
+    const model = dialog.getByTestId("model-select");
+    const other = (await model.locator("option:not(:checked)").first().getAttribute("value"))!;
+    await model.selectOption(other);
+    await dialog.getByTestId("ai-settings-save").click();
+    await expect(dialog).toBeHidden();
+    // The room is ready behind the open dialog, and the game goes on when that closes.
+    await openAiSettings(page);
+    await expect(model).toHaveValue(other);
+    release.resolve();
+    await expect(dialog.getByTestId("ai-task-running")).toHaveCount(0);
+    expect(await page.evaluate(() => window.__AGI_STATE__?.paused)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.paused)).toBe(false);
+    await expect.poll(async () => (await textHook(page)).room).toBe(2);
+    await expect.poll(async () => (await textHook(page)).modal).toBe("print");
+    const input = page.getByTestId("input-line");
+    await input.press("Enter");
+    await expect.poll(async () => (await textHook(page)).modal).toBe(null);
+    await input.fill("north");
+    await input.press("Enter");
+    await expect.poll(() => models.length).toBe(2);
+    expect(models).toEqual(["gpt-6.2-sol", other]);
+  });
 
 test("a room that waits for a key goes on with the one saved in AI settings", async ({ page }) => {
   await openGame(page, "Play");

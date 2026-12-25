@@ -68,7 +68,7 @@ const { state, resumeAudio, toggleMute, setAudioMode, currentGame, inspectUnbuil
 function onSoundToggle(): void {
   if (!toggleMute()) void resumeAudio();
 }
-const { aiModelLabel, aiSettingsUnavailable, openAiSettings } = useAiSettings();
+const { aiModelLabel, openAiSettings } = useAiSettings();
 const shell = useShell();
 const bridge = useShellBridge();
 const { formatOnLeaving, setFormatOnLeaving } = useLogicFormatSettings();
@@ -347,7 +347,6 @@ defineExpose({ toggle, close, open });
           type="button"
           class="settings-row"
           data-testid="open-ai-settings"
-          :disabled="aiSettingsUnavailable"
           @click="act(() => openAiSettings($event, 'header'))"
         >
           <span
