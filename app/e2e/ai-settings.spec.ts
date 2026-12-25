@@ -1021,6 +1021,54 @@ test("a task stops when another tab removes its key, and goes on with the key sa
   expect(keys).toEqual(["Bearer test-first-key-for-1a2B", "Bearer test-second-key-for-5e6F"]);
 });
 
+test("a task stops when another tab removes its key, also after another provider was saved", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await configureAi(page, { provider: "anthropic", key: "test-first-key-for-1a2B" });
+  await openWorkspaceAgent(page);
+  let requests = 0;
+  // No answer comes; the request ends when the task stops.
+  await page.route("**/api/anthropic/v1/messages*", () => void requests++);
+  await page.route("**/api/openai/v1/responses", (route) =>
+    route.fulfill(
+      providerReply("openai", {
+        id: "next",
+        usage: { input_tokens: 0, output_tokens: 1 },
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "A lamp needs a room first." }],
+          },
+        ],
+      }),
+    ),
+  );
+  await page.getByTestId("agent-message").fill("Add a lamp");
+  await page.getByTestId("agent-send").click();
+  await expect.poll(() => requests).toBe(1);
+  await configureAi(page, { provider: "openai", key: "test-second-key-for-5e6F" });
+  await expect(page.getByTestId("agent-stop")).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("provider-select").selectOption("anthropic");
+  await other.getByTestId("api-key-remove").click();
+  await expect.poll(() => storedKeys(other)).toEqual({ openai: "test-second-key-for-5e6F" });
+  await expect(page.getByTestId("agent-pause-reason")).toHaveText("Stopped. Your work is kept.");
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByText("A lamp needs a room first.")).toBeVisible();
+  expect(requests).toBe(1);
+});
+
 test("Create with AI stops when another tab removes its key", async ({ page, context }) => {
   await isolateStorage(page);
   await page.goto("/");

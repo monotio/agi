@@ -27,8 +27,11 @@ import {
   modelPrice,
   providerUsageUrl,
   requestRates,
+  type ModelProvider,
 } from "../../../src/agent/modelEffort.ts";
 export interface AgentRunState {
+  /** Whose key the task runs on; AI settings can name another provider meanwhile. */
+  provider?: ModelProvider | undefined;
   usageUrl?: string;
   progress: AgentProgress | null;
   status: "idle" | "running" | "paused";
@@ -155,6 +158,7 @@ export class AgentRun {
   snapshot(): AgentRunState {
     return {
       ...this.state,
+      provider: MODEL_CAPABILITIES[this.model]?.provider,
       status: lifecycleStatus(this.lifecycle),
       reason: lifecycleReason(this.lifecycle),
       pause: "pause" in this.lifecycle ? this.lifecycle.pause : undefined,

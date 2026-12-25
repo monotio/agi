@@ -2,6 +2,7 @@ import { expect, test } from "./test.ts";
 import type { Page, Request } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
+  configureAi,
   enterCreateMode,
   openAiSettings,
   openGameOptions,
@@ -703,6 +704,41 @@ for (const size of [
     await expect.poll(() => models.length).toBe(2);
     expect(models).toEqual(["gpt-6.2-sol", other]);
   });
+
+test("a room stops when its key is removed, also after another provider was saved", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Play");
+  let requests = 0;
+  // No answer comes; the request ends when the room stops.
+  await page.route("**/api/openai/v1/responses", () => void requests++);
+  let next = 0;
+  await page.route("**/api/anthropic/v1/messages*", () => void next++);
+  await walkEast(page);
+  await expect.poll(() => requests).toBe(1);
+  await configureAi(page, { provider: "anthropic", key: "another-placeholder" });
+  await expect(page.getByTestId("room-generation-stop")).toBeVisible();
+  // An unused key can go without stopping anything.
+  await openAiSettings(page);
+  const dialog = page.getByTestId("ai-settings-dialog");
+  await dialog.getByTestId("api-key-remove").click();
+  await expect(dialog.getByTestId("api-key-note")).toContainText("The key is removed");
+  await expect(dialog.getByTestId("ai-task-running")).toBeVisible();
+  await dialog.getByTestId("api-key-input").fill("another-placeholder");
+  await dialog.getByTestId("ai-settings-save").click();
+  await expect(dialog).toBeHidden();
+  await openAiSettings(page);
+  await dialog.getByTestId("provider-select").selectOption("openai");
+  await dialog.getByTestId("api-key-remove").click();
+  await expect(dialog.getByTestId("ai-task-running")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("room-generation-step")).toHaveText("Stopped. Your work is kept.");
+  await page.screenshot({ path: test.info().outputPath("room-key-removed.png") });
+  await page.getByTestId("room-generation-continue").click();
+  await expect.poll(() => next).toBe(1);
+  expect(requests).toBe(1);
+});
 
 test("a room that waits for a key goes on with the one saved in AI settings", async ({ page }) => {
   await openGame(page, "Play");
