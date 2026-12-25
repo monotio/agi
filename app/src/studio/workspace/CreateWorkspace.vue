@@ -175,6 +175,7 @@ const parts = useWorkspaceParts({
   breakpointCount: () => debug.value?.state.breakpoints.length ?? 0,
 });
 updateHooks.revealProblem = parts.revealProblem;
+updateHooks.showStep = parts.showStep;
 const launches = useWorkspaceLaunches({
   creating: () => props.creating,
   engine,
@@ -1178,7 +1179,7 @@ onBeforeUnmount(() => {
         :profile-id="profile.id"
         :diagnostics
         :active="creating && key === editor.selected.value"
-        @edit="edit(key, $event)"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
         @selection="editor.setAgentContext(key, $event)"
       />
@@ -1232,7 +1233,8 @@ onBeforeUnmount(() => {
         v-else-if="key === 'notes'"
         :document-key="key"
         :source="text(key) ?? ''"
-        @edit="edit(key, $event)"
+        :location="documentLocation?.key === key ? documentLocation : undefined"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
       />
       <ReferencesTab
@@ -1294,7 +1296,7 @@ onBeforeUnmount(() => {
         :source="text(key)!"
         :read-only="editingPaused || actionBusy"
         :location="documentLocation?.key === key ? documentLocation : undefined"
-        @edit="edit(key, $event)"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
       />
       <EditorLoading v-else-if="!sessionOpen" />

@@ -14,6 +14,7 @@ import {
   computed,
 } from "vue";
 import type { WorkspaceDebug } from "./workspaceDebug.ts";
+import type { StepPlace } from "./useWorkspaceParts.ts";
 import type { LogicDebugValue } from "../../../../src/logic/lspTypes.ts";
 import type { PausedLogicState } from "../logic/monacoLanguage.ts";
 import { CODE_THEME } from "../logic/monacoTheme.ts";
@@ -66,7 +67,15 @@ const props = defineProps<{
   debug?: WorkspaceDebug | undefined;
   runningSource?: string | undefined;
   location?:
-    { line: number; lines?: number; serial: number; start?: number; end?: number } | undefined;
+    | {
+        line: number;
+        lines?: number;
+        serial: number;
+        start?: number;
+        end?: number;
+        changed?: StepPlace;
+      }
+    | undefined;
 }>();
 const emit = defineEmits<{
   edit: [source: string];
@@ -177,12 +186,18 @@ watch(
 );
 let formatting = false;
 function beginFormatting(): void {
-  emit("typingEnd");
   formatting = true;
 }
+/** Keys change a character, a pair of brackets or quotes, or white space at a time. */
+const KEYSTROKE = /^\s*(?:\S|\(\)|\[\]|\{\s*\}|"")?\s*$/;
+/** An input method or a phone's keyboard is writing a whole word. */
+let composing = false;
+/** What stands here was typed here, so leaving may format it. Undo and Redo leave it as it was. */
+let written = false;
 /** Synchronous at the leaving boundary so a closing tab emits its draft before disposal. */
 function formatOnLeave(): void {
   if (!formatOnLeaving.value || props.readOnly || showRunning.value || !model || !editor) return;
+  if (!written) return;
   const source = model.getValue();
   const bindings = contextCache?.bindings ?? {};
   const edits = formatLogic(source, {
@@ -370,6 +385,7 @@ function syncSource(source: string): void {
   syncing = true;
   model.pushEditOperations([], [{ range: model.getFullModelRange(), text: source }], () => null);
   syncing = false;
+  written = false;
   decorate();
 }
 watch(layoutDragging, (dragging) => {
@@ -594,13 +610,18 @@ onMounted(() => {
           },
     );
   });
-  model.onDidChangeContent(() => {
+  editor.onDidCompositionStart(() => (composing = true));
+  editor.onDidCompositionEnd(() => (composing = false));
+  model.onDidChangeContent(({ changes }) => {
     if (!syncing && model) {
+      // A paste, completion, quick fix, Replace or Format is an Undo step of its own.
+      const alone =
+        formatting || (!composing && !changes.every(({ text }) => KEYSTROKE.test(text)));
+      formatting = false;
+      written = true;
+      if (alone) emit("typingEnd");
       emit("edit", model.getValue());
-      if (formatting) {
-        formatting = false;
-        emit("typingEnd");
-      }
+      if (alone) emit("typingEnd");
       client.changeDocument(props.documentKey, model.getVersionId(), model.getValue());
       decorate();
     }
@@ -657,7 +678,16 @@ async function revealLocation(): Promise<void> {
   if (!props.location || !editor || !props.active) return;
   // A tab opened again takes its size now: a later change would hide the mistake's words.
   editor.layout();
-  const { line, lines } = props.location;
+  const { line, lines, changed } = props.location;
+  if (changed) {
+    showRunning.value = false;
+    await nextTick();
+    const at = model!.getPositionAt(changed.offset);
+    editor.setPosition(at);
+    editor.revealPositionInCenterIfOutsideViewport(at);
+    if (changed.focus) editor.focus();
+    return;
+  }
   if (lines)
     addedLines?.set([
       {

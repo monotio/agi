@@ -525,13 +525,13 @@ for (const size of [
       animations: "disabled",
     });
 
-    // Nothing waits any more, so the next step is the last update.
+    // Nothing waits any more, so the next step is the last update. Each step shows its own part.
     await undo.click();
-    await expect.poll(() => workspaceDocument(page, "notes")).toBe("Plain shirt");
+    const notes = page.getByRole("textbox", { name: "Game notes" });
+    await expect(notes).toHaveValue("Plain shirt");
     const redo = page.getByTestId("workspace-redo");
     await redo.click();
-    await expect.poll(() => workspaceDocument(page, "notes")).toBe("Red shirt");
-    await expect.poll(() => artPixel(studio, 80, 84)).toEqual([170, 0, 170]);
+    await expect(notes).toHaveValue("Red shirt");
     await redo.click();
     await expect.poll(() => artPixel(studio, 80, 84)).toEqual([0, 0, 170]);
   });

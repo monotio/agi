@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
-import { mergeText } from "../src/project/projectTextMerge.ts";
+import { changeEnd, mergeText } from "../src/project/projectTextMerge.ts";
 
 // The rule: two edits of one text are combined when they change different lines with at least
 // one unchanged line between them. Lines that touch or overlap are a clash (`undefined`), and
@@ -172,4 +172,17 @@ test("a text of 300,000 lines combines an edit at its start with one at its end"
   );
   // A merge runs while the creator waits for a change to show.
   assert.ok(performance.now() - started < 5_000);
+});
+
+test("a change ends where the caret stands after it", () => {
+  for (const [before, after, caret] of [
+    ["look at tree", "look at the| tree"],
+    ["one\ntwo", "one\n|\ntwo"],
+    ["one\ntwo", "one\n  |\ntwo"],
+    ["one\n\ntwo", "one|\ntwo"],
+    ["one two", "one|"],
+    ["", "new|"],
+    ["same", "|same"],
+  ].map(([from, to]) => [from!, to!.replace("|", ""), to!.indexOf("|")] as const))
+    assert.equal(changeEnd(before, after), caret, JSON.stringify(after));
 });

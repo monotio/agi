@@ -564,7 +564,7 @@ test("background draft saving keeps Undo available @webkit-desktop", async ({ pa
   await workspaceSaved(page);
 });
 
-test("typing in Notes and LOGIC groups until focus leaves the editor @webkit-desktop", async ({
+test("typing in Notes and LOGIC starts a new Undo step after focus left the editor @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -576,7 +576,7 @@ test("typing in Notes and LOGIC groups until focus leaves the editor @webkit-des
   await page.getByTestId("workspace-undo").focus();
   await notes.focus();
   await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.type(" continued");
+  await page.keyboard.insertText(" continued");
   await expect(notes).toHaveValue("First thought continued");
   await page.getByTestId("workspace-undo").click();
   await workspaceSaved(page);

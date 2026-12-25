@@ -31,7 +31,7 @@ import {
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
 import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
-import { mergeText } from "./projectTextMerge.ts";
+import { changeEnd, mergeText } from "./projectTextMerge.ts";
 import { judgePartDraft, partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
 import { rebaseWorldDraft } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
@@ -713,6 +713,9 @@ interface TransferredPartDraftSnapshot {
 }
 /** Parts held as text that a line merge can combine: LOGIC, picture source and the Notes. */
 const TEXT_PART = /^(?:(?:logic|picture):\d+|notes)$/;
+/** A pause this long between two keys starts a new Undo step. A beginner looks for the next key. */
+const TYPING_PAUSE_MS = 1000;
+const lineCount = (text: string): number => text.split("\n").length;
 /** The game on one side of a change, with its parts. */
 interface GameStep {
   readonly documentId: string;
@@ -831,7 +834,8 @@ export function openProjectDrafts(input: {
   let refused = false;
   const past: DraftEdit[] = [];
   const future: DraftEdit[] = [];
-  let typing: string | undefined;
+  /** The Undo step that typing still adds to: its part, its line and the latest key. */
+  let typing: { key: string; line: number; at: number } | undefined;
   let creatorEditVersion = 0;
   let renumber: ActiveDraftRenumber | undefined;
   /** The part a number change put at the new number, which a later edit there stands on. */
@@ -1844,7 +1848,7 @@ export function openProjectDrafts(input: {
     }
     scheduleFlush();
   }
-  function record(changes: readonly ProjectChange[], groupTyping = false): void {
+  function record(changes: readonly ProjectChange[], typed = false): void {
     if (changes.length === 0) return;
     const recovery = projectedRecovery();
     const edits =
@@ -1872,18 +1876,28 @@ export function openProjectDrafts(input: {
         unseededLocalBefore.set(key, entry);
       return entry;
     });
-    const key = edits.length === 1 ? edits[0]!.key : undefined;
+    const { key, content } = edits[0]!;
+    let keystroke: typeof typing;
+    if (typed && edits.length === 1 && typeof content === "string") {
+      const old = String(before[0]!.content ?? "");
+      // Enter starts a step for its new line, 0 here: the words that follow it join.
+      const entered = lineCount(content) > lineCount(old);
+      const line = entered ? 0 : lineCount(content.slice(0, changeEnd(old, content)));
+      keystroke = { key, line, at: performance.now() };
+    }
     const merge =
-      groupTyping &&
-      key !== undefined &&
-      (key === "notes" || key.startsWith("logic:")) &&
-      typing === key &&
+      typing !== undefined &&
+      keystroke !== undefined &&
+      keystroke.key === typing.key &&
+      keystroke.line > 0 &&
+      (typing.line === 0 || keystroke.line === typing.line) &&
+      keystroke.at - typing.at < TYPING_PAUSE_MS &&
       future.length === 0;
     stage(edits, true);
     const after = edits.map(({ key }) => ({ key, content: drafts[key]!.content }));
     if (merge && past.length) Object.assign(past.at(-1)!, { after, version: creatorEditVersion });
     else past.push({ before, after, version: creatorEditVersion });
-    typing = groupTyping ? key : undefined;
+    typing = keystroke;
     future.length = 0;
     notify();
   }
@@ -2652,13 +2666,15 @@ export function openProjectDrafts(input: {
         observers.delete(observer);
       };
     },
+    /** Typed text. Keys that follow each other on one line of one part are one Undo step. */
     stage(changes: readonly ProjectChange[]) {
       record(changes, true);
     },
+    /** An edit that is one Undo step of its own. */
     stageTransaction(changes: readonly ProjectChange[]) {
       record(changes);
     },
-    /** Focus loss ends a typing group independently of rendering and save speed. */
+    /** End the Undo step that typing adds to, as when the text loses focus. */
     endTyping(): void {
       typing = undefined;
     },
