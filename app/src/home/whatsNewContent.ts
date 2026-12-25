@@ -52,7 +52,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
   {
     version: "1.3.6",
     tag: "v1.3.6",
-    date: "2026-12-25",
+    date: "2026-12-26",
     title: "Release 1.3.6",
     intro:
       "Version 1.3.6 keeps you building. The game keeps running while you change it, and fewer questions stand in the way.",

@@ -3,7 +3,7 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
-## [1.3.6] - 2026-12-25
+## [1.3.6] - 2026-12-26
 
 This release lets you build with fewer questions and fewer restarts. Undo takes
 back every step, also the ones the Agent made.
