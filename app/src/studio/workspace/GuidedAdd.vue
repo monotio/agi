@@ -215,6 +215,7 @@ function drawRoom(
   canvas.getContext("2d")!.putImageData(image, 0, 0);
   return canvas.toDataURL("image/png");
 }
+const roomPicture = computed(() => roomSurface(props.room));
 const roomImages = computed(() => {
   const images = { ...props.thumbnails };
   const rows = props.groups.find((group) => group.label === "ROOMS")?.entries ?? [];
@@ -680,6 +681,7 @@ function add(): void {
         :words
         :profile="PROFILES[profileId]"
         :reply="kind === 'response'"
+        :visual="roomPicture?.visual"
         :disabled="busy"
       />
       <template v-if="kind === 'place-ego'">

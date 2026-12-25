@@ -9,11 +9,14 @@ const {
   words,
   profile,
   reply = true,
+  visual = undefined,
   disabled = false,
 } = defineProps<{
   words: readonly (readonly [string, number])[];
   profile: AgiProfile;
   reply?: boolean;
+  /** The picture of the room that answers, shown behind the reply. */
+  visual?: Uint8Array | undefined;
   disabled?: boolean;
 }>();
 const command = defineModel<string>("command", { required: true });
@@ -129,7 +132,7 @@ const check = computed(() => {
         >Also answer {{ check.offer }}</UiButton
       >
     </div>
-    <AgiMessagePreview v-if="response" :text="response" :profile="profile" />
+    <AgiMessagePreview v-if="response" :text="response" :profile :visual />
   </template>
 </template>
 <style scoped>
