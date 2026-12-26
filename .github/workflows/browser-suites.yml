@@ -19,7 +19,8 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ${{ inputs.browser_image }}
-      options: --init --ipc=host
+      # A browser that crashes would hold every test while it writes its memory to disk.
+      options: --init --ipc=host --ulimit core=0
       # Match the runner dependency cache's compression without package installs.
       volumes:
         - /usr/bin/zstd:/usr/local/bin/zstd:ro
@@ -140,7 +141,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ${{ inputs.browser_image }}
-      options: --init --ipc=host
+      options: --init --ipc=host --ulimit core=0
       # Match the runner dependency cache's compression without package installs.
       volumes:
         - /usr/bin/zstd:/usr/local/bin/zstd:ro
