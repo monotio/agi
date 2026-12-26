@@ -69,10 +69,14 @@ export async function createWorkspacePage(
   const pause = (ms: number) => new Promise<void>((done) => browser.after(ms, done));
 
   async function open(projectId: ProjectId): Promise<OpenGame> {
+    const flush = async () => {
+      if (opened && !opened.state.staleTab) await opened.session.flush();
+    };
+    await flush();
     const stored = await modules.storage.loadAuthoredGameWithHistoryLifetime(projectId);
     if (!stored?.lifetime) throw new Error(`The game ${projectId} is gone.`);
     // As in `takeOver`: the open game may have changed since the first save.
-    if (opened && !opened.state.staleTab) await opened.session.flush();
+    await flush();
     if (!page.alive) throw new Error("This page is closed");
     opened?.close();
     const runToken = `run-${browser.random().toString(36).slice(2)}`;

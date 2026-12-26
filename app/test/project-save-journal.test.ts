@@ -2,6 +2,7 @@ import type * as ProjectSaveJournalModule from "../src/project/projectSaveJourna
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { waitUntil } from "./async.ts";
 import { testProjectId } from "./identity.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { newSavedGame, openSavedGame, storedGame } from "./savedGameSession.ts";
@@ -59,12 +60,14 @@ test("a change is saved at once when the browser has no room for its recovery co
   t.mock.method(cache, "setItem", noRoom);
   // Only what the next frame starts can run: the save that waits for a pause never comes.
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settled = () => ["saved", "failed"].includes(page.saveStatus().state);
   const change = async (content: string) => {
     await page.update([{ key: "notes", content }]);
     for (let frame = 0; frame < 20; frame++) {
       t.mock.timers.tick(1);
       await new Promise((resolve) => setImmediate(resolve));
     }
+    await waitUntil(settled, `the save of "${content}" never started`);
   };
   await change("Saved at once");
   assert.equal(page.saveStatus().state, "saved");

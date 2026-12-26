@@ -183,6 +183,6 @@ test("a change ends where the caret stands after it", () => {
     ["one two", "one|"],
     ["", "new|"],
     ["same", "|same"],
-  ].map(([from, to]) => [from!, to!.replace("|", ""), to!.indexOf("|")] as const))
+  ].map(([from, to]) => [from!, to!.replaceAll("|", ""), to!.indexOf("|")] as const))
     assert.equal(changeEnd(before, after), caret, JSON.stringify(after));
 });
