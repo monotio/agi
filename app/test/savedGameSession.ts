@@ -5,23 +5,15 @@ import { loadAuthoredGameWithHistoryLifetime } from "../src/project/gameStorage.
 import { prepareLocalProject } from "../src/project/localProject.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 /** The stand-in browser storage a saved game needs; returns its IndexedDB records. */
 export function installSavedGameStorage() {
   installWebLocksFixture();
-  const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      get length() {
-        return values.size;
-      },
-      key: (index: number) => [...values.keys()][index] ?? null,
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => void values.set(key, value),
-      removeItem: (key: string) => void values.delete(key),
-    },
+    value: memoryStorage(),
   });
   return installIndexedDbFixture();
 }

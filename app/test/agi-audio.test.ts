@@ -10,6 +10,7 @@ import type { AiSettingsApi } from "../src/settings/useAiSettings.ts";
 import type { ShellBridge } from "../src/shell/shellBridge.ts";
 import type { CachedGameMeta } from "../src/project/gameStorage.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -333,23 +334,9 @@ describe("synchronous gesture unlock and non-blocking cold boot", () => {
 
   it("triggers synchronous gesture unlock in onPlayLibraryGame and playCatalogGame before async awaits", async (t) => {
     const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-    const store = new Map<string, string>();
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          store.set(key, value);
-        },
-        removeItem: (key: string) => {
-          store.delete(key);
-        },
-        clear: () => store.clear(),
-        key: (index: number) => [...store.keys()][index] ?? null,
-        get length() {
-          return store.size;
-        },
-      },
+      value: memoryStorage(),
     });
     t.after(() => {
       if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage);

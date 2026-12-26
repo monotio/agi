@@ -14,6 +14,7 @@ import { installedProgressTarget } from "../src/project/progressTarget.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import type { EngineState } from "../src/engine/useEngineTypes.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 /**
  * Start over seals the running session's timeline before its worker is
@@ -25,7 +26,6 @@ const KEY = "adventure";
 const config = { provider: "stub" as const, apiKey: "", model: "offline-stub" };
 
 function installLocalStorage(t: TestContext): void {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -33,11 +33,7 @@ function installLocalStorage(t: TestContext): void {
   });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => void values.set(key, value),
-      removeItem: (key: string) => void values.delete(key),
-    },
+    value: memoryStorage(),
   });
 }
 
