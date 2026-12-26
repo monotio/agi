@@ -2155,8 +2155,8 @@ export function openProjectDrafts(input: {
       }
       for (const [version, was] of left)
         left.set(version, { ...was, drafts: was.drafts.filter(waits) });
-      // A Discard can be undone after a later Update too, so it stays with the steps before it.
-      const kept = explicitDiscard || move ? -1 : lastDiscard();
+      // A Discard can be undone after a later Update or number change too, so it stays with the steps before it.
+      const kept = explicitDiscard ? -1 : lastDiscard();
       for (const history of asStep ? [] : [past, future]) {
         const remaining = history.flatMap((edit, index) => {
           if (edit.version > expectedEditVersion || (history === past && index <= kept))
@@ -2165,13 +2165,15 @@ export function openProjectDrafts(input: {
           return before.length || after.length ? [{ ...edit, before, after }] : [];
         });
         if (move !== undefined) {
+          // Steps through the last Discard belong to the version before the number change.
+          const afterDiscard = history === past ? remaining.slice(kept + 1) : remaining;
           const beforeMove =
             !recovering && history === past
-              ? remaining.flatMap((edit) => edit.before).find((entry) => entry.key === move.from)
+              ? afterDiscard.flatMap((edit) => edit.before).find((entry) => entry.key === move.from)
               : undefined;
           const committed = beforeMove === undefined ? undefined : input.read(move.to);
           if (committed !== undefined) Object.assign(beforeMove!, { content: committed });
-          for (const edit of remaining) {
+          for (const edit of afterDiscard) {
             for (const entry of [...edit.before, ...edit.after])
               if (entry.key === move.from) Object.assign(entry, { key: move.to });
           }
