@@ -39,7 +39,7 @@ export function finalReply(log, preset = "sol-high") {
         reply = event.item.text;
     } else if (/^(?:opus|fable)-/u.test(preset)) {
       if (event.type === "result") reply = event.result;
-    } else if (/^(?:carbon|neon|hydrogen|agy)-/u.test(preset)) {
+    } else if (/^(?:carbon|neon|helium|agy)-/u.test(preset)) {
       if (typeof event.conversation_id === "string") reply = event.response;
     } else if (preset.startsWith("kimi-") && event.type === "agent_end") {
       reply = Array.isArray(event.messages)

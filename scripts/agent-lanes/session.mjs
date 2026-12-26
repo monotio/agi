@@ -20,7 +20,7 @@ export function sessionId(preset, line) {
   let id;
   if (/^(?:sol|astra)-/u.test(preset) && event.type === "thread.started") id = event.thread_id;
   else if (/^(?:opus|fable)-/u.test(preset) && event.type === "result") id = event.session_id;
-  else if (/^(?:carbon-|neon-|hydrogen-|agy-)/u.test(preset)) id = event.conversation_id;
+  else if (/^(?:carbon-|neon-|helium-|agy-)/u.test(preset)) id = event.conversation_id;
   else if (preset.startsWith("kimi-") && event.type === "session") id = event.id;
   return typeof id === "string" && /^[a-zA-Z0-9-]+$/u.test(id) ? id : undefined;
 }

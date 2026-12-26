@@ -5,7 +5,7 @@
 set -eu
 umask 077
 
-presets='sol-low sol-medium sol-high sol-xhigh sol-max astra-high astra-xhigh astra-max carbon-low carbon-medium carbon-high neon-low neon-medium neon-high neon-xhigh hydrogen-low hydrogen-medium hydrogen-high hydrogen-xhigh opus-low opus-medium opus-high opus-xhigh opus-max fable-low fable-medium fable-high fable-xhigh fable-max agy-opus-low agy-opus-medium agy-opus-high agy-sonnet-high swe21-high swe21-xhigh swe21-max kimi-high kimi-max'
+presets='sol-low sol-medium sol-high sol-xhigh sol-max astra-high astra-xhigh astra-max carbon-low carbon-medium carbon-high neon-low neon-medium neon-high neon-xhigh helium-low helium-medium helium-high helium-xhigh opus-low opus-medium opus-high opus-xhigh opus-max fable-low fable-medium fable-high fable-xhigh fable-max agy-opus-low agy-opus-medium agy-opus-high agy-sonnet-high swe21-high swe21-xhigh swe21-max kimi-high kimi-max'
 usage="Usage: npm run lane:run -- [--wait] [--rerun] [--read-only | --restricted] <name> <preset> <brief.md> [worktree]
   Presets: $presets
   <brief.md> must be a readable file under <primary>/.local/ (AGI_LANE_NOTES_DIR overrides the notes root, default <primary>/.local/agent-lanes).
@@ -255,13 +255,17 @@ case "$preset" in
     set -- "$@" "$prompt"
     ;;
   opus-* | fable-*)
-    set -- claude --print "$prompt" --model "${preset%%-*}" --effort "${preset#*-}" \
+    # Full ids: an update of the CLI must not change which model a preset starts.
+    model=claude-opus-5-6
+    [ "${preset%%-*}" != fable ] || model=claude-fable-5-2
+    set -- claude --print "$prompt" --model "$model" --effort "${preset#*-}" \
       --output-format json --dangerously-skip-permissions --strict-mcp-config \
       --add-dir "$local_dir" --add-dir "$worktree"
     ;;
-  carbon-* | neon-* | hydrogen-* | agy-opus-* | agy-sonnet-high)
+  carbon-* | neon-* | helium-* | agy-opus-* | agy-sonnet-high)
     case "$preset" in
-      carbon-* | neon-* | hydrogen-*) model="gemini-4-${preset%%-*}-${preset#*-}" ;;
+      carbon-* | neon-*) model="gemini-4-$preset" ;;
+      helium-*) model="gemini-$preset" ;;
       agy-opus-high) model=claude-opus-5-5-high ;;
       agy-opus-medium) model=claude-opus-5-5-medium ;;
       agy-opus-low) model=claude-opus-5-5-low ;;
@@ -296,7 +300,7 @@ if [ "$reply" -eq 1 ]; then
       shift 3
       set -- claude --print "$prompt" --resume "$session" "$@"
       ;;
-    carbon-* | neon-* | hydrogen-* | agy-*)
+    carbon-* | neon-* | helium-* | agy-*)
       shift 3
       set -- agy -p "$prompt" --conversation "$session" "$@"
       ;;
