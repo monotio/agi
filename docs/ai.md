@@ -88,9 +88,8 @@ The same conversation follows you between Play and Create.
   change resources together.
 - An empty chat offers three requests to try. Choose one to put it in the message box, and change it
   before you send it if you like.
-- Ask a question while the agent works. Its answer appears with the proposed changes and
-  stays in the chat after Apply or Reject. If the answer is unavailable, you can still
-  review the changes.
+- Ask a question while the agent works. Its answer appears with the changes and stays in the chat.
+  If the answer is unavailable, the changes wait for your review.
 - For a VIEW, choose a loop and play both versions together. Pause to step through the
   cels or pick one pose on each side and overlay them. Both versions use the same scale,
   left edge and baseline, so a jump between poses stays visible.

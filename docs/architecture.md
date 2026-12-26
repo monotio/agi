@@ -658,7 +658,7 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   `app/src/engine/useGameLifecycle.ts`, `takeOver`.
 - **Starting the open game again while the Agent changes it asks for a reload.** A creator can meet
   it with **Start over** in the moment a room is finished. The change is saved, but the game started
-  just before it, so Create says that the game changed in another tab, and **Reload game** brings the
+  just before it, so Create says that the game changed in another tab, and **Reload** brings the
   change. The same place.
 - **Undo start over refuses after the Agent, Undo or Restore broke how a room starts.** A creator can
   meet it. The timeline then ends inside the room entry that stopped the game, and a moment before it

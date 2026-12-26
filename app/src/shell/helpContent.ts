@@ -371,7 +371,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "add",
         title: "Add a game",
         body: [
-          "Add game takes a ZIP or a folder of AGI files. The files stay in your browser. The app recognizes Sierra's PC, Amiga and Apple IIgs releases and picks the matching interpreter; for anything else, it asks.",
+          "Add game takes a ZIP, a folder of AGI files or disk images. The files stay in your browser. The app recognizes Sierra's PC, Amiga and Apple IIgs releases and picks the matching interpreter. Any other game plays under the interpreter that fits its files best.",
           "Explore over a hundred free AGI games made by fans through the two archives linked in your library.",
         ],
         links: [

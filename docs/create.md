@@ -37,15 +37,16 @@ beside it.
 
 - Open a PICTURE, LOGIC or VIEW to edit it beside the game. The parts list then stands under the
   game.
-- **Stacked** puts the editor below the game. A narrow window starts that way, and so does a tablet
-  held upright.
+- **Side by side** puts the editor beside the game or below it. A narrow window starts with the editor
+  below, and so does a tablet held upright.
 - A phone switches between **Edit** and **Game**, and shows the parts list while no part is open.
   Parts, Undo, Redo and the Agent are at the bottom of the screen, and **Keyboard shortcuts** is in
   the editor's ⋯ menu.
 - **Focus**, on a tablet or computer, gives an editor the whole workspace while the game keeps
   running. Toggle it again, or press Escape twice, to return. A PICTURE opens the way you last chose
   for one, until you close the game.
-- **Play** enters the room using its selected Launch. An unused PICTURE opens with **Make it a room**.
+- The button with the room's name, in the top bar, enters the room using its selected Launch. An unused
+  PICTURE opens with **Make it a room**.
 - **Game state** in the parts list names the game's flags and variables, with Rename.
 - **Explainers** sit beside resource headings and editor terms. Hover, focus or click the ⓘ for
   its help line; editor explainers link to their Help topic.
@@ -203,8 +204,8 @@ keeps mirrored loops together; editing one gives it its own cels.
    exact numbers.
 2. Drag the prepared cel thumbnails into order and choose the destination loop. One **Size** control
    sets the height and keeps the figure's proportions.
-3. Try the animation on the running hero, then **Add cels** adds the frames and the image in one
-   History step.
+3. Try the animation with **Preview on hero**. **Add cels** then adds the frames and the image in one
+   step that Undo takes back.
 
 **Find cels again** keeps the boxes you have edited and finds the other figures. Delete a box to
 have its figure found again.
@@ -245,7 +246,7 @@ SOUND opens beside the game.
 - **Details** exposes native ticks, divisors and attenuation. Musical views keep exact native values
   until you edit them.
 
-Edits save to History and play the next time the game uses the sound.
+After **Update**, your edits play the next time the game uses the sound.
 
 ### WORDS and OBJECTS
 

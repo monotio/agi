@@ -615,7 +615,7 @@ export const VOCABULARY = {
   approve: {
     id: "approve",
     label: "Apply",
-    help: "Apply puts the selected changes in the game. Reject leaves your game as it was.",
+    help: "Apply puts the changes in the game. Reject leaves your game as it was.",
     technical: "",
   },
   playCreate: {
@@ -652,7 +652,7 @@ export const VOCABULARY = {
   reject: {
     id: "reject",
     label: "Reject",
-    help: "Apply puts the selected changes in the game. Reject leaves your game as it was.",
+    help: "Apply puts the changes in the game. Reject leaves your game as it was.",
     technical: "",
   },
   breakpoint: {
