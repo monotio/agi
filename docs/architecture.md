@@ -709,6 +709,9 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **A very early tap on Parts can be lost on a phone.** A creator can meet it who chooses **Edit** on a
   game's card and taps **Parts** before the game's own part is open: that part then covers the list.
   A second tap shows it. `app/src/studio/workspace/CreateWorkspace.vue`, the watch on `selected`.
+- **A picked colour can also reach a part of the picture beside the one that was clicked.** A creator can
+  meet it where a later line cuts a filled area in two: a picture holds one colour for each drawing
+  command, so both halves take it. One Undo takes it back. `src/studio/pictureQuery.ts`, `patchLines`.
 - **Undo can put the cursor at the other of two equal lines.** A creator can meet it after deleting one of
   them: the text alone does not tell which one went. The text itself is right.
   `app/src/project/projectTextMerge.ts`, `changeEnd`.

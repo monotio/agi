@@ -15,8 +15,8 @@ import {
 import { expect, reviewShot, test } from "./test.ts";
 
 /**
- * Room 1 is there; "east" leads to room 3, which nobody has made. "run" leads there too, a
- * moment later.
+ * Room 1 is there; "east" leads to room 3, which nobody has made. "run" leads there too, 120
+ * cycles later.
  */
 async function addUnfinishedGame(page: Page): Promise<void> {
   const game = createContainer();
@@ -34,7 +34,7 @@ async function addUnfinishedGame(page: Page): Promise<void> {
        }
        if (said("east")) { new.room(3); }
        if (said("run")) { set(f200); display(6,2,"Running."); }
-       if (isset(f200)) { increment(v200); if (greatern(v200,30)) { new.room(3); } }
+       if (isset(f200)) { increment(v200); if (greatern(v200,120)) { new.room(3); } }
        return;`,
     ],
   ] as const)
@@ -125,13 +125,26 @@ test("Start over leaves an unbuilt room that the last save leads back to @phone"
   await addUnfinishedGame(page);
   await savedGameCard(page, "unfinished").getByTestId("btn-resume-cached").click();
   await waitForRoom(page, 1);
+  // Switching to another app saves the hero on the way out. The page does it in the frame that
+  // shows the run: a poll from outside can come after the hero has left.
+  const saved = page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const look = () => {
+          if (!window.__AGI_TEXT__?.rows.join("\n").includes("Running."))
+            return requestAnimationFrame(look);
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: "hidden",
+          });
+          document.dispatchEvent(new Event("visibilitychange"));
+          done();
+        };
+        look();
+      }),
+  );
   await say(page, "run");
-  await expect.poll(async () => (await textHook(page)).rows.join("\n")).toContain("Running.");
-  // Switching to another app saves the hero on the way out.
-  await page.evaluate(() => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
+  await saved;
   const note = page.getByTestId("unbuilt-room-note");
   await expect(note).toBeVisible();
   await note.getByRole("button", { name: "Go back", exact: true }).click();
@@ -143,7 +156,8 @@ test("Start over leaves an unbuilt room that the last save leads back to @phone"
   await note.getByRole("button", { name: "Start over", exact: true }).click();
   await expect(note).toBeHidden();
   await waitForRoom(page, 1);
-  await waitForCycles(page, 40);
+  // Longer than the run, which would have led out again.
+  await waitForCycles(page, 130);
   await expect(note).toBeHidden();
   expect((await textHook(page)).rows.join("\n")).not.toContain("Running.");
 });
