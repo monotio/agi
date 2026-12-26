@@ -121,11 +121,40 @@ function apartFromCreator(
   room: AllocationContext,
   changes: readonly ProjectChange[],
   atDoor: boolean,
+  pending: readonly ProjectChange[],
 ): readonly ProjectChange[] {
   const [base, current] = [numbersOf(was, room.profile), numbersOf(now, room.profile)];
+  const draftBindings: Record<string, { readonly kind: string; readonly num: number }> = {};
+  for (const { key, content } of pending) {
+    if (key !== "bindings" || typeof content !== "string") continue;
+    try {
+      Object.assign(draftBindings, readBindingsDocument(content));
+    } catch {
+      /* Damaged bindings JSON keeps accepted bindings until repaired. */
+    }
+  }
+  const allBindings = { ...current.bindings, ...draftBindings };
+  const draft = { flag: new Set<number>(), variable: new Set<number>() };
+  const indirect = { flag: false, variable: false };
+  for (const { key, content } of pending) {
+    if (typeof content !== "string") continue;
+    if (key.startsWith("logic:")) {
+      const use = sourceStateUse(content, allBindings, room.profile);
+      use.flags.forEach((id) => draft.flag.add(id));
+      use.vars.forEach((id) => draft.variable.add(id));
+      indirect.flag ||= use.indirectFlag;
+      indirect.variable ||= use.indirectVar;
+    } else if (key.startsWith("view:") || key === "inventory") {
+      for (const match of content.matchAll(/%[vo]0*(\d{1,3})/g)) draft.variable.add(Number(match[1]));
+    }
+  }
   // No LOGIC shows the numbers in tests and Launches, which stay as they are. A few too many is fine.
   const listed = ["tests", "world"]
-    .flatMap((key) => [now.read(key)?.content, changes.find((it) => it.key === key)?.content])
+    .flatMap((key) => [
+      now.read(key)?.content,
+      changes.find((it) => it.key === key)?.content,
+      ...pending.filter((it) => it.key === key).map((it) => it.content),
+    ])
     .flatMap((text) =>
       [...String(text).matchAll(/"(?:id"\s*:\s*)?(\d+)/g)].map((it) => Number(it[1])),
     );
@@ -141,7 +170,11 @@ function apartFromCreator(
       state
         ? occupiedIds(side, kind, undefined, () => {})
         : new Set(Object.values(side.bindings).flatMap((b) => (b.kind === kind ? b.num : [])));
-    const mine = used(current);
+    const mine = new Set([
+      ...used(current),
+      ...Object.values(draftBindings).flatMap((b) => (b.kind === kind ? b.num : [])),
+      ...(state ? draft[kind] : []),
+    ]);
     const theirs = used(room);
     // The interpreter owns the lowest flags and variables, for every room.
     const shared = [...theirs].filter((num) => mine.has(num) && !(state && num < 32));
@@ -150,13 +183,13 @@ function apartFromCreator(
       if (before.has(num)) continue;
       const own = Object.entries(names).filter(
         ([name, { kind: is, num: at }]) =>
-          is === kind && at === num && !(name in base.bindings) && !(name in current.bindings),
+          is === kind && at === num && !(name in base.bindings) && !(name in allBindings),
       );
       const free =
         state && !atDoor && own.length
           ? freeStateId({ ...current, bindings: names }, kind, {
-              named: new Set([...theirs, ...listed]),
-              byNumber: false,
+              named: new Set([...theirs, ...listed, ...mine]),
+              byNumber: indirect[kind],
             })
           : undefined;
       for (const [, binding] of own) binding.num = free ?? num;
@@ -232,15 +265,18 @@ export async function submitAgentState(input: {
       throw new Error(
         "The project changed while the agent worked. Retry the task with its current documents.",
       );
-    const offered = moved
-      ? apartFromCreator(
-          base,
-          current,
-          { container, profile, dictionary: sources.words, bindings: authoring.bindings },
-          besideCreator(base, current, changes),
-          room!.atDoor,
-        )
-      : changes;
+    const pending = room ? (session.pendingDrafts?.() ?? []) : [];
+    const offered =
+      room && (moved || pending.length > 0)
+        ? apartFromCreator(
+            base,
+            current,
+            { container, profile, dictionary: sources.words, bindings: authoring.bindings },
+            moved ? besideCreator(base, current, changes) : changes,
+            room.atDoor,
+            pending,
+          )
+        : changes;
     const merged = mergeAgentTestChanges(base.documents(), current.documents(), offered, profile);
     if (!merged.length) return;
     // The game at the door goes on with the bytes it has, so the project must still have them too.
@@ -251,7 +287,7 @@ export async function submitAgentState(input: {
       throw new Error(
         "You changed the game while it waited for this room. Undo or Redo that change and Retry, or discard.",
       );
-    if (moved)
+    if (moved || offered !== changes)
       workspaceOf(current, input.profileId, session.allowMissingRooms).propose(input.label, merged);
     const requireCreatorReview = () => {
       const latest = session.model.capture();

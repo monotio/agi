@@ -380,6 +380,64 @@ for (const [why, source, atDoor] of [
     }
   });
 
+test("a finished room avoids flags used in unsaved edits, with or without an Update", async () => {
+  // With an Update on f32 and an unsaved edit on f33 and a pending binding on f34.
+  const f = finishedRoom("room-pending-flag-after-update");
+  try {
+    await f.session.ready;
+    await f.session.drafts().ready;
+    f.tool("reserve_name", reserve("hall_seen", "flag", 32));
+    f.tool("write_logic", { room: 2, source: "set(hall_seen);\n" + enter("The hall.") });
+    await f.creator({ key: "logic:9", content: "set(f32);\nreturn;\n" });
+    f.session.drafts().stageTransaction([
+      { key: "logic:9", content: "set(f32);\nset(f33);\nreturn;\n" },
+      { key: "bindings", content: bindings({ lamp_lit: ["flag", 34] }) },
+    ]);
+    assert.equal((await f.land())?.status, "committed");
+    const { num } = (JSON.parse(String(f.read("bindings"))) as Record<string, { num: number }>)[
+      "hall_seen"
+    ]!;
+    assert.ok(num >= 32 && ![32, 33, 34].includes(num), `expected flag off 32/33/34, got ${num}`);
+    assert.match(f.running(2), new RegExp(`\\bf${num}\\b`));
+  } finally {
+    f.session.dispose();
+  }
+
+  // Without an Update at all: accepted game unchanged, unsaved LOGIC uses f32.
+  const unupdated = finishedRoom("room-pending-flag-without-update");
+  try {
+    await unupdated.session.ready;
+    await unupdated.session.drafts().ready;
+    unupdated.tool("reserve_name", reserve("hall_seen", "flag", 32));
+    unupdated.tool("write_logic", { room: 2, source: "set(hall_seen);\n" + enter("The hall.") });
+    unupdated.session
+      .drafts()
+      .stageTransaction([{ key: "logic:9", content: "set(f32);\nreturn;\n" }]);
+    assert.equal((await unupdated.land())?.status, "committed");
+    const { num } = (
+      JSON.parse(String(unupdated.read("bindings"))) as Record<string, { num: number }>
+    )["hall_seen"]!;
+    assert.ok(num >= 32 && num !== 32, `expected flag off 32, got ${num}`);
+    assert.match(unupdated.running(2), new RegExp(`\\bf${num}\\b`));
+  } finally {
+    unupdated.session.dispose();
+  }
+
+  // Without an Update, a room that uses f32 directly waits instead of colliding.
+  const direct = finishedRoom("room-pending-flag-direct-waits");
+  try {
+    await direct.session.ready;
+    await direct.session.drafts().ready;
+    direct.tool("write_logic", { room: 2, source: "set(f32);\n" + enter("The hall.") });
+    direct.session
+      .drafts()
+      .stageTransaction([{ key: "logic:9", content: "set(f32);\nreturn;\n" }]);
+    await assert.rejects(direct.land(), bothUse("flag 32"));
+  } finally {
+    direct.session.dispose();
+  }
+});
+
 /** A test as the game stores it. */
 const expects = (name: string, field: string, id: number, value: unknown) => {
   const test = { ...entry(name), expect: { [field]: [{ id, value }] } };

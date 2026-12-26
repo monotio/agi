@@ -399,6 +399,10 @@ function createSession(
     draftClashes(changes: readonly ProjectChange[]): readonly string[] {
       return partDrafts?.store.clashes(changes) ?? [];
     },
+    /** Unsaved edits this page holds, shown and waiting alike, without opening unopened drafts. */
+    pendingDrafts(): readonly ProjectChange[] {
+      return partDrafts ? [...partDrafts.store.changes(), ...partDrafts.store.waiting()] : [];
+    },
     /**
      * Stores the unsaved edits this page holds and answers whether all of them are stored.
      * A page that opened none holds none.
