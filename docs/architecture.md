@@ -621,8 +621,8 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   one from a version with a mistake. `src/authoring/projectEdit.ts`, `readExistingDamage`.
 - **A form can take a flag or variable that an imported game reaches by number.** Nobody is known to
   have met it. Most original games set some flags by a number in a variable, so none is provably
-  free, and the Add forms take the highest that no LOGIC names. One Undo takes it back. The Agent's
-  tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
+  free, and the Add forms take the highest that no LOGIC names, as does a finished AI room whose flag
+  has to move. One Undo takes it back. The Agent's tools refuse instead. `src/authoring/resourceAllocation.ts`, `freeStateId`.
 - **`+` beside PICTURES, VIEWS or SOUNDS can take the number of a damaged part.** Nobody is known to
   have met it. An imported game can list a part whose file is missing, and `+` takes the lowest number
   that shows no part. One Undo takes it back, and the forms avoid such numbers.
@@ -669,10 +669,11 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   says so; undoing the Launch and **Retry** lets the room in. In an imported game whose tests were
   never edited, a moved flag can also meet the number that such a test checks.
   `app/src/agent/projectTurn.ts`, `apartFromCreator`.
-- **A Project file downloaded in Create after an Update holds the place of the visit.** A creator meets
-  it: the player's own moment fits only the files it was made with, and Play puts it on the new files
-  as it starts. **Play**, then **Download**, puts it in the file. Doing the same for a download means
-  splitting the code that Play returns with. `app/src/worker/resumePoint.ts`, `recoverySnapshot`.
+- **A Project file downloaded in Create holds the place of the visit.** A creator meets it when they
+  look around in Create and download there: the file starts in the room they look at. Their own place
+  in the browser stays, and **Play**, then **Download**, puts it in the file. After an Update their
+  own moment has to be carried onto the new files first, as Play does. `app/src/worker/dispatch.ts`,
+  `historyRecover`.
 - **A timeline can refuse a moment made after a playing sound got shorter.** A creator can meet it: they
   shorten a SOUND with an Update while the game plays it. The game plays the old notes to their end, and
   a pause in that time cannot be resumed from the timeline. Other moments can. `src/runtime/engine.ts`,
@@ -693,6 +694,13 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **A room asked for on the World map can go to the next game.** Nobody is known to have met it: the
   Agent's code is still loading, and another game is opened before it has loaded.
   `app/src/engine/useEngine.ts`, `buildRoomFromMap`.
+- **An edit of two parts made while Undo runs can lose one of them.** Nobody is known to have met it,
+  and a hand is hardly quick enough: after **Discard changes** and an Agent change, a door is moved in
+  the picture before **Undo this** has ended. Its LOGIC waits for a choice, and the next Undo puts the
+  discarded picture over the new one. `app/src/project/projectPartDrafts.ts`, `rebase`.
+- **A half-typed name of a Launch is stored when the page goes to the back.** A creator can meet it on a
+  phone. The page may never come back, so its field stores what it holds, and the cursor stays for
+  the rest of the name. `app/src/App.vue`, `commitTypedText`.
 - **Undo rewind can leave a stopped game's last moment behind.** Nobody is known to have met it: the
   browser fails to read the timeline without saying why. The project and saved games stay.
   `app/src/history/useHistoryView.ts`.
