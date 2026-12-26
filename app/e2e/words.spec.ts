@@ -55,7 +55,7 @@ test("Words sentence, local playtest miss and Same as at 1440 @webkit-desktop", 
     .fill("Words proof");
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
-  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  await waitForRoom(page, 1);
   if ((await textHook(page)).modal) {
     await page.getByTestId("input-line").focus();
     await page.keyboard.press("Enter");

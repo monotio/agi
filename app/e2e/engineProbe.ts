@@ -213,19 +213,20 @@ export async function waitForCycles(page: Page, n: number, timeout = 15_000): Pr
 export const FIRST_LOAD_BUDGET_MS = DEADLINES.project;
 
 /**
- * Wait until the engine reports `room`. `coldBoot` spends the first-load
- * budget on a wait that covers a fresh boot; a warm room change keeps the
- * default poll budget.
+ * Wait until the engine reports `room`. A wait that covers a fresh boot spends the
+ * first-load budget: the game has no room yet, or `coldBoot` says that another game
+ * takes its place. A warm room change keeps the default poll budget.
  */
 export async function waitForRoom(
   page: Page,
   room: number,
   options?: { coldBoot?: boolean },
 ): Promise<void> {
+  const coldBoot = options?.coldBoot === true || !(await textHook(page)).room;
   await expect
     .poll(
       async () => (await textHook(page)).room,
-      options?.coldBoot === true ? { timeout: FIRST_LOAD_BUDGET_MS } : {},
+      coldBoot ? { timeout: FIRST_LOAD_BUDGET_MS } : {},
     )
     .toBe(room);
 }
