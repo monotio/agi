@@ -177,7 +177,7 @@ test("a unit suite gets its arguments as they were written", async () => {
     const scripts = { test: "node show.mjs --test files" };
     writeFileSync(join(folder, "package.json"), JSON.stringify({ scripts }));
     writeFileSync(join(folder, "show.mjs"), "console.log(JSON.stringify(process.argv.slice(2)));");
-    const { CI: _ci, AGI_TURN: _turn, ...env } = process.env;
+    const { CI: _ci, AGI_TURN: _turn, AGI_WORKERS: _workers, ...env } = process.env;
     const pattern = ["--test-name-pattern", "the door | it's a $KEY", "run", ""];
     const child = spawn(
       process.execPath,
@@ -205,7 +205,7 @@ test("a unit suite gets its arguments as they were written", async () => {
 
 test("a killed command leaves the queue, and the next one runs", async () => {
   const folder = mkdtempSync(join(tmpdir(), "agi-turns-"));
-  const { CI: _ci, AGI_TURN: _turn, ...env } = process.env;
+  const { CI: _ci, AGI_TURN: _turn, AGI_WORKERS: _workers, ...env } = process.env;
   let turns = folder;
   const started: ReturnType<typeof spawn>[] = [];
   const turn = (...words: string[]) => {
