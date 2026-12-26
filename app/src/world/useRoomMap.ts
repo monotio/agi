@@ -53,7 +53,13 @@ import type { BootedGame, Frame } from "../project/gameTypes.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import type { EngineState, TextHook } from "../engine/useEngineTypes.ts";
-import { emptyMapSidecar, readMapSidecar, writeMapSidecar } from "./roomMapStore.ts";
+import {
+  emptyMapSidecar,
+  mapArchiveData,
+  mapKey,
+  readMapSidecar,
+  writeMapSidecar,
+} from "./roomMapStore.ts";
 
 import type { RoomTransitionNotice } from "../worker/workerProtocol.ts";
 
@@ -667,6 +673,9 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   let unsavedRetries = 0;
   let unsavedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Exact text at `mapKey(loadedKey)` after this tab's last load or write;
+   * `flushLoaded` skips writing when storage changed underneath. */
+  let storedRaw: string | null | undefined;
 
   /**
    * The physical map target a booted game resolves to: an installed instance
@@ -677,6 +686,15 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     return game ? resolveProgressTarget(game) : null;
   }
 
+  function writeLoaded(): boolean {
+    const sidecar = exportSidecar();
+    if (!writeMapSidecar(storage!, loadedKey, sidecar)) return false;
+    storedRaw = mapArchiveData(sidecar);
+    unsaved.value = false;
+    unsavedRetries = 0;
+    return true;
+  }
+
   function persist(): void {
     // A removed or unbound project stores nothing; its map lives on in memory only.
     if (!loadedKey || !storage || loadedGame?.removed) return;
@@ -684,11 +702,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     // the target this map was loaded for — after a swap the handoff flush owns
     // the old address and nothing follows the incoming game under it.
     if (mapTarget(deps.getBootedGame())?.locator !== loadedKey) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-      return;
-    }
+    if (writeLoaded()) return;
     unsaved.value = true;
     scheduleSaveRetry();
   }
@@ -700,19 +714,18 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   function flushLoaded(): void {
     if (!loadedKey || !storage || loadedGame?.removed) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
+    try {
+      if (storage.getItem(mapKey(loadedKey)) !== storedRaw) return;
+    } catch {
+      return;
     }
+    writeLoaded();
   }
 
   function retrySave(): void {
     if (!loadedKey || !storage || loadedGame?.removed) return;
     if (mapTarget(deps.getBootedGame())?.locator !== loadedKey) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-    }
+    writeLoaded();
   }
 
   function scheduleSaveRetry(): void {
@@ -758,6 +771,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     }
     drainJournal();
     if (loadedKey) flushLoaded();
+    if (loadedGame !== null) planWriteTicket++;
     loadedKey = key;
     loadedGame = game;
     resetMapMemory();
@@ -795,6 +809,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       clearTimeout(unsavedTimer);
       unsavedTimer = undefined;
     }
+    storedRaw = undefined;
     storageError.value = "";
   }
 
@@ -802,6 +817,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   function loadStoredSidecar(key: ProgressTarget): void {
     if (!storage) return;
     try {
+      const raw = storage.getItem(mapKey(key.locator));
       const stored = readMapSidecar(storage, key);
       journal.push(...stored.journal);
       for (const [num, count] of Object.entries(stored.discovered.rooms))
@@ -816,6 +832,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       Object.assign(layout, stored.layout);
       Object.assign(notes, stored.notes);
       Object.assign(edgeNotes, stored.edgeNotes);
+      storedRaw = raw;
     } catch (error) {
       storageError.value = error instanceof Error ? error.message : String(error);
     }
@@ -832,6 +849,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   function unload(): void {
     drainJournal();
     if (loadedKey) flushLoaded();
+    if (loadedGame !== null) planWriteTicket++;
     loadedKey = "";
     loadedGame = null;
     state.roomJournal.splice(0, state.roomJournal.length);

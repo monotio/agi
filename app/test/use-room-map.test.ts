@@ -1269,3 +1269,142 @@ test("editing an exported map cannot change the live journal or layout", async (
   assert.equal(live.layout["2"]!.x, 100);
   assert.equal(live.discovered.edges[0]!.count, 1);
 });
+
+test("handOver does not overwrite notes, layout or edge notes written by another tab", async () => {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  };
+  const [older, newer] = [makeHarness(storage), makeHarness(storage)];
+  await older.boot();
+  older.map.setNote(1, "Old gate");
+
+  // The older tab slept past the handoff wait; the newer tab opens and writes.
+  await newer.boot();
+  newer.map.setNote(1, "New locked gate");
+  newer.map.setNote(2, "Cellar stairs");
+  newer.map.setEdgeNote(1, 2, "east", "Watch for the guard");
+  newer.map.moveNode(2, 300, 400);
+
+  older.map.handOver();
+
+  const fresh = makeHarness(storage);
+  await fresh.boot();
+  assert.equal(fresh.map.noteFor(1), "New locked gate");
+  assert.equal(fresh.map.noteFor(2), "Cellar stairs");
+  assert.equal(fresh.map.edgeNoteFor(1, 2, "east"), "Watch for the guard");
+  assert.deepEqual(fresh.map.positionFor(2), { x: 300, y: 400 });
+});
+
+test("unload does not overwrite notes, layout or edge notes written by another tab", async () => {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  };
+  const [older, newer] = [makeHarness(storage), makeHarness(storage)];
+  await older.boot();
+  older.map.setNote(1, "Old gate");
+
+  await newer.boot();
+  newer.map.setNote(1, "New locked gate");
+  newer.map.setNote(2, "Cellar stairs");
+  newer.map.setEdgeNote(1, 2, "east", "Watch for the guard");
+  newer.map.moveNode(2, 300, 400);
+
+  older.state.phase = "idle";
+  await nextTick();
+
+  const fresh = makeHarness(storage);
+  await fresh.boot();
+  assert.equal(fresh.map.noteFor(1), "New locked gate");
+  assert.equal(fresh.map.noteFor(2), "Cellar stairs");
+  assert.equal(fresh.map.edgeNoteFor(1, 2, "east"), "Watch for the guard");
+  assert.deepEqual(fresh.map.positionFor(2), { x: 300, y: 400 });
+});
+
+test("a tab that is alone still stores its last visit when it gives the game up", async () => {
+  const stored = new Map<string, string>();
+  let writesAllowed = true;
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (!writesAllowed) throw new DOMException("quota", "QuotaExceededError");
+      stored.set(key, value);
+    },
+  };
+  const tab = makeHarness(storage);
+  await tab.boot();
+  tab.notice({ to: 1, cause: "boot", cycle: 1 });
+  await nextTick();
+  // A visit whose write failed earlier still lands when handOver flushes.
+  writesAllowed = false;
+  tab.notice({ to: 2, from: 1, cause: "edge", edge: "right", cycle: 2 });
+  await nextTick();
+  assert.equal(tab.map.unsaved.value, true);
+  writesAllowed = true;
+  tab.map.handOver();
+  tab.state.phase = "idle";
+  await nextTick();
+
+  const reopened = makeHarness(storage);
+  await reopened.boot();
+  assert.equal(reopened.map.journal.at(-1)?.to, 2);
+
+  // A pending visit not yet drained before unload also lands when alone.
+  reopened.notice({ to: 3, from: 2, cause: "edge", edge: "right", cycle: 3 });
+  reopened.state.phase = "idle";
+  await nextTick();
+
+  const afterUnload = makeHarness(storage);
+  await afterUnload.boot();
+  assert.equal(afterUnload.map.journal.at(-1)?.to, 3);
+});
+
+test("handOver skips writing when reading storage fails", async () => {
+  const stored = new Map<string, string>();
+  let failReads = false;
+  let writes = 0;
+  const storage = {
+    getItem: (key: string) => {
+      if (failReads) throw new Error("Storage read failed");
+      return stored.get(key) ?? null;
+    },
+    setItem: (key: string, value: string) => {
+      writes++;
+      stored.set(key, value);
+    },
+  };
+  const tab = makeHarness(storage);
+  await tab.boot();
+  tab.map.setNote(1, "Keep");
+  const writesBefore = writes;
+  failReads = true;
+  tab.map.handOver();
+  assert.equal(writes, writesBefore);
+});
+
+test("a late plan save refusal from a closed game does not mark the next game unsaved", async () => {
+  const session = fakeSession({
+    "1": { title: "Hall", description: "", exits: {} },
+    "2": { title: "Vault", description: "", exits: {} },
+  });
+  const pending = Promise.withResolvers<boolean>();
+  const { map, state } = planHarness({
+    session,
+    onWorldEdited: () => pending.promise,
+  });
+  state.phase = "running";
+  await nextTick();
+  map.openMap({ experience: "create" });
+  assert.equal(map.renamePlannedRoom(2, "Crypt"), null);
+  state.phase = "idle";
+  await nextTick();
+  state.phase = "running";
+  await nextTick();
+  pending.resolve(false);
+  await nextTick();
+  await nextTick();
+  assert.equal(map.planSaveError.value, "");
+});
