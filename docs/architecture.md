@@ -624,6 +624,13 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   free, and the Add forms take the highest that no LOGIC names, as does a finished AI room whose flag
   has to move. One Undo takes it back. The Agent's tools refuse instead.
   `src/authoring/resourceAllocation.ts`, `freeStateId`.
+- **A finished AI room can wait or take another flag without need, beside unsaved edits.** A creator can
+  meet it who adds a word and uses it in a LOGIC while the Agent writes a room: the check does not know
+  the new word yet and reads that LOGIC as half typed. **Update**, then **Retry**, puts the room in.
+  Nobody is known to have met the other two cases: unsaved Notes in a game with a truncated LOGIC make
+  the room wait, and a variable written with extra zeros in a text, such as `%v0032`, is not seen, so
+  the room can take it too. `app/src/agent/projectTurn.ts`, `apartFromCreator`;
+  `src/authoring/resourceAllocation.ts`, `sourceStateUse`.
 - **`+` beside PICTURES, VIEWS or SOUNDS can take the number of a damaged part.** Nobody is known to
   have met it. An imported game can list a part whose file is missing, and `+` takes the lowest number
   that shows no part. One Undo takes it back, and the forms avoid such numbers.
