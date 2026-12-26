@@ -17,7 +17,7 @@ import { replaceRun, detachedHost, type PreparedRun } from "./runSession.ts";
 import { readHostRngState } from "../../../src/runtime/rng.ts";
 import { controllerDemand, ensureDebugController } from "./debugLoader.ts";
 import type { BootMessage, WorkerControl, WorkerInbound } from "./workerProtocol.ts";
-import { prepareCreateProgress, recoverySnapshot, returnToPlay } from "./resumePoint.ts";
+import { prepareCreateProgress, returnToPlay } from "./resumePoint.ts";
 import { interpreterFailed, UnbuiltRoomError } from "./gameStop.ts";
 
 /**
@@ -259,7 +259,9 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
         type: "historyRecovery",
         id: msg.id,
         batches: [...ctx.history.sent, ...ctx.history.queue.map((entry) => entry.batch)],
-        ...recoverySnapshot(ctx),
+        boot: ctx.fns.historySnapshot(),
+        cycle: ctx.run.cycle.cycleCount,
+        room: ctx.run.engine?.vars[0] ?? 0,
       });
       return;
     }
