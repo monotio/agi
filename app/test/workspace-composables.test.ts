@@ -309,6 +309,22 @@ test("session switches clear drafts, overlays and session subscriptions", async 
   assert.equal(second.draftListenerCount(), 1);
 });
 
+test("Update can be pressed only while a game is there to update", async () => {
+  const h = harness(fakeSession("first", { notes: "saved" }));
+  await nextTick();
+  assert.equal(typeof h.editor.update.value, "function");
+
+  h.switchSession(null);
+  await nextTick();
+  await nextTick();
+  assert.equal(h.editor.update.value, undefined);
+
+  h.switchSession(fakeSession("second", { notes: "saved" }));
+  await nextTick();
+  await nextTick();
+  assert.equal(typeof h.editor.update.value, "function");
+});
+
 const logicKey = "logic:1";
 const originalLogic = "return;";
 

@@ -5,7 +5,6 @@ import {
   playFromCreate,
   textHook,
   waitForCycles,
-  waitForGameInput,
   waitForRoom,
   workspaceSaved,
 } from "./engineProbe.ts";
@@ -93,8 +92,6 @@ test("F5 uses the top action; disabling breakpoints persists and passes them @we
   await expect(page.getByTestId("workspace-debug-status")).toHaveCount(0);
   await page.reload();
   await waitForRoom(page, 1);
-  // An opened game takes the keyboard, which closes a menu that opens in the same moment.
-  await waitForGameInput(page);
   await page.getByTestId("workspace-update-menu").click();
   await expect(
     page.getByRole("menuitemcheckbox", { name: "Disable breakpoints", exact: true }),

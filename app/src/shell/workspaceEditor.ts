@@ -117,6 +117,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const flush = shallowRef<() => Promise<void>>();
   const discard = shallowRef<() => Promise<void>>();
   const retry = shallowRef<() => Promise<void>>();
+  /** Missing until Create has a game to update. */
   const update = shallowRef<(restartRoom?: boolean, launch?: "beginning") => Promise<void>>();
   /** The missing-room notice starts once without changing the room's saved launch. */
   async function startFromBeginning(): Promise<void> {

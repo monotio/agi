@@ -298,6 +298,7 @@ export function useWorkspaceSession(input: {
           }
         : undefined;
       connection.value = active;
+      editor.update.value = active && updateGame;
       busyActions.clear();
       hostingSteps.value = false;
       sessionOpen.value = next?.drafts().isReady() ?? false;
@@ -974,7 +975,6 @@ export function useWorkspaceSession(input: {
     }
   }
   watch(snapshot, () => draftChanged());
-  editor.update.value = updateGame;
   editor.discardDrafts.value = discardChanges;
   async function saveWorkspace(retry = false): Promise<void> {
     if (!connection.value && !retired) {
@@ -1461,7 +1461,7 @@ export function useWorkspaceSession(input: {
     offDrafts?.();
     clearSessionCaches();
     unsubscribe?.();
-    if (editor.update.value === updateGame) {
+    if (!editor.update.value || editor.update.value === updateGame) {
       editor.update.value = undefined;
       editor.busy.value = false;
     }

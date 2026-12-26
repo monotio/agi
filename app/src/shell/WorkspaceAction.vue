@@ -23,6 +23,13 @@ const actionFor = (pending: boolean) =>
     here: engine.roomMap.currentRoom.value === editor.actionRoom.value,
   });
 const action = computed(() => actionFor(editor.changeCount.value > 0));
+const disabled = computed(
+  () =>
+    !editor.update.value ||
+    editor.busy.value ||
+    editor.readOnly.value ||
+    editor.actionRoom.value === undefined,
+);
 /** The words of the other state, which the button keeps room for. */
 const other = computed(() => {
   const { text, launch } = actionFor(!editor.changeCount.value);
@@ -43,9 +50,7 @@ async function discardChanges(sure = false): Promise<void> {
       size="sm"
       :variant="action.icon === 'update' ? 'primary' : 'secondary'"
       data-testid="workspace-update"
-      :disabled="
-        editor.busy.value || editor.readOnly.value || editor.actionRoom.value === undefined
-      "
+      :disabled="disabled"
       :aria-label="action.label"
       :title="`${action.label} (F5 / ⌘↵ / Ctrl+Enter)`"
       @click="editor.update.value?.()"
@@ -66,9 +71,7 @@ async function discardChanges(sure = false): Promise<void> {
       test-id="workspace-update-menu"
       icon-only
       size="sm"
-      :disabled="
-        editor.busy.value || editor.readOnly.value || editor.actionRoom.value === undefined
-      "
+      :disabled="disabled"
     >
       <button
         v-for="choice in [
