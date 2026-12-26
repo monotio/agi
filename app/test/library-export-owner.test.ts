@@ -2413,7 +2413,11 @@ test("a Project file downloaded in Create keeps Play progress and never saves a 
   playRestored.restoreImage(
     Uint8Array.from(atob(playZip.progress!.autosave!.image), (c) => c.charCodeAt(0)),
   );
-  assert.equal(playRestored.vars[80], newerV80, "Play download includes progress newer than storage");
+  assert.equal(
+    playRestored.vars[80],
+    newerV80,
+    "Play download includes progress newer than storage",
+  );
 
   // 2. Open Create, visit Room 2 without editing, and download Project file: ZIP keeps Room 1.
   send({ type: "projectCreate", id: ++queryId });
@@ -2466,7 +2470,7 @@ test("a Project file downloaded in Create keeps Play progress and never saves a 
   assert.equal(coldRestored.vars[0], 1);
   assert.equal(coldRestored.vars[80], savedV80);
 
-  // 4. After editing in Create, a visit to Room 2 is never exported as Play progress.
+  // 4. After an Update the stored moment fits the files no more: the file holds the game as it stands.
   const edited = openContainer(new Map(Object.entries(files)));
   edited.putResource("picture", 2, Uint8Array.of(0xf0, 4, 0xf8, 10, 10, 0xff));
   const editedFiles = Object.fromEntries(edited.files);
@@ -2502,5 +2506,5 @@ test("a Project file downloaded in Create keeps Play progress and never saves a 
   assert.equal(editedLib.exportRefusal.value, "");
   const editedZip = await readGameZip(await downloads.at(-1)!.bytes());
   assert.equal(editedZip.backupWarning, undefined);
-  assert.equal(editedZip.progress?.autosave, undefined);
+  assert.equal(editedZip.progress?.autosave?.room, 2);
 });

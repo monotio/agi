@@ -1909,7 +1909,11 @@ export function createGameLibrary(
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
       // The runtime's actual interpreter choice is the override the archive
       // declares for reimport — independent of whether a checkpoint shipped.
-      const bootProfile = running && project ? snapshot?.boot?.profile : undefined;
+      const bootProfile = !(running && project)
+        ? undefined
+        : snapshot?.temporary
+          ? liveProfileToProfileId(liveProfile)
+          : snapshot?.boot?.profile;
       if (data.library && bootProfile !== undefined && data.library.profile !== bootProfile)
         data = { ...data, library: { ...data.library, profile: bootProfile } };
       if (running && project && progress && snapshot?.boot?.image) {

@@ -837,6 +837,7 @@ export type WorkerControl =
       boot: HistoryBoot | null;
       cycle: number;
       room: number;
+      /** Create began this game, so it holds no moment of Play; the stored one stays. */
       temporary?: true;
     }
   | {

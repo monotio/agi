@@ -415,8 +415,9 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
 }
 
 /**
- * Play's own checkpoint for a Project download. Create returns the captured
- * Play moment while the files and profile still match, never a temporary visit.
+ * The moment that a Project download holds. A visit in Create is temporary, so the player's own
+ * moment goes in as long as it fits the files. After an Update it does not, and the file holds the
+ * game as it stands in Create.
  */
 export function recoverySnapshot(ctx: WorkerContext): {
   boot: HistoryBoot | null;
@@ -425,24 +426,20 @@ export function recoverySnapshot(ctx: WorkerContext): {
   temporary?: true;
 } {
   const { progress, engine } = ctx.run;
-  if (progress.mode !== "create") {
-    return {
-      boot: ctx.fns.historySnapshot(),
-      cycle: ctx.run.cycle.cycleCount,
-      room: engine?.vars[0] ?? 0,
-    };
-  }
-  const { returnPoint, cycle, room, stuck } = progress;
-  const matches =
-    !stuck &&
-    engine !== null &&
-    returnPoint.image !== undefined &&
-    returnPoint.profile === engine.profile.id &&
-    returnPoint.dictionary.length === ctx.boot.liveDictionary.size &&
-    returnPoint.dictionary.every(([word, id]) => ctx.boot.liveDictionary.get(word) === id) &&
-    filesIdentical(
-      new Map(Object.entries(returnPoint.files).map(([name, data]) => [name, base64ToBytes(data)])),
-      engine.containerFiles,
+  if (progress.mode === "create" && !progress.stuck && engine) {
+    const { returnPoint, cycle, room } = progress;
+    const files = new Map(
+      Object.entries(returnPoint.files).map(([name, data]) => [name, base64ToBytes(data)]),
     );
-  return { boot: matches ? returnPoint : null, cycle, room, temporary: true };
+    if (returnPoint.profile === engine.profile.id && filesIdentical(files, engine.containerFiles))
+      // A game that Create itself began has no moment of Play: the stored one stays.
+      return returnPoint.image === undefined
+        ? { boot: null, cycle, room, temporary: true }
+        : { boot: returnPoint, cycle, room };
+  }
+  return {
+    boot: ctx.fns.historySnapshot(),
+    cycle: ctx.run.cycle.cycleCount,
+    room: engine?.vars[0] ?? 0,
+  };
 }
