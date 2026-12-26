@@ -1024,6 +1024,47 @@ test("Gemini preserves partial usage reported before an abrupt stream close", as
   });
 });
 
+test("Gemini SSE mid-stream parser error cancels the unfinished reader before releasing lock", async () => {
+  let cancelCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode("data: {invalid-json\n\n"));
+      },
+      cancel() {
+        cancelCalls++;
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const session = createGeminiConversation(
+      {
+        provider: "gemini",
+        apiKey: "test-key",
+        model: "gemini-4-neon",
+        systemPrompt: "Test",
+      },
+      undefined,
+      undefined,
+      [],
+    );
+    await assert.rejects(
+      () => session.sendUserMessage("hello"),
+      /The reply from Google Gemini was cut off/,
+    );
+    assert.equal(cancelCalls, 1, "unfinished SSE stream must be cancelled once on parse failure");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 for (const provider of ["anthropic", "openai", "gemini"] as const)
   for (const [first, answer, incomplete] of [
     ["got no answer", () => Promise.reject(new TypeError("fetch failed")), true],

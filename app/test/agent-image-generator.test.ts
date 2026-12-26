@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadAiSettings, type AiSettings } from "../src/settings/aiSettings.ts";
 import { DEFAULT_MODELS } from "../../src/agent/modelEffort.ts";
-import { AgentCancelledError, AgentRun } from "../src/agent/agentRun.ts";
+import { AgentCancelledError, AgentRun, type AgentRunState } from "../src/agent/agentRun.ts";
 import { beginProviderTask } from "../src/agent/providerBudget.ts";
 import {
   configuredImageModelLabel,
@@ -313,4 +313,128 @@ test("gpt-image-2 falls back to opaque background, paused checkpoint cancel thro
     assert.ok(Math.abs(run2.snapshot().reportedSpent - (afterLlm + 0.05)) < 1e-9);
     assert.ok(Math.abs(run2.snapshot().spent - (afterLlm + 0.05)) < 1e-9);
   });
+});
+
+function makeGeminiSettings(apiKey: string): AiSettings {
+  const empty = makeSettings();
+  return makeSettings({
+    provider: "gemini",
+    image: { provider: "gemini", model: "gemini-nano-banana-3" },
+    profiles: {
+      ...empty.profiles,
+      gemini: { ...empty.profiles.gemini, apiKey },
+    },
+  });
+}
+
+test("submitted image failure without usage marks usageIncomplete while missing-key refusal does not", async () => {
+  let latest: AgentRunState | undefined;
+  const run = new AgentRun(
+    "gemini-4-neon",
+    (next) => {
+      latest = next;
+    },
+    5,
+  );
+  const noKeyGen = createAgentImageGenerator({
+    settings: () => makeGeminiSettings(""),
+    run: () => run,
+  });
+  const missingKeyOutcome = await noKeyGen.generate({
+    toolName: "generate_picture_art",
+    kind: "generate",
+    role: "room",
+    prompt: "Castle",
+    size: "1024x1024",
+    quality: "medium",
+    transparent: false,
+  });
+  assert.equal(missingKeyOutcome.ok, false);
+  assert.equal(latest?.usageIncomplete ?? false, false);
+
+  const failingGen = createAgentImageGenerator({
+    settings: () => makeGeminiSettings("test-gemini-key"),
+    run: () => run,
+    fetch: (async () => {
+      throw new Error("Simulated transport disconnect after submit");
+    }) as typeof fetch,
+  });
+  const failedOutcome = await run.run(() =>
+    failingGen.generate({
+      toolName: "generate_picture_art",
+      kind: "generate",
+      role: "room",
+      prompt: "Castle",
+      size: "1024x1024",
+      quality: "medium",
+      transparent: false,
+    }),
+  );
+  assert.equal(failedOutcome.ok, false);
+  assert.equal(latest?.usageIncomplete, true);
+});
+
+test("cancelling an active AgentRun during image decode throws AgentCancelledError and retains recorded spend", async () => {
+  let latest: AgentRunState | undefined;
+  const run = new AgentRun(
+    "gemini-4-neon",
+    (next) => {
+      latest = next;
+    },
+    5,
+  );
+  let releaseDecode!: () => void;
+  const decodeStarted = new Promise<void>((resolve) => {
+    releaseDecode = resolve;
+  });
+  let finishDecode!: () => void;
+  const waitDecode = new Promise<void>((resolve) => {
+    finishDecode = resolve;
+  });
+
+  const pngBase64 = Buffer.from(samplePngBytes()).toString("base64");
+  const gen = createAgentImageGenerator({
+    settings: () => makeGeminiSettings("test-gemini-key"),
+    run: () => run,
+    fetch: (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ inlineData: { mimeType: "image/png", data: pngBase64 } }],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 100,
+            candidatesTokenCount: 1290,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as typeof fetch,
+    decodeImage: async () => {
+      releaseDecode();
+      await waitDecode;
+      return { width: 1, height: 1, rgba: new Uint8Array([0, 0, 0, 255]) };
+    },
+  });
+
+  await run.run(async () => {
+    const promise = gen.generate({
+      toolName: "generate_picture_art",
+      kind: "generate",
+      role: "room",
+      prompt: "Castle",
+      size: "1024x1024",
+      quality: "medium",
+      transparent: false,
+    });
+    await decodeStarted;
+    run.cancel();
+    finishDecode();
+    await assert.rejects(() => promise, AgentCancelledError);
+  });
+  assert.ok((latest?.reportedSpent ?? 0) > 0, "already-received image receipt must be retained");
 });
