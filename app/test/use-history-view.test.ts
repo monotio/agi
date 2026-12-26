@@ -773,6 +773,42 @@ test("Undo rewind out of a stopped game keeps its last good moment while the tim
   );
 });
 
+test("Undo rewind out of a stopped game can be tried again when the browser failed to read its timeline", async () => {
+  const target = await bindViewGame();
+  await importGameHistory(target, { recording: RECORDING });
+  await keepBranch(target, "earlier", 1);
+  const h = makeHarness({ defer: ["historyRetain"] });
+  const from = { segment: "sX.2", seq: 2, tick: 1 };
+  const failed = h.view.undoRewind();
+  await h.waitHeld("historyRetain");
+  const nativeGet = RECORDS.get.bind(RECORDS);
+  RECORDS.get = () => {
+    throw new DOMException("Connection to the database was lost", "UnknownError");
+  };
+  try {
+    h.release("historyRetain", { boot: null, from, reason: "stopped" });
+    await failed;
+  } finally {
+    RECORDS.get = nativeGet;
+  }
+  assert.match(h.state.historyView.error, /Browser storage could not read this game/);
+  assert.equal(h.restores.length, 0, "the stopped game stays, with its last good moment");
+  assert.equal(h.sessionState.hold, null);
+
+  const again = h.view.undoRewind();
+  await h.waitHeld("historyRetain");
+  h.release("historyRetain", { boot: null, from, reason: "stopped" });
+  await h.waitHeld("historyRetain");
+  h.release("historyRetain", { boot: stampBoot({ ...BOOT, rng: 42 }), from });
+  await again;
+  assert.equal(h.restores.length, 1, "the earlier session is the live game");
+  const kept = await loadRetainedBranches(target.locator);
+  assert.deepEqual(
+    kept.map(({ boot }) => boot.rng),
+    [42],
+  );
+});
+
 test("a failed stage write releases the hold and asks the worker nothing", async () => {
   const target = await bindViewGame();
   await importGameHistory(target, { recording: RECORDING });

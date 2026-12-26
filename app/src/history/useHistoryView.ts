@@ -23,6 +23,7 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import { reactive } from "vue";
 import type { HistoryBookmark } from "../archive/historyArchive.ts";
 import { startsFresh } from "./historyStorageContract.ts";
+import { readFailure } from "../project/gameBodyStorage.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { resolveProgressTarget, resolveProgressLifetime } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
@@ -1086,7 +1087,12 @@ export function useHistoryView(deps: HistoryViewDeps) {
         if (stoppedIn && !v.active) {
           // Its last good moment ends a timeline that is not open: read it from storage.
           await deps.drainHistoryCommits();
-          const tape = await storage.loadGameHistory(target.locator).catch(() => null);
+          const tape = await storage.loadGameHistory(target.locator).catch((error: unknown) => {
+            // A damaged timeline has no moment to keep. One the browser failed to read still has it.
+            if (error instanceof DOMException)
+              throw new Error(readFailure(error), { cause: error });
+            return null;
+          });
           const segment = tape?.segments.find(({ id }) => id === stoppedIn);
           if (segment && stillOwned(owner))
             departing = await deps.query("historyRetain", { segment }, 10_000);
