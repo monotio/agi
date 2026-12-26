@@ -703,7 +703,18 @@ function resizeViewport(): void {
  */
 function commitTypedText(leaving = false): void {
   const field = document.activeElement;
-  if (!field?.matches(':is(input:not([type]), input[type="text"], textarea):read-write')) return;
+  if (
+    !field?.matches(
+      ':is(input:not([type]), input[type="text"], input[type="number"], textarea):read-write',
+    )
+  )
+    return;
+  if (
+    field instanceof HTMLInputElement &&
+    field.type === "number" &&
+    (field.value === "" || !field.validity.valid)
+  )
+    return;
   field.dispatchEvent(new Event("change", { bubbles: true }));
   // A name stores on blur. The cursor itself stays: WebKit can crash when it leaves a closing page.
   if (leaving) field.dispatchEvent(new FocusEvent("blur"));

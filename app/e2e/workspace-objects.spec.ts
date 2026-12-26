@@ -333,6 +333,43 @@ test("a page that goes away stores the typed name and leaves the cursor where it
   await expect(page.getByTestId("parts-list")).toContainText("Moonlit grove");
 });
 
+test("a page that goes away stores a valid typed room number, skips an invalid one, and keeps the cursor @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-inventory");
+  const table = page.getByTestId("workspace-table-editor");
+  await table.getByRole("button", { name: "Add object", exact: true }).click();
+  await table.getByRole("combobox").first().selectOption("other");
+  const number = table.getByRole("spinbutton").first();
+  await number.click();
+  await page.keyboard.type("12");
+  await expect(number).toBeFocused();
+  const pageHide = () =>
+    page.evaluate(() => {
+      let left = false;
+      let changed = false;
+      const active = document.activeElement;
+      document.addEventListener("focusout", () => (left = true), { once: true });
+      active?.addEventListener("change", () => (changed = true), { once: true });
+      window.dispatchEvent(new PageTransitionEvent("pagehide"));
+      return { left, changed };
+    });
+  expect(await pageHide()).toEqual({ left: false, changed: true });
+  await expect(number).toBeFocused();
+  expect(JSON.parse(await workingDocument(page, "inventory"))[0].startingRoom).toBe(12);
+
+  // An out-of-range or cleared number is half-typed and must not overwrite the stored room.
+  for (const invalid of ["999", ""]) {
+    await number.fill(invalid);
+    await expect(number).toBeFocused();
+    expect(await pageHide()).toEqual({ left: false, changed: false });
+    await expect(number).toBeFocused();
+    expect(JSON.parse(await workingDocument(page, "inventory"))[0].startingRoom).toBe(12);
+  }
+});
+
 test("a page that goes to the back keeps the typed name and the cursor, as one Undo", async ({
   page,
 }) => {
