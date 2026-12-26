@@ -865,6 +865,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     }
     drainJournal();
     if (loadedKey) flushLoaded();
+    if (loadedGame !== null) planWriteTicket++;
     loadedKey = key;
     loadedGame = game;
     resetMapMemory();
@@ -933,6 +934,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   function unload(): void {
     drainJournal();
     if (loadedKey) flushLoaded();
+    if (loadedGame !== null) planWriteTicket++;
     loadedKey = "";
     loadedGame = null;
     state.roomJournal.splice(0, state.roomJournal.length);

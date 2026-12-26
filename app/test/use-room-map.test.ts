@@ -1508,3 +1508,27 @@ test("map writes respect older-version records, removed games, close/reopen, and
     "Kept for retry",
   );
 });
+
+test("a late plan save refusal from a closed game does not mark the next game unsaved", async () => {
+  const session = fakeSession({
+    "1": { title: "Hall", description: "", exits: {} },
+    "2": { title: "Vault", description: "", exits: {} },
+  });
+  const pending = Promise.withResolvers<boolean>();
+  const { map, state } = planHarness({
+    session,
+    onWorldEdited: () => pending.promise,
+  });
+  state.phase = "running";
+  await nextTick();
+  map.openMap({ experience: "create" });
+  assert.equal(map.renamePlannedRoom(2, "Crypt"), null);
+  state.phase = "idle";
+  await nextTick();
+  state.phase = "running";
+  await nextTick();
+  pending.resolve(false);
+  await nextTick();
+  await nextTick();
+  assert.equal(map.planSaveError.value, "");
+});

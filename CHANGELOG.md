@@ -9,6 +9,9 @@ Released notes are also available on [GitHub Releases](https://github.com/monoti
 
 - World map notes and layout written in another tab are no longer overwritten when an
   older tab wakes up or closes.
+- Building a room from the World map, saving a World plan edit, or attaching and
+  removing reference art no longer runs against the next game if you switch games
+  before the Agent finishes loading.
 
 ## [1.3.6] - 2026-12-26
 

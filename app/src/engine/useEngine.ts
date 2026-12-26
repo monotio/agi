@@ -1890,16 +1890,22 @@ export function useEngine(
           resumeEngine,
           pauseWalkthrough: walkthrough.pauseWalkthrough,
           resumeWalkthrough: walkthrough.resumeWalkthrough,
-          onWorldEdited: () =>
-            loadAuthoringController().then((controller) => controller.persistSessionState()),
+          onWorldEdited: async () => {
+            const controller = await loadAuthoringForGame();
+            return controller ? controller.persistSessionState() : false;
+          },
           buildRoomFromMap: async (room, from, notes, exitName) => {
+            const game = lifecycle.getBootedGame();
+            const worker = link.getWorker();
             // A project that is opening takes the room, so it comes first.
             const opening = currentSessionState();
             if (opening.phase === "opening") await opening.task;
+            if (lifecycle.getBootedGame() !== game && link.getWorker() !== worker) return;
             const built = Promise.withResolvers<void>();
             mapBuild = built.promise;
             try {
-              const controller = await loadAuthoringController();
+              const controller = await loadAuthoringForGame();
+              if (!controller) return;
               await controller.buildRoomFromMap(room, from, notes, exitName);
             } finally {
               built.resolve();
@@ -2510,19 +2516,35 @@ export function useEngine(
     submitPowerUp,
     listReferences: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["listReferences"]>
-    ) => (await loadAuthoringController()).listReferences(...args),
+    ) => (await loadAuthoringForGame())?.listReferences(...args) ?? [],
     attachRoomReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachRoomReference"]>
-    ) => (await loadAuthoringController()).attachRoomReference(...args),
+    ) => {
+      const controller = await loadAuthoringForGame();
+      if (!controller) throw new Error("The game changed. Attach the reference again.");
+      return controller.attachRoomReference(...args);
+    },
     attachCharacterReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachCharacterReference"]>
-    ) => (await loadAuthoringController()).attachCharacterReference(...args),
+    ) => {
+      const controller = await loadAuthoringForGame();
+      if (!controller) throw new Error("The game changed. Attach the reference again.");
+      return controller.attachCharacterReference(...args);
+    },
     attachStudioReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachStudioReference"]>
-    ) => (await loadAuthoringController()).attachStudioReference(...args),
+    ) => {
+      const controller = await loadAuthoringForGame();
+      if (!controller) throw new Error("The game changed. Attach the reference again.");
+      return controller.attachStudioReference(...args);
+    },
     detachReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["detachReference"]>
-    ) => (await loadAuthoringController()).detachReference(...args),
+    ) => {
+      const controller = await loadAuthoringForGame();
+      if (!controller) throw new Error("The game changed. Remove the reference again.");
+      return controller.detachReference(...args);
+    },
     isInstalledGame: lifecycle.isInstalledGame,
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,
