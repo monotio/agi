@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 /**
- * The top of the Home screen: the wordmark, one line about the app and two
+ * The top of the Home screen: the wordmark, two lines about the app and two
  * calls to action, beside a "Continue" card. The primary action continues the
  * game used last: one that was played, from its autosave, whose preview the
- * card shows, or one that was made here and never played, in Create. Without
+ * card shows, or one that was made or changed here since, in Create. Without
  * either it plays the tutorial and the card shows the tutorial's opening screen.
  * When the last game ended by quitting, one line says so, with Play again and,
  * if it saved progress before the quit, Continue — which is the primary
@@ -87,33 +87,28 @@ const last = computed(() => {
             installedProgressTarget(game, game.revision)?.locator === target.locator,
         )
       : undefined;
-  const older =
-    target.kind === "project" && record.game.identity.revision !== target.identity.revision;
   return {
     record,
-    older,
+    saved,
+    installed,
     usedAt: Math.max(record.savedAt, Date.parse(saved?.authoredAt ?? "") || 0),
     title:
       (saved ? shelfTitle(saved, catalogEntries.value) : undefined) ??
       installed?.title ??
       getKnownGameByRevision(record.game.identity.revision)?.title ??
       record.game.identity.project,
-    screen:
-      (older ? saved?.library?.preview : undefined) ?? record.preview ?? saved?.library?.preview,
+    screen: record.preview ?? saved?.library?.preview,
   };
 });
 
-/** The newest game made here and never played, unless the last game played was used after it. */
+/** The newest game made here, unless the last game played was used after it. */
 const made = computed(() => {
-  const game = savedGames.value.find((entry) => {
-    const progress = savedProgress(entry.projectId);
-    return (
+  const game = savedGames.value.find(
+    (entry) =>
       isOwnGame(entry) &&
       !isUnreadable(entry.projectId) &&
-      progress.status === "ready" &&
-      progress.autosave === null
-    );
-  });
+      savedProgress(entry.projectId).status === "ready",
+  );
   if (!game) return undefined;
   const editedAt = Date.parse(game.authoredAt);
   if (last.value && !(editedAt > last.value.usedAt)) return undefined;
@@ -330,11 +325,11 @@ const offer = computed(() => {
     };
   }
   if (last.value) {
-    const { title, older, record } = last.value;
+    const { title, record } = last.value;
     const room = numberedLabel("room", record.room);
     return {
       title,
-      verb: older ? "Play" : "Continue",
+      verb: "Continue",
       meta: `${room} · played ${formatRelativeTime(record.savedAt, now.value)}`,
       screen: last.value.screen,
       alt: `${title}, current screen in room ${record.room}`,
@@ -358,10 +353,18 @@ const primaryDisabled = computed(
 
 function onPrimary(): void {
   if (primaryDisabled.value) return;
-  const record = last.value?.record;
   if (made.value) bridge.openLogicProject(made.value.game.projectId);
-  else if (record) void playGuarded(record.game.identity.project, onResumeAutosave);
-  else
+  else if (last.value) {
+    const { record, saved, installed } = last.value;
+    // Another tab may have played on. A card's own Play reads the newest place.
+    void playGuarded(record.game.identity.project, () =>
+      saved
+        ? onPlayLibraryGame(saved)
+        : installed
+          ? onPlayLocalGame(installed.folder ?? installed.hash)
+          : onResumeAutosave(),
+    );
+  } else
     void playGuarded(catalogProjectId(featuredCatalog), () => playCatalogGame(featuredCatalog.id));
 }
 </script>
@@ -375,6 +378,7 @@ function onPrimary(): void {
         <BootCard class="intro-boot" /><span class="intro-title__text">AGI IS HERE.</span>
       </h1>
       <p class="intro-line">Play Sierra-style adventures and build your own.</p>
+      <p class="intro-about">A free AGI editor in your browser. AI is optional.</p>
       <div class="intro-ctas">
         <UiButton
           variant="primary"
@@ -407,10 +411,8 @@ function onPrimary(): void {
           data-testid="whats-new-trigger"
           @click="openWhatsNew"
         >
-          <UiChip tone="action" dot>New in 1.3</UiChip>
-          <span class="intro-release__summary">
-            Live showreel, AI art, .SAV files and full screen
-          </span>
+          <UiChip tone="action" dot>New in 1.3.6</UiChip>
+          <span class="intro-release__summary"> Change your game while it runs </span>
           <UiIcon name="chevron-right" :size="15" />
         </button>
       </div>
@@ -496,9 +498,15 @@ function onPrimary(): void {
 }
 .intro-line {
   max-width: 34rem;
-  margin: 0 0 var(--space-5);
+  margin: 0 0 var(--space-1);
   color: var(--ink-2);
   font-size: var(--text-lg);
+  line-height: var(--leading);
+}
+.intro-about {
+  margin: 0 0 var(--space-5);
+  color: var(--ink-3);
+  font-size: var(--text-sm);
   line-height: var(--leading);
 }
 .intro-line a {

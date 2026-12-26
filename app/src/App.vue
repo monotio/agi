@@ -4,7 +4,11 @@ import { useProjectLabels } from "./shell/useProjectLabels.ts";
 import { VOCABULARY } from "../../src/vocabulary.ts";
 import GameHeader from "./shell/GameHeader.vue";
 import WalkthroughBar from "./walkthrough/WalkthroughBar.vue";
-import { createWorkspaceEditor, provideWorkspaceEditor } from "./shell/workspaceEditor.ts";
+import {
+  createWorkspaceEditor,
+  provideWorkspaceEditor,
+  readSavedTabs,
+} from "./shell/workspaceEditor.ts";
 import { createCommandRegistry } from "./shell/commands/commandRegistry.ts";
 import { emptyCommandContext, provideCommands } from "./shell/commands/commandContext.ts";
 import UiButton from "./ui/UiButton.vue";
@@ -440,8 +444,26 @@ async function restartRepeatingGame(): Promise<void> {
 let modeChange = 0;
 let claimKeyboard = false;
 let modeKeyboard = false;
+/** Gives the game the keyboard, unless the player went to a menu, a dialog or a field meanwhile. */
+function focusGameIfFree(fromMode: boolean, before: Element | null = null): void {
+  const focused = document.activeElement;
+  if (
+    focused &&
+    focused !== document.body &&
+    focused !== before &&
+    !(fromMode && focused.closest('[role="radiogroup"][aria-label="Mode"]'))
+  )
+    return;
+  playArea.value?.focusInput();
+}
 watch(shell.mode, async (mode, previous) => {
+  // A room that waits on its card belongs to this run, and Play starts another one.
+  if (mode === "play" && engine.unsavedRoom() === "waiting" && shellBridge.roomKeepsGame()) {
+    shell.setMode(previous);
+    return;
+  }
   const change = ++modeChange;
+  const focusedBefore = document.activeElement;
   playAgent.retire();
   releaseMovement();
   const game = engine.getBootedGame();
@@ -470,7 +492,7 @@ watch(shell.mode, async (mode, previous) => {
   if (mode === "play" && !state.powerUp.open && !touchControls.value) {
     claimKeyboard = !state.inputReady;
     modeKeyboard = claimKeyboard;
-    if (!claimKeyboard) nextTick(() => playArea.value?.focusInput());
+    if (!claimKeyboard) nextTick(() => focusGameIfFree(true, focusedBefore));
   }
 });
 // A game that starts from the keyboard (Enter on a Play button) takes the
@@ -491,15 +513,7 @@ watch(
     const fromMode = modeKeyboard;
     modeKeyboard = false;
     void nextTick(() => {
-      const focused = document.activeElement;
-      if (
-        state.walkthrough.active ||
-        (focused &&
-          focused !== document.body &&
-          !(fromMode && focused.closest('[role="radiogroup"][aria-label="Mode"]')))
-      )
-        return;
-      playArea.value?.focusInput();
+      if (!state.walkthrough.active) focusGameIfFree(fromMode);
     });
   },
 );
@@ -556,8 +570,11 @@ shellBridge.startWalkthrough = (target) => void onStartWalkthrough(target);
 let logicProjectGeneration = 0;
 async function openLogicProject(projectId: ProjectId): Promise<void> {
   const generation = ++logicProjectGeneration;
-  if (!(await engine.setProjectMode("create")) || generation !== logicProjectGeneration) return;
-  if (engine.currentGame()?.projectId !== projectId) {
+  // A game that stopped on an error is still the current one, and starts anew.
+  const stopped = state.phase === "error";
+  if (!stopped && !(await engine.setProjectMode("create"))) return;
+  if (generation !== logicProjectGeneration) return;
+  if (stopped || engine.currentGame()?.projectId !== projectId) {
     const stored = lib.savedGames.value.find((game) => game.projectId === projectId);
     if (!stored) return;
     shell.expectCreate(projectId);
@@ -569,11 +586,14 @@ async function openLogicProject(projectId: ProjectId): Promise<void> {
   if (generation !== logicProjectGeneration) return;
   const { inspectEditableProject } = await import("./project/projectWorkspaceSource.ts");
   if (generation !== logicProjectGeneration) return;
-  const keys = data
-    ? Object.keys(inspectEditableProject(data).documents)
-        .filter((key) => key.startsWith("logic:"))
-        .sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]))
-    : [];
+  const documents = data ? Object.keys(inspectEditableProject(data).documents) : [];
+  // Create brings back the parts that were open. Only a numbered part can be gone from the game.
+  const kept = (key: string) =>
+    !/^(logic|picture|view|sound):/.test(key) || documents.includes(key);
+  if (readSavedTabs(projectId)?.tabs?.some(kept)) return;
+  const keys = documents
+    .filter((key) => key.startsWith("logic:"))
+    .sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]));
   workspaceEditor.open(keys.includes("logic:1") ? "logic:1" : (keys[0] ?? "logic:1"));
 }
 shellBridge.openLogicProject = (id) => {
@@ -678,19 +698,44 @@ function resizeViewport(): void {
 }
 
 /**
+ * A field stores what was typed as the cursor leaves it. A hidden page may never come back on a
+ * phone, so its field stores now, and the cursor stays for the creator who does come back.
+ */
+function commitTypedText(leaving = false): void {
+  const field = document.activeElement;
+  if (
+    !field?.matches(
+      ':is(input:not([type]), input[type="text"], input[type="number"], textarea):read-write',
+    )
+  )
+    return;
+  if (field instanceof HTMLInputElement && field.type === "number") {
+    // A step only says how far the arrows go, so a number between two steps counts.
+    const { badInput, rangeUnderflow, rangeOverflow } = field.validity;
+    if (field.value === "" || badInput || rangeUnderflow || rangeOverflow) return;
+  }
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+  // A name stores on blur. The cursor itself stays: WebKit can crash when it leaves a closing page.
+  if (leaving) field.dispatchEvent(new FocusEvent("blur"));
+}
+
+/**
  * The page is going away: ask for one last snapshot before it does. A reload
  * is the case this whole path exists for, and `visibilitychange` is the last
  * event that still reliably gets a turn of the event loop.
  */
 function onPageHidden(): void {
   if (document.visibilityState === "hidden") {
+    commitTypedText();
     releaseMovement();
     flushWatchHash();
     void flushAutosave();
   }
 }
 
-function onPageHide(): void {
+function onPageHide(event: PageTransitionEvent): void {
+  // A page that the browser only sets aside comes back as the creator left it.
+  commitTypedText(!event.persisted);
   flushWatchHash();
   void flushAutosave();
 }
@@ -1124,16 +1169,19 @@ watch(
           </template>
           <template #screen-notes>
             <StartOverNote />
-            <UiToast
-              v-if="state.checkpointProblem && !creating"
-              tone="warn"
-              data-testid="checkpoint-notice"
-            >
-              {{ state.checkpointProblem }}
-            </UiToast>
-            <UiToast v-if="state.entryProblem" tone="warn" data-testid="entry-notice">
-              {{ state.entryProblem }}
-            </UiToast>
+            <!-- While Exit asks about unsaved work, its question stands in for these. -->
+            <template v-if="!workspaceEditor.exitRefusal.value">
+              <UiToast
+                v-if="state.checkpointProblem && !creating"
+                tone="warn"
+                data-testid="checkpoint-notice"
+              >
+                {{ state.checkpointProblem }}
+              </UiToast>
+              <UiToast v-if="state.entryProblem" tone="warn" data-testid="entry-notice">
+                {{ state.entryProblem }}
+              </UiToast>
+            </template>
             <OtherTabNotice v-if="state.otherTab && playAreaShown" />
             <UiToast
               v-if="state.returnNote !== null && !creating"
@@ -1223,6 +1271,7 @@ watch(
       :saving="aiSettingsSaving"
       :error="aiSettingsError"
       :note="aiSettingsNote"
+      :task-running="ai.aiTaskRunning.value"
       @save="applyAiSettings"
       @remove-key="removeAiKey"
       @closed="onAiSettingsClosed"

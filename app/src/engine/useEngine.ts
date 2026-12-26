@@ -107,7 +107,12 @@ import {
 } from "./sessionModeMachine.ts";
 import type { useEngineDebug } from "./useEngineDebug.ts";
 import type { useRoomMap } from "../world/useRoomMap.ts";
-import type { WorkerInbound, WorkerQueryPayload, WorkerControl } from "../worker/workerProtocol.ts";
+import type {
+  GameStop,
+  WorkerInbound,
+  WorkerQueryPayload,
+  WorkerControl,
+} from "../worker/workerProtocol.ts";
 import type { PlayHereTarget } from "../../../src/runtime/playHere.ts";
 import type { HistoryBatch } from "../../../src/agent/history.ts";
 export type { ModalKind, TextHook, EngineState } from "./useEngineTypes.ts";
@@ -154,8 +159,8 @@ export function useEngine(
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
-  /** The room without LOGIC the game walked into and stopped at; null while it plays. */
-  const unbuiltRoom = shallowRef<number | null>(null);
+  /** Why the game stands still: a room without LOGIC or an error; null while it plays. */
+  const gameStop = shallowRef<GameStop | null>(null);
   let audio: AgiAudio | null = null;
   let detachAudioGesture: (() => void) | null = null;
   let engineDisposed = false;
@@ -620,7 +625,8 @@ export function useEngine(
       return;
     if (includePartDrafts) await engineOptions?.flushWorkspace?.();
     const session = activeProjectSession(sessionMode);
-    if (session === null) return;
+    // A session that another tab took over saved everything before it closed.
+    if (session === null || session.closed) return;
     await session.flush();
     if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
   }
@@ -680,13 +686,13 @@ export function useEngine(
     executionDebugLoader.peek()?.reset();
     pendingProjectRestart.value = null;
     repeatingLogic.value = null;
-    unbuiltRoom.value = null;
+    gameStop.value = null;
   };
   link.deps.repeatingLogic = (logic) => {
     repeatingLogic.value = logic;
   };
-  link.deps.unbuiltRoom = (room) => {
-    unbuiltRoom.value = room;
+  link.deps.gameStopped = (stop) => {
+    gameStop.value = stop;
   };
   link.deps.playOwnershipRetained = () => {
     const active = progressOwnership.generation() !== undefined;
@@ -722,6 +728,8 @@ export function useEngine(
         confirmedRevision?: string;
       }
     | undefined;
+  /** A World map room in the making. A project that opens waits for it, as for a walked room. */
+  let mapBuild: Promise<void> | undefined;
 
   function playRoomFor(game: BootedGame, worker: Worker | null) {
     return playRoom?.game === game && playRoom.worker === worker ? playRoom : undefined;
@@ -809,6 +817,7 @@ export function useEngine(
       if (loadingSession?.epoch === epoch) loadingSession = undefined;
       const room = playRoomFor(game, worker);
       if (room?.pending) await room.pending;
+      await mapBuild;
       if (!current()) {
         applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
         return { status: "stale" };
@@ -851,6 +860,11 @@ export function useEngine(
           : {}),
         admission,
         current,
+        // An edit that waits for Continue waits here, so that Undo and Update can still run.
+        async boundary() {
+          await executionDebugLoader.peek()?.waitForContinue();
+          await new Promise<void>((resolve) => setTimeout(resolve, 50));
+        },
         ...createProjectPublication({
           getGame: () => game,
           setGame(next) {
@@ -1385,6 +1399,14 @@ export function useEngine(
     authoringRequested = true;
     return authoringLoader.load();
   }
+  /** The authoring code for the game open now. Null when the player left it during the download. */
+  async function loadAuthoringForGame(): Promise<ReturnType<typeof useAuthoringController> | null> {
+    const game = lifecycle.getBootedGame();
+    const worker = link.getWorker();
+    const controller = await loadAuthoringController();
+    // A saved copy keeps the worker, and a restart keeps the game.
+    return lifecycle.getBootedGame() === game || link.getWorker() === worker ? controller : null;
+  }
 
   const testRecorder = useTestRecorder({
     state,
@@ -1640,8 +1662,8 @@ export function useEngine(
   const submitPowerUp: ReturnType<typeof useAuthoringController>["submitPowerUp"] = async (
     ...args
   ) => {
-    const controller = await loadAuthoringController();
-    if (!(await conversationTransitionReady()))
+    const controller = await loadAuthoringForGame();
+    if (!controller || !(await conversationTransitionReady()))
       throw new Error("The game changed. Send the request again.");
     return controller.submitPowerUp(...args);
   };
@@ -1870,10 +1892,19 @@ export function useEngine(
           resumeWalkthrough: walkthrough.resumeWalkthrough,
           onWorldEdited: () =>
             loadAuthoringController().then((controller) => controller.persistSessionState()),
-          buildRoomFromMap: (room, from, notes, exitName) =>
-            loadAuthoringController().then((controller) =>
-              controller.buildRoomFromMap(room, from, notes, exitName),
-            ),
+          buildRoomFromMap: async (room, from, notes, exitName) => {
+            // A project that is opening takes the room, so it comes first.
+            const opening = currentSessionState();
+            if (opening.phase === "opening") await opening.task;
+            const built = Promise.withResolvers<void>();
+            mapBuild = built.promise;
+            try {
+              const controller = await loadAuthoringController();
+              await controller.buildRoomFromMap(room, from, notes, exitName);
+            } finally {
+              built.resolve();
+            }
+          },
         }),
       );
       if (engineDisposed || !nextRoomMap)
@@ -2042,7 +2073,9 @@ export function useEngine(
         ReturnType<ReturnType<typeof useAuthoringController>["prepareConversationTransfer"]>
       >;
       try {
-        chats = await (await loadAuthoringController()).prepareConversationTransfer();
+        const controller = await loadAuthoringForGame();
+        if (!controller) return false;
+        chats = await controller.prepareConversationTransfer();
       } catch (cause: unknown) {
         return refuseOpening(cause);
       }
@@ -2300,7 +2333,8 @@ export function useEngine(
       }
     },
     async getConversationAgent() {
-      const controller = await loadAuthoringController();
+      const controller = await loadAuthoringForGame();
+      if (!controller) return null;
       for (;;) {
         if (!(await conversationTransitionReady())) return null;
         const game = lifecycle.getBootedGame();
@@ -2338,7 +2372,7 @@ export function useEngine(
     },
     pendingProjectRestart,
     repeatingLogic,
-    unbuiltRoom,
+    gameStop,
     restartWithChanges() {
       unknownSentence.value = undefined;
       return mountedProjectSession(sessionMode)?.restartWithChanges();

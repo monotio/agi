@@ -609,13 +609,13 @@ export const VOCABULARY = {
   review: {
     id: "review",
     label: "Review",
-    help: "The agent shows its changes and waits for you to choose Apply. Turn on “Apply changes automatically” in its settings to skip the wait.",
+    help: "The agent’s changes go into your game, and Undo this takes one back. Turn off “Apply changes automatically” in its settings to look at each change first.",
     technical: "",
   },
   approve: {
     id: "approve",
     label: "Apply",
-    help: "Apply puts the selected changes in the game. Reject leaves your game as it was.",
+    help: "Apply puts the changes in the game. Reject leaves your game as it was.",
     technical: "",
   },
   playCreate: {
@@ -652,7 +652,7 @@ export const VOCABULARY = {
   reject: {
     id: "reject",
     label: "Reject",
-    help: "Apply puts the selected changes in the game. Reject leaves your game as it was.",
+    help: "Apply puts the changes in the game. Reject leaves your game as it was.",
     technical: "",
   },
   breakpoint: {
@@ -724,7 +724,7 @@ export const VOCABULARY = {
   proposeChanges: {
     id: "proposeChanges",
     label: "Propose changes",
-    help: "Shows changes and waits for Apply. “Apply changes automatically” lets most of them in without asking.",
+    help: "Puts changes in the game. Some wait for Apply, or all of them with “Apply changes automatically” off.",
     technical: "The active host decides admission.",
   },
   withdrawChanges: {

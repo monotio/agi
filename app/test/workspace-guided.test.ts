@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
 import { sha256Hex } from "../../src/crypto.ts";
-import { prepareWorkspaceAction } from "../src/studio/workspace/workspaceGuided.ts";
+import {
+  prepareWorkspaceAction,
+  type WorkspaceAction,
+} from "../src/studio/workspace/workspaceGuided.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { emptyWorkspaceChanges } from "../src/studio/workspace/emptyWorkspace.ts";
 import { readProjectDocuments } from "../../src/authoring/projectDocuments.ts";
@@ -90,6 +93,74 @@ test("Make it a room, Undo and Make it a room again rebuild native resources", (
   assert.equal(makeRoom(), logicKey);
   assert.ok(openContainer(model.capture().lastAdmissibleBuild!.files()).getResource("logic", room));
 });
+
+const IMPORTED_FORMS: Record<string, WorkspaceAction> = {
+  "Answer a sentence": {
+    kind: "response",
+    room: 1,
+    command: "open window",
+    response: "It is stuck.",
+  },
+  "Sound when…": {
+    kind: "play-sound",
+    room: 1,
+    sound: 0,
+    command: "ring bell",
+    preset: "discovery",
+  },
+  "Add a room": { kind: "add-room", title: "Attic" },
+  "Menus and Save/Restore": { kind: "boilerplate", part: "menus" },
+};
+for (const [form, action] of Object.entries(IMPORTED_FORMS))
+  test(`one Undo gives an imported LOGIC its own bytes back after ${form}`, () => {
+    const starter = Object.fromEntries(createStarterProject("starter").files());
+    const files = Object.fromEntries(
+      compileProjectDocuments({
+        files: starter,
+        documents: {
+          ...readProjectDocuments({ files: starter, profileId: "2.936" }).documents,
+          // This game reaches flags and variables by number, so none is provably free.
+          "logic:9": "set.v(v40); lindirectn(v40, 1); return;",
+        },
+        profileId: "2.936",
+      }).files(),
+    );
+    const { documents } = readProjectDocuments({ files, profileId: "2.936" });
+    const original = documents["logic:1"];
+    assert.ok(original instanceof Uint8Array, "an imported game holds its LOGICs as bytes");
+    const model = new ProjectModel({
+      documents,
+      build: compileProjectDocuments({ files, documents, profileId: "2.936" }),
+      digest: sha256Hex,
+    });
+    const history = new ProjectHistory(sha256Hex);
+    const record = (label: string, time: number) =>
+      history.record(model.capture().documents(), {
+        label,
+        origin: "guided",
+        author: "creator",
+        time,
+      });
+    record("Import", 0);
+    const prepared = prepareWorkspaceAction(model.capture(), "2.936", action);
+    assert.ok(prepared.ok, JSON.stringify(prepared));
+    const accept = (proposal: ReturnType<typeof model.propose>, returning?: "version") => {
+      const policy = { returning };
+      const edit = prepareProjectEdit({ model, proposal, profileId: "2.936", policy });
+      assert.equal(edit.status, "ready", JSON.stringify(edit.diagnostics));
+      model.apply(edit.application);
+    };
+    accept(model.propose(model.capture(), prepared.label, prepared.changes));
+    record(prepared.label, 1);
+    assert.ok(
+      prepared.changes.some(({ key }) => typeof model.capture().read(key)?.content === "string"),
+    );
+    const undo = history.undo(model)!;
+    accept(undo.proposal, "version");
+    history.accept(undo);
+    assert.deepEqual(model.capture().documents(), documents);
+    assert.deepEqual(model.capture().read("logic:1")!.content, original);
+  });
 
 test("making an unused picture a room keeps the art and returns one coordinated change", () => {
   const snapshot = starterModel().capture();

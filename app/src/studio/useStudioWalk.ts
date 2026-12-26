@@ -22,7 +22,7 @@
  * - Doors are the room's exits (walkView.ts): annotated rules are edited
  *   through the logic draft, one kernel rule edit per change; everything
  *   else is read-only. A door box that follows a picture item shows moved
- *   with it before the commit moves it for real.
+ *   during a drag, and the finished edit moves it for real.
  */
 
 import { computed, shallowRef, watch } from "vue";
@@ -158,8 +158,8 @@ export interface StudioWalkOptions {
   readonly files: () => ReadonlyMap<string, Uint8Array> | undefined;
   readonly profile: () => AgiProfile;
   readonly pictureNumber: () => number;
-  /** The picture as last kept and as on screen (a drag's preview included). */
-  readonly savedPicture: () => PictureDocument;
+  /** The picture after its last finished edit, and as on screen (a drag's preview included). */
+  readonly settledPicture: () => PictureDocument;
   readonly shownPicture: () => PictureDocument;
   /** The draft picture's compiled bytes: what a test walk runs on. */
   readonly pictureBytes: () => Uint8Array;
@@ -243,7 +243,7 @@ export function useStudioWalk(options: StudioWalkOptions) {
       if (!door.box) return door;
       return {
         ...door,
-        box: toShown(door.box, door.item, options.savedPicture(), options.shownPicture()),
+        box: toShown(door.box, door.item, options.settledPicture(), options.shownPicture()),
       };
     }),
   );
@@ -288,10 +288,9 @@ export function useStudioWalk(options: StudioWalkOptions) {
     return false;
   }
 
-  /** One rule edit on the room's logic: one undo step, refused whole with the kernel's words. */
+  /** One rule edit on the room's logic, refused whole with the kernel's words. */
   function edit(
     op: Parameters<RoomLogicDraft["apply"]>[0],
-    label: string,
     done: string,
     onRefusal?: (error: string) => void,
   ): boolean {
@@ -301,7 +300,7 @@ export function useStudioWalk(options: StudioWalkOptions) {
       return refuse(
         "These exits use LOGIC the door tools don't read. Edit them as text or tell the agent to change them.",
       );
-    const outcome = logic.apply(op, label);
+    const outcome = logic.apply(op);
     if (!outcome.ok) {
       onRefusal?.(outcome.error);
       return refuse(
@@ -329,7 +328,6 @@ export function useStudioWalk(options: StudioWalkOptions) {
         label: `Door to room ${destination}`,
         model: { kind: "exit", edge: null, box, destination, requiresFlag: null },
       },
-      "Add door",
       `Added a door box ${destinationLabel(destination, rooms.value)}.`,
     );
     if (added) selectedDoorId.value = id;
@@ -356,7 +354,6 @@ export function useStudioWalk(options: StudioWalkOptions) {
         label: `${EDGE_NAMES[edge][0]!.toUpperCase()}${EDGE_NAMES[edge].slice(1)} edge`,
         model: { kind: "exit", edge, destination, requiresFlag: null, blockedMessage: null },
       },
-      "Add edge exit",
       `Added an exit by the ${EDGE_NAMES[edge]} edge ${destinationLabel(destination, rooms.value)}.`,
     );
     if (added) selectedDoorId.value = id;
@@ -392,7 +389,6 @@ export function useStudioWalk(options: StudioWalkOptions) {
     id: string,
     patch: Partial<{ destination: number; requiresFlag: FlagRef | null; box: RuleBox }>,
     item: string | null | undefined,
-    label: string,
     done: string,
     onRefusal?: (error: string) => void,
   ): boolean {
@@ -402,7 +398,6 @@ export function useStudioWalk(options: StudioWalkOptions) {
       return refuse("Only a door this room's rules describe can be changed here.");
     return edit(
       { op: "updateRule", id, model, ...(item === undefined ? {} : { item }) },
-      label,
       done,
       onRefusal,
     );
@@ -413,7 +408,6 @@ export function useStudioWalk(options: StudioWalkOptions) {
       id,
       { destination },
       undefined,
-      "Change where a door leads",
       `The door now leads ${destinationLabel(destination, rooms.value)}.`,
     );
   }
@@ -424,7 +418,6 @@ export function useStudioWalk(options: StudioWalkOptions) {
       id,
       { requiresFlag: flag },
       undefined,
-      "Change a door's condition",
       flag === null ? "The door is always open." : `The door opens only while ${flag} is set.`,
       (error) => (flagError.value = error),
     );
@@ -435,8 +428,8 @@ export function useStudioWalk(options: StudioWalkOptions) {
     const door = storedDoors.value.find((candidate) => candidate.id === id);
     if (!door) return false;
     const shown = doorWithinReach(box, walkInput.value);
-    const stored = toStored(shown, door.item, options.savedPicture(), options.shownPicture());
-    return update(id, { box: stored }, undefined, "Move a door box", "Moved the door box.");
+    const stored = toStored(shown, door.item, options.settledPicture(), options.shownPicture());
+    return update(id, { box: stored }, undefined, "Moved the door box.");
   }
 
   /**
@@ -447,12 +440,11 @@ export function useStudioWalk(options: StudioWalkOptions) {
   function setFollows(id: string, item: string | null): boolean {
     const door = doors.value.find((candidate) => candidate.id === id);
     if (!door?.box) return refuse("Only a door box can follow the art.");
-    const box = toStored(door.box, item, options.savedPicture(), options.shownPicture());
+    const box = toStored(door.box, item, options.settledPicture(), options.shownPicture());
     return update(
       id,
       { box },
       item,
-      "Change what a door follows",
       item === null
         ? "The door box now stays where it is when the art moves."
         : `The door box now follows ${options.itemLabel(item)}: moving it moves the door.`,
@@ -460,7 +452,7 @@ export function useStudioWalk(options: StudioWalkOptions) {
   }
 
   function removeDoor(id: string): boolean {
-    return edit({ op: "removeRule", id }, "Remove a door", "Removed the door.");
+    return edit({ op: "removeRule", id }, "Removed the door.");
   }
 
   // ---- Door gestures on the canvas ----------------------------------------
@@ -646,8 +638,8 @@ export function useStudioWalk(options: StudioWalkOptions) {
     const container = openContainer(new Map(files), { profile: options.profile() });
     container.putResource("picture", options.pictureNumber(), options.pictureBytes());
     if (logic.editable.value && room.value > 0) {
-      const followed = logic.forCommit(options.savedPicture(), options.shownPicture());
-      const bytes = followed.ok && "bytes" in followed ? followed.bytes : logic.bytes.value;
+      const followed = logic.forCommit(options.settledPicture(), options.shownPicture());
+      const bytes = followed.ok ? followed.bytes : logic.bytes.value;
       if (bytes) container.putResource("logic", room.value, bytes);
     }
     return Object.fromEntries(container.files);

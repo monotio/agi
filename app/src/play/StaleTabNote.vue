@@ -19,6 +19,8 @@ const { state } = engine;
 const { exportBusy, onExportAgiZip } = useGameLibrary();
 /** Only this page has the game: there are no other edits, and nothing to reload. */
 const neverSaved = computed(() => state.projectRemoved === NEVER_SAVED_MESSAGE);
+/** Exit's question says it too, with the same ways out. */
+const exitAsks = computed(() => neverSaved.value && editor.exitRefusal.value);
 
 async function reload(): Promise<void> {
   state.staleTab = false;
@@ -31,7 +33,7 @@ async function reload(): Promise<void> {
 
 <template>
   <UiToast
-    v-if="state.projectRemoved && state.phase === 'running'"
+    v-if="state.projectRemoved && state.phase === 'running' && !exitAsks"
     tone="warn"
     data-testid="removed-tab-note"
   >

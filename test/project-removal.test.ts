@@ -141,7 +141,7 @@ test("a reviewed picture move still requires a definite operand to be repaired",
     profileId: profile.id,
     policy: { reviewedRenumbering: { key: "picture:7", number: 8 } },
   });
-  const uses = result.diagnostics.filter(({ code }) => code === "removal-use");
+  const uses = result.diagnostics.filter(({ document }) => document === "logic:0");
   assert.deepEqual(
     uses.map(({ document, start, end, severity }) => [document, start, end, severity]),
     [
@@ -184,15 +184,13 @@ test("boot and resolved transitions bound the current-room dispatch across share
   assert.ok(review({ removals: ["logic:7"], image }).length > 0);
 });
 
-test("a computed room target reports its LOGIC and the reviewable room", () => {
+test("a computed room target reports its LOGIC and the room it may reach", () => {
   const image = imageFor({ "0": "call(1);return;", "1": "get.num(1,v60);new.room.v(v60);return;" });
   const findings = review({ removals: ["logic:42"], image });
   assert.ok(
     findings.some(
-      ({ message, document, computedRoomJump }) =>
-        document === "logic:1" &&
-        computedRoomJump === "logic:42" &&
-        /Room 42.*LOGIC 1.*debug teleport/.test(message),
+      ({ message, document, unproven }) =>
+        document === "logic:1" && unproven && /Room 42.*LOGIC 1.*debug teleport/.test(message),
     ),
   );
 });
@@ -204,7 +202,7 @@ for (const write of ["get.num(1,v0);", "assignn(v60,0);lindirectn(v60,42);"]) {
       "1": `${write}return;`,
     });
     const findings = review({ removals: ["logic:42"], image });
-    assert.ok(findings.some(({ message }) => /offset.*call.v.*computed/.test(message)));
+    assert.ok(findings.some(({ message }) => /^LOGIC 0 picks a LOGIC.*call\.v/.test(message)));
   });
 }
 
@@ -215,7 +213,8 @@ test("a saved scan start keeps a skipped target assignment uncertain", () => {
   });
   assert.ok(
     review({ removals: ["logic:42"], image }).some(
-      ({ document, computedRoomJump }) => document === "logic:1" && computedRoomJump === "logic:42",
+      ({ document, unproven, computedResource }) =>
+        document === "logic:1" && unproven && computedResource === "logic:42",
     ),
   );
 });
@@ -335,11 +334,12 @@ test("a syntax-damaged draft cannot prove it holds no use", () => {
   assert.match(findings[0]!.message, /syntax damage/);
 });
 
-test("an unresolved same-family operand in a dirty draft blocks only that family", () => {
+test("a dirty draft that picks its VIEW while running names only a deleted VIEW, and proves no use", () => {
   const drafts = [{ key: "logic:7", content: "set.view.v(o0, v9); return;" }];
   const sameFamily = review({ removals: ["view:5"], drafts });
   assert.equal(sameFamily.length, 1);
-  assert.match(sameFamily[0]!.message, /view:5 may still be used/);
+  assert.match(sameFamily[0]!.message, /^LOGIC 7 picks a VIEW while running .* VIEW 5\.$/);
+  assert.equal(sameFamily[0]!.unproven, true);
   assert.deepEqual(
     review({ removals: ["sound:42"], drafts }),
     [],

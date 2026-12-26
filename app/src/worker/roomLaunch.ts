@@ -1,10 +1,15 @@
-import { Engine } from "../../../src/runtime/engine.ts";
+import { Engine, type EngineHost } from "../../../src/runtime/engine.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { roomEntryProblem, type RoomEntryState } from "../../../src/runtime/roomEntry.ts";
-import { stageDictionary } from "../../../src/runtime/previewAdmission.ts";
+import {
+  itemRoomAfter,
+  renumberedRooms,
+  stageDictionary,
+} from "../../../src/runtime/previewAdmission.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { detachedHost } from "./runSession.ts";
 import type { HostRngState } from "../../../src/runtime/rng.ts";
+import { interpreterFailed, UnbuiltRoomError } from "./gameStop.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 import type { PreviewPreparedSession } from "./debuggerState.ts";
@@ -50,6 +55,61 @@ function dropMissingLaunchResources(
   }
 }
 
+/** A detached engine on these files, set up like the running one and not started yet. */
+export function detachedEngine(
+  prior: Engine,
+  files: ReadonlyMap<string, Uint8Array>,
+  profile: AgiProfile,
+  host: EngineHost,
+): Engine {
+  const words = files.get("WORDS.TOK");
+  const engine = new Engine(
+    openContainer(files, { profile }),
+    host,
+    words ? stageDictionary(words) : new Map(),
+    {
+      profile,
+      pcDisplay: prior.pcDisplay,
+      adoptDeclaredScriptSize: prior.adoptsDeclaredScriptSize,
+      replayBehavior: prior.replayBehavior,
+      legacyRoomMemory: prior.legacyRoomMemory,
+    },
+  );
+  engine.amigaRegion = prior.amigaRegion;
+  return engine;
+}
+
+/**
+ * Enter a room of a detached engine from the running game's state; its LOGIC runs next. `rooms`
+ * names those that have another number there, with everything that lies in them.
+ */
+export function enterFrom(
+  prior: Engine,
+  engine: Engine,
+  rooms: ReadonlyMap<number, number> = new Map(),
+  room: number = rooms.get(prior.vars[0]!) ?? prior.vars[0]!,
+  state: RoomEntryState = rooms.has(prior.vars[0]!) ? { cameFrom: { room } } : {},
+): void {
+  const { containerFiles: files, profile } = engine;
+  const priorItems = prior.readState().inventory.length;
+  const added = engine.readState().inventory.slice(priorItems);
+  const before = openContainer(prior.containerFiles, { profile: prior.profile });
+  const oldGlobal = before.getResource("logic", 0);
+  const global = openContainer(files, { profile }).getResource("logic", 0);
+  const sameGlobal =
+    oldGlobal?.length === global?.length &&
+    oldGlobal?.every((byte, index) => byte === global?.[index]);
+  const { image, replay } = prior.captureRoomLaunchState(!sameGlobal);
+  dropMissingLaunchResources(replay, files, profile);
+  engine.restoreImage(image, { preservePresentation: true });
+  engine.restoreReplayState(replay);
+  engine.abortInteraction();
+  for (const item of added) engine.setItemLocation(item.num, item.room);
+  for (const { num, room } of engine.readState().inventory)
+    engine.setItemLocation(num, itemRoomAfter(room, rooms));
+  engine.reenterRoom(room, state);
+}
+
 /** Prepare a detached entry before changing any live state or host presentation. */
 export function prepareRoomLaunch(
   ctx: WorkerContext,
@@ -65,63 +125,29 @@ export function prepareRoomLaunch(
   for (const option of [request.beginning, request.debug])
     if (option !== undefined && typeof option !== "boolean")
       throw new Error("Launch options must be true or false");
+  const before = openContainer(prior.containerFiles, { profile: prior.profile });
+  const after = openContainer(files, { profile });
+  const room = prior.vars[0]!;
+  const rooms = renumberedRooms(before, after);
   if (
-    openContainer(prior.containerFiles, { profile: prior.profile }).getResource(
-      "logic",
-      prior.vars[0]!,
-    ) !== null &&
-    openContainer(files, { profile }).getResource("logic", prior.vars[0]!) === null
+    before.getResource("logic", room) !== null &&
+    after.getResource("logic", rooms.get(room) ?? room) === null
   )
-    request = {
-      ...request,
-      room: prior.vars[0]!,
-      beginning: true,
-    };
+    request = { ...request, room, beginning: true };
   if (!request.beginning && profile.id !== prior.profile.id)
     throw new Error("Choose From the beginning to change the interpreter profile");
   if (request.debug && !ctx.run.debugger.epoch)
     throw new Error("Open Debug before starting this launch");
   const state = request.state === undefined ? {} : request.state;
   const facade = detachedHost(ctx);
-  const replacement = new Engine(
-    openContainer(files, { profile }),
-    facade.host,
-    files.get("WORDS.TOK") ? stageDictionary(files.get("WORDS.TOK")!) : new Map(),
-    {
-      profile,
-      pcDisplay: prior.pcDisplay,
-      adoptDeclaredScriptSize: prior.adoptsDeclaredScriptSize,
-      replayBehavior: prior.replayBehavior,
-      legacyRoomMemory: prior.legacyRoomMemory,
-    },
-  );
+  const replacement = detachedEngine(prior, files, profile, facade.host);
   if (request.beginning) replacement.flags[9] = 1;
-  const inventory = replacement.readState().inventory;
-  const priorItems = prior.readState().inventory.length;
-  const problem = roomEntryProblem(state, inventory.length);
+  const problem = roomEntryProblem(state, replacement.readState().inventory.length);
   if (problem) throw new Error(problem);
-  if (!request.beginning && !openContainer(files, { profile }).getResource("logic", request.room))
-    throw new Error(`Room ${request.room} needs a LOGIC to enter`);
+  if (!request.beginning && !after.getResource("logic", request.room))
+    throw new UnbuiltRoomError(request.room, `Room ${request.room} needs a LOGIC to enter`);
   try {
-    replacement.amigaRegion = prior.amigaRegion;
-    if (!request.beginning) {
-      const oldGlobal = openContainer(prior.containerFiles, { profile: prior.profile }).getResource(
-        "logic",
-        0,
-      );
-      const global = openContainer(files, { profile }).getResource("logic", 0);
-      const sameGlobal =
-        oldGlobal?.length === global?.length &&
-        oldGlobal?.every((byte, index) => byte === global?.[index]);
-      const { image, replay } = prior.captureRoomLaunchState(!sameGlobal);
-      dropMissingLaunchResources(replay, files, profile);
-      replacement.restoreImage(image, { preservePresentation: true });
-      replacement.restoreReplayState(replay);
-      replacement.abortInteraction();
-      for (const item of inventory.slice(priorItems))
-        replacement.setItemLocation(item.num, item.room);
-      replacement.reenterRoom(request.room, state);
-    }
+    if (!request.beginning) enterFrom(prior, replacement, rooms, request.room, request.state);
   } catch (cause) {
     throw new Error(
       `Launch could not start: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -159,19 +185,35 @@ export function runRoomLaunch(ctx: WorkerContext, prepared: PreparedRoomLaunch):
   const { engine: replacement } = prepared;
   if (!prepared.beginning) ctx.fns.markJump();
   ctx.fns.historyResume();
-  ctx.fns.tickEngine();
+  try {
+    ctx.fns.tickEngine();
+  } catch (error) {
+    // The room has started, and the page hears why it stopped at once.
+    const report = interpreterFailed(ctx, error, true);
+    if (ctx.run.cycle.stopped === null) throw error;
+    ctx.ports.control(report);
+    ctx.fns.postFrame(true);
+    return;
+  }
   if (!replacement.executionControlActive) ctx.fns.finishCycle();
   ctx.fns.noteTransition();
   ctx.fns.captureStateDiffs();
   ctx.fns.postFrame(true);
 }
 
-export function launchRoom(ctx: WorkerContext, msg: Inbound<"playHere">): string | null {
+/** Null once the room runs, or why it does not. */
+export function launchRoom(
+  ctx: WorkerContext,
+  msg: Inbound<"playHere">,
+): { reason: string; unbuiltRoom?: number } | null {
   let prepared: PreparedRoomLaunch;
   try {
     prepared = prepareRoomLaunch(ctx, { room: msg.room, ...msg.launch });
   } catch (cause) {
-    return `${cause instanceof Error ? cause.message : String(cause)}.`;
+    return {
+      reason: `${cause instanceof Error ? cause.message : String(cause)}.`,
+      ...(cause instanceof UnbuiltRoomError ? { unbuiltRoom: cause.room } : {}),
+    };
   }
   ctx.fns.autosave(true);
   installProjectRestart(ctx, prepared.engine, prepared.beginning ? "beginning" : "launch", {

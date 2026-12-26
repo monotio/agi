@@ -29,6 +29,7 @@ import { useShell } from "./useShell.ts";
 import { useStudioLauncher } from "./useStudioLauncher.ts";
 import type { DownloadKind } from "../library/downloadName.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
+import { NEVER_SAVED_MESSAGE } from "../project/projectTransaction.ts";
 import { getCachedGameMeta } from "../project/gameStorage.ts";
 import { lessonCatalogId, lessonSetFor } from "../lessons/registry.ts";
 import type { LessonSet, StudioLesson } from "../lessons/types.ts";
@@ -85,7 +86,7 @@ const {
   readOldTimeline,
   currentGame,
 } = engine;
-const { aiSettingsUnavailable, openAiSettings } = useAiSettings();
+const { openAiSettings } = useAiSettings();
 const bridge = useShellBridge();
 const shell = useShell();
 const workspaceEditor = useWorkspaceEditor();
@@ -121,14 +122,11 @@ bridge.openSettings = toggleSettings;
 /** The Help guide's "Show me" actions this screen can perform right now. */
 const studios = useStudioLauncher();
 const helpActions = computed<HelpActionKind[]>(() => {
-  if (state.phase !== "running")
-    return aiSettingsUnavailable.value
-      ? ["create", "add-game"]
-      : ["ai-settings", "create", "add-game"];
+  if (state.phase !== "running") return ["ai-settings", "create", "add-game"];
   const actions: HelpActionKind[] = ["controls", "map"];
   if (!state.powerUp.busy && !state.historyView.active) actions.push("hint");
   if (!state.powerUp.busy && shell.createAvailable.value) actions.push("remix");
-  if (!aiSettingsUnavailable.value) actions.push("ai-settings");
+  actions.push("ai-settings");
   if (studios.available.value) actions.push("lessons");
   return actions;
 });
@@ -140,7 +138,10 @@ const helpActions = computed<HelpActionKind[]>(() => {
  */
 const helpLessons = shallowRef<LessonSet | undefined>();
 let helpLessonsAsked = 0;
-function openHelp(section?: string, topic?: string): void {
+function openHelp(
+  section = shell.mode.value === "create" ? "creating" : "playing",
+  topic?: string,
+): void {
   const game = state.phase === "running" ? currentGame() : null;
   const release =
     game && !game.installed
@@ -249,14 +250,16 @@ const roomStaysNote = useTemplateRef("roomStaysNote");
 watch(roomStays, () => (roomStaysNote.value?.$el as HTMLElement | undefined)?.togglePopover(true), {
   flush: "post",
 });
+function roomKeepsGame(): boolean {
+  const room = engine.unsavedRoom();
+  roomStays.value = room ? ROOM_STAYS[room] : "";
+  return room !== null;
+}
 async function onEjectGame(
   leave: "save" | "abandonUnsaved" | "abandonHistory" = "save",
   retry = false,
 ): Promise<void> {
-  if (ejectBusy.value) return;
-  const room = engine.unsavedRoom();
-  roomStays.value = room ? ROOM_STAYS[room] : "";
-  if (room) return;
+  if (ejectBusy.value || roomKeepsGame()) return;
   ejectBusy.value = true;
   if (!retry) ejectRefusal.value = "";
   historyExit.value = false;
@@ -278,14 +281,21 @@ async function onEjectGame(
     );
   } catch (error) {
     // Only the timeline is still owed: its own question, not a refusal.
-    if (error instanceof HistoryUnsavedError) historyExit.value = true;
-    else ejectRefusal.value = String(error).replace(/^Error: /, "");
+    historyExit.value = error instanceof HistoryUnsavedError;
+    ejectRefusal.value = historyExit.value ? "" : String(error).replace(/^Error: /, "");
   } finally {
     ejectBusy.value = false;
   }
 }
 bridge.leaveGame = () => void onEjectGame();
+bridge.roomKeepsGame = roomKeepsGame;
+/**
+ * Exit's question about work that is not saved. While it stands it is the one message about that
+ * work: a notice whose ways out it holds steps back, and returns with Cancel.
+ */
 const ejectRefusal = ref<string>("");
+/** Only this page has the game, so leaving loses all of it. */
+const neverSaved = computed(() => state.projectRemoved === NEVER_SAVED_MESSAGE);
 watch(ejectRefusal, (message) => {
   workspaceEditor.exitRefusal.value = message.length > 0;
 });
@@ -299,6 +309,7 @@ const historyExit = ref(false);
  */
 async function onStartOver(anyway = false): Promise<void> {
   historyStartOver.value = false;
+  if (roomKeepsGame()) return;
   if (!touchControls) bridge.focusGameInput();
   try {
     await startGameOver(anyway ? { abandonHistory: true } : undefined);
@@ -576,10 +587,18 @@ async function onRecordSave(): Promise<void> {
       <p>{{ exportRefusal }}</p>
     </div>
     <div v-if="ejectRefusal" class="export-refusal" data-testid="eject-refusal" role="alert">
-      <p>{{ ejectRefusal }}</p>
-      <p>Discard and exit removes pending edits and unsaved play progress.</p>
+      <template v-if="neverSaved">
+        <p>Browser storage could not save latest progress. Download this new game to keep it.</p>
+        <p>Discard and exit removes the game.</p>
+      </template>
+      <template v-else>
+        <p>{{ ejectRefusal }}</p>
+        <p>Discard and exit removes pending edits and unsaved play progress.</p>
+      </template>
       <div class="notice-actions">
+        <!-- A game that was never saved has no place to save to, so Retry cannot help it. -->
         <UiButton
+          v-if="!neverSaved"
           variant="primary"
           size="sm"
           data-testid="eject-retry"
@@ -589,6 +608,7 @@ async function onRecordSave(): Promise<void> {
           {{ ejectBusy ? "Saving…" : "Retry" }}
         </UiButton>
         <UiButton
+          :variant="neverSaved ? 'primary' : 'secondary'"
           size="sm"
           data-testid="eject-download-project"
           :disabled="exportBusy"
@@ -688,7 +708,7 @@ async function onRecordSave(): Promise<void> {
       </template>
     </div>
     <div
-      v-else-if="state.historyUnsaved || state.historyRetry"
+      v-else-if="(state.historyUnsaved || state.historyRetry) && !ejectRefusal && !historyStartOver"
       class="history-unsaved"
       data-testid="history-unsaved"
       role="status"

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { StaleProposalError } from "../../src/authoring/projectModel.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
@@ -89,19 +90,56 @@ test("an invalid part refuses the whole Update, preserving documents, game and h
   session.dispose();
 });
 
-test("Update waits for a safe point and a subsequent refusal publishes nothing", async () => {
+test("an Update waits behind an Agent change and never writes over the part it changed", async () => {
+  const { session } = opened("update-behind-agent", committed);
+  const base = session.model.capture();
+  const agent = session.submit({
+    proposal: session.model.propose(base, "Agent", [
+      { key: "logic:1", content: 'print("Agent"); return;' },
+    ]),
+    label: "AI: change",
+    origin: "agent",
+    author: "agent",
+  });
+  const same = session.update([{ key: "logic:1", content: 'print("Mine"); return;' }]);
+  const other = session.update([{ key: "notes", content: "Mine" }]);
+  await agent;
+  await assert.rejects(same, StaleProposalError);
+  await other;
+  assert.equal(session.model.capture().read("logic:1")?.content, 'print("Agent"); return;');
+  assert.equal(session.model.capture().read("notes")?.content, "Mine");
+  session.dispose();
+});
+
+test("Update saves a change that the game cannot take yet, and it goes in when the game goes on", async () => {
   let admissions = 0;
-  const { session, publishes } = opened("update-safe", async () => ({
+  const { session } = opened("update-later", async () => ({
+    status: ++admissions === 1 ? "deferred" : "committed",
+    expected: null,
+    current: null,
+    patchGeneration: 1,
+  }));
+  const result = await session.update([{ key: "notes", content: "Pending" }]);
+  assert.equal(result.status, "committed");
+  assert.equal(session.model.capture().read("notes")?.content, "Pending");
+  assert.equal(session.capture().pendingAdmission, true);
+  while (session.capture().pendingAdmission) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(admissions, 2);
+  assert.equal(session.pendingRestart, null);
+  session.dispose();
+});
+
+test("a game that refuses a saved change when it goes on asks for a restart", async () => {
+  let admissions = 0;
+  const { session } = opened("update-refused-later", async () => ({
     status: ++admissions === 1 ? "deferred" : "refused",
     expected: null,
     current: null,
     patchGeneration: 0,
   }));
-  const before = session.model.capture();
-  const result = await session.update([{ key: "notes", content: "Pending" }]);
-  assert.equal(admissions, 2);
-  assert.equal(result.status, "refused");
-  assert.equal(publishes(), 0);
-  assert.equal(session.model.capture().documentId, before.documentId);
+  await session.update([{ key: "notes", content: "Pending" }]);
+  while (session.capture().pendingAdmission) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(session.model.capture().read("notes")?.content, "Pending");
+  assert.equal(session.pendingRestart?.action, "restart");
   session.dispose();
 });

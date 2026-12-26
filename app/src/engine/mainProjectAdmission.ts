@@ -28,12 +28,12 @@ export function createMainProjectAdmission(input: {
   async function admit(
     image: ProjectDocumentsCompile | ProjectImage,
     origins: { key: string; version: number }[],
-    mode?: "restart" | "reenter" | "keep",
-    preparedRoom = false,
     launch?: RoomLaunchRequest,
+    mode?: "restart" | "reenter",
+    preparedRoom = false,
   ): Promise<PreviewUpdateOutcome> {
     // A Launch validates a replacement without executing the abandoned stopped run.
-    const continuation = mode === "reenter" && launch ? undefined : input.waitForContinue?.();
+    const continuation = launch ? undefined : input.waitForContinue?.();
     if (continuation) await continuation;
     if (!current()) throw new Error("Project run was replaced.");
     const documents = image.documents();
@@ -87,11 +87,13 @@ export function createMainProjectAdmission(input: {
         !current() ||
         status!.runToken !== expectedRun ||
         landed === null ||
-        landed.epoch !== identity.epoch ||
-        landed.buildId !== identity.buildId ||
-        landed.updateSerial !== identity.updateSerial ||
-        landed.documentId !== identity.documentId ||
-        landed.revision !== candidate.revision
+        landed.revision !== candidate.revision ||
+        // An earlier try whose reply was lost may have published these documents already.
+        (landed.documentId !== candidate.documentId &&
+          (landed.epoch !== identity.epoch ||
+            landed.buildId !== identity.buildId ||
+            landed.updateSerial !== identity.updateSerial ||
+            landed.documentId !== identity.documentId))
       )
         throw new Error(
           "The game changed while this room was being built. Reopen the game, then try again.",
@@ -147,17 +149,17 @@ export function createMainProjectAdmission(input: {
       image: ProjectDocumentsCompile | ProjectImage,
       origins: { key: string; version: number }[],
     ) {
-      return admit(image, origins, undefined, true);
+      return admit(image, origins, undefined, undefined, true);
     },
     restart(compiled: ProjectDocumentsCompile, origins: { key: string; version: number }[]) {
-      return admit(compiled, origins, "restart");
+      return admit(compiled, origins, undefined, "restart");
     },
     reenter(
       compiled: ProjectDocumentsCompile,
       origins: { key: string; version: number }[],
       launch?: RoomLaunchRequest,
     ) {
-      return admit(compiled, origins, "reenter", false, launch);
+      return admit(compiled, origins, launch, "reenter");
     },
     dispose() {
       disposed = true;

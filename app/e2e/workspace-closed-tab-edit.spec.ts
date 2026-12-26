@@ -1,26 +1,16 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved } from "./engineProbe.ts";
 import { readZipEntries } from "../src/archive/gameZip.ts";
+import { openParts, projectOpen } from "./workspaceShared.ts";
 
 // Two tabs edited the same part, and the tab whose edit was refused is closed. Its edit is
 // still in the browser. The project says so, Download unsaved edits holds both versions, and
 // Discard changes lets the creator go on.
 
-type Probe = { __AGI_PROJECT__: { getSession(): ProjectSession | null } };
-
-async function projectOpen(page: Page): Promise<void> {
-  await page.waitForFunction(
-    () => (window as unknown as Probe).__AGI_PROJECT__.getSession() !== null,
-  );
-}
-
 async function openNotes(page: Page) {
-  if (page.viewportSize()!.width <= 600 && !(await page.getByTestId("parts-list").isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await openParts(page);
   await page.getByTestId("part-notes").click();
   const notes = page.getByLabel("Game notes", { exact: true });
   await expect(notes).toBeVisible();

@@ -80,6 +80,14 @@ an alias. The value is a number from 0 to 255 or one operand: `v5`, `f5`, `o5`,
 numbered 1 to 255. Commands validate operands against their declared kinds and
 the active profile.
 
+A plain number names a variable where a command reads one, so `cycle.time(o3, 5);`
+waits as many cycles as `v5` says. The editor points this out, and its quick fix
+writes `v5`.
+
+The game skips words with the meaning 0, such as `at` and `the`. A `said()` with such
+a word before another word is never true. The editor points this out where no other `said()` in the
+same `if` can answer.
+
 Built-in flags and variables have source names. Use `current_room`, `prev_room`,
 `ego_edge`, `score`, `ego_direction`, `cycle_speed` and `new_room` directly:
 

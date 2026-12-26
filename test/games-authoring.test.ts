@@ -10,7 +10,6 @@ import {
   compileProjectDocuments,
   readProjectDocuments,
 } from "../src/authoring/projectDocuments.ts";
-import { ProjectDraft } from "../src/authoring/projectDraft.ts";
 import { openContainer } from "../src/container/container.ts";
 import { detectProfile } from "../src/runtime/profile.ts";
 import { RESOURCE_KINDS } from "../src/types.ts";
@@ -68,7 +67,7 @@ describe("agent edits on installed game fixtures", () => {
         const profileId = detectProfile(new Map(Object.entries(files))).id;
         const read = readProjectDocuments({ files, profileId });
         const workspace = captureAgentWorkspace({
-          draft: new ProjectDraft(read.documents),
+          documents: read.documents,
           files,
           profileId,
         });

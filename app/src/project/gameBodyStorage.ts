@@ -67,6 +67,13 @@ export class StorageFullError extends DOMException {
   }
 }
 
+/** Why the browser gave no answer about a stored game, in plain words. */
+export function readFailure(error: unknown): string {
+  return error instanceof DOMException && !(error instanceof StorageFullError)
+    ? "Browser storage could not read this game. Reload the page and try again."
+    : String(error).replace(/^Error: /, "");
+}
+
 /**
  * Opening and every write reject with this, so no reader has to know the browser's error names.
  * Transactions answer in `onabort` alone: WebKit calls `onerror` first, while `transaction.error`

@@ -190,6 +190,26 @@ test("hovering a scene row highlights exactly that item's pixels", async ({ page
   }
 });
 
+test("the item list shows both its buttons whole on a laptop", async ({ page }) => {
+  await bootReadonlyGame(page);
+  await openPictureStudio(page, 2);
+  const toggle = page.getByTestId("scene-toggle-groups");
+  for (const [width, height] of [
+    [1280, 720],
+    [1440, 900],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const name of ["Expand all", "Collapse all"]) {
+      await expect(toggle).toHaveText(name);
+      await expect(toggle).toBeInViewport({ ratio: 1 });
+      await page.screenshot({
+        path: test.info().outputPath(`items-${name.split(" ")[0]}-${width}.png`),
+      });
+      await toggle.click();
+    }
+  }
+});
+
 for (const deviceScaleFactor of [1, 2]) {
   test(`hovering a canvas pixel hovers its owner at two zooms (devicePixelRatio ${deviceScaleFactor})`, async ({
     browser,

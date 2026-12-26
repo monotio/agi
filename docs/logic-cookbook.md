@@ -17,7 +17,7 @@ The Agent reads these same recipes and notes when it builds a game with you.
 3. Change the messages and words to fit your story. **Words** lists what the player types. A word
    the game has not learned yet goes in **WORDS**: choose **Add meaning**, type the word and press
    Enter. Put words that mean the same in one row, like `get` and `take`.
-4. Click the lit button in the top bar to try it.
+4. Click **Update** in the top bar to try it.
 
 A line that starts with `//` is a note to yourself. `f40` is a flag, a switch the game remembers.
 `v40` is a variable, a number it remembers. Every recipe uses different ones, so you can use several
@@ -242,7 +242,7 @@ if (greatern(v40, 0)) {
 }
 ```
 
-A room's LOGIC runs about ten times a second. `v40` counts down from 50 by one each time, so this waits five seconds while the game goes on.
+A room's LOGIC runs about ten times a second. `v40` counts down from 50 by one each time, so this waits five seconds while the game keeps running.
 
 ### Walk the hero in a scene
 
@@ -264,7 +264,7 @@ if (isset(f41)) {
 
 ### Tell a story on a black screen
 
-**You need:** A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game goes on in Room 2.
+**You need:** A new room for the story, with this as its whole LOGIC, and a door or `new.room` in another room that leads to it. The game continues in Room 2.
 
 ```agi
 if (isset(new_room)) {

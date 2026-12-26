@@ -2,6 +2,7 @@ import { expect, test } from "./test.ts";
 import { TUTORIAL_LOGIC_SOURCES } from "../../games/adventure-department/game.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
+  agentAsksFirst,
   configureAi,
   enterCreateMode,
   isolateStorage,
@@ -69,6 +70,7 @@ test("forking the tutorial keeps each card’s own progress entry", async ({ pag
     );
   });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "openai", key: "test-placeholder" });
   await page.getByTestId("catalog-play-adventure-department").click();
@@ -194,4 +196,43 @@ test("forking the tutorial keeps each card’s own progress entry", async ({ pag
   expect((await textHook(page)).rows.join(" ")).not.toContain("REMIX GALLERY");
   await expect(page.getByText(/different revision/)).toHaveCount(0);
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
+});
+
+// The panel shows at once, and the Agent's code may still be on its way.
+test("leaving before the Agent has loaded makes no copy of the next game", async ({ page }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await configureAi(page, { provider: "openai", key: "test-placeholder" });
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await savePlayProgress(page);
+
+  // A new page has none of the Agent's code yet.
+  let release!: () => void;
+  const code = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let asked = 0;
+  await page.route("**/useAuthoringController.ts*", async (route) => {
+    asked++;
+    await code;
+    await route.continue();
+  });
+  await page.reload();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await openWorkspaceAgent(page);
+  await expect.poll(() => asked).toBe(1);
+  await page.getByTestId("btn-exit").click();
+  const tutorial = savedGameCard(page, "Adventure Department");
+  await tutorial.getByRole("button", { name: "Resume", exact: true }).click();
+  await waitForRoom(page, 1, { coldBoot: true });
+
+  const loaded = page.waitForResponse("**/useAuthoringController.ts*");
+  release();
+  await loaded;
+  await savePlayProgress(page);
+  await expect(page).toHaveURL(new RegExp(`#play/${TUTORIAL_PROJECT_ID}$`));
+  await page.getByTestId("btn-exit").click();
+  await expect(tutorial).toBeVisible();
+  await expect(savedGameCard(page, "Adventure Department Remix")).toHaveCount(0);
 });

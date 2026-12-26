@@ -1,5 +1,5 @@
 import type { PcDisplay } from "../../../src/runtime/display.ts";
-import type { UnbuiltRoomExitScan } from "../../../src/agent/roomFlow.ts";
+import type { UnbuiltRoomExit } from "../../../src/agent/roomFlow.ts";
 import { connectedGamepad } from "../play/useGameKeys.ts";
 import { migrateAgentChats } from "../../../src/agent/chats.ts";
 /**
@@ -10,6 +10,7 @@ import { migrateAgentChats } from "../../../src/agent/chats.ts";
  */
 import { continuationTranscript } from "../archive/projectConversation.ts";
 import { detectKnownGame, gameRevision } from "../project/gameMetadata.ts";
+import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import type { AgentSession, BootResources } from "../agent/agentSession.ts";
 import type { AuthoringLoader } from "../agent/authoringLoader.ts";
@@ -22,7 +23,9 @@ import {
   readHistoryLifetime,
   saveAuthoredGameCapture,
 } from "../project/gameStorage.ts";
+import { readFailure } from "../project/gameBodyStorage.ts";
 import {
+  DownloadMovedError,
   gameStorageKey,
   type BootedGame,
   type CurrentGame,
@@ -367,6 +370,15 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     return { game, profile: match?.profile };
   }
 
+  /**
+   * The last wait before a new worker closes the open game. That game plays on while the next one
+   * loads, so the Agent may have changed it since the first save. Closing it drops what is unsaved.
+   */
+  async function takeOver(next: BootedGame): Promise<void> {
+    await options.acquirePlayOwnership?.(next);
+    await options.flushProject?.();
+  }
+
   async function bootGame(
     query: string,
     resumeCarrier?: ResumeBootCarrier,
@@ -473,7 +485,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       // A successful remix is saved as its own local game before playback resumes.
       const activeReplaySeed = options.getActiveReplaySeed();
       if (!isCurrent()) return;
-      await options.acquirePlayOwnership?.(game);
+      await takeOver(game);
       if (!isCurrent()) return;
       const w = link.spawnWorker(true);
       slotWorker = link.getWorker?.();
@@ -598,7 +610,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (!admission.admitted({ kind: "installed", locator: landed.locator, folder: landed.folder }))
       return { status: "superseded" };
     try {
-      await options.acquirePlayOwnership?.(prepared.game);
+      await takeOver(prepared.game);
     } catch (error) {
       if (
         !isCurrent() ||
@@ -936,14 +948,14 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         `Saved the world and its authoring conversation in this browser (${projectId}).`,
       );
 
-    await options.flushProject?.();
-    if (!isCurrent()) return;
     await loadAppearance(
       detectProfile(new Map(Object.entries(files))).id,
       new Map(Object.entries(files)),
     );
     if (!isCurrent()) return;
     await options.prepareRun?.();
+    if (!isCurrent()) return;
+    await options.flushProject?.();
     if (!isCurrent()) return;
     const w = link.spawnWorker();
     slotWorker = link.getWorker?.();
@@ -1216,7 +1228,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
           }
           options.authoring?.setSession(cachedSession);
           if (!isCurrent()) return;
-          await options.acquirePlayOwnership?.(game);
+          await takeOver(game);
           if (!isCurrent()) return;
           const w = link.spawnWorker(true);
           slotWorker = link.getWorker?.();
@@ -1370,7 +1382,9 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       state.error =
         e instanceof ProjectKeptError
           ? e.message
-          : String(e).replace(/^ProviderRequestError: /, "");
+          : bootOptions?.useCached && e instanceof DOMException
+            ? readFailure(e)
+            : String(e).replace(/^ProviderRequestError: /, "");
       if (resumeCarrier?.isCurrent()) throw e;
       if (genesisRun !== null) {
         const offer = genesisRun.recovery.fail(genesisRun.run);
@@ -1456,6 +1470,11 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     );
   }
 
+  /** The saved update is newer than the running game: it waits for a restart, or another tab saved it. */
+  function isSavedAhead(game: BootedGame, saved: CachedGameData): boolean {
+    return !game.installed && computeResourceRevision(saved.files) !== game.revision;
+  }
+
   /** The game currently in the slot, or null when nothing is booted. */
   function currentGame(): CurrentGame | null {
     return booted
@@ -1487,11 +1506,14 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
    * saved body is gone (a removed project) still exports its in-memory
    * bytes, but carries no binding: `progressKey` is then only the
    * historical storage spelling, and grants no progress write or adoption.
+   * A saved update that the running game has not taken yet is offered whole
+   * instead (`savedAhead`): a download holds the last update.
    */
   async function exportCurrentGame(privateProject = false): Promise<{
     data: CachedGameData;
     progressKey: string;
     progressTarget: ProgressTarget | undefined;
+    savedAhead: boolean;
     notes: string[];
     readDraftOwner?: PartDraftJournalReader;
     ownsDraftCapture?: () => boolean;
@@ -1524,7 +1546,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     if (game.removed && game.historyLifetime !== null)
       notes.push("The game is from this tab before the project was removed.");
     else if (needsReload(game)) notes.push("The game is from before the changes in the other tab.");
-    if (game !== booted) throw new Error("The game changed during download. Try again.");
+    if (game !== booted) throw new DownloadMovedError();
     const progressTarget = game.progressTarget;
     const session = options.authoring?.getSession() ?? null;
     const data: CachedGameData | null = game.installed
@@ -1546,8 +1568,13 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         }
       : ((notes.length > 0
           ? game.authoredGame
-          : ((await loadAuthoredGame(game.projectId!).catch(() => null)) ?? game.authoredGame)) ??
-        null);
+          : ((await loadAuthoredGame(game.projectId!).catch(() => {
+              if (privateProject)
+                notes.push(
+                  "Browser storage could not read this game, so its History may be missing from this ZIP. Keep this tab open and try downloading again.",
+                );
+              return null;
+            })) ?? game.authoredGame)) ?? null);
     if (!data) throw new Error("The current game metadata is unavailable.");
     const files = await link.query("exportFiles");
     // The binding captured before the storage and worker reads must still
@@ -1565,22 +1592,27 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       bound?.identity.project !== progressTarget?.identity.project ||
       bound?.identity.revision !== progressTarget?.identity.revision
     )
-      throw new Error("The game changed during export. Try again.");
-    // The download is the running game as it stands; storage is not written.
-    // Every resource write already saved its files before installing them,
-    // so a running game that differs from the record is behind it (a commit
-    // it never loaded, a save from another tab), and writing its files back
-    // would roll that newer save back.
+      throw new DownloadMovedError();
+    // Storage is not written: a running game that differs from the record is
+    // behind it, and writing its files back would roll that newer save back.
     const words = files["WORDS.TOK"]
       ? parseWordsTok(files["WORDS.TOK"]).map(({ word, id }) => [word, id] as [string, number])
       : game.words;
-    const authoring = options.authoring ?? (await options.ensureAuthoring!());
-    const assembled = authoring.assembleExportData(data, { ...game, words }, session, files);
+    const savedAhead = isSavedAhead(game, data);
+    const assembled = savedAhead
+      ? data
+      : (options.authoring ?? (await options.ensureAuthoring!())).assembleExportData(
+          data,
+          { ...game, words },
+          session,
+          files,
+        );
     const progressKey = progressTarget?.locator ?? gameStorageKey(game);
     return {
       data: assembled,
       progressKey,
       progressTarget,
+      savedAhead,
       notes,
       ...(draftOwner && progressTarget?.kind === "project"
         ? {
@@ -1600,16 +1632,18 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
   }
 
   /**
-   * Scan the live booted game's compiled LOGIC bytecode for exits targeting
+   * Scan the compiled LOGIC bytecode a download would hold for exits targeting
    * rooms that do not exist yet. Loaded lazily so Home/Play startup stays lean.
    */
-  async function inspectUnbuiltExits(): Promise<UnbuiltRoomExitScan> {
+  async function inspectUnbuiltExits(): Promise<UnbuiltRoomExit[]> {
     const game = booted;
-    if (!game) return { status: "complete", exits: [], unresolvedCount: 0 };
-    const files = await link.query("exportFiles");
-    if (!files || booted !== game) return { status: "complete", exits: [], unresolvedCount: 0 };
-    const { inspectDownloadExits } = await import("../library/downloadExits.ts");
-    return inspectDownloadExits(files, game.authoredGame?.library?.profile);
+    if (!game) return [];
+    const saved = game.authoredGame;
+    const files =
+      saved && isSavedAhead(game, saved) ? saved.files : await link.query("exportFiles");
+    if (!files || booted !== game) return [];
+    const { findUnbuiltExitsInFiles } = await import("../world/unbuiltExits.ts");
+    return findUnbuiltExitsInFiles(files, game.authoredGame?.library?.profile);
   }
 
   return {

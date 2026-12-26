@@ -161,21 +161,28 @@ export function assignCelLoop(
     throw new Error("Choose a loop from 0 to 7.");
   return boxes.map((f) => (ids.includes(f.id) ? { ...f, loop, edited: true } : f));
 }
+/** Is the middle of `inner` inside `outer`? */
+function centredIn(inner: Rect, outer: Rect): boolean {
+  const x = inner.x + inner.width / 2 - outer.x;
+  const y = inner.y + inner.height / 2 - outer.y;
+  return x >= 0 && x < outer.width && y >= 0 && y < outer.height;
+}
+/** Edited boxes stay as they are; found cels fill in the figures that no edited box marks. */
 export function mergeCelSuggestions(
   boxes: readonly CelBox[],
   suggestions: readonly CelBox[],
-  replace = false,
 ): CelBox[] {
-  const kept = replace ? [] : boxes.filter((f) => f.edited);
+  const kept = boxes.filter((f) => f.edited);
+  const shared = kept.find((f) => f.linked)?.region;
   const fresh = suggestions.filter(
-    (f) =>
-      !kept.some(
-        ({ region: r }) =>
-          f.region.x < r.x + r.width &&
-          f.region.x + f.region.width > r.x &&
-          f.region.y < r.y + r.height &&
-          f.region.y + f.region.height > r.y,
-      ),
+    ({ region }) => !kept.some((f) => centredIn(region, f.region) || centredIn(f.region, region)),
   );
-  return orderCelBoxes([...kept, ...fresh]);
+  return [
+    ...kept,
+    ...fresh.map((f) =>
+      shared && (shared.width !== f.region.width || shared.height !== f.region.height)
+        ? { ...f, linked: false }
+        : f,
+    ),
+  ];
 }

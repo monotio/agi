@@ -25,6 +25,9 @@ import {
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
+import { createSoundDocument } from "../../src/sound/document.ts";
+import { buildView } from "../../src/view/view.ts";
+import { soundProjectChanges } from "../src/studio/sound/soundEdits.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import {
   loadAuthoredGameWithHistoryLifetime,
@@ -134,6 +137,8 @@ function harness(
     otherTab: false,
     modal: null,
     waitingForKey: false,
+    recording: { active: false },
+    historyView: { active: false },
   });
   const engine = {
     state,
@@ -252,6 +257,33 @@ test("Download unsaved edits holds an edit that waits beside the game", async ()
   }
 });
 
+test("art and the door that follows it are one change, and art moves alone while its LOGIC waits", async () => {
+  const session = fakeSession("followed-art", { "logic:1": "door 1", "picture:1": "art 1" });
+  const h = harness(session);
+  const staged = () => session.staged.map(({ key, content }) => `${key} ${String(content)}`);
+  try {
+    await nextTick();
+    h.workspace.editRoom("picture:1", 1, "door 2", {}, "art 2");
+    const together = ["logic:1 door 2", "picture:1 art 2"];
+    assert.deepEqual(staged(), together);
+    // The same drawing later is an edit of its own: it leaves the LOGIC written since alone.
+    h.workspace.edit("logic:1", "my own text");
+    h.workspace.edit("picture:1", "art 3");
+    h.workspace.edit("picture:1", "art 2");
+    const later = ["logic:1 my own text", "picture:1 art 3", "picture:1 art 2"];
+    assert.deepEqual(staged(), [...together, ...later]);
+
+    session.staged.length = 0;
+    session.waitingEdits.push({ key: "logic:1", content: "my edit" });
+    session.notifyDrafts();
+    await nextTick();
+    h.workspace.editRoom("picture:1", 1, "door 4", {}, "art 4");
+    assert.deepEqual(staged(), ["picture:1 art 4"]);
+  } finally {
+    h.scope.stop();
+  }
+});
+
 test("session switches clear drafts, overlays and session subscriptions", async () => {
   const first = fakeSession("first", { notes: "saved" });
   const second = fakeSession("second", { notes: "saved" });
@@ -275,6 +307,22 @@ test("session switches clear drafts, overlays and session subscriptions", async 
   assert.equal(first.draftListenerCount(), 0);
   assert.equal(second.listenerCount(), 1);
   assert.equal(second.draftListenerCount(), 1);
+});
+
+test("Update can be pressed only while a game is there to update", async () => {
+  const h = harness(fakeSession("first", { notes: "saved" }));
+  await nextTick();
+  assert.equal(typeof h.editor.update.value, "function");
+
+  h.switchSession(null);
+  await nextTick();
+  await nextTick();
+  assert.equal(h.editor.update.value, undefined);
+
+  h.switchSession(fakeSession("second", { notes: "saved" }));
+  await nextTick();
+  await nextTick();
+  assert.equal(typeof h.editor.update.value, "function");
 });
 
 const logicKey = "logic:1";
@@ -343,17 +391,19 @@ async function saveDraft(owner: ProjectSession, content: string): Promise<void> 
   await owner.flush();
 }
 
-function blockDraftAction(owner: ProjectSession, key: "flush" | "clear") {
+function blockDraftAction(owner: ProjectSession, key: "flush" | "clear" | "discard") {
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<Error | undefined>();
   const store = owner.drafts();
-  const original = store[key].bind(store);
-  store[key] = async () => {
-    await original();
+  const original: () => Promise<unknown> = store[key].bind(store);
+  const blocked = async () => {
+    const result = await original();
     entered.resolve();
     const failure = await resume.promise;
     if (failure) throw failure;
+    return result;
   };
+  Object.assign(store, { [key]: blocked });
   return {
     async waitFor(operation: Promise<unknown>) {
       await Promise.race([
@@ -525,7 +575,7 @@ test("a press of Undo waits only while an Update runs, and the toolbar is told s
     assert.equal(h.editor.stepsWait.value, false);
 
     await saveDraft(owner, "// second\nreturn;");
-    const clearing = blockDraftAction(owner, "clear");
+    const clearing = blockDraftAction(owner, "discard");
     const discard = h.editor.discardDrafts.value!();
     await clearing.waitFor(discard);
     assert.equal(h.editor.busy.value, true);
@@ -533,6 +583,49 @@ test("a press of Undo waits only while an Update runs, and the toolbar is told s
     clearing.release();
     await discard;
     assert.equal(h.editor.stepsWait.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+test("Discard changes acts at once, and asks only where Undo could not bring the edits back", async () => {
+  const owner = openSession("workspace-discard-at-once");
+  const h = harness(owner);
+  const mine = "// mine\nreturn;";
+  try {
+    await saveDraft(owner, mine);
+    await h.editor.discardDrafts.value!();
+    assert.equal(h.editor.discardAsked.value, false);
+    assert.equal(h.editor.changeCount.value, 0);
+    assert.equal(h.editor.updateResult.value, "Changes discarded");
+    assert.equal(h.workspace.content(logicKey), originalLogic);
+    await h.editor.step("undo");
+    assert.equal(h.editor.changeCount.value, 1);
+    assert.equal(h.editor.updateResult.value, "");
+    assert.equal(h.workspace.content(logicKey), mine);
+    await h.editor.step("redo");
+    assert.equal(h.workspace.content(logicKey), originalLogic);
+
+    await saveDraft(owner, mine);
+    owner.drafts().discard = async () => false;
+    await h.editor.discardDrafts.value!();
+    assert.equal(h.editor.discardAsked.value, true);
+    assert.equal(h.workspace.content(logicKey), mine);
+    await h.editor.discardDrafts.value!(true);
+    assert.equal(h.workspace.content(logicKey), originalLogic);
+    assert.equal(h.editor.updateResult.value, "", "no Undo beside it");
+    await saveDraft(owner, mine);
+
+    // A menu that was open when an Update began discards nothing.
+    const saving = blockDraftAction(owner, "flush");
+    const update = h.editor.update.value!(false);
+    await saving.waitFor(update);
+    await h.editor.discardDrafts.value!(true);
+    assert.equal(owner.workingSnapshot().read(logicKey)?.content, mine);
+    saving.release();
+    await update;
+    assert.equal(owner.model.capture().read(logicKey)?.content, mine);
   } finally {
     h.scope.stop();
     owner.dispose();
@@ -579,7 +672,7 @@ test("a second delete cannot enter the same flush and apply the part twice", asy
   try {
     await owner.ready;
     await owner.drafts().ready;
-    h.workspace.edit("picture:1", "end\n");
+    await owner.update([{ key: "picture:1", content: "end\n" }]);
     const parts = mountParts(h);
     const store = owner.drafts();
     const stage = t.mock.method(store, "stageTransaction");
@@ -596,6 +689,199 @@ test("a second delete cannot enter the same flush and apply the part twice", asy
     assert.equal(stage.mock.callCount(), 1);
     assert.equal(owner.workingSnapshot().read("picture:1"), undefined);
     assert.equal(h.editor.busy.value, false);
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+/** A game with a room that shows a picture, a second room and a song, each in the running game. */
+async function gameToDeleteFrom(projectId: string) {
+  const owner = openSession(projectId);
+  await owner.ready;
+  await owner.drafts().ready;
+  const room = (title: string) => ({ title, description: "", exits: {} });
+  const world = JSON.stringify({
+    rooms: { "1": room("Home"), "2": room("Lake"), "3": room("Cave") },
+    facts: {},
+    quests: {},
+  });
+  const tests = JSON.stringify({
+    format: "monotio.agi.tests.v2",
+    tests: [{ name: "Swim", room: 2, steps: [] }],
+  });
+  const cue = createSoundDocument().encode();
+  const outcome = await owner.update([
+    { key: logicKey, content: "load.pic(1); draw.pic(1); return;" },
+    { key: "logic:2", content: "return;" },
+    { key: "logic:3", content: "return;" },
+    { key: "picture:1", content: "vis 1\nend\n" },
+    { key: "world", content: world },
+    { key: "tests", content: tests },
+    ...soundProjectChanges("sound:1", cue, 90),
+  ]);
+  assert.equal(outcome.status, "committed", JSON.stringify(outcome));
+  return { owner, world, tests, cue };
+}
+
+// Undo returns the game's version after a reload, so only edits that the game lacks need a question.
+for (const { name, key, room, edits } of [
+  { name: "a picture", key: "picture:1", edits: () => [["picture:1", "vis 4\nend\n"]] },
+  { name: "an unused picture", key: "picture:2", edits: () => [["picture:2", "vis 4\nend\n"]] },
+  {
+    name: "a picture while another LOGIC is unfinished",
+    key: "picture:1",
+    edits: () => [
+      ["picture:1", "vis 4\nend\n"],
+      ["logic:2", "if ("],
+    ],
+  },
+  {
+    name: "a room's code",
+    key: "logic:2",
+    room: 2,
+    edits: () => [["logic:2", "// Swim\nreturn;"]],
+  },
+  {
+    name: "a room's name",
+    key: "logic:2",
+    room: 2,
+    edits: ({ world }) => [["world", world.replace("Lake", "Sea")]],
+  },
+  {
+    name: "a room's test",
+    key: "logic:2",
+    room: 2,
+    edits: ({ tests }) => [["tests", tests.replace("Swim", "Dive")]],
+  },
+  {
+    name: "a song's tempo",
+    key: "sound:1",
+    edits: ({ cue }) =>
+      soundProjectChanges("sound:1", cue, 150)
+        .filter(({ key }) => key === "music")
+        .map(({ key, content }) => [key, String(content)]),
+  },
+] satisfies {
+  name: string;
+  key: string;
+  room?: number;
+  edits: (game: { world: string; tests: string; cue: Uint8Array }) => string[][];
+}[])
+  test(`a deletion asks first when it holds unsaved edits: ${name}`, async () => {
+    const { owner, ...game } = await gameToDeleteFrom(
+      `workspace-delete-unsaved-${name.replaceAll(/\W/g, "-")}`,
+    );
+    const h = harness(owner);
+    try {
+      const parts = mountParts(h);
+      await owner.stage(edits(game).map(([key, content]) => ({ key: key!, content: content! })));
+      await nextTick();
+      const before = owner.workingSnapshot().documents();
+      await parts.deletePart(key, room);
+      assert.equal(h.editor.error.value, "");
+      assert.deepEqual(parts.removalQuestion.value, { key, room });
+      assert.deepEqual(owner.workingSnapshot().documents(), before);
+      await parts.deletePart(key, room, true);
+      assert.equal(parts.removalQuestion.value, undefined);
+      assert.equal(owner.workingSnapshot().read(key), undefined);
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+test("a deletion without unsaved edits of its own never asks, whatever else is unsaved", async () => {
+  const { owner, world } = await gameToDeleteFrom("workspace-delete-saved");
+  const h = harness(owner);
+  try {
+    const parts = mountParts(h);
+    // Another room has a new name and unfinished code, and each deletion leaves an unsaved change.
+    await owner.stage([
+      { key: "world", content: world.replace("Cave", "Grotto") },
+      { key: "logic:3", content: "if (" },
+    ]);
+    await nextTick();
+    for (const [key, room] of [
+      ["logic:2", 2],
+      ["picture:1"],
+      ["sound:1"],
+      ["logic:1", 1],
+    ] as const) {
+      await parts.deletePart(key, room);
+      assert.equal(h.editor.error.value, "");
+      assert.equal(parts.removalQuestion.value, undefined, key);
+      assert.equal(owner.workingSnapshot().read(key), undefined, key);
+    }
+    await parts.deletePart("logic:3", 3);
+    assert.deepEqual(parts.removalQuestion.value, { key: "logic:3", room: 3 });
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});
+
+/** A game where Add and Delete work as in Create. */
+async function gameToAddTo(projectId: string) {
+  const { owner } = await gameToDeleteFrom(projectId);
+  const h = harness(owner, {}, { submitProjectEdit: ({ changes }) => owner.stage(changes) });
+  return { owner, h, parts: mountParts(h) };
+}
+const ADDED = [
+  { group: "PICTURES", key: "picture:2", edited: "vis 4\nend\n" },
+  {
+    group: "VIEWS",
+    key: "view:1",
+    edited: buildView({
+      loops: [
+        { cels: [{ width: 1, height: 1, transparentColor: 15, pixels: new Uint8Array([4]) }] },
+      ],
+    }),
+  },
+  { group: "SOUNDS", key: "sound:2", edited: createSoundDocument().encode() },
+  { group: "SHARED LOGIC", key: "logic:4", edited: "// Mine\nreturn;\n" },
+  { group: "ROOMS", key: "logic:4", room: 4, edited: "// Mine\nreturn;\n" },
+];
+for (const { group, key, room, edited } of ADDED)
+  test(`a part that Add just made goes without a question, and asks once it was edited: ${group}`, async () => {
+    const { owner, h, parts } = await gameToAddTo(
+      `workspace-delete-added-${group.replace(" ", "-")}`,
+    );
+    try {
+      await parts.add(group);
+      assert.ok(owner.workingSnapshot().read(key), h.editor.error.value);
+      await parts.deletePart(key, room);
+      assert.equal(parts.removalQuestion.value, undefined);
+      assert.equal(owner.workingSnapshot().read(key), undefined);
+
+      await parts.add(group);
+      h.workspace.edit(key, edited);
+      await parts.deletePart(key, room);
+      assert.deepEqual(parts.removalQuestion.value, { key, room });
+      assert.ok(owner.workingSnapshot().read(key));
+    } finally {
+      h.scope.stop();
+      owner.dispose();
+    }
+  });
+
+test("a new room asks before its deletion once it has a name of its own, and never takes its picture", async () => {
+  const { owner, h, parts } = await gameToAddTo("workspace-delete-added-named");
+  try {
+    const picture = "vis 4\nend\n";
+    // Enter on the suggested name keeps it.
+    await parts.add("ROOMS");
+    parts.renameRoom(4, "Room 4");
+    h.workspace.edit("picture:4", picture);
+    await parts.deletePart("logic:4", 4);
+    assert.equal(parts.removalQuestion.value, undefined);
+    assert.equal(owner.workingSnapshot().read("logic:4"), undefined);
+    assert.equal(owner.workingSnapshot().read("picture:4")?.content, picture);
+
+    await parts.add("ROOMS");
+    parts.renameRoom(4, "Lagoon");
+    await parts.deletePart("logic:4", 4);
+    assert.deepEqual(parts.removalQuestion.value, { key: "logic:4", room: 4 });
   } finally {
     h.scope.stop();
     owner.dispose();
@@ -919,7 +1205,7 @@ test("a failed launch pause clears busy and reports the error in the current gam
   );
   try {
     await saveDraft(owner, "// first\nreturn;");
-    await h.editor.update.value!();
+    await h.editor.update.value!(true);
     assert.equal(h.editor.busy.value, false);
     assert.equal(h.editor.error.value, failure.message);
   } finally {
@@ -995,8 +1281,8 @@ function renumberHarness(owner: ProjectSession) {
           opened.push(key);
           h.editor.open(key);
         },
+        roomName: (room) => `Room ${room}`,
       },
-      launches: { selectedRoom: computed(() => undefined) },
     }),
   )!;
   h.editor.open(logicKey);
@@ -1040,7 +1326,7 @@ for (const pause of ["before submission", "during the flush"] as const) {
       const plan = renumberPlan(owner);
       if (pause === "before submission") h.engine.state.otherTab = true;
       const gate = pause === "during the flush" ? blockDraftAction(owner, "flush") : undefined;
-      const operation = h.numbering.applyNumber(plan, false);
+      const operation = h.numbering.applyNumber(plan);
       try {
         if (gate) {
           await gate.waitFor(operation);
@@ -1077,7 +1363,7 @@ test("Retry saves an accepted number change, clears the applied draft and opens 
     const clear = t.mock.method(owner.drafts(), "clear");
     const appliedVersion = owner.drafts().editVersion();
     h.numbering.changeNumber();
-    await h.numbering.applyNumber(renumberPlan(owner), false);
+    await h.numbering.applyNumber(renumberPlan(owner));
 
     assert.equal(owner.saveStatus().state, "failed");
     assert.equal(owner.model.capture().read(renumberedKey)?.content, draft);
@@ -1128,7 +1414,7 @@ test("a renumber save moves a later draft to the new number and preserves an unr
   try {
     await saveDraft(owner, applied);
     h.numbering.changeNumber();
-    const operation = h.numbering.applyNumber(renumberPlan(owner), false);
+    const operation = h.numbering.applyNumber(renumberPlan(owner));
     try {
       await Promise.race([
         saving.promise,
@@ -1174,7 +1460,7 @@ for (const laterEdit of [false, true])
     try {
       await saveDraft(owner, "// applied edit\nreturn;");
       h.numbering.changeNumber();
-      await h.numbering.applyNumber(renumberPlan(owner), false);
+      await h.numbering.applyNumber(renumberPlan(owner));
       assert.ok(saved, "the project write committed before closing");
       const reopened = openSession(saved.projectId, "reopened", undefined, { data: saved });
       try {
@@ -1258,7 +1544,7 @@ for (const fork of [false, true])
     try {
       await saveDraft(owner, "// applied edit\nreturn;");
       h.numbering.changeNumber();
-      await h.numbering.applyNumber(renumberPlan(owner), false);
+      await h.numbering.applyNumber(renumberPlan(owner));
       assert.ok(owner.closed, "the owner closed immediately after its durable save");
       assert.equal(savedProjectId !== projectId, fork);
       const saved = await loadAuthoredGameWithHistoryLifetime(savedProjectId);
@@ -1297,7 +1583,7 @@ test("reopening after a refused project write keeps the original number and draf
   try {
     await saveDraft(owner, draft);
     h.numbering.changeNumber();
-    await h.numbering.applyNumber(renumberPlan(owner), false);
+    await h.numbering.applyNumber(renumberPlan(owner));
     assert.equal(owner.saveStatus().state, "failed");
     owner.dispose();
     const reopened = openSession(projectId, "reopened");
@@ -1340,7 +1626,7 @@ test("Retry finishes renumber recovery after draft cleanup fails on reopen", asy
       return remove(key);
     });
     h.numbering.changeNumber();
-    await h.numbering.applyNumber(renumberPlan(owner), false);
+    await h.numbering.applyNumber(renumberPlan(owner));
     assert.equal(owner.saveStatus().state, "saved");
     assert.match(h.editor.error.value, /Draft cleanup failed/);
     assert.ok(saved);
@@ -1390,7 +1676,7 @@ test("a second tab cannot clean up the number change while the first tab still o
       await original(...args);
     });
     h.numbering.changeNumber();
-    const operation = h.numbering.applyNumber(renumberPlan(owner), false);
+    const operation = h.numbering.applyNumber(renumberPlan(owner));
     try {
       const data = await Promise.race([
         saved.promise,
@@ -1436,7 +1722,7 @@ test("a finished renumber leaves the replacement game's tabs and new dialog alon
     numbering.changeNumber();
     const plan = renumberPlan(first);
     const gate = blockDraftAction(first, "clear");
-    const operation = numbering.applyNumber(plan, false);
+    const operation = numbering.applyNumber(plan);
     try {
       await gate.waitFor(operation);
       h.switchSession(second);

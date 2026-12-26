@@ -12,7 +12,16 @@ import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import { compositeFrame } from "../../render/composite.ts";
 import { usePresentation } from "../../play/usePresentation.ts";
 import type { AgiStage } from "../../three/AgiStage.ts";
-const { text, profile } = defineProps<{ text: string; profile: AgiProfile }>();
+const {
+  text,
+  profile,
+  visual = undefined,
+} = defineProps<{
+  text: string;
+  profile: AgiProfile;
+  /** The picture behind the message; without one, the running game's screen. */
+  visual?: Uint8Array | undefined;
+}>();
 const preview = useTemplateRef("preview");
 const canvas = useTemplateRef("canvas");
 const flatCanvas = useTemplateRef("flatCanvas");
@@ -39,7 +48,7 @@ function render(): void {
   compositeFrame(
     {
       appearance: presentation.appearance,
-      visual: presentation.lastFrame.value?.visual ?? new Uint8Array(160 * 168),
+      visual: visual ?? presentation.lastFrame.value?.visual ?? new Uint8Array(160 * 168),
       text: surface.cells,
       windowOverlay: surface.overlay,
       picRow: row,
@@ -106,7 +115,7 @@ onMounted(() => {
   });
   visibility.observe(preview.value!);
 });
-watch(() => text, render);
+watch(() => [text, visual], render);
 watch(() => presentation.look.value, render);
 watch(() => presentation.lastFrame.value?.picRow, render);
 watch(() => [profile.windowFrameGeometry, profile.presentation], render);

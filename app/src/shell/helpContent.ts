@@ -127,7 +127,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.playCreate.help,
           "Choose a part from the list to edit it beside the running game. On a phone, Edit and Game switch between the two. On a larger screen, Focus gives the editor the whole window. The agent, debugger and History open beside your work.",
-          "Your drafts save automatically. Update and restart puts the changed parts in the game together and starts the open room. You can also press ⌘Enter or Ctrl+Enter.",
+          "Your drafts save automatically. Update puts the changed parts in the running game. The room starts again only when your change needs it. You can also press ⌘Enter or Ctrl+Enter.",
         ],
         action: { kind: "remix", label: "Switch to Create" },
       },
@@ -137,7 +137,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           VOCABULARY.saved.help,
           "Keep this tab open until it says Saved. Unsaved edits may be lost if the tab closes abruptly. Download unsaved edits keeps your current buffers.",
-          "Undo and Redo step back or forward one change.",
+          "Undo and Redo step back or forward one change and show it. Typing counts as one change until you pause or move to another line.",
           named(VOCABULARY.history),
           named(VOCABULARY.nameVersion),
         ],
@@ -331,7 +331,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "launches",
         title: "Launches",
         body: [
-          "A Launch starts a room the way you need it for a test: where the hero comes from, flags, variables and who carries what. Choose or make one in the menu beside the room's button.",
+          "A Launch starts a room the way you need it for a test: where the hero comes from, flags, variables and who carries what. Choose or make one in Launch options, the small arrow in the top bar.",
           "Carry over keeps your test run going. From my game continues from the moment you left Play. From the beginning starts a new game.",
         ],
       },
@@ -339,7 +339,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "debugger",
         title: "Breakpoints",
         body: [
-          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. The game pauses the next time it reaches that line. In a LOGIC with unsaved edits, that begins with your next update. Step over goes on one line at a time, and Continue lets the game run.",
+          "Click left of a line number in LOGIC, or press F9, to set a breakpoint. The game pauses the next time it reaches that line. In a LOGIC with unsaved edits, that begins with your next update. Step over runs one line at a time, and Continue lets the game run.",
           "While it is paused, Variables shows every value and Watch follows the ones you choose.",
         ],
       },
@@ -371,7 +371,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "add",
         title: "Add a game",
         body: [
-          "Add game takes a ZIP or a folder of AGI files. The files stay in your browser. The app recognizes Sierra's PC, Amiga and Apple IIgs releases and picks the matching interpreter; for anything else, it asks.",
+          "Add game takes a ZIP, a folder of AGI files or disk images. The files stay in your browser. The app recognizes Sierra's PC, Amiga and Apple IIgs releases and picks the matching interpreter. Any other game plays under the interpreter that fits its files best.",
           "Explore over a hundred free AGI games made by fans through the two archives linked in your library.",
         ],
         links: [
@@ -392,7 +392,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         body: [
           "PC: King's Quest I–IV, Space Quest I–II, Police Quest I, Leisure Suit Larry I, The Black Cauldron, Mixed-Up Mother Goose, Donald Duck's Playground, Gold Rush!, Manhunter 1–2 and demopac4.",
           "Amiga: King's Quest II, Space Quest I–II, Police Quest I, Gold Rush! and Manhunter 2. Apple IIgs: Space Quest II.",
-          "Other editions and fan games often run too; the library asks you to choose an interpreter for an unrecognized game.",
+          "Other editions and fan games often run too. An unrecognized game runs under the interpreter that fits its files best, and Details… on its card picks another.",
         ],
       },
       {

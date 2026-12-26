@@ -2,7 +2,7 @@ import type { AuthoringConventions } from "../../../src/authoring/projectConvent
 import type { AgentChats } from "../../../src/agent/chats.ts";
 import type { PortableProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import type { PortableProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
-import type { PortableProjectRecovery } from "../../../src/authoring/projectRecovery.ts";
+import type { PortableProjectRecovery } from "../../../src/authoring/projectRecoveryCodec.ts";
 import type { LibraryMetadata } from "./gameMetadata.ts";
 import type { StoredReference } from "../references/referenceArt.ts";
 import type { ScreenObjectState } from "../../../src/runtime/engine.ts";
@@ -95,6 +95,13 @@ export interface BootedGame {
    * plays on in memory and can still be downloaded.
    */
   removed?: true | undefined;
+}
+
+/** The game took a change while its download was made; a download that starts again gets it whole. */
+export class DownloadMovedError extends Error {
+  constructor() {
+    super("The game kept changing. Wait until its changes are saved, then download again.");
+  }
 }
 
 export interface InstalledGameDescriptor {

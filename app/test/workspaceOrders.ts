@@ -122,6 +122,8 @@ export async function createOrders() {
     /** What each page is on its way to open. */
     const openings = new Map<number, ProjectId>();
     const steppedBack = new Set<string>();
+    /** Typing into a part that waits for a choice is refused, also while Undo runs. */
+    let typingRefused = 0;
     /** Pages left after a question or a notice: what they showed and what storage held then. */
     const departures: {
       readonly project: ProjectId;
@@ -225,9 +227,9 @@ export async function createOrders() {
       const { editor, session, project: workspace, state } = open;
       const paused = workspace.editingPaused.value;
       const busy = editor.busy.value;
-      // What is made as a game closes lives on in browser storage, which must accept it.
-      const cornered = () => leaving.has(step.page) && refusing();
-      if (cornered() && step.do !== "leave") return;
+      // What the person makes as a game closes lives on in browser storage, which must accept it.
+      if (leaving.has(step.page) && refusing() && step.do !== "leave" && step.do !== "agent")
+        return;
       /** The person goes on although the notice asks for a download first. */
       const goOnPastNotice = () => {
         if (/Download your unsaved edits/.test(editor.save.value))
@@ -251,7 +253,10 @@ export async function createOrders() {
             made.get(project)!.set(typed, { mark: typed, key: step.part, by: "typing" });
           else if (!editor.error.value)
             failures.push(`Typing ${typed} into ${step.part} vanished without a word.`);
-          else say(`typing refused: ${editor.error.value}`);
+          else {
+            typingRefused++;
+            say(`typing refused: ${editor.error.value}`);
+          }
           return;
         }
         case "rename":
@@ -304,7 +309,14 @@ export async function createOrders() {
           if (paused || !can || (busy && !editor.stepsWait.value)) return;
           presses.set(project, (presses.get(project) ?? 0) + 1);
           steppedBack.add(`${step.page} ${project}`);
-          start(step.do, () => editor.historyStep.value!(step.do as "undo" | "redo"));
+          start(step.do, async () => {
+            const refused = typingRefused;
+            await editor.historyStep.value!(step.do as "undo" | "redo");
+            if (/Choose which/.test(editor.error.value) && typingRefused === refused)
+              failures.push(
+                `A question about another edit locks ${step.do}: ${editor.error.value}`,
+              );
+          });
           return;
         }
         case "discard": {
@@ -315,15 +327,22 @@ export async function createOrders() {
           const dropped = [...mine].filter((entry) => !kept.has(entry));
           for (const entry of dropped) discarded.add(entry);
           start("Discard", () =>
-            editor.discardDrafts.value!().then(() => release(project, dropped)),
+            editor.discardDrafts.value!()
+              // Without a way back the creator is asked, and says yes.
+              .then(() => {
+                if (!editor.discardAsked.value) return undefined;
+                editor.discardAsked.value = false;
+                return editor.discardDrafts.value!(true);
+              })
+              .then(() => release(project, dropped)),
           );
           return;
         }
         case "agent": {
-          if (paused || busy) return;
+          // The Agent applies its change when it is done, also while an Update runs.
+          if (paused) return;
           const answer = mark();
           start("Agent", async () => {
-            await editor.flush.value?.();
             const base = session.model.capture();
             const before = base.read(step.part)?.content;
             if (typeof before !== "string") return;
@@ -334,8 +353,10 @@ export async function createOrders() {
               origin: "agent",
               author: "agent",
             });
-            if (result.status === "committed" && !cornered())
-              made.get(project)!.set(answer, { mark: answer, key: step.part, by: "agent" });
+            if (result.status !== "committed") return;
+            made.get(project)!.set(answer, { mark: answer, key: step.part, by: "agent" });
+            if (session.drafts().status().canRedo)
+              failures.push("Redo goes on after a new change.");
           });
           return;
         }
@@ -394,7 +415,7 @@ export async function createOrders() {
           const refused =
             refusing() ||
             /Could not save|Download your unsaved edits/.test(editor.save.value) ||
-            /Retry saving before closing/.test(editor.error.value);
+            /Retry saving before closing|Then press Retry here/.test(editor.error.value);
           const mine = reach(page, project);
           running.clear();
           leaving.delete(step.page);

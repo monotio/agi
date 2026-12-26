@@ -13,8 +13,6 @@ async function starter(page: Page): Promise<void> {
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   const parts = page.getByTestId("parts-list");
-  if (page.viewportSize()!.width <= 600 && !(await parts.isVisible()))
-    await page.getByTestId("workspace-parts").click();
   await expect(parts).toBeVisible();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 }
@@ -225,8 +223,8 @@ test("the game bar names the running room; Play visits and Back returns @webkit-
   await rename.fill("Garden");
   await rename.press("Enter");
   await workspaceSaved(page);
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("part-room:1:logic").click();
+  await page.getByTestId("workspace-update").click();
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
   await page.getByTestId("part-room:2:picture:2").click();
   await expect(page.getByTestId("picture-studio")).toBeVisible();

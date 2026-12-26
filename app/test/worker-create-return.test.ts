@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { gameContainer, workerHarness } from "./worker-ctx.ts";
+import { test, type TestContext } from "node:test";
+import {
+  collectSegments,
+  gameContainer,
+  replayHistorySegment,
+  workerHarness,
+} from "./worker-ctx.ts";
+import { historySyncDigest } from "../../src/agent/history.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
-import { enterProjectCreate } from "../src/worker/projectAdmission.ts";
+import { enterProjectCreate, projectAdmissionIdentity } from "../src/worker/projectAdmission.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { Engine } from "../../src/runtime/engine.ts";
@@ -14,8 +20,15 @@ import { installProjectRestart } from "../src/worker/projectRestart.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { openHistoryDrive } from "../src/worker/historyDrive.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { projectDocumentId } from "../../src/authoring/projectContent.ts";
+import { sha256Hex } from "../../src/crypto.ts";
+import { createContainer } from "../../src/container/container.ts";
+import { createEngineHost } from "../src/worker/host.ts";
+import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
 
-test("exact return refusals name the changed resource and keep the temporary run", (t) => {
+test("Play names what is missing when its room cannot start, and starts the room again for an item or a kept place that is gone", (t) => {
   const cached = gameContainer(
     [
       "if(equaln(v0,0)){new.room(1);}call.v(v0);return;",
@@ -61,14 +74,19 @@ test("exact return refusals name the changed resource and keep the temporary run
     const prior = ctx.run;
     onWorkerMessage(ctx, { type: "projectPlay", id: 20 });
     const reply = control.findLast((m) => m.type === "projectPlayed");
-    assert.ok(reply?.type === "projectPlayed" && !reply.ok, cause);
+    assert.ok(reply?.type === "projectPlayed", cause);
+    if (cause === "object" || cause === "scan") {
+      assert.deepEqual([reply.ok, reply.restartedRoom], [true, 1], cause);
+      assert.equal(ctx.run.progress.mode, "play");
+      assert.deepEqual(ctx.run.engine!.containerFiles, changed.files);
+      continue;
+    }
+    assert.ok(!reply.ok, cause);
     const names = {
       view: "VIEW 0 was removed",
       sound: "SOUND 0 was removed",
       profile: "interpreter profile changed",
       room: "Room 1 needs a LOGIC",
-      object: "OBJECT has fewer items",
-      scan: "LOGIC 1 changed after scan.start",
     };
     assert.ok(reply.reason?.includes(names[cause]), `${cause}: ${reply.reason}`);
     assert.match(reply.reason!, /Choose Restart/);
@@ -76,14 +94,13 @@ test("exact return refusals name the changed resource and keep the temporary run
   }
 });
 
+const MOMENT = [
+  "if(equaln(v0,0)){new.room(1);}call.v(v0);return;",
+  'if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();print("Play moment");}increment(v80);return;',
+];
 function game() {
-  return gameContainer(
-    [
-      "if(equaln(v0,0)){new.room(1);}call.v(v0);return;",
-      'if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();print("Play moment");}increment(v80);return;',
-      'set(f220);print("Death");return;',
-    ],
-    (c) => c.putResource("picture", 1, Uint8Array.of(0xff)),
+  return gameContainer([...MOMENT, 'set(f220);print("Death");return;'], (c) =>
+    c.putResource("picture", 1, Uint8Array.of(0xff)),
   );
 }
 
@@ -221,8 +238,10 @@ test("Back, From my game and Restart follow the page's pause, not the captured o
 });
 
 for (const logic of [0, 1]) {
-  test(`Create return refuses a changed parked LOGIC ${logic} and offers Restart`, (t) => {
-    const { ctx, control } = workerHarness(game());
+  /** Create opened with the message open; LOGIC changed; another room visited; then Play. */
+  const played = (t: TestContext, change: (source: string) => string) => {
+    const clock = { now: 0 };
+    const { ctx, control, presentation } = workerHarness(game(), () => clock.now);
     t.after(() => ctx.fns.stopTimers());
     ctx.fns.tickEngine();
     enter(ctx);
@@ -230,26 +249,160 @@ for (const logic of [0, 1]) {
     changed.putResource(
       "logic",
       logic,
-      assembleLogic("assignn(v81,9);return;", { dictionary: new Map() }).payload,
+      assembleLogic(change(MOMENT[logic]!), { dictionary: new Map() }).payload,
     );
-    ctx.run.engine!.commitPreviewUpdate(
-      ctx.run.engine!.preparePreviewUpdate({ files: changed.files }),
-      { messageWaiting: true },
-    );
+    const update = ctx.run.engine!.preparePreviewUpdate({ files: changed.files });
+    ctx.run.engine!.commitPreviewUpdate(update, { messageWaiting: true });
     ctx.fns.onPlayHere({ type: "playHere", id: 2, room: 2, x: 0, y: 0, launch: {} });
-    const temporary = ctx.run;
     onWorkerMessage(ctx, { type: "projectPlay", id: 3 });
     const reply = control.findLast((m) => m.type === "projectPlayed");
-    assert.ok(reply?.type === "projectPlayed" && !reply.ok);
-    assert.match(reply.reason!, new RegExp(`LOGIC ${logic} changed`));
-    assert.match(reply.reason!, /Choose Restart/);
-    assert.equal(ctx.run, temporary);
-    assert.equal(ctx.run.progress.mode, "create");
-    onWorkerMessage(ctx, { type: "projectPlay", id: 4, restart: true });
-    assert.ok(control.findLast((m) => m.type === "projectPlayed")?.ok);
+    assert.ok(reply?.type === "projectPlayed" && reply.ok, JSON.stringify(reply));
     assert.equal(ctx.run.progress.mode, "play");
+    assert.deepEqual(ctx.run.engine!.containerFiles, changed.files);
+    return { ctx, control, presentation, reply, clock };
+  };
+
+  test(`Play keeps the open message for a change to LOGIC ${logic} that the room does not show`, (t) => {
+    const { ctx, control, presentation, reply, clock } = played(t, (source) =>
+      source.replace(/return;$/, "assignn(v81,9);return;"),
+    );
+    assert.equal(reply.restartedRoom, undefined);
+    let engine = ctx.run.engine!;
+    assert.equal(engine.modalKind, "print");
+    assert.deepEqual([engine.vars[0], engine.vars[80], engine.vars[81]], [1, 0, 0]);
+    const saves = () => presentation.filter((m) => m.type === "autosave").length;
+    assert.equal(saves(), 1, "until the message closes, the moment before Create stays saved");
+    // Create opens on that message again, and Play comes back to it again.
+    enter(ctx);
+    assert.equal(ctx.run.progress.mode, "create");
+    onWorkerMessage(ctx, { type: "projectPlay", id: 5 });
+    const again = control.findLast((m) => m.type === "projectPlayed");
+    assert.ok(again?.type === "projectPlayed" && again.ok, JSON.stringify(again));
+    engine = ctx.run.engine!;
+    assert.deepEqual([engine.modalKind, engine.vars[80], engine.vars[81]], ["print", 0, 0]);
+    assert.equal(saves(), 1);
+    onWorkerMessage(ctx, { type: "dismissPrint" });
+    for (; clock.now < 1000; clock.now += 50) ctx.fns.hostTick();
+    assert.equal(saves(), 2, "then Play is saved on the changed game");
+    assert.equal(engine.modalKind, null, "the message was shown once");
+    assert.ok(engine.vars[80]! > 0, "the pass that waited went on");
+    assert.equal(engine.vars[81], 9, "and the change is in the game");
+    onWorkerMessage(ctx, { type: "flush", id: 4 });
+    const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+    assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+    assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(engine));
+  });
+
+  test(`Play starts the room again for a change to LOGIC ${logic} that the room shows`, (t) => {
+    const { ctx, reply } = played(t, () => "assignn(v81,9);return;");
+    assert.equal(reply.restartedRoom, 1);
+    ctx.fns.tickEngine();
+    assert.deepEqual([ctx.run.engine!.modalKind, ctx.run.engine!.vars[81]], [null, 9]);
   });
 }
+
+const WINDOWS = {
+  "an item": ["showObj", "load.view(0);show.obj(0);"],
+  "the inventory": ["inventory", "status();"],
+  "the priority screen": ["showPri", "show.pri.screen();"],
+} as const;
+for (const [what, [kind, open]] of Object.entries(WINDOWS))
+  test(`Play keeps ${what} open for a change to another room`, (t) => {
+    const clock = { now: 0 };
+    const room = `if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();${open}}increment(v80);return;`;
+    const files = (other: string) =>
+      gameContainer([MOMENT[0]!, room, other], (c) => {
+        c.putResource("picture", 1, Uint8Array.of(0xff));
+        c.putResource(
+          "view",
+          0,
+          buildView({
+            loops: [{ cels: [{ width: 1, height: 1, pixels: [1] }] }],
+            description: "A key",
+          }),
+        );
+        c.putFile("OBJECT", buildObjectFile([{ name: "key", startingRoom: 255 }]));
+      });
+    const { ctx, control } = workerHarness(files("return;"), () => clock.now);
+    t.after(() => ctx.fns.stopTimers());
+    const play = (polls: number) => {
+      for (let i = 0; i < polls; i++) {
+        clock.now += 50;
+        ctx.fns.hostTick();
+      }
+    };
+    play(3);
+    const shown = () => {
+      const { text, windowOverlay, visual } = ctx.run.engine!.getPresentation();
+      return [ctx.run.engine!.modalKind, text, windowOverlay, visual, ctx.run.engine!.vars[80]];
+    };
+    const before = structuredClone(shown());
+    assert.equal(before[0], kind);
+    enter(ctx);
+    const changed = files("assignn(v81,9);return;");
+    ctx.fns.onPlayHere({ type: "playHere", id: 2, room: 2, x: 0, y: 0, launch: {} });
+    const now = ctx.run.engine!;
+    assert.equal(
+      now.commitPreviewUpdate(now.preparePreviewUpdate({ files: changed.files })).status,
+      "committed",
+    );
+    onWorkerMessage(ctx, { type: "projectPlay", id: 3 });
+    const reply = control.findLast((m) => m.type === "projectPlayed");
+    assert.ok(reply?.type === "projectPlayed" && reply.ok, JSON.stringify(reply));
+    assert.equal(reply.restartedRoom, undefined);
+    assert.deepEqual(shown(), before);
+    assert.deepEqual(ctx.run.engine!.containerFiles, changed.files);
+    onWorkerMessage(ctx, { type: "dismissPrint" });
+    play(40);
+    assert.equal(ctx.run.engine!.modalKind, null);
+    assert.ok(ctx.run.engine!.vars[80]! > (before[4] as number), "the game continues");
+    onWorkerMessage(ctx, { type: "flush", id: 4 });
+    const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+    assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+    assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+  });
+
+for (const way of ["Play", "From my game"] as const)
+  test(`${way} shows a room that starts again at once while the game is paused`, (t) => {
+    const files = (color: number, items: { name: string; startingRoom: number }[]) =>
+      gameContainer(
+        [MOMENT[0]!, "if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();}return;", "return;"],
+        (c) => {
+          c.putResource("picture", 1, Uint8Array.of(0xf0, color, 0xf8, 10, 10, 0xff));
+          c.putFile("OBJECT", buildObjectFile(items));
+        },
+      );
+    const clock = { now: 0 };
+    const { ctx, control, presentation } = workerHarness(
+      files(1, [{ name: "key", startingRoom: 1 }]),
+      () => clock.now,
+    );
+    t.after(() => ctx.fns.stopTimers());
+    ctx.fns.tickEngine();
+    enter(ctx);
+    // The moment holds an item that is gone, so its room starts again.
+    installProjectRestart(ctx, new Engine(files(4, []), ctx.host, new Map(), {}));
+    onWorkerMessage(ctx, { type: "pause", paused: true });
+    if (way === "Play") onWorkerMessage(ctx, { type: "projectPlay", id: 3 });
+    else {
+      const launch = { fromMyGame: true };
+      ctx.fns.onPlayHere({ type: "playHere", id: 3, room: 1, x: 0, y: 0, launch });
+    }
+    const frame = presentation.findLast((m) => m.type === "frame");
+    assert.equal(frame?.type === "frame" && frame.visual[100 * 160 + 10], 4);
+    assert.equal(ctx.run.cycle.paused, true);
+    const poll = () => {
+      clock.now += 50;
+      ctx.fns.hostTick();
+    };
+    poll();
+    onWorkerMessage(ctx, { type: "pause", paused: false });
+    for (let i = 0; i < 10; i++) poll();
+    onWorkerMessage(ctx, { type: "flush", id: 4 });
+    const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+    assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+    assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+  });
 
 test("Create entry refuses a pending host question before granting edits", (t) => {
   const { ctx, control } = workerHarness(gameContainer(['get.num("Number?",v80);return;']));
@@ -369,3 +522,155 @@ for (const op of ["getnum", "room"] as const) {
     });
   }
 }
+
+test("an AI-generated room accepts its new verb in live Play after Create restarts the current room, and replays identically", async (t) => {
+  const baseWords: [string, number][] = [
+    ["look", 10],
+    ["enter", 11],
+  ];
+  const baseDocs: Record<string, string> = {
+    "logic:0": "if (equaln(v0, 0)) { new.room(1); } call.v(v0); return;",
+    "logic:1":
+      'if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); accept.input(); } if (said("enter")) { new.room(2); } return;',
+    "picture:1": "vis 1\nfill 1,1\nend\n",
+    words: JSON.stringify(baseWords),
+    inventory: "[]",
+    world: "{}",
+  };
+  const compile = (documents: Record<string, string>) => {
+    const compiled = compileProjectDocuments({
+      files: Object.fromEntries(createContainer().files),
+      documents,
+      profileId: "2.936",
+    });
+    return {
+      files: Object.fromEntries(compiled.files()),
+      sources: Object.fromEntries(
+        Object.entries(documents)
+          .filter(([key]) => key.startsWith("logic:"))
+          .map(([key, text]) => [key.slice(6), text]),
+      ),
+      buildId: compiled.build.identity.buildId,
+      revision: compiled.build.identity.revision,
+      documents: writeProjectWorkspace(compiled.documents()),
+      documentId: projectDocumentId(compiled.documents(), sha256Hex),
+    };
+  };
+  const first = compile(baseDocs);
+  const control: WorkerControl[] = [];
+  let now = 0;
+  const ctx = createWorkerContext({
+    control: (message) => {
+      control.push(message);
+      if (message.type === "historyBatch")
+        onWorkerMessage(ctx, {
+          type: "historyAck",
+          epoch: message.epoch,
+          batch: message.batch.batch,
+        });
+    },
+    presentation: () => {},
+    now: () => now,
+    seedWord: () => 4711,
+  });
+  ctx.host = createEngineHost(ctx);
+  t.after(() => ctx.fns.stopTimers());
+  const send = (message: WorkerInbound) => onWorkerMessage(ctx, message);
+  const tick = (polls = 1) => {
+    for (let i = 0; i < polls; i++) {
+      now += 50;
+      ctx.fns.hostTick();
+    }
+  };
+  send({
+    type: "boot",
+    files: first.files,
+    words: baseWords,
+    profile: "2.936",
+    projectMode: "create",
+    progressMode: "play",
+    projectDocuments: first.documents,
+    authorRooms: true,
+  });
+  await ctx.projectLoader.loading;
+  ctx.fns.stopTimers();
+  tick(20);
+  assert.equal(ctx.run.engine!.vars[0], 1);
+
+  // Open Create, change room 1's arrival so returning to Play restarts it, Update, and return to Play.
+  send({ type: "projectCreate", id: 10 });
+  const created = control.findLast((m) => m.type === "projectCreated");
+  assert.ok(created?.type === "projectCreated" && created.grant);
+  const updated = compile({
+    ...baseDocs,
+    "logic:1": baseDocs["logic:1"]!.replace("accept.input();", "assignn(v81, 2); accept.input();"),
+  });
+  const lane = ctx.run.projectAdmission!;
+  send({
+    type: "previewUpdate",
+    id: 11,
+    runToken: lane.runToken,
+    expected: projectAdmissionIdentity(ctx, lane)!,
+    candidate: {
+      files: updated.files,
+      profile: "2.936",
+      sources: updated.sources,
+      sourceBindings: {},
+      buildId: updated.buildId,
+      revision: updated.revision,
+      origins: [],
+      documents: updated.documents,
+      documentId: updated.documentId,
+    },
+  });
+  const admitted = control.findLast((m) => m.type === "previewUpdateResult");
+  assert.ok(
+    admitted?.type === "previewUpdateResult" && admitted.status === "committed",
+    JSON.stringify(admitted),
+  );
+  send({ type: "projectPlay", id: 12 });
+  const played = control.findLast((m) => m.type === "projectPlayed");
+  assert.ok(played?.type === "projectPlayed" && played.ok && played.restartedRoom === 1);
+  tick(10);
+
+  // Enter an AI-generated room 2 that adds a new verb "sparkle".
+  send({ type: "input", text: "enter" });
+  tick(10);
+  const roomReq = control.findLast((m) => m.type === "hostRequest" && m.op === "room");
+  assert.ok(roomReq?.type === "hostRequest");
+  const roomWords: [string, number][] = [...baseWords, ["sparkle", 12]];
+  const room2Logic = assembleLogic(
+    'if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); accept.input(); } if (said("sparkle")) { assignn(v80, 77); } return;',
+    { dictionary: new Map(roomWords) },
+  ).payload;
+  const roomResponse = JSON.stringify({
+    room: 2,
+    words: roomWords,
+    resources: [
+      { kind: "logic", num: 2, data: Array.from(room2Logic) },
+      { kind: "picture", num: 2, data: [0xff] },
+    ],
+  });
+  send({
+    type: "hostAnswer",
+    generation: roomReq.generation,
+    id: roomReq.id,
+    response: roomResponse,
+  });
+  tick(10);
+  assert.equal(ctx.run.engine!.vars[0], 2);
+  assert.deepEqual(
+    ctx.run.engine!.containerFiles.get("WORDS.TOK"),
+    buildWordsTok(roomWords.map(([word, id]) => ({ word, id }))),
+  );
+
+  // The live game accepts the new verb immediately, and replay reaches the same state.
+  send({ type: "input", text: "sparkle" });
+  tick(10);
+  assert.equal(ctx.run.engine!.vars[80], 77, "live Play recognizes the generated room's new verb");
+  send({ type: "flush", id: 13 });
+  const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+  assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+  assert.equal(replayed.ctx.run.engine!.vars[80], 77);
+  assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+});

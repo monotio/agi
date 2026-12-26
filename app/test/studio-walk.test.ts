@@ -2,8 +2,7 @@ import { waitUntil } from "./async.ts";
 import { scheduler as testScheduler } from "node:timers/promises";
 /**
  * PICTURE editor's Walk view below the canvas: the pure door and outcome
- * helpers (walkView.ts), the room logic draft (useRoomLogicDraft.ts), the
- * shared undo order (useUndoOrder.ts) and the Walk composable
+ * helpers (walkView.ts), the room logic draft (useRoomLogicDraft.ts) and the Walk composable
  * (useStudioWalk.ts) driving real kernels: the walkable estimate, rule
  * edits, and test walks through the real `testRoute` on the tutorial.
  * Expected coordinates and outcomes are worked out by hand in each case.
@@ -21,14 +20,13 @@ import { compileEditDocument } from "../../src/studio/editValidation.ts";
 import { parsePictureDocument, type PictureDocument } from "../../src/studio/pictureDocument.ts";
 import { testRoute, type RouteTestResult } from "../../src/studio/route.ts";
 import { parseLogicDocument } from "../../src/studio/rules/logicDocument.ts";
-import { readRules, ruleBox } from "../../src/studio/rules/ruleModel.ts";
+import { readRules } from "../../src/studio/rules/ruleModel.ts";
 import type { ExitContract } from "../../src/studio/rules/ruleUsage.ts";
 import { buildView } from "../../src/view/view.ts";
 import type { RouteWorkerInbound } from "../src/studio/routeRunner.ts";
 import {
   toShown,
   toStored,
-  unfollowedText,
   useRoomLogicDraft,
   type LogicDraftBase,
 } from "../src/studio/useRoomLogicDraft.ts";
@@ -38,7 +36,6 @@ import {
   type EgoShape,
   type LiveGameState,
 } from "../src/studio/useStudioWalk.ts";
-import { useUndoOrder } from "../src/studio/useUndoOrder.ts";
 import type { StudioNotice } from "../src/studio/useStudioNotice.ts";
 import {
   destinationLabel,
@@ -329,129 +326,6 @@ describe("walkView: doors and words", () => {
   });
 });
 
-describe("useUndoOrder", () => {
-  /** A counter history: each edit adds a step. */
-  function history() {
-    const past = shallowRef(0);
-    const future = shallowRef(0);
-    const log: string[] = [];
-    return {
-      log,
-      edit: () => {
-        past.value++;
-        future.value = 0;
-      },
-      past: () => past.value,
-      future: () => future.value,
-      undo: () => {
-        if (past.value === 0) return false;
-        past.value--;
-        future.value++;
-        log.push("undo");
-        return true;
-      },
-      redo: () => {
-        if (future.value === 0) return false;
-        future.value--;
-        past.value++;
-        log.push("redo");
-        return true;
-      },
-    };
-  }
-
-  it("undoes the newest change of either history and redoes in reverse", () => {
-    const scope = effectScope();
-    scope.run(() => {
-      const picture = history();
-      const logic = history();
-      const order = useUndoOrder([picture, logic]);
-      picture.edit();
-      logic.edit();
-      picture.edit();
-      const trail: string[] = [];
-      const mark = () => trail.push(`${picture.past()}${logic.past()}`);
-      order.undo();
-      mark();
-      order.undo();
-      mark();
-      order.undo();
-      mark();
-      assert.equal(order.undo(), false);
-      assert.deepEqual(trail, ["11", "10", "00"]);
-      order.redo();
-      mark();
-      order.redo();
-      mark();
-      // A new edit after an undo clears only that history's redo.
-      logic.undo();
-      logic.edit();
-      assert.equal(logic.future(), 0);
-      order.undo();
-      mark();
-      assert.deepEqual(trail.slice(3), ["10", "11", "10"]);
-    });
-    scope.stop();
-  });
-
-  /**
-   * A counted history with drops, whose stacks change in one assignment, or
-   * (`split`) one count at a time, each in its own synchronous assignment.
-   */
-  function counted(split: boolean) {
-    const state = shallowRef({ past: 0, future: 0, dropped: 0 });
-    const set = (next: { past: number; future: number; dropped: number }) => {
-      if (!split) return void (state.value = next);
-      // Worst order for a drop: the shorter stack lands before its drop count.
-      state.value = { ...state.value, past: next.past };
-      state.value = { ...state.value, future: next.future };
-      state.value = next;
-    };
-    const now = () => state.value;
-    return {
-      edit: () => set({ ...now(), past: now().past + 1, future: 0 }),
-      drop: (n: number) => set({ ...now(), past: now().past - n, dropped: now().dropped + n }),
-      past: () => state.value.past,
-      future: () => state.value.future,
-      dropped: () => ({ past: state.value.dropped, future: 0 }),
-      undo: () =>
-        now().past > 0 && (set({ ...now(), past: now().past - 1, future: now().future + 1 }), true),
-      redo: () =>
-        now().future > 0 &&
-        (set({ ...now(), past: now().past + 1, future: now().future - 1 }), true),
-    };
-  }
-
-  it("ends with the same order whether a history changes in one assignment or several", () => {
-    for (const split of [false, true]) {
-      const scope = effectScope();
-      scope.run(() => {
-        const a = counted(split);
-        const b = counted(split);
-        const order = useUndoOrder([a, b]);
-        // a1, b1, a2, b2, a3; then a's oldest step is dropped.
-        a.edit();
-        b.edit();
-        a.edit();
-        b.edit();
-        a.edit();
-        a.drop(1);
-        const trail: string[] = [];
-        const mark = () => trail.push(`${a.past()}${b.past()}`);
-        while (order.undo()) mark();
-        while (order.redo()) mark();
-        // Undo a3, b2, a2, b1; redo them back in reverse.
-        assert.deepEqual(
-          trail,
-          ["12", "11", "01", "00", "01", "11", "12", "22"],
-          split ? "split" : "single",
-        );
-      });
-      scope.stop();
-    }
-  });
-});
-
 // ---- The room logic draft and the Walk composable ------------------------
 
 /** Room 1: a floor, a red doorway item, a rope barrier across y 121; ego 3x6 enters at 40,140. */
@@ -510,6 +384,7 @@ function walkRig(
     runner?: (input: RouteWorkerInbound) => Promise<RouteTestResult>;
     liveState?: () => Promise<LiveGameState | null>;
     currentSource?: () => string | undefined;
+    currentNames?: () => string | undefined;
     files?: ReadonlyMap<string, Uint8Array>;
   } = {},
 ) {
@@ -520,6 +395,7 @@ function walkRig(
     sources: { logics: [[1, ROOM_1]] },
   });
   const kept = parsePictureDocument(PICTURE).document;
+  const settled = shallowRef<PictureDocument>(kept);
   const shown = shallowRef<PictureDocument>(kept);
   const notices: StudioNotice[] = [];
   const runs: RouteWorkerInbound[] = [];
@@ -537,6 +413,7 @@ function walkRig(
       base,
       session,
       currentSource: options.currentSource,
+      currentNames: options.currentNames,
     });
     const ego: EgoShape = { ...DEFAULT_EGO, width: 3, height: 6 };
     const walk = useStudioWalk({
@@ -544,7 +421,7 @@ function walkRig(
       files: () => files,
       profile: () => DEFAULT_V2_PROFILE,
       pictureNumber: () => 1,
-      savedPicture: () => kept,
+      settledPicture: () => settled.value,
       shownPicture: () => shown.value,
       pictureBytes: () => compileEditDocument(shown.value, DEFAULT_V2_PROFILE).bytes,
       priority: () => compileEditDocument(shown.value, DEFAULT_V2_PROFILE).priority,
@@ -564,32 +441,11 @@ function walkRig(
     });
     return { logic, walk };
   })!;
-  return { ...made, base, source, files, kept, shown, notices, runs, stop: () => scope.stop() };
+  const stop = () => scope.stop();
+  return { ...made, base, source, files, kept, settled, shown, notices, runs, stop };
 }
 
 describe("the room logic draft", () => {
-  it("preserves Undo when the undone draft is acknowledged later", async () => {
-    const rig = walkRig();
-    try {
-      assert.equal(rig.walk.addDoor({ x1: 120, y1: 130, x2: 145, y2: 150 }), true);
-      const submitted = { source: rig.logic.source.value, bytes: rig.logic.bytes.value! };
-      assert.equal(rig.logic.undo(), true);
-      rig.base.value = submitted;
-      await nextTick();
-      assert.equal(rig.logic.source.value, ROOM_1);
-      assert.equal(
-        rig.logic.dirty.value,
-        true,
-        "Undo still needs to be saved against the new base",
-      );
-      assert.equal(rig.logic.redo(), true);
-      assert.equal(rig.logic.source.value, submitted.source);
-      assert.equal(rig.logic.dirty.value, false);
-    } finally {
-      rig.stop();
-    }
-  });
-
   it("keeps door edits private until their complete source is updated", async () => {
     const rig = walkRig();
     const { logic, walk } = rig;
@@ -613,6 +469,70 @@ describe("the room logic draft", () => {
     }
   });
 
+  it("keeps the newest door when the save of an earlier one arrives late", async () => {
+    const text = shallowRef(ROOM_1);
+    const rig = walkRig({ currentSource: () => text.value });
+    const kept = () => {
+      text.value = rig.logic.source.value;
+      return { source: rig.logic.source.value, bytes: rig.logic.bytes.value! };
+    };
+    assert.equal(rig.walk.addDoor({ x1: 120, y1: 130, x2: 145, y2: 150 }), true);
+    const first = kept();
+    await nextTick();
+    assert.equal(rig.walk.addDoor({ x1: 90, y1: 130, x2: 105, y2: 150 }), true);
+    const second = kept();
+    rig.base.value = first;
+    await nextTick();
+    assert.equal(rig.logic.source.value, second.source);
+    // Once both are saved, the same text is an Undo and takes the door away.
+    rig.base.value = second;
+    await nextTick();
+    text.value = first.source;
+    await nextTick();
+    assert.equal(rig.logic.source.value, first.source);
+    rig.stop();
+  });
+
+  it("sends a new flag's name once, and Undo and Redo take it back and bring it again", async () => {
+    const text = shallowRef(ROOM_1);
+    const names = shallowRef("{}");
+    const rig = walkRig({ currentSource: () => text.value, currentNames: () => names.value });
+    const { logic, walk } = rig;
+    /** The workspace takes an edit: the LOGIC, and the names that the edit adds. */
+    const send = async () => {
+      text.value = logic.source.value;
+      const added = logic.added.value;
+      names.value = JSON.stringify({ ...JSON.parse(names.value), ...added });
+      await nextTick();
+      return Object.keys(added);
+    };
+    const flags = () => Object.keys(logic.names.value);
+    walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 });
+    assert.deepEqual(await send(), []);
+    const before = [text.value, names.value] as const;
+    assert.equal(walk.setFlag("door-1", "cellar_open"), true);
+    assert.deepEqual(await send(), ["cellar_open"]);
+    const after = [text.value, names.value] as const;
+    walk.setDestination("door-1", 1);
+    assert.deepEqual(await send(), [], "a later edit does not send the name again");
+
+    [text.value, names.value] = before;
+    await nextTick();
+    assert.deepEqual(flags(), []);
+    [text.value, names.value] = after;
+    await nextTick();
+    assert.deepEqual(flags(), ["cellar_open"]);
+    assert.equal(walk.selectedDoor.value?.requiresFlag, "cellar_open", "Redo, before any Update");
+
+    [text.value, names.value] = before;
+    await nextTick();
+    assert.equal(walk.setFlag("door-1", "attic_open"), true);
+    assert.deepEqual(logic.added.value, { attic_open: { kind: "flag", num: 32 } });
+    assert.equal(walk.setFlag("door-1", "cellar_open"), true);
+    assert.deepEqual(await send(), ["attic_open", "cellar_open"]);
+    rig.stop();
+  });
+
   it("knows a new door in a game that lists a LOGIC it does not have", () => {
     const files = new Map(roomGame());
     const directory = new Uint8Array(files.get("LOGDIR")!);
@@ -627,14 +547,13 @@ describe("the room logic draft", () => {
     }
   });
 
-  it("trusts the room's authored text and edits it one rule at a time, with undo", () => {
+  it("trusts the room's authored text and edits it one rule at a time", () => {
     const rig = walkRig();
     const { logic, walk } = rig;
     assert.equal(rig.source.logicSource, ROOM_1, "the stored text assembles to the booted bytes");
     assert.equal(logic.editable.value, true);
     assert.equal(walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 }), true);
     assert.equal(logic.dirty.value, true);
-    assert.equal(logic.changes.value, 1);
     assert.match(
       logic.source.value,
       /\/\/ @rule door-1 "Door to room 2" exit\nif \(posn\(o0, 122, 124, 133, 130\)\) \{\n {2}new\.room\(2\);\n\}\n\/\/ @end\nreturn;/,
@@ -648,13 +567,6 @@ describe("the room logic draft", () => {
     assert.equal(logic.source.value, before);
     assert.match(rig.notices.at(-1)!.detail ?? "", /inside the 160x168 picture/);
 
-    assert.equal(logic.undo(), true);
-    assert.equal(logic.source.value, ROOM_1);
-    assert.equal(logic.dirty.value, false);
-    assert.equal(logic.redo(), true);
-    assert.equal(logic.source.value, before);
-    logic.discard();
-    assert.equal(logic.source.value, ROOM_1);
     rig.stop();
   });
 
@@ -679,7 +591,7 @@ describe("the room logic draft", () => {
     assert.deepEqual(walk.selectedDoor.value?.box, { x1: 102, y1: 124, x2: 113, y2: 130 });
     assert.match(logic.source.value, /posn\(o0, 122, 124, 133, 130\)/, "stored unmoved");
     const keep = logic.forCommit(rig.kept, moved.document);
-    assert.ok(keep.ok && "bytes" in keep);
+    assert.ok(keep.ok);
     assert.match(keep.source, /posn\(o0, 102, 124, 113, 130\)/);
     // Placing the box on screen stores it back in the kept frame.
     walk.moveDoor("door-1", { x1: 100, y1: 120, x2: 111, y2: 126 });
@@ -699,7 +611,7 @@ describe("the room logic draft", () => {
     rig.stop();
   });
 
-  it("unbinds a door whose art the commit deletes, and names it", () => {
+  it("unbinds a door whose art the commit deletes", () => {
     const rig = walkRig();
     const { logic, walk } = rig;
     walk.addDoor({ x1: 120, y1: 125, x2: 135, y2: 130 });
@@ -707,129 +619,87 @@ describe("the room logic draft", () => {
     const deleted = applyEdit(rig.kept, { type: "deleteItem", itemId: "doorway" });
     assert.ok(!("error" in deleted));
     const keep = logic.forCommit(rig.kept, deleted.document);
-    assert.ok(keep.ok && "bytes" in keep);
-    assert.deepEqual(keep.unfollowed, [{ door: "Door to room 2", art: "Doorway" }]);
+    assert.ok(keep.ok);
     assert.match(keep.source, /\/\/ @rule door-1 "Door to room 2" exit\nif \(posn\(o0, 120, 125/);
+    // Only the edit that takes the art away changes the LOGIC, never a later one.
+    const later = applyEdit(deleted.document, { type: "moveItem", itemId: "rope", dx: 0, dy: 1 });
+    assert.ok(!("error" in later));
+    const same = logic.forCommit(deleted.document, later.document);
+    assert.ok(same.ok);
+    assert.equal(same.source, logic.source.value);
+    rig.stop();
+  });
+
+  it("moves a door with each finished edit, and Undo brings it back before any Update", async () => {
+    const text = shallowRef(ROOM_1);
+    const rig = walkRig({ currentSource: () => text.value });
+    const { logic, walk } = rig;
+    /** A finished move of the doorway: the workspace takes the picture and the LOGIC together. */
+    const move = async (dx: number) => {
+      const before = rig.settled.value;
+      const after = applyEdit(before, { type: "moveItem", itemId: "doorway", dx, dy: 0 });
+      assert.ok(!("error" in after));
+      rig.shown.value = after.document;
+      const dragged = walk.selectedDoor.value?.box;
+      const followed = logic.forCommit(before, after.document);
+      assert.ok(followed.ok);
+      rig.settled.value = after.document;
+      text.value = followed.source;
+      await nextTick();
+      assert.deepEqual(
+        walk.selectedDoor.value?.box,
+        dragged,
+        "the box stays where the drag left it",
+      );
+      return dragged?.x1;
+    };
+    walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 });
+    walk.setFollows("door-1", "doorway");
+    text.value = logic.source.value;
+    await nextTick();
+    assert.equal(await move(-20), 102);
+    const once = { text: text.value, picture: rig.settled.value };
+    // The game still runs the old LOGIC: nothing was updated between the two moves.
+    assert.equal(await move(-10), 92);
+    assert.equal(rig.base.value?.source, ROOM_1);
+
+    text.value = once.text;
+    rig.settled.value = rig.shown.value = once.picture;
+    await nextTick();
+    assert.equal(walk.selectedDoor.value?.box?.x1, 102, "Undo of the LOGIC reaches the screen");
+    text.value = ROOM_1;
+    await nextTick();
+    assert.equal(walk.doors.value.length, 0, "Undo of the door takes its box off the screen");
+    rig.stop();
+  });
+
+  it("never replaces LOGIC that does not assemble when followed art moves", async () => {
+    const text = shallowRef(ROOM_1);
+    const rig = walkRig({ currentSource: () => text.value });
+    const { logic, walk } = rig;
+    walk.addDoor({ x1: 122, y1: 124, x2: 133, y2: 130 });
+    walk.setFollows("door-1", "doorway");
+    text.value = logic.source.value;
+    await nextTick();
+    text.value += "\nprint(";
+    await nextTick();
     assert.equal(
-      unfollowedText(keep.unfollowed),
-      "Door to room 2 stays put now: Doorway is gone from the picture.",
+      walk.doors.value.length,
+      1,
+      "the door stays on screen while its LOGIC is unfinished",
     );
-    rig.stop();
-  });
-
-  it("rebases its undo history into the frame a commit moved the art to", () => {
-    const rig = walkRig();
-    const { logic, walk } = rig;
-    walk.addDoor({ x1: 120, y1: 125, x2: 135, y2: 130 });
-    walk.setFollows("door-1", "doorway");
-    walk.moveDoor("door-1", { x1: 120, y1: 120, x2: 135, y2: 125 });
-    // The doorway moves 10 px east, and the commit moves the door with it.
-    const moved = applyEdit(rig.kept, { type: "moveItem", itemId: "doorway", dx: 10, dy: 0 });
-    assert.ok(!("error" in moved));
-    const keep = logic.forCommit(rig.kept, moved.document);
-    assert.ok(keep.ok && "bytes" in keep);
-    logic.markSaved(keep, { before: rig.kept, after: moved.document });
-    assert.match(logic.source.value, /posn\(o0, 130, 120, 145, 125\)/);
-    // Undo the art move and the door move: the door is back where it began.
-    const shownBox = () => {
-      const door = logic.rules.value.find((entry) => entry.rule.id === "door-1")!;
-      const box = door.model === "native" ? null : ruleBox(door.model);
-      assert.ok(box);
-      return toShown(box, door.rule.item, moved.document, rig.kept);
+    const move = (itemId: string) => {
+      const after = applyEdit(rig.kept, { type: "moveItem", itemId, dx: 0, dy: 1 });
+      assert.ok(!("error" in after));
+      return logic.forCommit(rig.kept, after.document);
     };
-    assert.equal(logic.undo(), true);
-    assert.match(logic.source.value, /posn\(o0, 130, 125, 145, 130\)/, "stored in the kept frame");
-    assert.deepEqual(shownBox(), { x1: 120, y1: 125, x2: 135, y2: 130 });
-    assert.equal(logic.redo(), true);
-    assert.deepEqual(shownBox(), { x1: 120, y1: 120, x2: 135, y2: 125 });
-    assert.equal(logic.past.value, 3, "add, follow and move all stay undoable");
-    rig.stop();
-
-    // A redo step moves into the new frame too.
-    const again = walkRig();
-    again.walk.addDoor({ x1: 120, y1: 125, x2: 135, y2: 130 });
-    again.walk.setFollows("door-1", "doorway");
-    again.walk.moveDoor("door-1", { x1: 120, y1: 120, x2: 135, y2: 125 });
-    again.logic.undo();
-    const kept = again.logic.forCommit(again.kept, moved.document);
-    assert.ok(kept.ok && "bytes" in kept);
-    again.logic.markSaved(kept, { before: again.kept, after: moved.document });
-    assert.equal(again.logic.redo(), true);
-    assert.match(again.logic.source.value, /posn\(o0, 130, 120, 145, 125\)/);
-    again.stop();
-  });
-
-  it("drops the history a commit's follow cannot carry, with every older step", () => {
-    const rig = walkRig();
-    const { logic, walk } = rig;
-    walk.addDoor({ x1: 140, y1: 125, x2: 159, y2: 130 });
-    walk.setFollows("door-1", "doorway");
-    walk.moveDoor("door-1", { x1: 120, y1: 125, x2: 135, y2: 130 });
-    const moved = applyEdit(rig.kept, { type: "moveItem", itemId: "doorway", dx: 10, dy: 0 });
-    assert.ok(!("error" in moved));
-    const keep = logic.forCommit(rig.kept, moved.document);
-    assert.ok(keep.ok && "bytes" in keep);
-    logic.markSaved(keep, { before: rig.kept, after: moved.document });
-    // The bound 140..159 box moved 10 east would leave the picture: that step
-    // can't be undone to, so neither can anything before it.
-    assert.equal(logic.past.value, 0);
-    assert.match(logic.source.value, /posn\(o0, 130, 125, 145, 130\)/);
-    rig.stop();
-  });
-
-  it("keeps the shared undo order when a commit drops older door steps", () => {
-    const rig = walkRig();
-    const { logic, walk } = rig;
-    const scope = effectScope();
-    // A picture history of plain steps, interleaved with the door steps.
-    const picture = { past: shallowRef(0), future: shallowRef(0) };
-    const pictureStep = () => {
-      picture.past.value++;
-      picture.future.value = 0;
-    };
-    const order = scope.run(() =>
-      useUndoOrder([
-        {
-          past: () => picture.past.value,
-          future: () => picture.future.value,
-          undo: () =>
-            picture.past.value > 0 ? (picture.past.value--, picture.future.value++, true) : false,
-          redo: () =>
-            picture.future.value > 0 ? (picture.future.value--, picture.past.value++, true) : false,
-        },
-        {
-          past: () => logic.past.value,
-          future: () => logic.future.value,
-          dropped: () => logic.dropped.value,
-          undo: logic.undo,
-          redo: logic.redo,
-        },
-      ]),
-    )!;
-    // Three door steps the commit will drop: add at 140..159, follow, move to 120..135.
-    walk.addDoor({ x1: 140, y1: 125, x2: 159, y2: 130 });
-    walk.setFollows("door-1", "doorway");
-    walk.moveDoor("door-1", { x1: 120, y1: 125, x2: 135, y2: 130 });
-    // Then a picture step, a door step and a picture step.
-    pictureStep();
-    walk.moveDoor("door-1", { x1: 118, y1: 125, x2: 133, y2: 130 });
-    pictureStep();
-    // The doorway moves 10 east: undoing to the 140..159 box can't follow, so
-    // it and every older door step go; the last door move stays.
-    const moved = applyEdit(rig.kept, { type: "moveItem", itemId: "doorway", dx: 10, dy: 0 });
-    assert.ok(!("error" in moved));
-    const keep = logic.forCommit(rig.kept, moved.document);
-    assert.ok(keep.ok && "bytes" in keep);
-    logic.markSaved(keep, { before: rig.kept, after: moved.document });
-    assert.equal(logic.past.value, 1);
-    assert.deepEqual(logic.dropped.value, { past: 3, future: 0 });
-    const trail: string[] = [];
-    const mark = () => trail.push(`${picture.past.value}${logic.past.value}`);
-    while (order.undo()) mark();
-    while (order.redo()) mark();
-    // Undo: picture, door, picture; redo the same steps back, in reverse.
-    assert.deepEqual(trail, ["11", "10", "00", "10", "11", "21"]);
-    scope.stop();
+    assert.deepEqual(move("doorway"), {
+      ok: false,
+      error: "Fix the room’s LOGIC before changing its doors.",
+    });
+    const other = move("rope");
+    assert.ok(other.ok, "art that no door follows needs nothing from the LOGIC");
+    assert.equal(other.source, logic.source.value);
     rig.stop();
   });
 
@@ -843,7 +713,7 @@ describe("the room logic draft", () => {
     assert.equal(walk.setDestination("exit-south-1", 2), true);
     assert.match(rig.logic.source.value, /if \(equaln\(v2, 3\)\) \{\n {2}new\.room\(2\);\n\}/);
     assert.equal(walk.setFlag("exit-south-1", "cellar_open"), true);
-    assert.deepEqual(rig.logic.reserved.value, { cellar_open: { kind: "flag", num: 32 } });
+    assert.deepEqual(rig.logic.added.value, { cellar_open: { kind: "flag", num: 32 } });
     rig.stop();
   });
 
@@ -877,11 +747,10 @@ describe("the room logic draft", () => {
     // Removing the first rule would resurrect the second under the same id:
     // every edit is refused and nothing changes.
     const before = logic.source.value;
-    const refused = logic.apply({ op: "removeRule", id: "door-1" }, "Remove a door");
+    const refused = logic.apply({ op: "removeRule", id: "door-1" });
     assert.equal(refused.ok, false);
     assert.ok(!refused.ok && refused.error.includes("'door-1'"), refused.ok ? "" : refused.error);
     assert.equal(logic.source.value, before);
-    assert.equal(logic.past.value, 0);
     scope.stop();
   });
 });
@@ -1028,10 +897,16 @@ describe("test walks", () => {
     assert.equal(tested("door-1"), true);
 
     // An edit makes a new draft: the result is stale and certifies nothing.
+    const text = () => ({ source: rig.logic.source.value, bytes: rig.logic.bytes.value! });
+    const walked = text();
     assert.equal(walk.setDestination("door-2", 1), true);
     assert.equal(tested("door-1"), false);
     assert.equal(walk.resultStale.value, true);
-    rig.logic.undo();
+    // The workspace takes the edit, and its Undo hands the walked text back.
+    for (const base of [text(), walked]) {
+      rig.base.value = base;
+      await nextTick();
+    }
     assert.equal(tested("door-1"), true, "back on the walked draft, its evidence holds");
 
     // Clear forgets it.
@@ -1198,7 +1073,7 @@ describe("test walks", () => {
         files: () => files,
         profile: () => DEFAULT_V2_PROFILE,
         pictureNumber: () => 2,
-        savedPicture: () => kept,
+        settledPicture: () => kept,
         shownPicture: () => kept,
         pictureBytes: () => compiled.bytes,
         priority: () => compiled.priority,
@@ -1251,7 +1126,6 @@ it("Walk edits the current pending LOGIC and refuses invalid text", () => {
     assert.equal(rig.walk.addDoor({ x1: 100, y1: 130, x2: 110, y2: 150 }), false);
     assert.equal(rig.logic.source.value, before);
     assert.equal(rig.notices.at(-1)?.text, "Fix the room’s LOGIC before changing its doors.");
-    assert.equal(rig.logic.undo(), false);
     assert.equal(rig.logic.source.value, before);
   } finally {
     rig.stop();

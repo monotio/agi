@@ -1,6 +1,7 @@
 import { expect, test } from "./test.ts";
 import type { Page } from "@playwright/test";
 import {
+  agentAsksFirst,
   configureAi,
   isolateStorage,
   openWorkspaceAgent,
@@ -14,6 +15,7 @@ const CLOSED = "This stopped before it finished. Your work is kept.";
 /** A starter game, and a provider that writes one step and then keeps the next reply back. */
 async function workingAgent(page: Page) {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "anthropic", key: "test-placeholder" });
   await page.goto("/#create-adventure");

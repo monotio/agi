@@ -77,6 +77,29 @@ for (const [width, height] of [
 }
 
 for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`the first edit turns a short room name into Update without a shift ${width} ${width === 390 ? "@phone" : "@webkit-desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await start(page);
+    await workspaceSaved(page);
+    await open(page, "part-room:1:logic");
+    const action = page.getByTestId("workspace-update");
+    await expect(action).toHaveText("Home");
+    const before = (await action.boundingBox())!;
+    await focusWorkspaceLogic(page);
+    await page.keyboard.insertText("// ");
+    await expect(action).toHaveText("Update");
+    const after = (await action.boundingBox())!;
+    expect(after.width).toBeCloseTo(before.width, 0);
+    expect(after.x).toBeCloseTo(before.x, 0);
+  });
+}
+
+for (const [width, height] of [
   [1063, 815],
   [1440, 900],
   [390, 844],
@@ -115,9 +138,9 @@ for (const [width, height] of [
       );
       await page.keyboard.press("Escape");
       await workspaceSaved(page);
-      await expect(action).toHaveAccessibleName("Update and restart Garden");
-      // The update icon takes the place of the play icon, filled: no word, no shift.
-      await expect(action).toHaveText("Garden");
+      await expect(action).toHaveAccessibleName("Update and play Garden");
+      // Update takes the place of the room's name, filled, without a shift.
+      await expect(action).toHaveText("Update");
       await expect(action).toHaveClass(/ui-btn--primary/);
       expect((await action.boundingBox())!.width).toBeCloseTo(cleanWidth, 0);
       const modes = page.getByRole("radiogroup", { name: "Mode", exact: true });
@@ -192,7 +215,7 @@ test("Update result names the launched room after another editor opens", async (
   const source = await runningWorkspaceDocument(page, "logic:1");
   await focusWorkspaceLogic(page);
   await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText(`${source}\n// A room update`);
+  await page.keyboard.insertText(source.replace("accept.input();", "accept.input(); set(f230);"));
   await page.keyboard.press("Escape");
   await workspaceSaved(page);
   await page.evaluate(() => {
@@ -225,7 +248,7 @@ test("Update keeps the room chosen before drafts flush @webkit-desktop", async (
   const source = await runningWorkspaceDocument(page, "logic:1");
   await focusWorkspaceLogic(page);
   await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText(`${source}\n// A pinned room update`);
+  await page.keyboard.insertText(source.replace("accept.input();", "accept.input(); set(f230);"));
   await page.keyboard.press("Escape");
   await workspaceSaved(page);
   await page.evaluate(() => {
@@ -253,7 +276,7 @@ test("Update keeps the room chosen before drafts flush @webkit-desktop", async (
   });
   const action = page.getByTestId("workspace-update");
   await expect(action).toBeVisible();
-  await expect(action).toHaveAccessibleName("Update and restart Home");
+  await expect(action).toHaveAccessibleName("Update");
   await action.click();
   await expect.poll(() => page.evaluate(() => Reflect.get(window, "draftFlushHeld"))).toBe(true);
   await open(page, "part-room:8:logic");
@@ -681,6 +704,10 @@ for (const [width, height] of [
     await openWorkspaceAgent(page);
     const panel = page.getByTestId("workspace-agent-panel");
     await expect(panel).toBeVisible();
+    const agentSettings = panel.getByRole("button", { name: "Agent settings", exact: true });
+    await agentSettings.click();
+    await panel.getByRole("switch", { name: /^Apply changes automatically/ }).click();
+    await agentSettings.click();
     await panel.getByTestId("agent-message").fill("Remove Garden and its picture");
     await panel.getByRole("button", { name: "Send", exact: true }).click();
     const review = page.getByTestId("agent-review");

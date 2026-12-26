@@ -28,6 +28,7 @@ import { projectDocumentId } from "../../../src/authoring/projectContent.ts";
 import { readProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import { bytesToBase64 } from "../project/bytes.ts";
+import { openRecordedImage, type RecordedImage } from "./recordedImage.ts";
 import { OperationRecorder } from "../../../src/agent/recordedReplay.ts";
 import { recordedEventFromCause } from "../authoring/gameRecording.ts";
 import {
@@ -82,6 +83,8 @@ function executableProject(project: NonNullable<HistoryBoot["project"]>) {
 
 export function createHistory(ctx: WorkerContext) {
   let bootOverBudget = false;
+  /** What the open segment recorded of the game's files and sources. */
+  let recorded: RecordedImage | null = null;
   /** A live segment records; scratch replay traffic never does. */
   function live(): boolean {
     return ctx.history.segment !== null && ctx.replay.replay === null && ctx.run.engine !== null;
@@ -177,9 +180,11 @@ export function createHistory(ctx: WorkerContext) {
     if (!live()) return;
     const h = ctx.history;
     flushSpill();
+    if (cause.kind !== "reseed") historyMoment();
+    if (cause.kind === "projectImage") cause = recorded!.shorten(cause);
+    else recorded!.record(cause);
     h.open.events.push({ seq: h.seq++, tick: tick(), cycle: cycle(), cause });
     h.openBytes += JSON.stringify(cause).length + 64;
-    if (h.open.events.length >= BATCH_EVENT_MAX || h.openBytes >= BATCH_BYTE_MAX) closeBatch();
   }
 
   /**
@@ -522,6 +527,28 @@ export function createHistory(ctx: WorkerContext) {
   }
 
   /**
+   * A poll begins, or something from outside that may set off a pass at once. Only here does a
+   * batch close for its size: what comes next may still leave the timeline (historyStop).
+   */
+  function historyMoment(): void {
+    const h = ctx.history;
+    if (live() && (h.open.events.length >= BATCH_EVENT_MAX || h.openBytes >= BATCH_BYTE_MAX))
+      closeBatch();
+    h.moment = { seq: h.seq, tick: ctx.run.cycle.tickCount };
+  }
+
+  /** The game stopped inside a pass, and replay would stop there too: end at the moment before. */
+  function historyStop(): void {
+    if (!live()) return;
+    const h = ctx.history;
+    ctx.run.cycle.tickCount = h.moment.tick;
+    while (h.open.events.length > 0 && h.open.events.at(-1)!.seq >= h.moment.seq)
+      h.seq = h.open.events.pop()!.seq;
+    h.pendingSound = 0;
+    historyEnd("quit");
+  }
+
+  /**
    * The recording session's persisted identity. A fresh id per boot keeps
    * every session's segment ids unique across worker lifetimes — the
    * storage dedup sees retransmissions of one session, never two different
@@ -610,6 +637,11 @@ export function createHistory(ctx: WorkerContext) {
   function beginSegment(boot: HistoryBoot): void {
     const h = ctx.history;
     h.segment = `${h.session}.s${++h.segmentSerial}`;
+    recorded = openRecordedImage({
+      files: new Map(ctx.run.engine!.containerFiles),
+      profile: boot.profile,
+      project: boot.project,
+    });
     h.seq = 0;
     h.tickBase = ctx.run.cycle.tickCount;
     h.cycleBase = ctx.run.cycle.cycleCount;
@@ -618,6 +650,7 @@ export function createHistory(ctx: WorkerContext) {
     h.segmentEvents = 0;
     h.open = { events: [], marks: [], sync: [], clock: [] };
     h.openBytes = 0;
+    historyMoment();
     closeBatch({ boot });
     if (h.segmentBytes >= HISTORY_SEGMENT_BYTE_LIMIT) {
       bootOverBudget = true;
@@ -812,6 +845,8 @@ export function createHistory(ctx: WorkerContext) {
     historyAnchor,
     historyBoundary,
     historyEnd,
+    historyMoment,
+    historyStop,
     historyResume,
     historyFlush,
     historySnapshot: snapshotBoot,

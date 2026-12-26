@@ -88,7 +88,12 @@ import type { LlmRequest } from "../agent/hostRequests.ts";
 import type { ReplayObservation } from "../walkthrough/replay.ts";
 import type { RingFrame } from "./frameRing.ts";
 import type { PortableProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
-import type { HistoryBatch, HistoryBoot, HistoryRecording } from "../../../src/agent/history.ts";
+import type {
+  HistoryBatch,
+  HistoryBoot,
+  HistoryRecording,
+  HistorySegment,
+} from "../../../src/agent/history.ts";
 import type { ProfileDetectionKind, ProfileId } from "../../../src/runtime/profile.ts";
 import type { PreviewUpdateStatus } from "../../../src/runtime/previewAdmission.ts";
 import type { BindingKind } from "../../../src/agent/authoringState.ts";
@@ -209,6 +214,8 @@ export interface PreviewUpdateOutcome {
   /** A deliberate replacement acknowledges the new physical Engine authority. */
   replacementRunToken?: string;
   roomReentry?: true;
+  /** The room to enter has no LOGIC. */
+  unbuiltRoom?: number;
 }
 
 /** The complete immutable candidate a previewUpdate ships. */
@@ -570,8 +577,11 @@ export type WorkerInbound =
       seq: number;
       generation: number;
     }
-  /** Snapshot the parked live session as the retained original. */
-  | { type: "historyRetain"; id: number }
+  /**
+   * Snapshot the parked live session as the retained original. `segment` is the stored timeline
+   * of a stopped game, whose last good moment ends it, while no timeline is open.
+   */
+  | { type: "historyRetain"; id: number; segment?: HistorySegment }
   /**
    * Close the live segment with an "eject" end marker and post its final
    * batch before the host terminates the worker — the tape ends where play
@@ -609,7 +619,7 @@ export type WorkerInbound =
       runToken: string;
       expected: PreviewLaneIdentity;
       candidate: PreviewUpdateCandidateMessage;
-      mode?: "restart" | "reenter" | "keep" | "adoptRoom";
+      mode?: "restart" | "reenter" | "adoptRoom";
       launch?: RoomLaunchRequest;
     }
   /**
@@ -635,6 +645,15 @@ export type WorkerInbound =
  * Worker → host control channel: request/response traffic and lifecycle
  * notices. Posted through sendControl; not suppressed while seeking.
  */
+/** Why the game stands still and waits for the page: it met what `message` says. */
+export interface GameStop {
+  readonly message: string;
+  /** It moved to this room, which has no LOGIC. */
+  readonly unbuiltRoom?: number;
+  /** In Create: it met an error, at this byte of this LOGIC when a command made it. */
+  readonly fault?: { readonly logic?: number; readonly pc?: number };
+}
+
 export type WorkerControl =
   | PreviewWorkerOutbound
   | { type: "missedSentence"; text: string; room: number; unknown: string }
@@ -653,8 +672,7 @@ export type WorkerControl =
       id: number | null;
       observation: ReplayObservation;
     }
-  /** `unbuiltRoom`: the game stopped because it moved to this room, which has no LOGIC. */
-  | { type: "error"; message: string; id?: number; unbuiltRoom?: number }
+  | ({ type: "error"; id?: number } & GameStop)
   | { type: "frames"; id: number; source: "history" | "recent"; frames: RingFrame[] }
   | { type: "engineState"; id: number; state: WorkerStateReport | null }
   | { type: "objects"; id: number; objects: ScreenObjectState[] }
@@ -668,6 +686,8 @@ export type WorkerControl =
       x: number;
       y: number;
       reason?: string;
+      /** The room to enter has no LOGIC. */
+      unbuiltRoom?: number;
       returnRoom?: number;
     }
   | { type: "debugEvents"; id: number; cycle: number; latestSeq: number; events: DebugEvent[] }
@@ -787,6 +807,8 @@ export type WorkerControl =
    * `reason: "text-mode"` marks a text screen that cannot be captured.
    * `reason: "stuck"` marks a pass that never returns, reported by
    * `repeatingLogic`: the game will reach no moment to keep.
+   * `reason: "stopped"` marks a game that stopped on an error and whose last
+   * good moment, where its timeline ends, could not be played again here.
    * An open host prompt takes precedence; other unsafe boundaries report busy.
    */
   | {
@@ -794,7 +816,7 @@ export type WorkerControl =
       id: number;
       boot: HistoryBoot | null;
       from: { segment: string; seq: number; tick: number } | null;
-      reason?: "starting" | "text-mode" | "prompt" | "stuck" | "busy";
+      reason?: "starting" | "text-mode" | "prompt" | "stuck" | "stopped" | "busy";
     }
   | {
       type: "historyTaken";

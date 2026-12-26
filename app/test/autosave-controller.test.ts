@@ -6,7 +6,6 @@ import {
   readAutosave,
   clearAutosave,
   lastGameKey,
-  resumableAutosave,
   useAutosaveController,
   type AutosaveControllerContext,
 } from "../src/saves/useAutosaveController.ts";
@@ -768,58 +767,6 @@ test("a tab running a removed project never brings its progress entry back, and 
   const config = { provider: "stub" as const, apiKey: "", model: "offline-stub" };
   assert.equal(await controller.reloadFromStorage(config), false);
   assert.equal(removed, 2);
-});
-
-test("Home offers Continue only for a game that can still boot, and clears a removed one's leftover", async (t) => {
-  const id = testProjectId("continue-removed");
-  t.after(() => clearCachedGame(id));
-  const values = installLocalStorageMock(t);
-  const files = { "WORDS.TOK": Uint8Array.of(0, 0) };
-  const checkpoint = async (project: string, installed = false) => {
-    writeAutosave(localStorage, {
-      format: "monotio.agi.autosave",
-      version: 1,
-      image: "img",
-      cycle: 7,
-      room: 1,
-      savedAt: Date.now(),
-      game: {
-        installed,
-        identity: { project: testProjectId(project), revision: await gameRevision(files) },
-      },
-    });
-    localStorage.setItem("monotio_agi.lastGame", project);
-  };
-  assert.equal(resumableAutosave(), null, "nothing played yet");
-
-  await saveAuthoredGame(id, {
-    title: "Continue me",
-    provider: "stub",
-    model: "offline-stub",
-    files,
-    words: [],
-  });
-  await checkpoint(id);
-  assert.equal(resumableAutosave()?.game.identity.project, id);
-
-  // Removed in another tab after its checkpoint was taken: never offered,
-  // and the leftover under the removed project's own key goes.
-  await clearCachedGame(id);
-  assert.equal(resumableAutosave(), null);
-  assert.equal(readAutosave(id), null);
-  assert.equal(lastGameKey(), null);
-
-  // An installed edition's checkpoint stays offered (its card resolves it).
-  await checkpoint("gr1", true);
-  assert.equal(resumableAutosave()?.game.identity.project, "gr1");
-
-  // A project index this release cannot read is kept, but not offered.
-  const newer = testProjectId("continue-newer-format");
-  values.set(`monotio_agi.authored.${newer}`, JSON.stringify({ version: 2 }));
-  await checkpoint(newer);
-  assert.equal(resumableAutosave(), null);
-  assert.notEqual(readAutosave(newer), null);
-  assert.equal(lastGameKey(), newer);
 });
 
 test("useAutosaveController flushAutosave and drainFlushWaiters interact properly", async () => {

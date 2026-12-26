@@ -23,6 +23,7 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import { reactive } from "vue";
 import type { HistoryBookmark } from "../archive/historyArchive.ts";
 import { startsFresh } from "./historyStorageContract.ts";
+import { readFailure } from "../project/gameBodyStorage.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { resolveProgressTarget, resolveProgressLifetime } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
@@ -1082,6 +1083,20 @@ export function useHistoryView(deps: HistoryViewDeps) {
       let departing;
       try {
         departing = keepDeparting ? await deps.query("historyRetain", {}, 10_000) : null;
+        const stoppedIn = departing?.reason === "stopped" && departing.from?.segment;
+        if (stoppedIn && !v.active) {
+          // Its last good moment ends a timeline that is not open: read it from storage.
+          await deps.drainHistoryCommits();
+          const tape = await storage.loadGameHistory(target.locator).catch((error: unknown) => {
+            // A damaged timeline has no moment to keep. One the browser failed to read still has it.
+            if (error instanceof DOMException)
+              throw new Error(readFailure(error), { cause: error });
+            return null;
+          });
+          const segment = tape?.segments.find(({ id }) => id === stoppedIn);
+          if (segment && stillOwned(owner))
+            departing = await deps.query("historyRetain", { segment }, 10_000);
+        }
       } catch (error) {
         session?.releaseAdoption();
         throw error;
@@ -1094,7 +1109,10 @@ export function useHistoryView(deps: HistoryViewDeps) {
       }
       // A stuck game reaches no moment to keep: an earlier one replaces it, and its timeline stays.
       // A restored branch leaves the kept list only for a kept session, so Undo rewind still waits.
-      const unkept = departing?.reason === "stuck" && dropBranch === undefined;
+      // One that stopped on an error never goes on, so there is nothing to wait for.
+      const unkept =
+        departing?.reason === "stopped" ||
+        (departing?.reason === "stuck" && dropBranch === undefined);
       if (departing !== null && departing.boot === null && !unkept) {
         session?.releaseAdoption();
         v.error =

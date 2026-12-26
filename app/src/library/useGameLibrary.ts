@@ -23,7 +23,12 @@ import { resolveGameHash } from "../../../src/games/knownGames.ts";
 import { clearGameSaves } from "../saves/gameSaves.ts";
 import { emptyMapSidecar, readMapSidecar, removeMapSidecar } from "../world/roomMapStore.ts";
 import { clearPlayerSentences } from "../project/playerSentenceKey.ts";
-import { findInstalledFolder, gameStorageKey } from "../project/gameTypes.ts";
+import {
+  DownloadMovedError,
+  findInstalledFolder,
+  gameStorageKey,
+  type BootedGame,
+} from "../project/gameTypes.ts";
 import type { EngineApi } from "../engine/engineContext.ts";
 import type { AiSettingsApi } from "../settings/useAiSettings.ts";
 import type { ShellBridge } from "../shell/shellBridge.ts";
@@ -45,6 +50,7 @@ import {
   updateGamePreview,
   type CachedGameMeta,
 } from "../project/gameStorage.ts";
+import { readFailure } from "../project/gameBodyStorage.ts";
 import { bindSavedProgressTarget } from "../project/progressBinding.ts";
 import { earlierProgressReceiptKey } from "../project/earlierProgressReceipt.ts";
 import { readEarlierProgress } from "../project/earlierProgress.ts";
@@ -102,9 +108,9 @@ export type LibraryProgress =
  * identity all equal. A body rebound to another epoch or a descriptor now
  * serving another revision is a different instance and answers false.
  */
-function bindsTarget(target: ProgressTarget | null, expected: ProgressTarget): boolean {
+function bindsTarget(target: ProgressTarget | null | undefined, expected: ProgressTarget): boolean {
   return (
-    target !== null &&
+    target != null &&
     target.locator === expected.locator &&
     target.identity.project === expected.identity.project &&
     target.identity.revision === expected.identity.revision
@@ -117,6 +123,15 @@ function storedMap(locator: string) {
   } catch {
     return emptyMapSidecar();
   }
+}
+
+/** How many times a download starts when its game changes meanwhile. */
+const DOWNLOAD_ATTEMPTS = 3;
+
+/** A game that restarted or took a change is still the one that was running. */
+function sameRunningGame(before: BootedGame | null, now: BootedGame | null): boolean {
+  const locator = before?.progressTarget?.locator;
+  return before === now || (locator !== undefined && locator === now?.progressTarget?.locator);
 }
 
 /** The engine-reported profile, when it names a known interpreter. */
@@ -157,6 +172,22 @@ export function createGameLibrary(
       }
     }
     return target;
+  }
+
+  /**
+   * The live target, or null when nothing that this version can read stands under the id. After
+   * the browser itself failed to read it is undefined: the caller stops and the card says why.
+   */
+  async function bindStored(project: string): Promise<ProjectProgressTarget | null | undefined> {
+    const context = selectionContext;
+    try {
+      return await bindSaved(project);
+    } catch (error) {
+      const unreadable = await listUnsupportedStoredProjects().catch(() => []);
+      if (unreadable.some((entry) => entry.projectId === project)) return null;
+      if (selectionContext === context) libraryActionError.value = readFailure(error);
+      return undefined;
+    }
   }
 
   // Game and LLM state
@@ -704,6 +735,24 @@ export function createGameLibrary(
   }
 
   /**
+   * Resume a proven place: false when the runtime refused it. After the browser itself failed to
+   * read the game it is undefined: nothing starts, the place stays, and Home says why.
+   */
+  async function resumePlace(
+    record: AutosaveRecord,
+    target: ProgressTarget,
+  ): Promise<boolean | undefined> {
+    const context = selectionContext;
+    libraryActionError.value = "";
+    try {
+      return await resumeFromRecord(record, llmConfig(), target.locator);
+    } catch (error) {
+      if (selectionContext === context) libraryActionError.value = readFailure(error);
+      return undefined;
+    }
+  }
+
+  /**
    * Resume the pending offer under the exact target that proved it. The pair
    * is captured before the audio wait and re-checked after, so a pointer or
    * binding that moved during the wait ends this resume rather than handing
@@ -740,13 +789,8 @@ export function createGameLibrary(
       return;
     const proof = readGameProgress(localStorage, target).autosave;
     if (proof === null || JSON.stringify(proof) !== JSON.stringify(record)) return;
-    if (target.kind === "project" && record.game.identity.revision !== target.identity.revision) {
-      await startFreshAfterChanges(target);
-      refreshPendingAutosave();
-      return;
-    }
     const resumeContext = selectionContext;
-    if (!(await resumeFromRecord(record, llmConfig(), target.locator))) {
+    if ((await resumePlace(record, target)) === false) {
       if (target.kind === "project" && selectionContext === resumeContext) {
         const live = await bindSaved(target.project).catch(() => null);
         if (
@@ -781,24 +825,23 @@ export function createGameLibrary(
     if (pointer === null) return null;
     if (pointer.legacy) {
       if (key !== pointer.value) return null;
-      const target = await bindSaved(key).catch(() => null);
+      const target = await bindStored(key);
       const live = readResumePointer(localStorage);
-      if (live === null || !live.legacy || live.value !== pointer.value || target === null)
-        return null;
+      if (live === null || !live.legacy || live.value !== pointer.value || !target) return null;
       const record = readGameProgress(localStorage, target).autosave;
       return record === null ? null : { record, target };
     }
     const parsed = parseProgressLocator(pointer.value);
     if (parsed?.kind === "project") {
       if (key !== parsed.project) return null;
-      const target = await bindSaved(parsed.project).catch(() => null);
+      const target = await bindStored(parsed.project);
       // The bind is awaited: re-read the pointer before offering. One that
       // cleared, turned legacy or moved to another locator in the wait no
       // longer names this offer — the proof it once made dies here, with
       // bytes and pointer left exactly as the writer left them.
       const live = readResumePointer(localStorage);
       if (live === null || live.legacy || live.value !== pointer.value) return null;
-      if (target === null || target.locator !== live.value) return null;
+      if (!target || target.locator !== live.value) return null;
       const record = readGameProgress(localStorage, target).autosave;
       return record === null ? null : { record, target };
     }
@@ -823,15 +866,8 @@ export function createGameLibrary(
   async function routedResume(key: string): Promise<"resumed" | "absent" | "refused"> {
     const offer = await routedResumeOffer(key);
     if (offer === null) return "absent";
-    if (
-      offer.target.kind === "project" &&
-      offer.record.game.identity.revision !== offer.target.identity.revision
-    ) {
-      const started = await startFreshAfterChanges(offer.target);
-      return started ? "resumed" : "refused";
-    }
-    const resumed = await resumeFromRecord(offer.record, llmConfig(), offer.target.locator);
-    if (!resumed && offer.target.kind === "project") {
+    const resumed = await resumePlace(offer.record, offer.target);
+    if (resumed === false && offer.target.kind === "project") {
       const live = await bindSaved(offer.target.project).catch(() => null);
       if (
         live !== null &&
@@ -919,7 +955,7 @@ export function createGameLibrary(
       // resolving a body recreated under another epoch means the caller's
       // proven target is dead, and this call must not boot the replacement.
       if (expected !== undefined) {
-        const live = await bindSaved(id).catch(() => null);
+        const live = await bindStored(id);
         if (context !== undefined && selectionContext !== context) return false;
         if (isCurrent !== undefined && !isCurrent()) return false;
         if (!bindsTarget(live, expected)) return false;
@@ -982,8 +1018,9 @@ export function createGameLibrary(
     const id = selectedProjectId.value;
     if (!id) return undefined;
     const context = selectionContext;
-    const target = await bindSaved(id).catch(() => null);
-    if (selectionContext !== context) return undefined;
+    libraryActionError.value = "";
+    const target = await bindStored(id);
+    if (selectionContext !== context || target === undefined) return undefined;
     let recoveryId: string | null = null;
     try {
       if (target === null) {
@@ -1118,8 +1155,8 @@ export function createGameLibrary(
     // The checkpoint answers to the live body incarnation: its target is
     // re-bound atomically with the body at admission, so a click between a
     // delete and a recreate can never resume the removed epoch's record.
-    let target = await bindSaved(selected).catch(() => null);
-    if (selectionContext !== context) return;
+    let target = await bindStored(selected);
+    if (selectionContext !== context || target === undefined) return;
     // A caller carrying the binding it proved — an ended note's own target —
     // accepts only the live body bound to that exact instance: the id may
     // resolve a body recreated under another epoch, and that replacement
@@ -1137,8 +1174,9 @@ export function createGameLibrary(
       // over. When it keeps the game, the opening below says why.
       libraryActionBusy.value = true;
       await takeProject(selected).catch(() => {});
-      target = await bindSaved(selected).catch(() => null);
+      target = await bindStored(selected);
       libraryActionBusy.value = false;
+      if (target === undefined) return;
       if (selectionContext !== context || (isCurrent !== undefined && !isCurrent())) return;
       autosave = target === null ? null : projectCheckpoint(target);
     }
@@ -1166,7 +1204,7 @@ export function createGameLibrary(
       // live body so a same-id recreation in the wait can never resume the
       // dead incarnation's intent onto the replacement.
       if (expected !== undefined) {
-        const live = await bindSaved(selected).catch(() => null);
+        const live = await bindStored(selected);
         if (selectionContext !== context) return;
         if (isCurrent !== undefined && !isCurrent()) return;
         if (!bindsTarget(live, expected)) return;
@@ -1194,20 +1232,14 @@ export function createGameLibrary(
         refreshLibrary();
       }
     } catch (error) {
-      libraryActionError.value = String(error).replace(/^Error: /, "");
+      libraryActionError.value = readFailure(error);
     } finally {
       libraryActionBusy.value = false;
     }
     if (fallbackTarget !== null) await startFreshAfterChanges(fallbackTarget, context, isCurrent);
   }
 
-  const {
-    profileChoiceState,
-    offerImportProfileChoice,
-    openLibraryProfileChoice,
-    closeProfileChoice,
-    applyProfileChoice,
-  } = createProfileChoiceController({
+  const profileChoice = createProfileChoiceController({
     // A copy shares its original's revision, so only the project id names the running game.
     runningProjectId: () =>
       state.phase === "idle" || state.phase === "loading" || state.phase === "error"
@@ -1226,14 +1258,15 @@ export function createGameLibrary(
     selectLibraryGame(game);
     const selected = game.projectId;
     const context = selectionContext;
+    libraryActionError.value = "";
     await resumeAudio();
     if (selectionContext !== context) return;
     if (isCurrent !== undefined && !isCurrent()) return;
     // Re-bind at admission: only the live incarnation's own address may be
     // started over — a removed body's stale selection can never act on the
     // body recreated under its id.
-    const target = await bindSaved(selected).catch(() => null);
-    if (selectionContext !== context || target === null) return;
+    const target = await bindStored(selected);
+    if (selectionContext !== context || !target) return;
     if (isCurrent !== undefined && !isCurrent()) return;
     await startOver(target.locator, llmConfig());
   }
@@ -1313,8 +1346,6 @@ export function createGameLibrary(
     if (!before.has(importedProjectId))
       void askToKeepFirstGame(importedProjectId, savedGames.value);
     const entry = getCachedGameMeta(importedProjectId);
-    if (entry)
-      offerImportProfileChoice(entry, game.project !== undefined || game.roomGeneration === true);
     const revision = entry?.library?.revision;
     const copy =
       !before.has(importedProjectId) &&
@@ -1608,13 +1639,13 @@ export function createGameLibrary(
       const context = selectionContext;
       // The stored body's own address: an imported checkpoint lands under
       // the live epoch's locator, and nothing else may name it.
-      const target = await bindSaved(projectId).catch(() => null);
-      if (selectionContext !== context) return;
+      const target = await bindStored(projectId);
+      if (selectionContext !== context || target === undefined) return;
       const autosave = target === null ? null : readGameProgress(localStorage, target).autosave;
       if (target !== null && autosave !== null) {
         await resumeAudio();
         if (selectionContext !== context) return;
-        await resumeFromRecord(autosave, llmConfig(), target.locator);
+        await resumePlace(autosave, target);
       } else await onBootSavedGame(true, context);
     } catch (error) {
       libraryActionError.value = String(error).replace(/^Error: /, "");
@@ -1682,11 +1713,6 @@ export function createGameLibrary(
     kind: DownloadKind = "game",
     card?: { id: ProjectId; selection: number },
   ): Promise<void> {
-    const project = kind === "project";
-    // The live capture is the runtime's own boot object — its immutable
-    // progress binding and the interpreter it runs under — never a fresh
-    // CurrentGame DTO, whose object identity says nothing.
-    const game = live ? getBootedGame() : null;
     if (exportBusy.value) {
       exportRefusal.value = "A download is already in progress.";
       return;
@@ -1694,12 +1720,51 @@ export function createGameLibrary(
     exportRefusal.value = "";
     if (card?.selection === selectionContext) libraryActionError.value = "";
     exportBusy.value = true;
+    const game = live ? getBootedGame() : null;
+    const storedId = card?.id ?? (selectedProjectId.value || undefined);
     let message = "";
+    try {
+      for (let attempt = 1; ; attempt++)
+        try {
+          message = await downloadZip(live, kind, storedId);
+          break;
+        } catch (error) {
+          if (!(error instanceof DownloadMovedError)) throw error;
+          if (live && (state.phase !== "running" || !sameRunningGame(game, getBootedGame())))
+            throw new Error(
+              "The game closed before its download was ready. Open it, then download again.",
+              { cause: error },
+            );
+          if (attempt === DOWNLOAD_ATTEMPTS) throw error;
+        }
+    } catch (error) {
+      message = `Download failed: ${readFailure(error)}`;
+    } finally {
+      // The dialog evaluates the result as soon as the download stops being busy.
+      exportRefusal.value = message;
+      if (message && card?.selection === selectionContext) libraryActionError.value = message;
+      exportBusy.value = false;
+    }
+  }
+
+  /**
+   * Download one ZIP and answer what to say about it. The ZIP never mixes two versions: a game
+   * that changes meanwhile throws DownloadMovedError, and the caller starts again.
+   */
+  async function downloadZip(
+    live: boolean,
+    kind: DownloadKind,
+    storedId: ProjectId | undefined,
+  ): Promise<string> {
+    const project = kind === "project";
+    // The live capture is the runtime's own boot object — its immutable
+    // progress binding and the interpreter it runs under — never a fresh
+    // CurrentGame DTO, whose object identity says nothing.
+    const game = live ? getBootedGame() : null;
     if (live && project) engine.pauseEngine("backup");
     try {
       const exportResult = live ? await exportCurrentGame(project) : null;
-      if (live && getBootedGame() !== game)
-        throw new Error("The game changed during download. Try again.");
+      if (live && getBootedGame() !== game) throw new DownloadMovedError();
       const liveTarget = game?.progressTarget;
       const liveRevision = game?.revision;
       const liveProfile = live ? state.profile : null;
@@ -1707,8 +1772,11 @@ export function createGameLibrary(
       const liveBehindStorage = game?.behindStorage;
       const liveStale = state.staleTab;
       const notes: string[] = [...(exportResult?.notes ?? [])];
+      // The running game's position, history and interpreter belong to its own version.
+      const savedAhead = exportResult?.savedAhead === true;
+      const running = live && !savedAhead;
       if (
-        live &&
+        running &&
         project &&
         !liveRemoved &&
         !liveBehindStorage &&
@@ -1716,8 +1784,7 @@ export function createGameLibrary(
         !(await flushAutosave(2000).catch(() => false))
       )
         notes.push("Your newest play position could not be saved first.");
-      if (live && getBootedGame() !== game)
-        throw new Error("The game changed during download. Try again.");
+      if (live && getBootedGame() !== game) throw new DownloadMovedError();
       if (live && exportResult) {
         // The assembled offer must be the captured runtime's own: the same
         // binding object it resolved at entry and the same full native
@@ -1725,15 +1792,14 @@ export function createGameLibrary(
         // different owner, not fresher bytes.
         if (
           (liveRemoved !== true && exportResult.progressTarget !== liveTarget) ||
-          computeResourceRevision(exportResult.data.files) !== liveRevision
+          (running && computeResourceRevision(exportResult.data.files) !== liveRevision)
         )
-          throw new Error("The game changed during download. Try again.");
+          throw new DownloadMovedError();
       }
       // A stored body's data and its live lifetime epoch are captured in one
       // atomic read — the epoch binds every sidecar to this exact
       // incarnation, so a same-id recreate after it can never inherit this
       // download's records.
-      const storedId = card?.id ?? (selectedProjectId.value || undefined);
       const stored =
         exportResult || storedId === undefined
           ? null
@@ -1741,7 +1807,7 @@ export function createGameLibrary(
       let data = exportResult ? exportResult.data : (stored?.data ?? null);
       if (!data) throw new Error("No saved game is available.");
       if (live && game !== null) {
-        const exportProfile = liveProfileToProfileId(liveProfile);
+        const exportProfile = running ? liveProfileToProfileId(liveProfile) : undefined;
         const library =
           data.library ??
           normalizeLibraryMetadata(undefined, {
@@ -1758,6 +1824,12 @@ export function createGameLibrary(
         };
       }
       let storedTarget: ProjectProgressTarget | null = null;
+      if (savedAhead && liveTarget?.kind === "project")
+        storedTarget = projectProgressTarget(
+          liveTarget.project,
+          computeResourceRevision(data.files),
+          liveTarget.bodyEpoch,
+        );
       if (!live) {
         if (!stored || stored.lifetime === null) throw new Error("The saved project was removed.");
         // The physical owner is the loaded body's own full native revision;
@@ -1777,9 +1849,9 @@ export function createGameLibrary(
       const ownerTarget: ProgressTarget | undefined = live
         ? liveRemoved === true || liveBehindStorage === true || liveStale
           ? undefined
-          : liveTarget
+          : (storedTarget ?? liveTarget)
         : (storedTarget ?? undefined);
-      if (live && project) await engine.drainHistoryCommits();
+      if (running && project) await engine.drainHistoryCommits();
       let recovery: Awaited<ReturnType<EngineApi["recoverHistory"]>> | null = null;
       const backupReader = project ? await import("../archive/historyBackup.ts") : null;
       let storedMetadataUnavailable = false;
@@ -1794,7 +1866,7 @@ export function createGameLibrary(
                       storedMetadataUnavailable = true;
                       throw cause;
                     }),
-            live
+            running
               ? async () => {
                   recovery = await engine.recoverHistory();
                   return recovery.batches;
@@ -1828,17 +1900,19 @@ export function createGameLibrary(
       if (live && project && ownerTarget === undefined)
         notes.push(
           liveRemoved
-            ? "Saved play positions, the map and saved play history were removed with the project."
+            ? game?.historyLifetime === null
+              ? "This ZIP leaves out the map of visited rooms and its notes."
+              : "Saved play positions, the map and saved play history were removed with the project."
             : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
         );
       // The reply owns a current checkpoint independently of browser storage.
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
       // The runtime's actual interpreter choice is the override the archive
       // declares for reimport — independent of whether a checkpoint shipped.
-      const bootProfile = live && project ? snapshot?.boot?.profile : undefined;
+      const bootProfile = running && project ? snapshot?.boot?.profile : undefined;
       if (data.library && bootProfile !== undefined && data.library.profile !== bootProfile)
         data = { ...data, library: { ...data.library, profile: bootProfile } };
-      if (live && project && progress && snapshot?.boot?.image) {
+      if (running && project && progress && snapshot?.boot?.image) {
         const boot = snapshot.boot;
         // The checkpoint embeds the physical target's own identity — the
         // logical project and the full native revision — never a locator
@@ -1871,7 +1945,7 @@ export function createGameLibrary(
             "This play position could not be matched to the game. Keep this tab open and try downloading again.",
           );
         }
-      } else if (live && project) {
+      } else if (running && project) {
         notes.push(
           "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.",
         );
@@ -1934,8 +2008,7 @@ export function createGameLibrary(
         // replay a late accepted update, so draft verification comes after it.
         if (live) {
           const now = getBootedGame();
-          if (now !== game || game?.progressTarget !== liveTarget)
-            throw new Error("The game changed during download. Try again.");
+          if (now !== game || game?.progressTarget !== liveTarget) throw new DownloadMovedError();
           if (ownerTarget?.kind === "project") {
             const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
               (error: unknown) => {
@@ -1949,20 +2022,20 @@ export function createGameLibrary(
                 proof.lifetime !== ownerTarget.bodyEpoch ||
                 proof.data.generation !== data.generation)
             )
-              throw new Error("The saved project changed during download. Try again.");
+              throw new DownloadMovedError();
           }
         } else {
           const proof = await loadAuthoredGameWithHistoryLifetime(storedId!);
+          if (!proof || proof.lifetime !== stored!.lifetime)
+            throw new Error("The saved project was removed.");
           if (
-            !proof ||
-            proof.lifetime !== stored!.lifetime ||
             proof.data.projectId !== data.projectId ||
             proof.data.generation !== data.generation ||
             proof.data.library?.profile !== data.library?.profile ||
             proof.data.library?.source !== data.library?.source ||
             computeResourceRevision(proof.data.files) !== storedTarget!.identity.revision
           )
-            throw new Error("The saved project changed during download. Try again.");
+            throw new DownloadMovedError();
         }
         const draftWarning = verifyDraftCapture && (await verifyDraftCapture());
         if (
@@ -1977,7 +2050,7 @@ export function createGameLibrary(
             state.staleTab !== liveStale ||
             exportResult?.ownsDraftCapture?.() === false)
         )
-          throw new Error("The game changed during download. Try again.");
+          throw new DownloadMovedError();
         // The final body read also replays journals. Check what it left behind,
         // including accepted updates that arrived while the ZIP was built.
         if (backup === null) break;
@@ -2001,21 +2074,19 @@ export function createGameLibrary(
         downloadNotes.push(
           "Browser storage did not save your draft edits. Use Retry to save them in this browser.",
         );
+      if (savedAhead && ownerTarget && progress && !progress.autosave)
+        downloadNotes.push(
+          "Your play position is from before the last update, so this ZIP leaves it out.",
+        );
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
       a.href = url;
       a.download = downloadName(data.title, kind);
       a.click();
       URL.revokeObjectURL(url);
-      if (downloadNotes.length > 0) message = `Downloaded the game. ${downloadNotes.join(" ")}`;
-    } catch (error) {
-      message = `Download failed: ${String(error).replace(/^Error: /, "")}`;
+      return downloadNotes.length > 0 ? `Downloaded the game. ${downloadNotes.join(" ")}` : "";
     } finally {
       if (live && project) engine.resumeEngine("backup");
-      // The dialog evaluates the result as soon as the download stops being busy.
-      exportRefusal.value = message;
-      if (message && card?.selection === selectionContext) libraryActionError.value = message;
-      exportBusy.value = false;
     }
   }
 
@@ -2108,10 +2179,7 @@ export function createGameLibrary(
     loadCatalogOpening,
     playCatalogGame,
     playCatalogWalkthrough,
-    profileChoiceState,
-    openLibraryProfileChoice,
-    closeProfileChoice,
-    applyProfileChoice,
+    ...profileChoice,
     onExportAgiZip,
     mountCatalog,
     unmountCatalog,

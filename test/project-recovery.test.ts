@@ -2,25 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ProjectDraft, type DraftRecovery } from "../src/authoring/projectDraft.ts";
 import {
   PROJECT_RECOVERY_FORMAT,
   PROJECT_RECOVERY_LIMITS,
   readProjectRecovery,
-  restoreProjectRecovery,
   writeProjectRecovery,
+  type DraftRecovery,
   type PortableProjectRecovery,
   type RecoveryBase,
   type RecoveryDocumentContent,
-} from "../src/authoring/projectRecovery.ts";
+} from "../src/authoring/projectRecoveryCodec.ts";
 import { requireResourceRevision } from "../src/gameIdentity.ts";
-
-const kept = {
-  "logic:0": "return;",
-  "logic:1": "return;",
-  "view:1": Uint8Array.of(1),
-  words: "[]",
-};
 
 const base = (): RecoveryBase => ({
   revision: requireResourceRevision("0123456789abcdef".repeat(4)),
@@ -114,35 +106,22 @@ test("readProjectRecovery decodes the envelope into detached draft state", () =>
   assert.deepEqual(decoded, Uint8Array.of(0, 1, 255));
 });
 
-test("JSON round trip keeps unfinished text, unpaired surrogates, deletion and bytes", () => {
-  const draft = new ProjectDraft(kept);
-  draft.edit("logic:0", 'print("\ud800', draft.capture().version("logic:0"));
-  draft.edit("view:1", null, draft.capture().version("view:1"));
-  draft.edit("words", "", draft.capture().version("words"));
-  const stored = JSON.parse(JSON.stringify(writeProjectRecovery(base(), draft.captureRecovery())));
-  const restored = restoreProjectRecovery({ documents: kept, base: base(), recovery: stored });
-  assert.equal(restored.capture().read("logic:0")?.content, 'print("\ud800');
-  assert.equal(restored.capture().read("view:1"), undefined);
-  assert.equal(restored.capture().read("words")?.content, "");
-});
-
-test("a music document change round trips through recovery", () => {
-  const draft = new ProjectDraft({ ...kept });
-  draft.edit(
-    "music",
-    '{"9":{"revision":"21-abcdef12","tempo":120}}',
-    draft.capture().version("music"),
-  );
-  const stored = JSON.parse(JSON.stringify(writeProjectRecovery(base(), draft.captureRecovery())));
-  const restored = restoreProjectRecovery({
-    documents: { ...kept },
-    base: base(),
-    recovery: stored,
-  });
-  assert.equal(
-    restored.capture().read("music")?.content,
-    '{"9":{"revision":"21-abcdef12","tempo":120}}',
-  );
+test("JSON round trip keeps unfinished text, unpaired surrogates, deletion, bytes and music", () => {
+  const edits: DraftRecovery = {
+    changes: [
+      { key: "logic:0", version: 2, content: 'print("\ud800' },
+      { key: "music", version: 2, content: '{"9":{"revision":"21-abcdef12","tempo":120}}' },
+      { key: "view:1", version: 1, content: null },
+      { key: "view:2", version: 4, content: Uint8Array.of(0, 128, 255) },
+      { key: "words", version: 2, content: "" },
+    ],
+    // A group may name a part that has no edit left, or none at all.
+    groups: [["logic:0", "sound:9"]],
+  };
+  for (const recovery of [edits, { changes: [], groups: [] }]) {
+    const stored = JSON.parse(JSON.stringify(writeProjectRecovery(base(), recovery)));
+    assert.deepEqual(readProjectRecovery(stored), { base: base(), recovery });
+  }
 });
 
 test("the stored v1 fixture decodes and the writer reproduces it exactly", () => {
@@ -153,63 +132,6 @@ test("the stored v1 fixture decodes and the writer reproduces it exactly", () =>
   assert.deepEqual(parsed.recovery, recovery());
   const rewritten = writeProjectRecovery(base(), parsed.recovery);
   assert.equal(JSON.stringify(rewritten), JSON.stringify(JSON.parse(text)));
-});
-
-test("restoreProjectRecovery refuses a saved base that differs from the current project", () => {
-  const stored = JSON.parse(JSON.stringify(writeProjectRecovery(base(), recovery())));
-  const stale: RecoveryBase[] = [
-    { ...base(), revision: requireResourceRevision("ff".repeat(32)) },
-    { ...base(), authoring: "0".repeat(64) },
-    { ...base(), profileId: "3.002.149" },
-  ];
-  for (const candidate of stale) {
-    assert.throws(
-      () => restoreProjectRecovery({ documents: kept, base: candidate, recovery: stored }),
-      /Stale project recovery/,
-    );
-  }
-});
-
-test("a matching base restores edits and groups without importing old authority", () => {
-  const draft = new ProjectDraft(kept);
-  const transaction = draft.apply(
-    draft.propose(draft.capture(), "Pair", [
-      { key: "logic:0", content: "changed" },
-      { key: "words", content: "new" },
-    ]),
-  );
-  draft.edit("view:1", null, draft.capture().version("view:1"));
-  const proposal = draft.propose(draft.capture(), "Later", [{ key: "logic:1", content: "later" }]);
-  const selection = draft.select(["view:1"]);
-  const stored = JSON.parse(JSON.stringify(writeProjectRecovery(base(), draft.captureRecovery())));
-  const restored = restoreProjectRecovery({ documents: kept, base: base(), recovery: stored });
-  assert.deepEqual(restored.dirtyKeys(), ["logic:0", "view:1", "words"]);
-  assert.equal(restored.capture().read("logic:0")?.content, "changed");
-  assert.deepEqual(restored.select(["logic:0"]).keys, ["logic:0", "words"]);
-  assert.deepEqual(restored.select(["view:1"]).keys, ["view:1"]);
-  assert.equal(restored.select(["view:1"]).documents()["logic:0"], "return;");
-  assert.throws(() => restored.apply(proposal), /workspace/);
-  assert.throws(() => restored.acknowledgeSaved(selection), /workspace/);
-  assert.throws(() => restored.undo(transaction.id), /transaction|undo/i);
-});
-
-test("operation groups may keep members that are unchanged or absent documents", () => {
-  const stored = {
-    ...envelope(),
-    documents: [{ key: "logic:0", version: 3, content: { type: "text", text: "changed" } }],
-    operations: [{ keys: ["logic:0", "sound:9"] }],
-  };
-  const restored = restoreProjectRecovery({ documents: kept, base: base(), recovery: stored });
-  assert.deepEqual(restored.dirtyKeys(), ["logic:0"]);
-  assert.deepEqual(restored.select(["logic:0"]).keys, ["logic:0", "sound:9"]);
-});
-
-test("an empty recovery round trips into a clean workspace", () => {
-  const written = writeProjectRecovery(base(), { changes: [], groups: [] });
-  assert.deepEqual(written.documents, []);
-  assert.deepEqual(written.operations, []);
-  const restored = restoreProjectRecovery({ documents: kept, base: base(), recovery: written });
-  assert.deepEqual(restored.dirtyKeys(), []);
 });
 
 test("format and version are validated before any content traversal", () => {
@@ -425,9 +347,4 @@ test("writeProjectRecovery rejects invalid or oversized draft state", () => {
 test("writers refuse unexpected draft fields instead of dropping future content", () => {
   const draft = { ...recovery(), futureOperation: { keys: ["logic:0"] } };
   assert.throws(() => writeProjectRecovery(base(), draft), /fields/);
-});
-
-test("restore refuses unknown request fields before constructing a workspace", () => {
-  const request = { documents: kept, base: base(), recovery: envelope(), futureOperation: true };
-  assert.throws(() => restoreProjectRecovery(request), /fields/);
 });

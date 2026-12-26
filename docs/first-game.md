@@ -29,9 +29,9 @@ runs beside it.
 - **VIEWS** are things that move, like your hero.
 - **OBJECTS** are things to carry. **WORDS** are the words the game understands.
 
-On a phone, the first button at the bottom opens and closes the list. **Edit** and **Game** at the
-top switch between your work and the running game. Use the arrows under the game to walk, and
-**Type** to write.
+On a phone, the list is open until you choose a part, and the first button at the bottom opens and
+closes it. **Edit** and **Game** at the top switch between your work and the running game. Use the
+arrows under the game to walk, and **Type** to write.
 
 **Try it:** click the game, press an arrow key to walk, and press it again to stop. Type `look` and
 press Enter. Press Enter again to close the message.
@@ -42,13 +42,13 @@ press Enter. Press Enter again to close the message.
 2. The picture opens on the right, and the list moves under the game. Click the sun once to select
    it. Then drag it to the left, above the cottage.
 
-The running game still shows the old sun. The button in the top bar, called **Meadow**, is lit
-because your change is waiting. Click it. It puts your change in the game and starts the room again.
+The running game still shows the old sun. The button in the top bar now says **Update**, because your
+change is waiting. Click it. It puts your change in the game.
 
 ![The Meadow picture open beside the running game, with the sun selected](media/first-game-sun-1.3.png)
 
-You will use that button a lot. It has the name of the room you are working on, so the name changes
-when you open another room. **Undo**, the arrow to the right of it, takes back a change.
+You will use that button a lot. When nothing is waiting, it has the name of the room you are working
+on. **Undo**, the arrow to the right of it, takes back a change.
 
 ## 3. Draw a second room
 
@@ -62,7 +62,7 @@ when you open another room. **Undo**, the arrow to the right of it, takes back a
 4. Choose **Rectangle**, the square, and tick **Filled**. Pick brown and drag a small flower pot on
    the grass.
 5. Open the **Add** menu and choose **Place hero**. A small box opens. Click **Place hero** in it.
-6. Click the lit button in the top bar. It now says **Garden**.
+6. Click **Update** in the top bar.
 
 ![The Garden picture with sky, grass and a brown flower pot](media/first-game-garden-1.3.png)
 
@@ -77,7 +77,7 @@ A door is a box on the screen. When the hero walks into the box, the other room 
 3. A box opens and asks where the door goes. Click **Garden** in it, then **Add**.
 4. Under Garden, click **LOGIC 2**. Choose **Add → Door** again. This time, drag the box down the
    left edge. Click **Done**, and in the box that opens **Meadow** and **Add**.
-5. Click the lit button in the top bar.
+5. Click **Update** in the top bar.
 
 **Try it:** walk out on one side and back on the other.
 
@@ -112,7 +112,7 @@ The last answer only talks about the key. One line of LOGIC gives it to the play
 
    `i0` means Object 0, the first object in the list. That is your key.
 
-7. Click the lit button in the top bar.
+7. Click **Update** in the top bar.
 
 ![The three answers in the Garden's LOGIC, and the game saying that the hero takes the key](media/first-game-key-1.3.png)
 
@@ -153,7 +153,7 @@ The last room is the inside of the cottage, and the end of the game.
    Cottage. If not, the part after `else` runs. The old line below stays quiet now, because the
    first answer that fits is the one the player gets.
 
-4. Click the lit button in the top bar.
+4. Click **Update** in the top bar.
 
 ## 7. Play it, keep it and share it
 
@@ -165,7 +165,7 @@ Now let someone else try. Watch, and keep quiet: whatever they type that your ga
 your next idea. Go back to **Create** to add it.
 
 Your game is stored in this browser, on this computer. Open **Settings → This game → Download…** to
-keep a copy or give one away. **Project file** is your backup, with everything you need to go on
+keep a copy or give one away. **Project file** is your backup, with everything you need to keep
 building. **Playable game** is for a friend to play. **Source files** is for other AGI tools. **Add
 game** on the first page opens them.
 
@@ -174,7 +174,9 @@ game** on the first page opens them.
 - Put something in a room for the player to see and take. **Add → Thing to pick up** makes the
   object and its drawing.
 - The [LOGIC cookbook](logic-cookbook.md) has points, timers, traps and more.
-- Open **hero_view** under **VIEWS** and use the **Pencil** to give your hero a hat.
+- Give your hero a new shirt. Open **hero_view** under **VIEWS**, choose **Recolour** and click the
+  shirt. Pick a colour beside **To**, choose **Whole view** and click **Recolour**. Then click
+  **Update** in the top bar.
 - Click **Saved** in the top bar to open **History**, which has every earlier version of your game.
 - The [Create guide](create.md) describes every editor, and the
   [LOGIC reference](logic-language.md) lists every command.

@@ -78,8 +78,24 @@ test("an unreadable stored tutorial offers Start fresh, which removes only that 
   await expect(startFresh).toBeFocused();
   expect(await storedKeys(page)).toContain(TUTORIAL_PROJECT_ID);
 
+  // A browser that cannot read its storage keeps the copy, and the dialog says so.
   await startFresh.click();
-  await dialog.getByRole("button", { name: "Start fresh", exact: true }).click();
+  const confirm = dialog.getByRole("button", { name: "Start fresh", exact: true });
+  const reading = await page.evaluateHandle(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = () => {
+      throw new DOMException("Internal error.", "UnknownError");
+    };
+    return { restore: () => (IDBDatabase.prototype.transaction = transaction) };
+  });
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Browser storage could not read this game. Reload the page and try again.",
+  );
+  await reading.evaluate(({ restore }) => void restore());
+  expect(await storedKeys(page)).toContain(TUTORIAL_PROJECT_ID);
+
+  await confirm.click();
   await expect(dialog).toBeHidden();
   await expect(card.getByRole("alert")).toHaveCount(0);
   await expect(startFresh).toHaveCount(0);

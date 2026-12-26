@@ -1,5 +1,11 @@
 import { expect, test } from "./test.ts";
-import { isolateStorage, openGameOptions, textHook } from "./engineProbe.ts";
+import {
+  enterCreateMode,
+  enterPlayMode,
+  isolateStorage,
+  openGameOptions,
+  textHook,
+} from "./engineProbe.ts";
 
 /**
  * The Help guide opens from every screen, and each "Show me" opens the real
@@ -41,6 +47,46 @@ test("in a game, the guide's Show me opens the controls and the map", async ({ p
   await page.getByTestId("btn-help-guide").click();
   await guide.getByTestId("help-action-map").first().click();
   await expect(page.getByTestId("world-map")).toBeVisible();
+});
+
+// Rule: Help starts with what the screen is for. A link to one topic or list opens that instead.
+test("Help opens on Playing in Play and on Creating in Create", async ({ page }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await expect
+    .poll(async () => (await textHook(page)).frame, { timeout: 30_000 })
+    .toBeGreaterThan(0);
+  const guide = page.getByTestId("help-guide");
+  const opensOn = async (section: string, from = "btn-help-guide") => {
+    await openGameOptions(page, "help-menu");
+    await page.getByTestId(from).click();
+    await expect(guide.getByTestId(`help-section-${section}`)).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await guide.getByTestId("help-guide-close").click();
+    await expect(guide).toBeHidden();
+  };
+
+  await opensOn("playing");
+  await enterCreateMode(page);
+  await opensOn("creating");
+  await opensOn("shortcuts", "btn-keyboard-shortcuts");
+  await opensOn("creating");
+  await enterPlayMode(page);
+  await opensOn("playing");
+});
+
+test("Help opens on Creating in a new game without a room", async ({ page }) => {
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-blank").click();
+  await page.getByTestId("local-create-submit").click();
+  await expect(page.getByTestId("empty-project-stage")).toBeVisible();
+  await openGameOptions(page, "help-menu");
+  await page.getByTestId("btn-help-guide").click();
+  await expect(page.getByTestId("help-section-creating")).toHaveAttribute("aria-current", "true");
 });
 
 test("the guide fits a phone without sideways scrolling", async ({ page }) => {

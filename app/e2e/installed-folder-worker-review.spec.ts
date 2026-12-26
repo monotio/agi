@@ -1,5 +1,5 @@
 import { expect, test } from "./test.ts";
-import { buildSyntheticGame } from "../../src/games/syntheticGame.ts";
+import { buildSyntheticGame } from "../../test/syntheticGame.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import { isolateStorage, textHook } from "./engineProbe.ts";
 

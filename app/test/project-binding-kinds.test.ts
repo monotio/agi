@@ -12,7 +12,6 @@ import {
 } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { compileProjectLogic } from "../../src/authoring/projectLogic.ts";
-import { ProjectDraft } from "../../src/authoring/projectDraft.ts";
 import { ProjectHistory } from "../../src/authoring/projectHistory.ts";
 import { writeProjectHistory } from "../../src/authoring/projectHistoryCodec.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
@@ -24,12 +23,12 @@ import {
 } from "../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
+import { prepareProjectEdit } from "../../src/authoring/projectEdit.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { commitProject, loadAuthoredGameWithHistoryLifetime } from "../src/project/gameStorage.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
-import { inspectPartDraftRemovals } from "../src/project/projectPartDrafts.ts";
 import { compileWorkingProjectImage } from "../src/project/projectWorkingImage.ts";
 import { decodeJournalValue } from "../src/project/projectJournalCapture.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
@@ -699,7 +698,7 @@ test("reopening a session after a rejected flag assignment keeps the diagnostic 
   );
 });
 
-test("captureAgentWorkspace and inspectPartDraftRemovals preserve untouched v1.2.x LOGIC bytes and avoid spurious LOGIC errors", () => {
+test("captureAgentWorkspace and deleting an unused PICTURE preserve untouched v1.2.x LOGIC bytes and avoid spurious LOGIC errors", () => {
   const sample = JSON.parse(
     readFileSync(new URL("./formats/compact-journal-v1.2.6.json", import.meta.url), "utf8"),
   ) as { base: unknown };
@@ -713,7 +712,7 @@ test("captureAgentWorkspace and inspectPartDraftRemovals preserve untouched v1.2
 
   // 1. Agent workspace on v1.2.6 fixture must stage the exact saved opcode (0x03), not 0x04.
   const ws = captureAgentWorkspace({
-    draft: new ProjectDraft(baseDocs),
+    documents: baseDocs,
     files: baseData.files,
     profileId: "2.936",
   });
@@ -721,7 +720,7 @@ test("captureAgentWorkspace and inspectPartDraftRemovals preserve untouched v1.2
   const stagedLogic1 = ws.openToolState().state.container.getResource("logic", 1)!;
   assert.deepEqual([...stagedLogic1], [...originalLogic1]);
 
-  // 2. Agent proposal and Studio removal preview on untouched legacy flag assignment.
+  // 2. Agent proposal and a deleted PICTURE beside an untouched legacy flag assignment.
   const bindings = { door_open: { kind: "flag" as const, num: 51 } };
   const legacyLogic1 = "door_open = 1;\nreturn;";
   const legacyPayload = compileProjectLogic(legacyLogic1, {
@@ -754,7 +753,7 @@ test("captureAgentWorkspace and inspectPartDraftRemovals preserve untouched v1.2
   };
 
   const legacyAgent = captureAgentWorkspace({
-    draft: new ProjectDraft(legacyDocs),
+    documents: legacyDocs,
     files: legacyFiles,
     profileId: "2.936",
   });
@@ -772,7 +771,7 @@ test("captureAgentWorkspace and inspectPartDraftRemovals preserve untouched v1.2
     /does not build/,
   );
 
-  // Studio removal preview of unreferenced picture:1 must not report a LOGIC 1 compile error.
+  // Problems must not report a LOGIC 1 compile error when unreferenced picture:1 is deleted.
   const legacyBuild = compileProjectDocuments({
     files: legacyFiles,
     profileId: "2.936",
@@ -784,12 +783,13 @@ test("captureAgentWorkspace and inspectPartDraftRemovals preserve untouched v1.2
     digest: sha256Hex,
     build: legacyBuild,
   });
-  const removalProblems = inspectPartDraftRemovals(
-    model.capture(),
-    ["picture:1"],
-    DEFAULT_V2_PROFILE,
-  );
-  assert.deepEqual(removalProblems, []);
+  const removal = prepareProjectEdit({
+    model,
+    proposal: model.propose(model.capture(), "Delete", [{ key: "picture:1", content: null }]),
+    profileId: "2.936",
+    policy: {},
+  });
+  assert.deepEqual(removal.diagnostics, []);
 });
 
 test("reopening retains a comment-only v1.2.6 edit so a later picture-only save preserves LOGIC bytes", async (t) => {

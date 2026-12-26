@@ -3,6 +3,7 @@ import { DEADLINES } from "./deadlines.ts";
 import { enterCreateMode, isolateStorage, waitForRoom } from "./engineProbe.ts";
 import { pageAudit } from "./pageAudit.ts";
 import { expect, test } from "./test.ts";
+import { openParts } from "./workspaceShared.ts";
 
 /**
  * Every control in Create can be seen and pressed: nothing lies over its middle, its icon or its
@@ -61,12 +62,10 @@ for (const [width, height] of [
     test("every editor's controls are uncovered, whole and reachable", async ({ page }) => {
       await openStarter(page);
       const parts = page.getByTestId("parts-list");
-      const toggle = page.getByTestId("workspace-parts");
       const surface = page.getByTestId("workspace-editor");
       for (const editor of EDITORS) {
         const name = `${editor.name} at ${width}×${height}`;
-        // The button knows before the list is drawn, while Create still opens.
-        if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+        await openParts(page);
         await parts.getByTestId(`part-${editor.part}`).click();
         if (editor.lens) await surface.getByRole("radio", { name: editor.lens }).click();
         await expect(surface.locator(editor.shows).filter({ visible: true }).first()).toBeVisible({

@@ -41,6 +41,7 @@ describe("createContainer", () => {
       assert.equal(c.getResource(kind, 0), null);
       assert.equal(c.getResource(kind, 255), null);
       assert.equal(c.getResource(kind, 999), null);
+      for (const num of [-1, 0.5, NaN, 0, 255, 999]) assert.equal(c.hasResource(kind, num), false);
     }
   });
 });
@@ -75,6 +76,7 @@ describe("put/get roundtrip", () => {
     files.set("LOGDIR", oversized);
     files.set("VOL.0", Uint8Array.of(0x12, 0x34, 0, 1, 0, 42));
     assert.equal(openContainer(files).getResource("logic", 300), null);
+    assert.equal(openContainer(files).hasResource("logic", 300), false);
   });
 
   it("replacement removes obsolete records and repoints the entry", () => {

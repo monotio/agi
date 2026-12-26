@@ -54,7 +54,6 @@ for (const [width, height] of [
     await page.getByTestId("catalog-play-adventure-department").click();
     await waitForRoom(page, 1, { coldBoot: true });
     await enterCreateMode(page);
-    await page.getByTestId("workspace-parts").click();
     await page.getByTestId("part-view:0").click();
     const studio = page.getByTestId("view-studio").filter({ visible: true });
     const cel = studio.locator(".view-studio__canvas canvas").first();
@@ -64,10 +63,16 @@ for (const [width, height] of [
     const before = (await cel.boundingBox())!;
     expect(before.y + before.height).toBeLessThanOrEqual(height);
     // The middle of column 5, row 16: a click on the line between two pixels takes either.
-    await page.mouse.click(
+    const pixel = [
       before.x + (before.width * 5.5) / 10,
       before.y + (before.height * 16.5) / 32,
-    );
+    ] as const;
+    await page.mouse.click(...pixel);
+    await expect(studio.getByTestId("view-mirror-text")).toHaveText("Loop 0 is its own copy now");
+    expect(await cel.boundingBox()).toEqual(before);
+    // A notice leaves the cel still too: the pipette names the colour it picked.
+    await page.keyboard.press("i");
+    await page.mouse.click(...pixel);
     const notice = page.getByTestId("studio-notice");
     await expect(notice).toBeVisible();
     expect(await cel.boundingBox()).toEqual(before);

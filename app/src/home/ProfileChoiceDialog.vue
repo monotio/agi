@@ -12,8 +12,8 @@ import {
 } from "../library/profileChoice.ts";
 
 /**
- * The standard modal dialog: focus moves inside, Escape closes it, and the
- * page behind stays inert until the player saves or keeps the current profile.
+ * The standard modal dialog, opened from a game's Details: focus moves inside, Escape closes it,
+ * and the page behind stays inert until the player saves or keeps the current profile.
  */
 const { choice } = defineProps<{ choice: ProfileChoiceState }>();
 const emit = defineEmits<{
@@ -23,16 +23,10 @@ const emit = defineEmits<{
 
 const open = ref(true);
 const formId = useId();
-// "" is Automatic. Import preselects the detected profile, which automatic also runs.
-const selected = ref<string>(
-  choice.override ?? (choice.mode === "import" ? (choice.detected ?? "") : ""),
-);
+// "" is Automatic.
+const selected = ref<string>(choice.override ?? "");
 let settled = false;
 
-const title = computed(
-  () =>
-    `${choice.mode === "import" ? "Choose an interpreter for" : "Interpreter for"} “${choice.title}”`,
-);
 const current = computed(() =>
   choice.override
     ? formatProfileResolution(choice.override, choice.stored)
@@ -52,10 +46,6 @@ function save(): void {
   emit("save", selected.value === "" ? undefined : (selected.value as ProfileId));
 }
 
-function dismiss(): void {
-  open.value = false;
-}
-
 function onDialogClose(): void {
   if (settled) return;
   settled = true;
@@ -64,22 +54,22 @@ function onDialogClose(): void {
 </script>
 
 <template>
-  <UiDialog v-model:open="open" :title data-testid="profile-picker-dialog" @closed="onDialogClose">
+  <UiDialog
+    v-model:open="open"
+    :title="`Interpreter for “${choice.title}”`"
+    data-testid="profile-picker-dialog"
+    @closed="onDialogClose"
+  >
     <form :id="formId" class="profile-picker-form" method="dialog" @submit.prevent="save">
-      <p v-if="choice.mode === 'import'" class="profile-picker-intro">
-        Choose the version of Sierra's AGI interpreter this game was made for. Games built with AGI
-        Studio or WinAGI usually target 2.917 or 2.936. If you are unsure, keep the default.
-      </p>
-      <p v-else class="profile-picker-intro">
+      <p class="profile-picker-intro">
         Current profile: <strong>{{ current }}</strong>. A running game restarts from its latest
-        autosave under the new profile.
+        autosave under the new profile. Games built with AGI Studio or WinAGI usually target 2.917
+        or 2.936.
       </p>
 
       <label for="profile-select">Interpreter profile</label>
       <UiSelect id="profile-select" v-model="selected" block data-testid="profile-picker-select">
-        <option v-if="choice.mode === 'library'" value="">
-          Automatic{{ choice.detected ? ` (${choice.detected})` : "" }}
-        </option>
+        <option value="">Automatic{{ choice.detected ? ` (${choice.detected})` : "" }}</option>
         <optgroup v-for="group in PROFILE_GROUPS" :key="group.label" :label="group.label">
           <option v-for="opt in group.options" :key="opt.id" :value="opt.id">
             {{ optionLabel(opt) }}
@@ -89,9 +79,7 @@ function onDialogClose(): void {
     </form>
 
     <template #footer>
-      <UiButton data-testid="profile-picker-keep" @click="dismiss">
-        {{ choice.mode === "import" && choice.detected ? `Keep ${choice.detected}` : "Cancel" }}
-      </UiButton>
+      <UiButton data-testid="profile-picker-keep" @click="open = false">Cancel</UiButton>
       <UiButton type="submit" :form="formId" variant="primary" data-testid="profile-picker-confirm">
         Save profile
       </UiButton>

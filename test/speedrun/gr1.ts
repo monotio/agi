@@ -3,7 +3,7 @@ import { KNOWN_GAME_HASH } from "../../src/games/knownGames.ts";
 import { AGI_KEY } from "../../src/runtime/keys.ts";
 import type { Speedrun } from "./runner.ts";
 import type { Walkthrough } from "./route.ts";
-import type { TraversalOutcome } from "../../src/agent/navigationTraversal.ts";
+import type { TraversalOutcome } from "../navigationTraversal.ts";
 import type { Target } from "../../src/agent/navigation.ts";
 
 function boot(run: Speedrun): void {

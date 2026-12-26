@@ -11,14 +11,16 @@ browser, and asks it once whether it accepts a new key when you save. A refused 
 if the provider cannot be reached, the settings are saved and the dialog says the key was not
 checked. The key is saved in browser storage and sent only to the provider you choose, along with
 the game content each request needs. A saved key is never shown again: AI settings names it by its
-last four characters. **Remove key** deletes it from the browser at once. A task that uses it in
-another open tab stops, and a stopped or waiting task keeps its work until you add another key. The
-key itself stays valid until you delete it at the provider. [Security](../SECURITY.md) covers
-storage and data flow.
+last four characters. **Remove key** deletes it from the browser at once. A task that uses it
+stops, also in another open tab, and a stopped or waiting task keeps its work until you add another
+key. The key itself stays valid until you delete it at the provider. [Security](../SECURITY.md)
+covers storage and data flow.
 
-You can change the model or the key while a chat is open. With a new key the same conversation goes
-on; a new model starts from a summary of it, and the earlier chat stays in the list. When a newer
-model takes the place of the one you chose, yours stays in the menu until you choose another.
+You can change AI settings at any time, also while the agent works. The current task keeps its model
+and effort; the next one uses the new ones, and so does a paused task that changes your game when
+you choose **Continue**. With a new key the same conversation resumes; a new model starts from a
+summary of it, and the earlier chat stays in the list. When a newer model takes the place of the one
+you chose, yours stays in the menu until you choose another.
 Claude starts with Claude Opus 5.6. It and Claude Fable 5.2 are available only to accounts where
 Anthropic keeps requests for 30 days; with another account, choose Claude Opus 5.5.
 
@@ -72,6 +74,10 @@ it in **Details…**, from Home's **Game actions** or the editor tab's **More ac
 **World map** renames rooms, edits their briefs and pins notes the agent reads when it builds that
 part of the world.
 
+You can keep editing in Create while AI makes a room. Your changes and the room both go in. If both
+changed the same part, your version stays and the room waits. Undo your change and choose **Retry**,
+or choose **Discard**.
+
 ## Working with the agent
 
 The same conversation follows you between Play and Create.
@@ -82,18 +88,17 @@ The same conversation follows you between Play and Create.
   change resources together.
 - An empty chat offers three requests to try. Choose one to put it in the message box, and change it
   before you send it if you like.
-- Ask a question while the agent works. Its answer appears with the proposed changes and
-  stays in the chat after Apply or Reject. If the answer is unavailable, you can still
-  review the changes.
+- Ask a question while the agent works. Its answer appears with the changes and stays in the chat.
+  If the answer is unavailable, the changes wait for your review.
 - For a VIEW, choose a loop and play both versions together. Pause to step through the
   cels or pick one pose on each side and overlay them. Both versions use the same scale,
   left edge and baseline, so a jump between poses stays visible.
 - Previews of pictures, animation frames, sounds and source appear beside the conversation.
-  **Apply** puts a coordinated change in the game as one History commit. **Apply changes
-  automatically** lets changes in without asking for the current game session. Some still wait for
-  **Apply**, such as changes to your own tests. **Undo this** takes an applied change back and marks
-  it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says why
-  and points to Project history.
+  A coordinated change goes into the game as one History commit. **Undo this** takes it back and
+  marks it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says
+  why and points to Project history. Some changes wait for **Apply**, such as changes to your own
+  tests. Turn off **Apply changes automatically** in the agent's settings and every change waits;
+  the choice is kept in this browser.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
   rules. Private project backups keep the chats. When you open a Project file, its chats are in the
   list and the agent starts a new one. A conversation that is too long for the model offers
@@ -115,7 +120,7 @@ When handing over game changes, the agent runs all stored [game tests](create.md
 against its proposed game. Its reply opens with the test status, naming any
 failing tests, and gives a reason for each failure, including tests that already
 failed before the task and tests you wrote. With no tests, it omits the status.
-A missing reason prevents handover; explained failures go to review as usual.
+A missing reason prevents handover; a change with explained failures goes in like any other.
 
 The agent is instructed to fix the game or explain a failing test. It must not
 weaken an expectation or delete a test just to make it pass. If you ask it to

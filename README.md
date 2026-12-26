@@ -92,8 +92,8 @@ the late nineties. Find them on the
 **Make a new game** offers four starts. **Starter** is a sunny clearing with a hero. **Boilerplate**
 has the menus, saving and game-over code for your own rooms. **Blank** is empty, and **Create with
 AI** asks an agent to begin. The game opens in **Create**. It keeps running while you edit its
-pictures, characters, code, words and sounds beside it. Edits save as you go, **Update and
-restart** puts them in the game, and **Undo** works across every part.
+pictures, characters, code, words and sounds beside it. Edits save as you go, **Update** puts
+them in the game, and **Undo** works across every part.
 
 <p align="center">
   <a href="docs/media/workspace-picture-1.2.png"><img src="docs/media/workspace-picture-1.2.png" width="49%" alt="Create workspace with the parts list, running Starter game and PICTURE editor"></a>

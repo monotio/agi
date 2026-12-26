@@ -6,10 +6,16 @@ import { testProjectId } from "../test/identity.ts";
 import { providerReply } from "../../test/provider-stream.ts";
 import { configureAi, enterCreateMode, isolateStorage, textHook } from "./engineProbe.ts";
 
-/** Open a game with one room, whose exit east leads to a room that AI makes. */
-export async function openGame(page: Page, mode: "Play" | "Create") {
+/**
+ * Open a game with one room, whose exit east leads to a room that AI makes. With `otherTools` its
+ * words and items were written by other tools than ours, as in an original game.
+ */
+export async function openGame(page: Page, mode: "Play" | "Create", otherTools = false) {
   const session = new AgentSession({ provider: "stub", apiKey: "", model: "stub" }, () => {});
   const resources = await session.startGenesis("A clearing and a hall.");
+  if (otherTools)
+    for (const name of ["WORDS.TOK", "OBJECT"])
+      resources.files[name] = Uint8Array.from([...resources.files[name]!, 0]);
   const zip = await buildProjectZip({
     projectId: testProjectId("room-overlay"),
     title: "Room overlay",
@@ -68,8 +74,8 @@ if (said("west")) { new.room(1); }
 if (said("north")) { new.room(3); }
 return;`;
 
-/** A reply that makes room 2 and finishes. */
-export function roomReply(id: string) {
+/** A reply that makes room 2, does what `also` names, and finishes. */
+export function roomReply(id: string, also: { name: string; arguments: string }[] = []) {
   return providerReply("openai", {
     id,
     usage: { input_tokens: 0, output_tokens: 0 },
@@ -86,6 +92,11 @@ export function roomReply(id: string) {
         name: "write_logic",
         arguments: JSON.stringify({ room: 2, source: room }),
       },
+      ...also.map((call, index) => ({
+        type: "function_call" as const,
+        call_id: `${id}-also-${index}`,
+        ...call,
+      })),
       {
         type: "function_call",
         call_id: `${id}-finish`,
@@ -101,4 +112,49 @@ export async function walkEast(page: Page) {
   await input.focus();
   await input.fill("east");
   await input.press("Enter");
+}
+
+/** From now on the running game leaves this page's questions about its files open, until `answer`. */
+export async function loseFileReads(page: Page) {
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    const silent = window as unknown as { answersReads?: boolean };
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const message = args[0] as { type?: string } | undefined;
+      if (
+        silent.answersReads ||
+        !["exportFiles", "previewUpdateStatus"].includes(message?.type ?? "")
+      )
+        Reflect.apply(post, this, args);
+    };
+  });
+  return {
+    answer: () =>
+      page.evaluate(() => {
+        (window as unknown as { answersReads?: boolean }).answersReads = true;
+      }),
+  };
+}
+
+type FullStorage = { refusedSaves?: number; hasSpace?: boolean };
+
+/** From now on the browser has no space left for this page's games, until `makeSpace`. */
+export async function refuseSaves(page: Page) {
+  await page.evaluate(() => {
+    const storage = window as unknown as FullStorage;
+    storage.refusedSaves = 0;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (storage.hasSpace || this.name !== "projects") return put.apply(this, args);
+      storage.refusedSaves!++;
+      throw new DOMException("Full storage", "QuotaExceededError");
+    };
+  });
+  return {
+    refused: () => page.evaluate(() => (window as unknown as FullStorage).refusedSaves!),
+    makeSpace: () =>
+      page.evaluate(() => {
+        (window as unknown as FullStorage).hasSpace = true;
+      }),
+  };
 }

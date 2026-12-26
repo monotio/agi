@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { buildTemplateWordEntries, parseAdventureTemplate } from "../src/template/template.ts";
-import { buildWordsTok, lookupWord, parseWordsTok } from "../src/logic/words.ts";
+import { parseAdventureTemplate } from "../src/template/template.ts";
 
 const MINIMAL_TEMPLATE = `---
 name: test-template
@@ -92,21 +91,6 @@ describe("parseAdventureTemplate", () => {
     const takeGroup = c.lexicon.synonymGroups.find((g) => g.words.includes("take"));
     assert.ok(takeGroup, "take group exists");
     assert.deepEqual([...takeGroup.words].sort(), ["get", "take"]);
-  });
-
-  it("builds WORDS.TOK entries with shared IDs for synonyms", () => {
-    const c = parseAdventureTemplate(MINIMAL_TEMPLATE);
-    const entries = buildTemplateWordEntries(c);
-    const dict = buildWordsTok(entries);
-    const parsed = parseWordsTok(dict);
-
-    const takeId = lookupWord(parsed, "take");
-    const getId = lookupWord(parsed, "get");
-    assert.ok(takeId !== null && takeId > 0);
-    assert.equal(takeId, getId, "synonyms share the exact same word id");
-
-    const lookId = lookupWord(parsed, "look");
-    assert.notEqual(takeId, lookId, "distinct words have distinct ids");
   });
 
   it("parses all four committed templates without error", () => {

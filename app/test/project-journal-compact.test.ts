@@ -231,14 +231,11 @@ test("closing before a reference attachment commits recovers it from the journal
   assert.equal(reopened.generation, baseData.generation! + 1);
   assert.equal(journals().length, 0);
 });
-test("closing before a reviewed room removal commits recovers the accepted Undo", async () => {
-  const owner = await session("compact-reviewed-room");
+test("closing before an Undo that removes a room commits recovers the accepted Undo", async () => {
+  const owner = await session("compact-undone-room");
   await edit(owner, 'get.num("Room",v20);new.room.v(v20);return;', "logic:99");
   await edit(owner, "return;", "logic:254");
-  const warning = await owner.undo();
-  assert.equal(warning?.status, "reviewRequired");
-  if (warning?.status !== "reviewRequired") throw new Error("Expected review");
-  assert.equal((await owner.undo(warning.review))?.status, "committed");
+  assert.equal((await owner.undo())?.status, "committed");
   const cursor = owner.history.capture().cursor;
   paint();
   const capture = captured();
@@ -252,6 +249,46 @@ test("closing before a reviewed room removal commits recovers the accepted Undo"
     undefined,
   );
   assert.equal(request.data.projectHistory!.cursor, cursor);
+});
+test("the recovery journal of 1.3.5 recovers an Undo with the reviews it wrote down", async () => {
+  const owner = await session("compact-released-undo");
+  await edit(owner, 'get.num("Room",v20);new.room.v(v20);return;', "logic:99");
+  await edit(owner, "return;", "logic:254");
+  assert.equal((await owner.undo())?.status, "committed");
+  await edit(owner, "return;", "logic:7");
+  const before = owner.history.capture().cursor;
+  await owner.update(
+    [
+      { key: "logic:7", content: null },
+      { key: "logic:2", content: "return;" },
+    ],
+    false,
+    undefined,
+    { key: "logic:7", number: 2 },
+  );
+  assert.equal((await owner.undo())?.status, "committed");
+  assert.equal(owner.history.capture().cursor, before);
+  paint();
+  const capture = captured();
+  const image = Object.fromEntries(owner.model.capture().lastAdmissibleBuild!.files());
+  owner.dispose();
+  const reviews = [
+    { reviewedComputedRoomJumps: ["logic:254"] },
+    { reviewedRenumbering: { key: "logic:2", number: 7 } },
+  ];
+  const operations = capture.operations.map((operation) =>
+    operation.kind === "edit" && operation.action?.direction === "undo"
+      ? { ...operation, ...reviews.shift() }
+      : operation,
+  );
+  assert.equal(reviews.length, 0);
+  const request = await rebuildProjectJournal(
+    baseData,
+    { ...capture, operations },
+    { commit: commitProject, fingerprint: authoringFingerprint },
+  );
+  assert.equal(request.data.projectHistory!.cursor, before);
+  assert.deepEqual(request.data.files, image);
 });
 test("a quota failure retains the previous recovery journal and Saving awaits IndexedDB", async () => {
   const owner = await session("compact-quota");
@@ -267,7 +304,7 @@ test("a quota failure retains the previous recovery journal and Saving awaits In
     await edit(owner, 'print("latest"); return;');
     paint();
     assert.equal(journals()[0]?.[1], before);
-    assert.equal(owner.saveStatus().state, "pending");
+    assert.equal(owner.saveStatus().state, "saving");
   } finally {
     storage.setItem = setItem;
     owner.dispose();

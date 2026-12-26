@@ -19,7 +19,6 @@ import type { EngineApi } from "../engine/engineContext.ts";
 import type { ChooserItem } from "./commands/chooserItems.ts";
 import type { LessonSession } from "../lessons/lessonCheck.ts";
 import type { ReplyFormatter } from "../agent/workspaceAgent.ts";
-import type { ComputedRoomRemovalReview } from "../project/projectSessionCore.ts";
 import type { IconName } from "../ui/icons.ts";
 import type { BindingInfo } from "../../../src/logic/projectNames.ts";
 import type { Launch } from "../../../src/authoring/launches.ts";
@@ -94,6 +93,18 @@ export interface WorkspaceFrameAction {
   readonly run: () => void;
 }
 
+export const tabsStorageKey = (project: string): string => `monotio_agi.workspaceTabs.${project}`;
+
+/** The parts a game had open: in this page, or else the latest list of any page. */
+export function readSavedTabs(project: string): { tabs?: string[]; selected?: string } | null {
+  const key = tabsStorageKey(project);
+  try {
+    return JSON.parse(sessionStorage.getItem(key) ?? localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 export function createWorkspaceEditor(engine: EngineApi) {
   const debugCommand =
     shallowRef<
@@ -106,13 +117,14 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const flush = shallowRef<() => Promise<void>>();
   const discard = shallowRef<() => Promise<void>>();
   const retry = shallowRef<() => Promise<void>>();
+  /** Missing until Create has a game to update. */
   const update = shallowRef<(restartRoom?: boolean, launch?: "beginning") => Promise<void>>();
   /** The missing-room notice starts once without changing the room's saved launch. */
   async function startFromBeginning(): Promise<void> {
     await update.value?.(true, "beginning");
   }
-  const discardDrafts = shallowRef<() => Promise<void>>();
-  /** Discard changes is asked for and waits for the creator's confirmation. */
+  const discardDrafts = shallowRef<(sure?: boolean) => Promise<void>>();
+  /** Undo could not bring the edits back, so Discard changes waits for the creator's yes. */
   const discardAsked = ref(false);
   const changeCount = ref(0);
   const problemCount = ref(0);
@@ -134,7 +146,6 @@ export function createWorkspaceEditor(engine: EngineApi) {
     else error.value = "The Launch editor is still opening. Try again.";
   }
   const phonePlaytest = ref(false);
-  const removalReview = shallowRef<ComputedRoomRemovalReview>();
   const studioRequests = shallowRef<Readonly<Record<string, StudioRequest>>>({});
   const panels = shallowReactive(new Map<string, CreatePanel>());
   /** Add (or replace, by id) a dock panel. Returns the unregister function. */
@@ -234,9 +245,14 @@ export function createWorkspaceEditor(engine: EngineApi) {
     }
   }
   function revealUse(use: BindingInfo["uses"][number]): void {
-    open(use.key);
-    nameLocation.value = { key: use.key, line: use.range.start.line + 1, serial: ++revealSerial };
+    openLine(use.key, use.range.start.line + 1);
   }
+  function openLine(key: string, line: number): void {
+    open(key);
+    nameLocation.value = { key, line, serial: ++revealSerial };
+  }
+  /** The line of its LOGIC where the game stopped on an error, once it has been worked out. */
+  const stoppedLine = ref<number>();
   const nameLocation = shallowRef<{ key: string; line: number; serial: number }>();
   const agentPrefill = shallowRef<{
     text: string;
@@ -264,9 +280,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
         "This result shows an earlier version. Choose Open current resource to edit the current game.",
       );
     agentTarget.value = target;
-    open(target.resource);
-    if (target.line !== undefined)
-      nameLocation.value = { key: target.resource, line: target.line, serial: ++revealSerial };
+    if (target.line === undefined) open(target.resource);
+    else openLine(target.resource, target.line);
   }
   const agentContexts: Record<string, { label: string; text: string } | null> = {};
   function setAgentContext(key: string, context: { label: string; text: string } | null): void {
@@ -300,8 +315,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
   const busy = ref(false);
   /** While busy: a press of Undo or Redo now waits for the running Update, then runs. */
   const stepsWait = ref(false);
-  const historyStep =
-    shallowRef<(direction: "undo" | "redo", review?: ComputedRoomRemovalReview) => Promise<void>>();
+  const historyStep = shallowRef<(direction: "undo" | "redo") => Promise<void>>();
   const error = ref("");
   const exitRefusal = ref(false);
   const verticalSplit = ref(50);
@@ -454,11 +468,8 @@ export function createWorkspaceEditor(engine: EngineApi) {
       }
     }
   }
-  async function step(
-    direction: "undo" | "redo",
-    review?: ComputedRoomRemovalReview,
-  ): Promise<void> {
-    await historyStep.value?.(direction, review);
+  async function step(direction: "undo" | "redo"): Promise<void> {
+    await historyStep.value?.(direction);
   }
   let downloadFailure = "";
   async function downloadUnsavedEdits(): Promise<void> {
@@ -498,7 +509,6 @@ export function createWorkspaceEditor(engine: EngineApi) {
     studioRequests.value = {};
     studioFocusRequest.value = undefined;
     selected.value = undefined;
-    removalReview.value = undefined;
     phonePlaytest.value = false;
     agentContext.value = null;
     agentTarget.value = undefined;
@@ -548,9 +558,10 @@ export function createWorkspaceEditor(engine: EngineApi) {
     openLaunchEditor,
     requestLaunchEditor,
     phonePlaytest,
-    removalReview,
     selected,
     nameLocation,
+    openLine,
+    stoppedLine,
     stateLocation,
     references,
     findReferences,
@@ -618,8 +629,4 @@ export function useWorkspaceEditor() {
   const editor = inject(key);
   if (!editor) throw new Error("The workspace editor is unavailable.");
   return editor;
-}
-/** The frame's editor, or null where an editor mounts outside the workspace (dev harness). */
-export function useMaybeWorkspaceEditor() {
-  return inject(key, null);
 }

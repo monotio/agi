@@ -12,6 +12,7 @@ import {
   replaceWorkspaceDocument,
 } from "./workspaceShared.ts";
 import {
+  agentAsksFirst,
   isolateStorage,
   textHook,
   configureAi,
@@ -25,6 +26,7 @@ import {
 import type { Page } from "@playwright/test";
 async function start(page: Page, provider: "stub" | "openai" = "stub", openLogic = true) {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, {
     provider,
@@ -213,7 +215,7 @@ for (const size of [{ width: 1440, height: 900 }]) {
     await expect(panel.locator(".agent-panel__context")).toContainText("LOGIC 1");
     await expect(panel.locator(".agent-panel__context")).toContainText("Meadow");
     await expect(panel.locator(".agent-panel__context")).not.toContainText("logic:1");
-    // Changes wait for Apply until the creator turns the one switch on.
+    // The creator turned the one switch off, so changes wait for Apply.
     await expect(
       panel.getByRole("switch", { name: /^Apply changes automatically/ }),
     ).toHaveAttribute("aria-checked", "false");
@@ -362,6 +364,7 @@ for (const size of [
   }) => {
     await page.setViewportSize(size);
     await isolateStorage(page);
+    await agentAsksFirst(page);
     await page.goto("/");
     await configureAi(page, { provider: "stub" });
     await page.goto("/#create-adventure");
@@ -374,9 +377,6 @@ for (const size of [
     await expect(page.getByTestId("create-adventure-disclosure")).toBeHidden();
     await expect.poll(async () => (await textHook(page)).room).toBe(1);
 
-    if (size.width <= 600) {
-      await page.getByTestId("workspace-parts").click();
-    }
     await openWorkspacePicture(page, 1);
     await openWorkspaceAgent(page);
     const panel = page.getByTestId("workspace-agent-panel");
@@ -712,7 +712,9 @@ test("a review whose preview code cannot load still offers Approve", async ({ pa
     .toContain('said("look", "sign")');
 });
 
-test("an approved change shows at once in Create and again when Play resumes", async ({ page }) => {
+test("an approved answer works at once in Create and in Play, and the hero stays where he stood", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page);
   const panel = page.getByTestId("workspace-agent-panel");
@@ -745,18 +747,20 @@ test("an approved change shows at once in Create and again when Play resumes", a
   await expect(page.getByTestId("agent-review")).toBeVisible();
   await page.getByTestId("agent-approve").click();
   await expect(page.getByTestId("agent-review")).toHaveCount(0);
-  // The change to Room 1's LOGIC re-runs its entry code in Create.
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(80);
+  await expect
+    .poll(async () => (await documents(page))["logic:1"])
+    .toContain('said("look", "sign")');
+  expect((await textHook(page)).egoX).toBeGreaterThan(95);
   await page.getByRole("radio", { name: "Play", exact: true }).click();
-  // Play resumes the walked-away moment, then re-enters Room 1 for the change.
-  await expect(page.getByTestId("return-note")).toHaveText(
-    "Meadow started fresh with your changes.",
-  );
   // The Agent is still open, so Play waits paused; closing it plays on.
   await expect.poll(async () => (await textHook(page)).paused).toBe(true);
   await page.getByTestId("workspace-agent-panel").getByTestId("agent-panel-close").click();
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(80);
   await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+  await expect(page.getByTestId("return-note")).toHaveCount(0);
+  expect((await textHook(page)).egoX).toBeGreaterThan(95);
+  await input.fill("look at sign");
+  await input.press("Enter");
+  await expect.poll(async () => (await textHook(page)).rows.join("\n")).toContain("Welcome sign");
   await page.screenshot({ path: test.info().outputPath("play-resumes-with-change-1440.png") });
 });
 
@@ -796,12 +800,11 @@ async function changeRoomTwo(page: Page, kind: "logic" | "picture" = "logic"): P
     );
   });
   await start(page, "openai", false);
-  if (!(await page.getByTestId("parts-list").isVisible())) {
-    // Mid widths fold Parts while the Agent is open and offer Parts beside it; phones swap panels.
-    if (page.viewportSize()!.width <= 600)
-      await page.getByTestId("workspace-agent-panel").getByTestId("agent-panel-close").click();
+  // Mid widths fold Parts while the Agent is open and offer Parts beside it; phones swap panels.
+  if (page.viewportSize()!.width <= 600)
+    await page.getByTestId("workspace-agent-panel").getByTestId("agent-panel-close").click();
+  if (!(await page.getByTestId("parts-list").isVisible()))
     await page.getByTestId("workspace-parts").click();
-  }
   await addWorkspaceAction(page, "Add a room", { "Room name": "Grove" }, "world");
   await expect.poll(async () => (await documents(page))["logic:2"]).toBeDefined();
   // Play reaches the Meadow; Create opens on that moment, so Back has one to return to.
@@ -956,6 +959,7 @@ test("an Agent edit to an imported game's LOGIC shows only the changed lines", a
     );
   });
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "openai", key: "test-placeholder" });
   await page.getByTestId("game-zip-input").setInputFiles({

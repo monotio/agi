@@ -2,11 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import {
-  buildSealExitsPrompt,
-  findUnbuiltExitsInFiles,
-  inspectUnbuiltExitsInFiles,
-} from "../src/world/unbuiltExits.ts";
+import { buildSealExitsPrompt, findUnbuiltExitsInFiles } from "../src/world/unbuiltExits.ts";
 import {
   formatToolProgressLabel,
   groupActivityFeed,
@@ -25,17 +21,13 @@ function buildGameFiles(logics: Record<number, string>): Record<string, Uint8Arr
   return Object.fromEntries(container.files);
 }
 
-test("inspectUnbuiltExitsInFiles reports owning LOGIC provenance, deduplicates helper exits, and flags uncertainty", () => {
+test("unbuilt exits are listed once for the LOGIC that owns them, and a room number the scan cannot follow names none", () => {
   const complete = buildGameFiles({
     0: "if (isset(f5)) { new.room(1); } return;",
     1: "if (equaln(v2, 2)) { new.room(2); } return;",
     2: "if (equaln(v2, 4)) { new.room(1); } return;",
   });
-  assert.deepEqual(inspectUnbuiltExitsInFiles(complete), {
-    status: "complete",
-    exits: [],
-    unresolvedCount: 0,
-  });
+  assert.deepEqual(findUnbuiltExitsInFiles(complete), []);
 
   // Helper LOGIC 90 called from both Room 1 and Room 2: owning LOGIC 90 is reported once.
   const helper = buildGameFiles({
@@ -44,21 +36,16 @@ test("inspectUnbuiltExitsInFiles reports owning LOGIC provenance, deduplicates h
     2: "call(90); return;",
     90: "if (equaln(v2, 2)) { new.room(4); } return;",
   });
-  const helperScan = inspectUnbuiltExitsInFiles(helper);
-  assert.equal(helperScan.status, "complete");
-  assert.equal(helperScan.exits.length, 1);
-  assert.equal(helperScan.exits[0]!.from, 90);
-  assert.equal(helperScan.exits[0]!.to, 4);
-  assert.equal(helperScan.exits[0]!.direct, true);
+  assert.deepEqual(
+    findUnbuiltExitsInFiles(helper).map(({ from, to, direct }) => ({ from, to, direct })),
+    [{ from: 90, to: 4, direct: true }],
+  );
 
-  // Unresolved arithmetic variable dispatch marks scan incomplete rather than falsely clean.
   const dynamic = buildGameFiles({
     0: "if (isset(f5)) { new.room(1); } return;",
     1: "assignn(v40, 2); addn(v40, 1); new.room.v(v40); return;",
   });
-  const dynamicScan = inspectUnbuiltExitsInFiles(dynamic);
-  assert.equal(dynamicScan.status, "incomplete");
-  assert.ok(dynamicScan.unresolvedCount > 0);
+  assert.deepEqual(findUnbuiltExitsInFiles(dynamic), []);
 
   const unfinished = buildGameFiles({
     0: "if (isset(f5)) { new.room(1); } return;",

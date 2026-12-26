@@ -1,4 +1,4 @@
-import { test, expect } from "./test.ts";
+import { test, expect, reviewShot } from "./test.ts";
 import { isolateStorage, textHook, workspaceSaved } from "./engineProbe.ts";
 import { encodePngRgba } from "../../src/creative/composite.ts";
 import { buildView, parseView, type BuildViewInput } from "../../src/view/view.ts";
@@ -124,8 +124,7 @@ test("mark, resize and paint cels before one exact VIEW commit @webkit-desktop",
   await page.getByTestId("cel-summary").click();
   await expect(page.getByLabel("Selected cel x", { exact: true })).toHaveValue("2");
   await page.getByTestId("cel-summary").click();
-  // Declining replacement preserves both hand-marked crops.
-  page.once("dialog", (dialog) => void dialog.dismiss());
+  // Finding again keeps both hand-marked crops.
   await page.getByRole("button", { name: "Find cels again", exact: true }).click();
   await expect(page.getByTestId("image-cel")).toHaveCount(2);
   await page.screenshot({ path: test.info().outputPath("cels-1440.png"), animations: "disabled" });
@@ -195,11 +194,19 @@ test("mark, resize and paint cels before one exact VIEW commit @webkit-desktop",
   await page.getByLabel("Cel finding options", { exact: true }).click();
   await page.getByLabel("Grid", { exact: true }).check();
   await page.getByLabel("Grid cel count", { exact: true }).fill("2");
-  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Cel 2", exact: true }).focus();
+  await page.keyboard.press("Delete");
+  await expect(page.getByTestId("image-cel")).toHaveCount(1);
   await page.getByRole("button", { name: "Find cels again", exact: true }).click();
   await expect(page.getByTestId("image-cel")).toHaveCount(2);
   await expect(page.getByTestId("cel-summary")).toBeVisible();
-  await expect(page.getByTestId("cel-summary")).toHaveText("Cel 1 · 16 × 16 at 0, 0");
+  await expect(page.getByTestId("cel-summary")).toHaveText("Cel 1 · 6 × 8 at 2, 2");
+  await expect(
+    page.getByText("1 cel found. Boxes you edited stay.", { exact: true }),
+  ).toBeVisible();
+  await reviewShot(page, "cels-found-again");
+  await page.getByRole("button", { name: "Cel 2", exact: true }).focus();
+  await expect(page.getByTestId("cel-summary")).toHaveText("Cel 2 · 16 × 16 at 16, 0");
   expect((await projectView(page)).commits).toBe(after.commits);
 });
 

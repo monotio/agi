@@ -450,19 +450,6 @@ function licence(
   return { cells: { visual: cells("visual"), priority: cells("priority") }, strays, whole };
 }
 
-/**
- * Whether a picture candidate only moves or copies whole targets, so it
- * passes the lens locks as a manual move does (lensRules.ts editUnlocks):
- * what the Studio re-checks an accepted candidate under.
- */
-export function wholeTargets(
-  before: CompiledDocument,
-  after: CompiledDocument,
-  scope: Pick<PictureAgentScope, "targetIds" | "allowedMask">,
-): boolean {
-  return licence(before, after, scope).whole;
-}
-
 const PLANE_WORDS: Record<PicturePlane, string> = {
   visual: "art (visual plane)",
   priority: "priority and walk (priority plane)",

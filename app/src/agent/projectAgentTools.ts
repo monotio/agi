@@ -23,11 +23,11 @@ import {
   AgentCandidateError,
   type AgentCandidateDiagnostic,
   type AgentWorkspace,
+  type AgentWorkspaceProposal,
 } from "../../../src/authoring/projectAgentCandidate.ts";
-import { checkProjectDocumentKey, type ProjectDraft } from "../../../src/authoring/projectDraft.ts";
+import { checkProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
 import { PROFILES } from "../../../src/runtime/profile.ts";
 
-type WorkspaceProposal = ReturnType<ProjectDraft["propose"]>;
 type DocumentContent = string | Uint8Array;
 
 /** Largest single document read page, in UTF-16 code units. */
@@ -74,7 +74,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "propose_changes",
     description: toolDescription(
       "propose_changes",
-      "Offer one complete replacement change set over the captured documents: each change writes one document's whole text (ordinary AGI source or JSON) or deletes it (content null). The host overlays the set onto the captured base and validates the ENTIRE resulting project with the real compiler and reference checks before issuing a reviewable draft proposal. A refused set returns document-scoped diagnostics and keeps the previously issued proposal. A successful call replaces this request's pending proposal, so gather every coordinated change (logic, words, bindings, inventory, world) into one call. Nothing is applied, saved or installed.",
+      "Offer one coordinated change set of complete document replacements or deletions. Include all affected references. Native resource tools and game notes are combined with these changes and the whole project is validated. The proposal waits for the creator's Apply; when changes apply automatically, valid game edits and new tests are admitted immediately as their own History commits. Edits or deletions of existing tests always require creator review. Later tools read the admitted project.",
     ),
     parameters: parameterDescriptions("propose_changes", {
       type: "object",
@@ -111,7 +111,7 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
     name: "withdraw_changes",
     description: toolDescription(
       "withdraw_changes",
-      "Discard this request's pending proposal so the reviewer is never offered it. Use when you conclude your own candidate should not be accepted, and give the `reason`.",
+      "Discard this request's pending proposal, so that it never reaches the creator. Use when you conclude your own candidate should not be accepted, and give the `reason`.",
     ),
     parameters: parameterDescriptions("withdraw_changes", {
       type: "object",
@@ -126,10 +126,6 @@ export const PROJECT_AGENT_TOOLS: readonly ToolDefinition[] = [
   AUTHORING_GUIDE_TOOL,
 ];
 
-export const PROJECT_AGENT_TOOL_NAMES: readonly string[] = PROJECT_AGENT_TOOLS.map(
-  (tool) => tool.name,
-);
-
 interface ProjectAgentReadView {
   documents: ReturnType<AgentWorkspace["documents"]>;
   diagnostics: AgentWorkspace["diagnostics"];
@@ -139,7 +135,6 @@ interface ProjectAgentReadView {
 
 /** One request's proposal bookkeeping behind the tool surface. */
 export interface ProjectAgentDriver {
-  readonly baseRevision: number;
   /** Dispatch one provider tool call. Names outside the catalog are denied. */
   execute(
     name: string,
@@ -147,7 +142,7 @@ export interface ProjectAgentDriver {
     readView?: () => ProjectAgentReadView,
   ): AgentToolResult;
   /** The currently pending issued proposal, or null. */
-  pending(): WorkspaceProposal | null;
+  pending(): AgentWorkspaceProposal | null;
   /** Successful propose_changes calls this request. */
   readonly proposals: number;
   /** Refused propose attempts this request. */
@@ -197,10 +192,10 @@ function documentNames(keys: readonly string[]): string {
 
 /** Create the per-request tool dispatcher over one captured workspace. */
 export function createProjectAgentDriver(
-  workspace: Pick<AgentWorkspace, "base" | "profileId" | "diagnostics" | "documents"> &
+  workspace: Pick<AgentWorkspace, "profileId" | "diagnostics" | "documents"> &
     Partial<Pick<AgentWorkspace, "compilable" | "propose">>,
 ): ProjectAgentDriver {
-  let pending: WorkspaceProposal | null = null;
+  let pending: AgentWorkspaceProposal | null = null;
   let proposals = 0;
   let refusals = 0;
   let lastDiagnostics: readonly AgentCandidateDiagnostic[] = [];
@@ -220,7 +215,6 @@ export function createProjectAgentDriver(
         typeof documents[key] === "string"
           ? (documents[key] as string).length
           : (documents[key] as Uint8Array).byteLength,
-      version: workspace.base.version(key),
     }));
     return {
       success: true,
@@ -233,7 +227,6 @@ export function createProjectAgentDriver(
           : "No proposal is pending."),
       details: {
         profileId: workspace.profileId,
-        baseRevision: workspace.base.revision,
         compilable: compilable ?? null,
         documentCount: keys.length,
         documents: listing,
@@ -352,9 +345,9 @@ export function createProjectAgentDriver(
       return {
         success: true,
         message:
-          `Proposal issued for review: ${changes.map((c) => c.key).join(", ")}. ` +
+          `Proposal issued: ${changes.map((c) => c.key).join(", ")}. ` +
           "The complete resulting document set compiled and passed reference checks. " +
-          "Nothing is applied until the reviewer approves it." +
+          "It goes into the game when the task ends, or waits for the creator's Apply." +
           (replaced ? " This replaced the request's earlier pending proposal." : ""),
         details: {
           label,
@@ -385,13 +378,12 @@ export function createProjectAgentDriver(
     pending = null;
     return {
       success: true,
-      message: `Withdrew the pending proposal '${label}'. The reviewer will not be offered it.${reason ? ` Reason: ${reason}` : ""}`,
+      message: `Withdrew the pending proposal '${label}'.${reason ? ` Reason: ${reason}` : ""}`,
       details: { withdrawn: label, reason },
     };
   }
 
   return {
-    baseRevision: workspace.base.revision,
     execute(name, args, readView) {
       const definition = PROJECT_AGENT_TOOLS.find((tool) => tool.name === name);
       if (!definition)

@@ -9,7 +9,7 @@ import {
   type GameHash,
   KNOWN_GAME_HASH,
 } from "./fixtures.ts";
-import { buildSyntheticGame } from "../src/games/syntheticGame.ts";
+import { buildSyntheticGame } from "./syntheticGame.ts";
 import { buildTutorial } from "../games/adventure-department/game.ts";
 
 /**

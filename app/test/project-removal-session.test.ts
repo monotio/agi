@@ -50,8 +50,7 @@ test("a SOUND that a LOGIC still plays stays in the saved game, and the refusal 
   assert.equal(outcome.status, "diagnostics");
   assert.ok(
     outcome.diagnostics.some(
-      ({ document, message }) =>
-        document === "logic:1" && /sound:42 is still used by logic:1/.test(message),
+      ({ document, message }) => document === "logic:1" && /^There is no SOUND 42\./.test(message),
     ),
     JSON.stringify(outcome.diagnostics),
   );
@@ -130,7 +129,6 @@ test("a SOUND made in the Sound editor can be deleted; other SOUNDs keep their t
   const music = String(session.model.capture().read("music")!.content);
   await session.update(soundProjectChanges("sound:43", sound, 150, music));
   const plan = preparePartDraftRemoval(session.model.capture(), "sound:42", DEFAULT_V2_PROFILE);
-  assert.deepEqual(plan.messages, [], "nothing uses it");
   const outcome = await session.update(plan.changes);
   assert.equal(outcome.status, "committed", JSON.stringify(outcome));
   await session.flush();

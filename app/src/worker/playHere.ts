@@ -7,13 +7,13 @@
 import { openContainer } from "../../../src/container/container.ts";
 import { placeEgo, playHereProblem } from "../../../src/runtime/playHere.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
-import { adoptResumePoint, enterCreateRun } from "./resumePoint.ts";
+import { adoptResumePoint, enterCreateRun, movedRooms } from "./resumePoint.ts";
 import { launchRoom } from "./roomLaunch.ts";
 
 export function createPlayHere(ctx: WorkerContext) {
   function onPlayHere(msg: Inbound<"playHere">): void {
-    const reply = (ok: boolean, reason?: string): void => {
-      const engine = ctx.run.engine;
+    const reply = (ok: boolean, refusal?: string | ReturnType<typeof launchRoom>): void => {
+      const { engine, progress } = ctx.run;
       const ego = engine?.screenObjects[0];
       ctx.ports.control({
         type: "playedHere",
@@ -22,11 +22,18 @@ export function createPlayHere(ctx: WorkerContext) {
         room: engine?.vars[0] ?? 0,
         x: ego?.x ?? 0,
         y: ego?.y ?? 0,
-        ...(reason === undefined ? {} : { reason }),
-        ...(ctx.run.progress.mode === "create" &&
-        ctx.run.progress.returnPoint.image !== undefined &&
+        ...(typeof refusal === "string" ? { reason: refusal } : refusal),
+        ...(engine &&
+        progress.mode === "create" &&
+        progress.returnPoint.image !== undefined &&
         (msg.visit || msg.launch)
-          ? { returnRoom: ctx.run.progress.room }
+          ? {
+              returnRoom:
+                movedRooms(
+                  progress,
+                  openContainer(engine.containerFiles, { profile: engine.profile }),
+                ).get(progress.room) ?? progress.room,
+            }
           : {}),
       });
     };
@@ -38,7 +45,7 @@ export function createPlayHere(ctx: WorkerContext) {
     if (msg.visit === "back" || msg.launch?.fromMyGame) {
       if (progress.mode !== "create") return reply(false, "Open Create to return to your game.");
       try {
-        adoptResumePoint(ctx, progress.returnPoint, {
+        const restarted = adoptResumePoint(ctx, progress.returnPoint, {
           currentFiles: true,
           // The page owns the pause; the captured moment's pause is not restored.
           paused: ctx.livePause,
@@ -46,6 +53,7 @@ export function createPlayHere(ctx: WorkerContext) {
           tick: progress.tick,
           ...(msg.launch?.debug ? { debug: true } : {}),
         });
+        if (restarted && ctx.livePause) ctx.fns.poll(true);
         return reply(true);
       } catch (cause) {
         return reply(
@@ -56,7 +64,7 @@ export function createPlayHere(ctx: WorkerContext) {
     }
     if (msg.launch) {
       const problem = launchRoom(ctx, msg);
-      return reply(problem === null, problem ?? undefined);
+      return reply(problem === null, problem);
     }
     const problem = playHereProblem(msg);
     if (problem !== null) return reply(false, problem);
@@ -79,7 +87,7 @@ export function createPlayHere(ctx: WorkerContext) {
         const problem = launchRoom(ctx, { ...msg, launch: {} });
         if (problem === null && ctx.run.engine!.vars[0] !== msg.room)
           return reply(false, `Room ${msg.room} moved to room ${ctx.run.engine!.vars[0]}.`);
-        return reply(problem === null, problem ?? undefined);
+        return reply(problem === null, problem);
       } catch (cause) {
         return reply(false, cause instanceof Error ? cause.message : String(cause));
       }
@@ -103,7 +111,7 @@ export function createPlayHere(ctx: WorkerContext) {
       engine.ackPrint();
     ctx.fns.historyEnd("walkthrough");
     ctx.run.input.deferredMovement.length = 0;
-    ctx.run.cycle.unbuiltRoom = null;
+    ctx.run.cycle.stopped = null;
     ctx.fns.markJump();
     // Clear the edge so the transition does not snap ego to a border first.
     engine.vars[2] = 0;

@@ -121,10 +121,10 @@ test("ordinary edits undo newest first, group typing, and clear Redo after a fre
     read: (key) => (key === "notes" ? "committed note" : key === "world" ? "old name" : "end\n"),
   });
   await drafts.ready;
-  drafts.stage([{ key: "world", content: "new name" }]);
+  drafts.stageTransaction([{ key: "world", content: "new name" }]);
   assert.equal(drafts.status().canUndo, true);
-  drafts.stage([{ key: "picture:2", content: "vis 4\nend\n" }]);
-  drafts.stage([{ key: "picture:2", content: "vis 4\nfill 0,0\nend\n" }]);
+  drafts.stageTransaction([{ key: "picture:2", content: "vis 4\nend\n" }]);
+  drafts.stageTransaction([{ key: "picture:2", content: "vis 4\nfill 0,0\nend\n" }]);
   assert.equal(drafts.undo(), true);
   assert.equal(drafts.changes().find(({ key }) => key === "picture:2")?.content, "vis 4\nend\n");
   assert.equal(drafts.undo(), true);
@@ -151,6 +151,7 @@ test("uninterrupted typing stays one Undo across slow saves and clock changes", 
   });
   let time = 0;
   t.mock.method(Date, "now", () => time);
+  t.mock.method(performance, "now", () => 0);
   await drafts.ready;
   try {
     drafts.stage([{ key: "logic:1", content: "p" }]);
@@ -169,6 +170,61 @@ test("uninterrupted typing stays one Undo across slow saves and clock changes", 
     drafts.dispose();
   }
 });
+
+for (const key of ["logic:1", "notes", "words"])
+  test(`a pause, another line or a paste starts a new Undo step in ${key}`, async (t) => {
+    const drafts = openProjectDrafts({
+      projectId: `typing-steps-${key}`,
+      lifetime: "initial",
+      journal: journal(),
+      read: () => "one\ntwo\n",
+    });
+    let time = 0;
+    t.mock.method(performance, "now", () => time);
+    await drafts.ready;
+    const type = (after: number, content: string) => {
+      time += after;
+      drafts.stage([{ key, content }]);
+    };
+    try {
+      type(0, "one m\ntwo\n");
+      type(900, "one mo\ntwo\n");
+      // Slow typing goes on as long as no single pause ends it.
+      type(900, "one moon\ntwo\n");
+      type(100, "one moon\ntwo s\n");
+      type(100, "one moon\ntwo stars\n");
+      type(1_000, "one moon\ntwo stars!\n");
+      drafts.stageTransaction([{ key, content: "one moon\ntwo stars! and a paste\n" }]);
+      type(100, "one moon\ntwo stars! and a paste.\n");
+      // Enter goes with the line it starts, also below an empty last line.
+      type(100, "one moon\ntwo stars! and a paste.\n\n");
+      type(100, "one moon\ntwo stars! and a paste.\n\na sky");
+      const steps = [
+        "one\ntwo\n",
+        "one moon\ntwo\n",
+        "one moon\ntwo stars\n",
+        "one moon\ntwo stars!\n",
+        "one moon\ntwo stars! and a paste\n",
+        "one moon\ntwo stars! and a paste.\n",
+        "one moon\ntwo stars! and a paste.\n\na sky",
+      ];
+      for (const content of steps.slice(0, -1).reverse()) {
+        assert.equal(drafts.undo(), true);
+        assert.equal(drafts.changes()[0]?.content, content);
+      }
+      assert.equal(drafts.status().canUndo, false);
+      for (const content of steps.slice(1)) {
+        assert.equal(drafts.redo(), true);
+        assert.equal(drafts.changes()[0]?.content, content);
+      }
+      // Typing right after a Redo is a step of its own too.
+      type(10, "one moon\ntwo stars! and a paste.\n\na sky.");
+      drafts.undo();
+      assert.equal(drafts.changes()[0]?.content, steps.at(-1));
+    } finally {
+      drafts.dispose();
+    }
+  });
 
 test("a coordinated draft edit undoes and redoes as one transaction", async () => {
   const drafts = openProjectDrafts({
@@ -634,6 +690,46 @@ test("discard refuses a different tab's newer draft receipt", async () => {
   }
 });
 
+test("a Discard that the browser refuses leaves the edits and their Undo steps", async (t) => {
+  const storage = journal();
+  const drafts = open("draft-discard-refused", storage, undefined, () => "game");
+  t.after(() => drafts.dispose());
+  await drafts.ready;
+  drafts.stageTransaction([{ key: "notes", content: "one" }]);
+  drafts.stageTransaction([{ key: "logic:1", content: "two" }]);
+  await drafts.flush();
+  const set = records.set.bind(records);
+  const refuse = t.mock.method(records, "set", (key: IDBValidKey, value: unknown) => {
+    if (String(key).startsWith("part-drafts/draft-discard-refused"))
+      throw new Error("Storage full");
+    return set(key, value);
+  });
+  const edits = drafts.changes();
+  await assert.rejects(drafts.discard(), /Storage full/);
+  assert.deepEqual(drafts.changes(), edits);
+  refuse.mock.restore();
+  assert.equal(drafts.undo(), true);
+  assert.equal(drafts.changes().find(({ key }) => key === "logic:1")!.content, "game");
+  assert.equal(await drafts.redo(), true);
+
+  // Redo of a Discard that is refused leaves the edits, and can be pressed again.
+  assert.equal(await drafts.discard(), true);
+  assert.deepEqual(drafts.changes(), []);
+  assert.equal(drafts.undo(), true);
+  await drafts.flush();
+  const again = t.mock.method(records, "delete", () => {
+    throw new Error("Storage full");
+  });
+  await assert.rejects(async () => drafts.redo(), /Storage full/);
+  assert.deepEqual(drafts.changes(), edits);
+  again.mock.restore();
+  assert.equal(await drafts.redo(), true);
+  assert.deepEqual(drafts.changes(), []);
+  assert.equal(drafts.undo(), true);
+  assert.deepEqual(drafts.changes(), edits);
+  await drafts.flush();
+});
+
 // Two tabs edited the same part and both closed. The project then opened locked every time,
 // because Discard refused the closed tab's edit. A tab that is still open keeps its protection.
 test("Discard works once the tab that left another version of an edit is closed", async (t) => {
@@ -674,6 +770,11 @@ test("Discard works once the tab that left another version of an edit is closed"
   );
   assert.deepEqual(reopened.changes(), [{ key: "notes", content: "first, then the second tab" }]);
   assert.deepEqual(reopened.leftovers(), [{ key: "notes", content: "first, then the first tab" }]);
+  assert.throws(() => reopened.undo(), /tab that is now closed\. Download your unsaved edits/);
+  // Undo could not bring back both versions, so this Discard waits for the creator's yes.
+  assert.equal(await reopened.discard(), false);
+  assert.equal(reopened.leftovers().length, 1);
+  assert.equal(reopened.changes().length, 1);
 
   await reopened.clear();
   assert.deepEqual(reopened.changes(), []);
@@ -1695,6 +1796,9 @@ test("a refused number change reopens the world draft with its original room num
       { from: "logic:1", to: "logic:7", commit: "number-change", before: "before", after: "after" },
       drafts.editVersion(),
     );
+    // The edits move together until the number change is saved, so Discard asks first.
+    assert.equal(await drafts.discard(), false);
+    assert.deepEqual(drafts.changes(), [{ key: "world", content: local }]);
     documentId = "after";
     drafts.rebase(gameStep("before", before), gameStep("after", after));
     await drafts.flush();

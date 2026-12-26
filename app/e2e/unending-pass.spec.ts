@@ -136,10 +136,9 @@ test("a project saved with an endless loop opens, says so, is fixed and plays on
   await expectPlaysOn(page);
 });
 
-async function updateAndKeepPlaying(page: Page): Promise<void> {
+async function update(page: Page): Promise<void> {
   await workspaceSaved(page);
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+  await page.getByTestId("workspace-update").click();
 }
 
 test("Undo and History take the game back to before the loop", async ({ page }) => {
@@ -149,7 +148,7 @@ test("Undo and History take the game back to before the loop", async ({ page }) 
   await waitForCycles(page, 5);
 
   await replaceWorkspaceDocument(page, "logic:1", healthy + LOOP, false);
-  await updateAndKeepPlaying(page);
+  await update(page);
   await expectStuck(page, IN_CREATE);
   await page.getByTestId("workspace-undo").click();
   await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toBe(healthy);
@@ -185,7 +184,7 @@ test("the Project file and the library answer while the loop runs", async ({ pag
   await openStoredWorkspace(page, TITLE);
   await expectStuck(page, IN_CREATE);
   await replaceWorkspaceDocument(page, "logic:1", healthy, false);
-  await updateAndKeepPlaying(page);
+  await update(page);
   await expect.poll(() => runningWorkspaceDocument(page, "logic:1")).toBe(healthy);
   await expectPlaysOn(page);
 });

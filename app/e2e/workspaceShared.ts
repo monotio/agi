@@ -27,11 +27,21 @@ export async function openStoredWorkspace(page: Page, title: string): Promise<vo
   await editFromCard(page, savedGameCard(page, title));
   await expect(page.getByRole("heading", { name: title, exact: true, level: 1 })).toBeVisible();
   await expect(page.getByTestId("input-line")).toBeEnabled();
-  const parts = page.getByTestId("parts-list");
-  if (page.viewportSize()!.width <= 600 && !(await parts.isVisible()))
-    await page.getByTestId("workspace-parts").click();
-  await expect(parts).toBeVisible({ timeout: FIRST_LOAD_BUDGET_MS });
+  // Edit opens a part, and on a phone that part lies over the list.
+  await expect(page.getByTestId("workspace-editor")).toBeVisible({ timeout: FIRST_LOAD_BUDGET_MS });
+  await openParts(page);
   await workspaceSaved(page);
+}
+
+/** Show the list of parts. On a phone it opens by itself only while no part is open. */
+export async function openParts(page: Page): Promise<void> {
+  const parts = page.getByTestId("parts-list");
+  if (page.viewportSize()!.width <= 600)
+    await expect(async () => {
+      if (!(await parts.isVisible())) await page.getByTestId("workspace-parts").click();
+      await expect(parts).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: FIRST_LOAD_BUDGET_MS });
+  await expect(parts).toBeVisible({ timeout: FIRST_LOAD_BUDGET_MS });
 }
 
 // Analysis can insert PICTURE rows and wrap LOGIC labels, moving every row below them.
@@ -88,6 +98,14 @@ export async function workspaceDocument(page: Page, key: string): Promise<string
     if (typeof content !== "string") throw new Error(`Missing text document ${key}`);
     return content;
   }, key);
+}
+
+/** Resolves once the game's project is open, which can be after its room shows. */
+export async function projectOpen(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession | null } };
+    return probe.__AGI_PROJECT__.getSession() !== null;
+  });
 }
 
 export async function runningWorkspaceDocument(page: Page, key: string): Promise<string> {

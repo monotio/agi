@@ -1565,7 +1565,7 @@ const NO_LIVE_GAME =
 
 /**
  * Genesis: the whole authoring catalog except the Studio tools, which need a
- * creator's selection. The three writing tasks share one list so the
+ * creator's selection. The two writing tasks share one list so the
  * advertised catalog stays stable across phases for prompt-cache reuse; each
  * keeps its own name, so narrowing one is a deliberate edit here. Each list
  * includes read_reference_image; a turn without reference art drops it
@@ -1575,9 +1575,6 @@ export const GENESIS_TOOLS: readonly string[] = AUTHORING_TOOL_NAMES;
 
 /** Room writing (a just-in-time room, a map build): the Genesis catalog. */
 export const ROOM_AUTHORING_TOOLS: readonly string[] = AUTHORING_TOOL_NAMES;
-
-/** Remix: the Genesis catalog, staged and committed by the host's verdict. */
-export const REMIX_TOOLS: readonly string[] = AUTHORING_TOOL_NAMES;
 
 /**
  * Offline selection checks: selection tools plus read-only inspection.

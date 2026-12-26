@@ -25,8 +25,9 @@ When a room calls the shared game-over code, the room freezes. Press **F7** to r
 **F9** to restart or **Esc** to open the menu. You can also type `restore`, `restart` or
 `quit`. Saving becomes available again when you return to play.
 
-To go on with a game you made, choose **Edit** on its card. A game you added has **Edit in Create**
-in its ⋯ menu, and [Open an existing game](existing-games.md) shows how to work with it.
+To go on with a game you made, choose **Edit** on its card. The parts you had open are open again. A
+game you added has **Edit in Create** in its ⋯ menu, and [Open an existing game](existing-games.md)
+shows how to work with it.
 
 ## The workspace
 
@@ -36,14 +37,16 @@ beside it.
 
 - Open a PICTURE, LOGIC or VIEW to edit it beside the game. The parts list then stands under the
   game.
-- **Stacked** puts the editor below the game. A narrow window starts that way, and so does a tablet
-  held upright.
-- A phone switches between **Edit** and **Game**. Parts, Undo, Redo and the Agent are at the bottom
-  of the screen, and **Keyboard shortcuts** is in the editor's ⋯ menu.
+- **Side by side** puts the editor beside the game or below it. A narrow window starts with the editor
+  below, and so does a tablet held upright.
+- A phone switches between **Edit** and **Game**, and shows the parts list while no part is open.
+  Parts, Undo, Redo and the Agent are at the bottom of the screen, and **Keyboard shortcuts** is in
+  the editor's ⋯ menu.
 - **Focus**, on a tablet or computer, gives an editor the whole workspace while the game keeps
   running. Toggle it again, or press Escape twice, to return. A PICTURE opens the way you last chose
   for one, until you close the game.
-- **Play** enters the room using its selected Launch. An unused PICTURE opens with **Make it a room**.
+- The button with the room's name, in the top bar, enters the room using its selected Launch. An unused
+  PICTURE opens with **Make it a room**.
 - **Game state** in the parts list names the game's flags and variables, with Rename.
 - **Explainers** sit beside resource headings and editor terms. Hover, focus or click the ⓘ for
   its help line; editor explainers link to their Help topic.
@@ -62,14 +65,15 @@ as Game state and World combine both sides, and your entry stays where the two d
 
 Changes to the same lines, or to any other kind of part, show both versions in place of the part's
 editor. **Keep my edit** keeps your edit on the game's part. **Use the game's version** takes the
-game's part, and Undo brings your edit back. Every other part stays editable while you choose.
+game's part, and Undo brings your edit back. Every other part stays editable while you choose, and
+Undo and Redo step over this one.
 
 When an Agent change clashes with a pending edit, **Apply** asks first. **Apply and choose** applies
 the change and shows both versions; **Cancel** leaves the review and your edit as they were.
 With **Apply changes automatically** on, the change waits for the same answer.
 
 To keep working in another browser, download a private **Project file** and open it with
-**Add game**. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
+**Add game**. A game you made keeps **Edit** on its card there. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
 walks into one** in **Details…** to have the agent build them. Play starts from the last update.
 Create opens matching drafts so you can edit them before you update the copy. An edit that still
 shows both versions stays in this browser: the download names its part, and **Download unsaved
@@ -90,18 +94,29 @@ project and keep their Undo history. The project must have the same saved versio
 removed or reimported project cannot receive them. Keep the file if the app asks for the unchanged
 original project.
 
-**Update and restart** applies all changed parts together as one Undo step and runs the open room's
-entry LOGIC. Until then the game keeps running your last update. A source error keeps the game on
-its last working build, and **Saved** confirms the updated project.
+**Update** puts all changed parts in the running game together, as one Undo step. The hero, the room
+and an open message stay as they are. A change to how the room starts, such as where a prop stands,
+starts the room again so that you see it. Until you press Update the game keeps running your last
+update. A source error keeps the game on its last working build, and **Saved** confirms the updated
+project. **Update and restart room**, in the button's menu, always starts the room again.
 
-**Undo** and **Redo** step across edits to every part. Pressed while an update is saving, they run
-right after it. **Saved** opens **History**, which shows the parts each version changed and when. You
-can name a version or restore it. **Discard changes…** returns parts to the last update.
+Some mistakes show only when the game reaches them, such as a number that no PICTURE has. The game
+then stops, and a note over it names the LOGIC and the line. **Go to error** opens that line, and
+**Restart** starts the room again.
+
+**Undo** takes back the latest step, yours or the Agent's, and **Redo** brings it back. They work
+across every part and open the part they change. A new change ends Redo. Typing is one step until
+you pause or move to another line. After you reopen a game, Undo starts with the pending edits, the
+open part's first. Pressed while an update is saving, Undo and Redo run right after it. **Saved**
+opens **History**, which shows the parts each version changed and when. You can name a version or
+restore it. **Discard changes** in the button's menu returns every part to the last update, as one
+step that Undo takes back.
 
 ## Launches
 
-The top-bar action shows an icon whose tooltip names **Update and restart**, **Restart** or **Play**
-for the selected room. Its menu selects **Carry over**, **From my game**, **From the beginning** or
+While changes wait, the top-bar action says **Update**. Otherwise it names the selected room, and its
+tooltip says **Restart** or **Play**. With a part of another room open, or another Launch selected,
+Update also starts that room or Launch. The menu selects **Carry over**, **From my game**, **From the beginning** or
 one of the room's saved Launches. **From my game** restores the moment you left Play, on your
 updated files.
 
@@ -113,21 +128,23 @@ applying drafts. Restart runs a Launch again, so a death can be tuned over and o
 
 ![The action menu lists Carry over, From my game, From the beginning and the room's Launches above the Launch editor](media/launch-menu-1.2.png)
 
-**Update and keep playing** preserves the game's moment; a waiting message finishes before its
-changed LOGIC runs. Create uses temporary progress and save slots.
+A waiting message finishes before its changed LOGIC runs. Something that enters some time after the
+room starts, or only by chance, can need a restart of the room before you see a change to it. Create
+uses temporary progress and save slots, and **Play** takes you back to where you left the game, with
+your changes in it.
 
 One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
 edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat
-pauses, and **Continue** goes on with it in the new tab. The first tab still shows its text and
+pauses, and **Continue** resumes it in the new tab. The first tab still shows its text and
 cannot change it. **Take back** opens the game in that tab again, as it was last saved. If the first
 tab cannot save an edit, it keeps showing it. **Take back** then offers **Download unsaved edits**
 and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
 other tab has it open.
 
 A game stays open in its tab while AI makes a room there, also when the room waits for
-**Continue**. The arrow in the bar and the browser's Back say what to do first. Another tab that
-opens the game asks you to close that tab, then try again. It can also open the game once the room
-is finished or discarded.
+**Continue** or **Retry**. The arrow in the bar, the browser's Back and **Start over** say what to
+do first. Another tab that opens the game asks you to close that tab, then try again. It can also
+open the game once the room is finished or discarded.
 
 When two tabs changed the same part and the tab whose edit was refused has closed, the project opens
 read-only and says so. **Download unsaved edits** holds both versions, and **Discard changes**
@@ -152,7 +169,8 @@ steer the hero.
   it, and the **Views** tab names what its feet touch.
 - Click an item to select it, or drag a box to select the items wholly inside it. Drag the
   selection, or its points with the Point tool, and nudge it with the arrow keys. Change its colour,
-  priority or draw order, duplicate it or delete it.
+  priority or draw order, duplicate it or delete it. A colour goes to the part you clicked; select
+  the item in the list to colour all of it.
 - Alt+click, or Alt+Enter, adds a point to a selected line.
 - A box, Shift+click, a group row or Shift+Alt+arrows select several items, which then move, copy
   and delete together as one step. **Group** (⌘G) names neighbours as one item without changing a
@@ -186,10 +204,11 @@ keeps mirrored loops together; editing one gives it its own cels.
    exact numbers.
 2. Drag the prepared cel thumbnails into order and choose the destination loop. One **Size** control
    sets the height and keeps the figure's proportions.
-3. Try the animation on the running hero, then **Add cels** adds the frames and the image in one
-   History step.
+3. Try the animation with **Preview on hero**. **Add cels** then adds the frames and the image in one
+   step that Undo takes back.
 
-**Find cels again** asks before replacing boxes you have edited.
+**Find cels again** keeps the boxes you have edited and finds the other figures. Delete a box to
+have its figure found again.
 
 ### LOGIC
 
@@ -198,8 +217,10 @@ names open their editors, and flags and variables show where they are set and ch
 beside **ROOMS** in the parts list adds a room, and **Add** writes common pieces of its LOGIC:
 
 - **Place hero** puts the hero where you point. The hero stands still until the player walks.
-- **Answer a sentence** replies to what the player types.
-- **Door** is a box you draw. The hero who walks into it goes to another room.
+- **Answer a sentence** replies to what the player types, with or without small words such as
+  **at** and **the**.
+- **Door** is a box you draw. The hero who walks into it goes to another room. **Hero arrives here**
+  shows where he comes in, and you can move him. He stands beside a door, never in one.
 - **Thing to pick up** adds an object with its drawing. It lies where you put it until the player
   takes it.
 - **Sound when…** plays a sound when the player types something.
@@ -225,7 +246,7 @@ SOUND opens beside the game.
 - **Details** exposes native ticks, divisors and attenuation. Musical views keep exact native values
   until you edit them.
 
-Edits save to History and play the next time the game uses the sound.
+After **Update**, your edits play the next time the game uses the sound.
 
 ### WORDS and OBJECTS
 
@@ -250,9 +271,12 @@ requested that exit. Build the destination to check what happens inside it.
 A test that needs another action, a later frame or an additional check there
 still fails until you build the room.
 
-Deleting a room asks for confirmation with **Also delete tests that use this room**
-checked by default. Clear it to keep those tests; they will fail when run until
-the room exists again.
+Deleting a room also deletes the tests that use it. Undo brings the room and its
+tests back. The app asks first when the room has edits that the game does not have
+yet, because Undo cannot return those after a reload.
+
+A LOGIC that names a deleted part stops the update until you change that line. A LOGIC that picks its
+room, picture, view or sound by a number while the game runs only gets a note in **Problems**.
 
 ## Debugging
 
@@ -262,11 +286,15 @@ selected room and Launch; **F5** runs the same action, or continues while paused
 - **F9**, or a click in the LOGIC gutter, toggles a breakpoint. It works at once in the running game.
   In a LOGIC with unsaved edits, it works from the next update.
 - **F10**, **F11** and **Shift+F11** step over, into and out.
-- **Shift+F5** stops debugging and leaves the game running.
+- **Shift+F5** stops debugging and leaves the game running, until the next update, restart or
+  changed breakpoint.
 - **Disable breakpoints**, in the Breakpoints panel or the Launch menu, lets runs pass them. Both
-  settings are saved per project.
+  settings are saved per project, so a game you open in Create stops at its breakpoints again. The
+  dots are grey rings while breakpoints are disabled.
+- While a breakpoint can stop the game, the timeline under the game does not record. It resumes when
+  breakpoints are cleared or disabled.
 
-Stopped runs show their exact running source. **Update and restart** starts a fresh room entry.
+Stopped runs show their exact running source. **Update** waits until you continue; **Update and restart room** starts a fresh room entry at once.
 
 When a LOGIC repeats forever, the game stands still and a note over it names the LOGIC, with a button
 that opens it. Fix the loop and update the game. The editor, **Undo**, History and the **Project file**
@@ -279,18 +307,19 @@ same variables. If the game was showing a text screen or a window, Play asks for
 Use Ctrl in place of ⌘ outside macOS. **Help → Keyboard shortcuts** in the app lists every
 registered command and key.
 
-| Keys              | Action                                                  |
-| ----------------- | ------------------------------------------------------- |
-| ⌘P                | Open a part of the game; type **>** to find commands    |
-| ⇧⌘P               | Command palette                                         |
-| ⌘B                | Show or hide the parts list                             |
-| ⌘I                | Open the agent                                          |
-| ⌘J                | Show or hide Problems                                   |
-| ⌘Enter or ⇧⌘Enter | Update and restart the open room                        |
-| ⌘K Z              | Focus; press Escape twice to return                     |
-| F6 / Shift+F6     | Move between focus zones; Shift+F6 also leaves the game |
-| Ctrl+backtick     | Focus the game                                          |
-| Escape            | Close the chooser and return focus                      |
+| Keys          | Action                                                  |
+| ------------- | ------------------------------------------------------- |
+| ⌘P            | Open a part of the game; type **>** to find commands    |
+| ⇧⌘P           | Command palette                                         |
+| ⌘B            | Show or hide the parts list                             |
+| ⌘I            | Open the agent                                          |
+| ⌘J            | Show or hide Problems                                   |
+| ⌘Enter        | Update the game                                         |
+| ⇧⌘Enter       | Update and restart the room                             |
+| ⌘K Z          | Focus; press Escape twice to return                     |
+| F6 / Shift+F6 | Move between focus zones; Shift+F6 also leaves the game |
+| Ctrl+backtick | Focus the game                                          |
+| Escape        | Close the chooser and return focus                      |
 
 The game takes keys while its zone has focus. **F5** then saves, and **Tab** and **F6** belong to the
 game. **Shift+Tab** leaves it.

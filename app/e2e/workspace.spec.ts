@@ -564,7 +564,7 @@ test("background draft saving keeps Undo available @webkit-desktop", async ({ pa
   await workspaceSaved(page);
 });
 
-test("typing in Notes and LOGIC groups until focus leaves the editor @webkit-desktop", async ({
+test("typing in Notes and LOGIC starts a new Undo step after focus left the editor @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -576,7 +576,7 @@ test("typing in Notes and LOGIC groups until focus leaves the editor @webkit-des
   await page.getByTestId("workspace-undo").focus();
   await notes.focus();
   await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.type(" continued");
+  await page.keyboard.insertText(" continued");
   await expect(notes).toHaveValue("First thought continued");
   await page.getByTestId("workspace-undo").click();
   await workspaceSaved(page);
@@ -1029,7 +1029,7 @@ test("keyboard creates a Blank game and adds its first room @webkit-desktop", as
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 });
 
-test("adding a room leaves play in place until Update and restart enters it", async ({ page }) => {
+test("adding a room leaves play in place until Update enters it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await starter(page);
   await page
@@ -1046,7 +1046,7 @@ test("adding a room leaves play in place until Update and restart enters it", as
   expect((await textHook(page)).room).toBe(1);
   const action = page.getByTestId("workspace-update");
   await expect(action).toBeVisible();
-  await expect(action).toHaveAccessibleName("Update and restart Garden");
+  await expect(action).toHaveAccessibleName("Update and play Garden");
   await action.click();
   await expect(page.getByTestId("picture-studio").locator(".studio-pane")).toBeVisible();
   // Restart creates a new run with its own cycle counter.
@@ -1155,9 +1155,8 @@ test("Undo and History restore apply while a game message waits", async ({ page 
   await expect(page.getByTestId("workspace-redo")).toBeEnabled();
   await expect(page.getByTestId("workspace-live")).toBeVisible();
   await expect(page.getByTestId("workspace-live")).toHaveText("Now");
-  await expect
-    .poll(async () => (await textHook(page)).rows.join("\n"))
-    .not.toMatch(/sunny\s+clearing/);
+  // The message stays open: the change does not show when the room starts.
+  expect((await textHook(page)).rows.join("\n")).toMatch(/sunny\s+clearing/);
   await page.getByTestId("workspace-redo").click();
   await expect(page.locator(".monaco-editor")).toContainText("Instant Undo");
   await page.getByTestId("workspace-saved").click();

@@ -228,6 +228,38 @@ for (const [width, height] of [
   });
 }
 
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const) {
+  test(`an answer is previewed in the room it is written for at ${width}${width === 390 ? " @phone" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await start(page);
+    await addRoom(page, "Moonlit grove");
+    /** The preview's bottom left corner, beside the message: grass in the meadow, bare in a new room. */
+    const corner = async (part: string, name: string) => {
+      await parts(page);
+      await page.getByTestId(part).click();
+      const form = await open(page, "Answer a sentence");
+      await form.getByLabel("The game says…", { exact: true }).fill("The wind sings here.");
+      const preview = form.getByRole("img", { name: "Game message preview" });
+      await messagePixels(preview);
+      await shot(page, `${width}-${name}`);
+      const { width: columns, height: rows, rgba } = decodePng(await preview.screenshot());
+      const at = (Math.round(rows * 0.85) * columns + Math.round(columns * 0.05)) * 4;
+      await form.getByRole("button", { name: "Cancel", exact: true }).click();
+      return [...rgba.subarray(at, at + 3)];
+    };
+    const room = (await textHook(page)).room;
+    expect(await corner("part-room:2:logic", "Answer-new-room")).toEqual([255, 255, 255]);
+    expect(await corner("part-room:1:logic", "Answer-meadow")).not.toEqual([255, 255, 255]);
+    // The running game stood in one room all along.
+    expect((await textHook(page)).room).toBe(room);
+  });
+}
+
 for (const [width, height] of [[1440, 900]] as const) {
   test(`message preview with WebGL2 unavailable at ${width} @webkit-desktop`, async ({ page }) => {
     await page.setViewportSize({ width, height });

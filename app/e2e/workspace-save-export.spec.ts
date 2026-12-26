@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Download } from "@playwright/test";
-import { expect, keepDetectedProfile, test } from "./test.ts";
+import { expect, test } from "./test.ts";
 import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import {
   downloadFromSettings,
@@ -95,7 +95,6 @@ test("private downloads restore unfinished LOGIC beside the last update", async 
   try {
     const restored = await clean.newPage();
     await isolateStorage(restored);
-    await keepDetectedProfile(restored);
     await restored.goto("/");
     await restored.getByTestId("game-zip-input").setInputFiles((await downloads[2]!.path())!);
     await savedGameCard(restored, "Export boundary").getByTestId("btn-resume-cached").click();

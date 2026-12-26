@@ -302,6 +302,11 @@ class ResourceContainer implements GameContainer {
     return { volume, offset };
   }
 
+  hasResource(kind: ResourceKind, num: number): boolean {
+    const addressable = Number.isInteger(num) && num >= 0 && num < INITIAL_DIRECTORY_ENTRIES;
+    return addressable && this.#readEntry(kind, num) !== null;
+  }
+
   getResource(kind: ResourceKind, num: number): Uint8Array | null {
     checkResourceNum(num);
     if (num >= INITIAL_DIRECTORY_ENTRIES) return null;

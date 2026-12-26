@@ -33,7 +33,7 @@ workspace and an AI co-author, running in the browser.
 ## Make games
 
 - **Edit beside the running game.** Pictures, characters, code, words and sounds open next to the stage. See [The Create workspace](create.md).
-- **Update while you play.** **Update and keep playing** changes the game without losing your moment; **Update and restart** re-enters the room. A source error leaves the last working build running.
+- **Update while you play.** **Update** changes the running game where it stands, and starts the room again only when your change needs it. A source error leaves the last working build running.
 - **Endless loops are named.** When a LOGIC repeats forever, the game stands still and a note names the LOGIC, so you can fix it.
 - **Open an existing game.** LOGIC and PICTURE resources disassemble into editable source. LOGIC re-assembles to the same bytecode.
 - **Four ways to start.** **Starter**, **Boilerplate**, **Blank** or **Create with AI**. The template is ordinary code you can change or replace.
@@ -59,7 +59,7 @@ workspace and an AI co-author, running in the browser.
 - **Rooms that appear as you walk.** Walk into an unbuilt room and play pauses while the agent writes it, then the hero walks in. The setting is per game.
 - **Change the game while you stand in it.** Ask for an alligator in the moat and the agent rewrites the game's bytecode to put it there.
 - **Real AGI resources and autonomous AI art.** The agent writes logic, vector pictures with priority and control lines, animated views, vocabulary, inventory and sound. With an **Images** key configured in **AI settings**, it can also generate raster art with OpenAI or Google Gemini (including Nano Banana 3 native transparency), vectorize scenes with 2.5D depth priority and build a four-direction walk from one sheet of artwork, alongside reference-art and cel-sheet tools in the editors.
-- **Review before it lands.** Previews of pictures, frames, sounds and source differences apply as one History step. **Apply changes automatically** is a switch for each session. **Undo this** takes an applied change back and **Redo** brings it again.
+- **See every change, take any back.** Each change goes in as one History step, with previews of pictures, frames, sounds and source differences. **Undo this** takes it back and **Redo** brings it again. Turn off **Apply changes automatically** to review each change first.
 - **Work that survives interruptions.** A task that stops or fails keeps its edits, with **Continue** and **Discard**, and a task in a game's Agent also survives a closed page. **Create with AI** and rooms made as you walk need the page to stay open; the browser asks before you leave it.
 - **Animation review.** Play both versions of a VIEW in sync, step through poses and overlay cels before applying an edit. Answers to questions asked during the edit stay in the conversation after review.
 - **Self-checking handover.** Compiler messages, rendered previews, playtests and stored game tests run before handover. A failing test needs a stated reason before the agent can finish.

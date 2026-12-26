@@ -29,7 +29,6 @@ import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import type { ResourceKind } from "../types.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 import { inspectProjectRemoval, PROJECT_RESOURCE_KEY } from "./projectRemoval.ts";
-import { inspectProjectDocumentDependencies } from "./projectSelection.ts";
 import { createProjectLogicLanguageSnapshot } from "./projectLanguage.ts";
 import { projectDictionary } from "./projectLogicText.ts";
 import { projectDiagnosticRanges } from "./projectDiagnosticRange.ts";
@@ -44,8 +43,11 @@ export interface ProjectValidationPolicy {
   readonly reviewedRenumbering?: ReviewedRenumbering | undefined;
   readonly allowMissingRooms?: boolean;
   readonly launch?: { readonly room: number; readonly id: string } | undefined;
-  /** Exact removed LOGIC keys whose unknown new.room.v risks the creator reviewed. */
-  readonly reviewedComputedRoomJumps?: readonly string[] | undefined;
+  /**
+   * Nothing is reviewed on the way back to content the project already had: a whole "version" with
+   * Undo, Redo and Restore, or one "change" beside later edits to other parts.
+   */
+  readonly returning?: "version" | "change" | undefined;
 }
 export interface ProjectEditDiagnostic {
   readonly document: string;
@@ -69,8 +71,6 @@ export interface PreparedProjectEdit {
   /** Present only when the complete image is admissible. */
   readonly compiled: ProjectDocumentsCompile | undefined;
   readonly diagnostics: readonly ProjectEditDiagnostic[];
-  readonly dependencies: Readonly<Record<string, readonly string[]>>;
-  readonly removedResources: readonly string[];
 }
 
 type ReferenceDiagnostic = ReturnType<typeof inspectProjectReferences>["diagnostics"][number];
@@ -140,12 +140,13 @@ export function prepareProjectEdit(input: {
   let proposal = input.proposal;
   let documents = proposal.documents();
   const before = base?.documents() ?? {};
-  const removedResources = Object.freeze(
-    [...new Set([...Object.keys(before), ...proposal.base.keys])]
-      .filter((key) => PROJECT_RESOURCE_KEY.test(key) && documents[key] === undefined)
-      .sort(),
-  );
-  let dependencies: Readonly<Record<string, readonly string[]>> = Object.freeze({});
+  const { returning } = input.policy;
+  const removedResources =
+    returning === "version"
+      ? []
+      : [...new Set([...Object.keys(before), ...proposal.base.keys])]
+          .filter((key) => PROJECT_RESOURCE_KEY.test(key) && documents[key] === undefined)
+          .sort();
   const diagnostics: ProjectEditDiagnostic[] = [];
   let compiled: ProjectDocumentsCompile | undefined;
   try {
@@ -294,7 +295,6 @@ export function prepareProjectEdit(input: {
         }
       }
     }
-    dependencies = inspectProjectDocumentDependencies({ documents, profileId: input.profileId });
     const references = inspectProjectReferences({
       container: openContainer(compiled.files(), { profile }),
       profile,
@@ -303,6 +303,10 @@ export function prepareProjectEdit(input: {
     });
     // Match multiplicity: additional broken uses are new damage.
     const existing = new Map<string, number>(base && readExistingDamage(base));
+    /** The operands where a line already says that the part is gone. */
+    const told = new Set<string>();
+    const operand = (use: { document: string; pc?: number; operand?: number }) =>
+      JSON.stringify([use.document, use.pc, use.operand]);
     for (const diagnostic of references.diagnostics) {
       // Computed dispatch is ordinary AGI; the reference index retains its details.
       if (diagnostic.code === "unresolved-reference") continue;
@@ -310,6 +314,8 @@ export function prepareProjectEdit(input: {
       const known = existing.get(marker) ?? 0;
       const preExisting = known > 0;
       if (preExisting) existing.set(marker, known - 1);
+      else if (diagnostic.code === "missing-resource" && diagnostic.severity === "error")
+        told.add(operand(diagnostic));
       diagnostics.push({
         ...sourceRange(diagnostic),
         ...(diagnostic.document === "bindings" &&
@@ -326,20 +332,6 @@ export function prepareProjectEdit(input: {
         preExisting,
       });
     }
-    dependencies = Object.freeze(
-      Object.fromEntries(
-        [...new Set([...Object.keys(dependencies), ...Object.keys(references.dependencies)])]
-          .sort()
-          .map((key) => [
-            key,
-            Object.freeze(
-              [
-                ...new Set([...(dependencies[key] ?? []), ...(references.dependencies[key] ?? [])]),
-              ].sort(),
-            ),
-          ]),
-      ),
-    );
     const renumbering = input.policy.reviewedRenumbering;
     const reviewedMove =
       renumbering !== undefined &&
@@ -358,7 +350,7 @@ export function prepareProjectEdit(input: {
       ).has(renumbering.number);
     if (renumbering && !reviewedMove)
       throw new Error("This number change changed. Review it again.");
-    if (removedResources.length > 0) {
+    if (removedResources.length > 0 && !returning) {
       const authoring = createAuthoringState();
       authoring.bindings = bindings;
       const world = documents["world"];
@@ -379,9 +371,9 @@ export function prepareProjectEdit(input: {
       const unselectedDrafts = (input.drafts ?? []).filter(
         (draft) => !input.proposal.changes().some((change) => change.key === draft.key),
       );
+      const named = new Set<string | undefined>();
       for (const finding of inspectProjectRemoval({
         removals: removedResources,
-        renumbering: reviewedMove ? renumbering?.key : undefined,
         image: references,
         authoring,
         references: documents["references"],
@@ -391,6 +383,11 @@ export function prepareProjectEdit(input: {
         ),
         profile,
       })) {
+        // A use that nobody can prove never blocks a deleted part. Original games pick rooms and
+        // other parts all over their code, so one line for each deleted part says it.
+        const { unproven } = finding;
+        if (unproven ? named.has(finding.computedResource) : told.has(operand(finding))) continue;
+        if (unproven) named.add(finding.computedResource);
         const source =
           unselectedDrafts.find((draft) => draft.key === finding.document)?.content ??
           documents[finding.document];
@@ -400,13 +397,12 @@ export function prepareProjectEdit(input: {
           ...(finding.path && typeof source === "string"
             ? jsonSourceRange(source, finding.path)
             : {}),
-          code: finding.computedRoomJump ? "computed-room-jump" : "removal-use",
+          code: "removal-use",
           severity:
+            unproven ||
             (reviewedMove &&
               !finding.definiteReference &&
-              finding.computedResource === renumbering?.key) ||
-            (finding.computedRoomJump &&
-              input.policy.reviewedComputedRoomJumps?.includes(finding.computedRoomJump))
+              finding.computedResource === renumbering?.key)
               ? "warning"
               : "error",
           preExisting: false,
@@ -440,7 +436,5 @@ export function prepareProjectEdit(input: {
         : input.model.issueApplication(proposal, compiled),
     compiled,
     diagnostics: Object.freeze(diagnostics.map((diagnostic) => Object.freeze(diagnostic))),
-    dependencies,
-    removedResources,
   });
 }

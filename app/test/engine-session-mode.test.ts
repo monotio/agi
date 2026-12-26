@@ -27,6 +27,7 @@ import { onWorkerMessage as dispatchWorkerMessage } from "../src/worker/dispatch
 import { gameContainer, workerHarness } from "./worker-ctx.ts";
 import { createWorkspaceEditor } from "../src/shell/workspaceEditor.ts";
 import { useWorkspaceSession } from "../src/studio/workspace/useWorkspaceSession.ts";
+import type { RoomMapDeps } from "../src/world/useRoomMap.ts";
 import { PC_APPEARANCE } from "../src/render/appearance.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 
@@ -47,11 +48,17 @@ interface HistoryViewDepsCapture {
 
 interface TestFaultHooks {
   authoringMode: "stub" | "fail-once" | "real";
+  /** Holds the Agent's code while it downloads. */
+  authoringGate: PromiseWithResolvers<void> | null;
+  /** The game that was open at each call of the Agent's code. */
+  agentCalls: string[];
   authoringFactoryCalls: number;
   authoringUpdateCalls: number;
   authoringDeps: AuthoringDepsCapture | null;
   prepareConversationTransferImpl: (() => Promise<undefined>) | null;
   roomAuthoringImpl: ((owner: RoomProjectOwner) => Promise<string>) | null;
+  mapBuildImpl: (() => Promise<void>) | null;
+  buildRoomFromMap: RoomMapDeps["buildRoomFromMap"] | null;
   historyViewDeps: HistoryViewDepsCapture | null;
   audioGate: PromiseWithResolvers<void> | null;
   audioImportStarted: boolean;
@@ -64,11 +71,15 @@ interface TestFaultHooks {
 
 const hooks: TestFaultHooks = {
   authoringMode: "stub",
+  authoringGate: null,
+  agentCalls: [],
   authoringFactoryCalls: 0,
   authoringUpdateCalls: 0,
   authoringDeps: null,
   prepareConversationTransferImpl: null,
   roomAuthoringImpl: null,
+  mapBuildImpl: null,
+  buildRoomFromMap: null,
   historyViewDeps: null,
   audioGate: null,
   audioImportStarted: false,
@@ -151,6 +162,7 @@ registerHooks({
         source: `
           const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
           hooks.authoringFactoryCalls++;
+          if (hooks.authoringGate) await hooks.authoringGate.promise;
           if (hooks.authoringMode === "fail-once") {
             hooks.authoringMode = "stub";
             throw new Error("Transient authoring chunk fetch failure");
@@ -161,6 +173,7 @@ registerHooks({
             if (real) return real.useAuthoringController(deps);
             return {
               async prepareConversationTransfer() {
+                hooks.agentCalls.push("transfer in " + deps.getBootedGame()?.projectId);
                 if (hooks.prepareConversationTransferImpl) return await hooks.prepareConversationTransferImpl();
                 return undefined;
               },
@@ -170,12 +183,17 @@ registerHooks({
               },
               openPowerUp: async () => {},
               closePowerUp: () => {},
-              submitPowerUp: async () => {},
+              submitPowerUp: async () => {
+                hooks.agentCalls.push("request to " + deps.getBootedGame()?.projectId);
+              },
               getSession: () => null,
-              getConversationAgent: async () => null,
+              getConversationAgent: async () => {
+                hooks.agentCalls.push("conversation of " + deps.getBootedGame()?.projectId);
+                return null;
+              },
               adoptSessionState: async () => {},
               persistSessionState: async () => {},
-              buildRoomFromMap: async () => {},
+              buildRoomFromMap: async () => hooks.mapBuildImpl?.(),
               handleRoomAuthoring: async (_req, _agent, _sendDirection, owner) =>
                 (await hooks.roomAuthoringImpl?.(owner)) ?? "",
               roomAnswered: () => {},
@@ -253,8 +271,9 @@ registerHooks({
         shortCircuit: true,
         source: `
           const hooks = globalThis.__AGI_ENGINE_TEST_HOOKS__;
-          export function useRoomMap() {
+          export function useRoomMap(deps) {
             if (hooks.roomMapThrow) throw hooks.roomMapThrow;
+            hooks.buildRoomFromMap = deps.buildRoomFromMap;
             return {
               select() {},
               observeFrame() {},
@@ -423,11 +442,15 @@ function makeIdentity(epoch = 1): PreviewLaneIdentity {
 
 function resetHooks(): void {
   hooks.authoringMode = "stub";
+  hooks.authoringGate = null;
+  hooks.agentCalls = [];
   hooks.authoringFactoryCalls = 0;
   hooks.authoringUpdateCalls = 0;
   hooks.authoringDeps = null;
   hooks.prepareConversationTransferImpl = null;
   hooks.roomAuthoringImpl = null;
+  hooks.mapBuildImpl = null;
+  hooks.buildRoomFromMap = null;
   hooks.historyViewDeps = null;
   hooks.audioGate = null;
   hooks.audioImportStarted = false;
@@ -684,6 +707,62 @@ for (const project of ["live", "idle"] as const) {
     }
   });
 }
+
+for (const first of ["room", "project"] as const)
+  test(`a World map room and the opening of its project wait for each other (${first} first)`, async () => {
+    resetHooks();
+    const data = makeAuthoredData(`map-room-before-${first}`);
+    await saveAuthoredGame(data.projectId, data);
+    const modules = Promise.withResolvers<void>();
+    hooks.projectSessionGate = modules;
+    const scope = effectScope();
+    try {
+      const engine = scope.run(() => useEngine(() => {}))!;
+      onWorkerMessage = (worker, msg) => {
+        if (msg.type === "boot") worker.emit({ type: "booted", profile: "2.936", kind: "default" });
+        else if (msg.type === "projectCreate")
+          worker.emit({
+            type: "projectCreated",
+            id: msg.id,
+            grant: { runToken: "map-room", identity: makeIdentity() },
+          });
+      };
+      await bootCached(engine, data);
+      const finished = Promise.withResolvers<void>();
+      const steps: string[] = [];
+      hooks.mapBuildImpl = async () => {
+        steps.push(engine.getProjectSession() ? "room starts in the project" : "room starts");
+        await finished.promise;
+        steps.push(engine.getProjectSession() ? "room ends in the project" : "room ends");
+      };
+      const settle = async () => {
+        for (let turn = 0; turn < 50; turn++) await scheduler.yield();
+      };
+      const build = () => hooks.buildRoomFromMap!(2, 1, []);
+      const built = first === "room" ? build() : undefined;
+      await settle();
+      const entering = engine.setProjectMode("create");
+      await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
+      const later = built ?? build();
+      await settle();
+      if (first === "project") assert.deepEqual(steps, []);
+      modules.resolve();
+      await settle();
+      finished.resolve();
+      await later;
+      assert.equal(await entering, true);
+      assert.ok(engine.getProjectSession());
+      assert.deepEqual(
+        steps,
+        first === "room"
+          ? ["room starts", "room ends"]
+          : ["room starts in the project", "room ends in the project"],
+      );
+    } finally {
+      modules.resolve();
+      scope.stop();
+    }
+  });
 
 test("disposing the engine during project opening leaves no project session", async () => {
   resetHooks();
@@ -1023,6 +1102,57 @@ test("Medium 2c: getConversationAgent waits for held replacement B instead of at
     scope.stop();
   }
 });
+
+for (const [name, ask] of [
+  ["opening the Agent", (engine) => engine.getConversationAgent()],
+  ["a request to the Agent", (engine) => engine.submitPowerUp("Paint a tree")],
+  [
+    "a conversation on its way to Create",
+    (engine) => {
+      const game = engine.getBootedGame()!;
+      Object.assign(game, { installed: true, authoredGame: undefined, historyLifetime: "life" });
+      return engine.setProjectMode("create");
+    },
+  ],
+] satisfies [string, (engine: ReturnType<typeof useEngine>) => Promise<unknown>][])
+  test(`${name} never reaches the next game when the player leaves before the Agent has loaded`, async () => {
+    resetHooks();
+    hooks.authoringGate = Promise.withResolvers<void>();
+    const left = makeAuthoredData("left-before-agent-loaded");
+    const next = makeAuthoredData("opened-after-leaving");
+    await saveAuthoredGame(left.projectId, left);
+    await saveAuthoredGame(next.projectId, next);
+
+    const scope = effectScope();
+    try {
+      const engine = scope.run(() => useEngine(() => {}))!;
+      onWorkerMessage = (worker, msg) => {
+        if (msg.type === "boot")
+          worker.emit({
+            type: "booted",
+            profile: "2.936",
+            kind: "default",
+            projectAdmission: { runToken: `run-${workers.length}`, identity: makeIdentity(1) },
+          });
+        if (msg.type === "exportFiles")
+          worker.emit({ type: "exportFiles", id: msg.id, files: left.files });
+      };
+      await bootCached(engine, left);
+      const asked = ask(engine).catch(() => null);
+      await waitUntil(() => hooks.authoringFactoryCalls > 0, "the Agent's code is on its way");
+      await engine.ejectGame({ abandonUnsaved: true, abandonHistory: true });
+      await bootCached(engine, next);
+      assert.equal(engine.getBootedGame()?.projectId, next.projectId);
+
+      hooks.authoringGate.resolve();
+      await asked;
+      // This call waits for the same code, so the earlier one has gone on by now.
+      await engine.listReferences();
+      assert.deepEqual(hooks.agentCalls, []);
+    } finally {
+      scope.stop();
+    }
+  });
 
 test("Medium 3: replacing an open real ProjectSession disposes previous session A exactly once", async () => {
   resetHooks();

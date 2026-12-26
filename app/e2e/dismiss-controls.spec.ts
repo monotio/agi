@@ -22,8 +22,6 @@ for (const viewport of [
     await page.getByTestId("local-create-submit").click();
     await waitForRoom(page, 1);
     const part = page.getByTestId("part-room:1:picture:1");
-    if (viewport.width === 390 && !(await part.isVisible()))
-      await page.getByTestId("workspace-parts").click();
     await expect(part).toBeVisible();
     await part.click();
     await page.getByRole("button", { name: "Trace an image", exact: true }).click();

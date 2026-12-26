@@ -1,9 +1,11 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import {
+  chooseInterpreter,
   gameHint,
   isolateStorage,
   openGameOptions,
+  savedGameCard,
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
@@ -11,8 +13,6 @@ import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildView } from "../../src/view/view.ts";
 import { buildZip } from "../src/archive/zip.ts";
-
-test.use({ keepDetectedProfileOption: false });
 
 async function boot(page: Page, profile: string, joystick = false): Promise<void> {
   const game = createContainer();
@@ -58,9 +58,9 @@ async function boot(page: Page, profile: string, joystick = false): Promise<void
     mimeType: "application/zip",
     buffer: Buffer.from(buildZip([...game.files].map(([name, data]) => ({ name, data })))),
   });
-  await page.getByTestId("profile-picker-select").selectOption(profile);
-  await page.getByTestId("profile-picker-confirm").click();
-  await page.getByTestId("btn-resume-cached").click();
+  const card = savedGameCard(page, "platform-input");
+  await chooseInterpreter(card, profile);
+  await card.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).profile).toBe(profile);
   await expect.poll(async () => (await textHook(page)).egoX).toBe(80);
   await page.getByTestId("input-line").focus();

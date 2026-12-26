@@ -2,10 +2,10 @@ import { gameTestChanges } from "../../../src/agent/gameTestReview.ts";
 import { mergeAgentTestChanges } from "../../../src/authoring/projectTestsMerge.ts";
 import { beginProviderTask } from "./providerBudget.ts";
 import { providerFailureDetail } from "./providerFailure.ts";
-import { pauseAfter, reachedLengthLimit } from "./taskPause.ts";
+import { pauseAfter } from "./taskPause.ts";
 import { BUILD_REMINDERS, type AgentChat } from "../../../src/agent/chats.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
-import { AgentCancelledError, AgentRun } from "./agentRun.ts";
+import { AgentCancelledError, AgentRun, RequestReplacedError } from "./agentRun.ts";
 /**
  * Agent Session: Manages the ever-growing, append-only frontier LLM session
  * starting from Genesis (the adventure template) and continuing through runtime turns
@@ -69,15 +69,14 @@ import {
   gameNotesBlock,
 } from "../../../src/agent/prompt.ts";
 import {
-  commitWorld,
   commitWorldDraft,
   worldRevision,
   type WorldCommit,
   type WorldDraft,
-  type WorldPlan,
 } from "../../../src/agent/worldPlan.ts";
 import {
   createLlmConversation,
+  LlmLengthError,
   LlmResponseError,
   type LlmConfig,
   type UnifiedConversation,
@@ -223,6 +222,8 @@ export class AgentSession implements AgentHandler {
   /** The game's own conversation while a room has one of its own. */
   private outerConversation: UnifiedConversation | null = null;
   private offeredTools: readonly string[] | undefined;
+  /** AI settings saved while a room or new game was made. `due` once that work has paused. */
+  private saved: { config: LlmConfig; keyRemoved: boolean; due: boolean } | undefined;
   private backgroundChats: AgentChat[] = [];
   private readonly stubFallback: StubAgent | null;
   /** Conversation data retained while a non-stub provider has no connected key. */
@@ -246,9 +247,13 @@ export class AgentSession implements AgentHandler {
   ) {
     this.task = new AgentRun(
       config.model,
-      (state) => onEvent("log", "[Task] " + state.status, { task: state }),
+      (state) => {
+        if (state.status === "paused" && this.saved) this.saved.due = true;
+        onEvent("log", "[Task] " + state.status, { task: state });
+      },
       config.budgetUsd,
     );
+    this.task.hasNewMessage = () => this.saved?.due === true;
     this.config = { ...config };
     this.onEvent = onEvent;
     this.state = existingState ?? createAgentSessionState();
@@ -310,21 +315,35 @@ export class AgentSession implements AgentHandler {
   }
 
   /**
-   * Give a paused room or new game new AI settings; its next request uses them. `commit` stores
-   * the settings, so a refused write leaves the pause as it was. Settings without a key are
-   * refused, except when the person removed it: then the work waits until there is a new one.
+   * Save new AI settings while a room or new game is made. It keeps its model until it pauses;
+   * Continue then goes on with the new one. `commit` stores the settings, so a refused write
+   * changes nothing. Settings without a key are refused, except when the person removed it: then
+   * the work waits until there is a new one.
    */
   changeSettings(config: LlmConfig, commit?: () => void, keyRemoved = false): void {
-    if (this.task.snapshot().status !== "paused")
-      throw new Error("Wait for the current agent task to finish before changing AI settings.");
-    const next = this.conversationFor(config, this.conversation, keyRemoved);
-    if (!next) throw new Error("Connect an API key in AI settings before using the agent.");
-    const outer =
-      this.outerConversation && this.conversationFor(config, this.outerConversation, keyRemoved);
+    if (config.provider !== "stub" && !keyRemoved && !config.apiKey.trim())
+      throw new Error("Connect an API key in AI settings before using the agent.");
     commit?.();
-    this.config = { ...config };
+    const due = this.task.snapshot().status === "paused";
+    this.saved = { config: { ...config }, keyRemoved, due };
+    if (due) this.task.useModel(config.model);
+  }
+
+  /** The settings that the next room takes, when they were saved while this session worked. */
+  get savedSettings(): LlmConfig | undefined {
+    return this.saved?.config;
+  }
+
+  /** Only between two requests: a reply belongs to the conversation that asked for it. */
+  private takeSettings(): void {
+    if (!this.saved?.due) return;
+    this.saved.due = false;
+    const { config, keyRemoved } = this.saved;
+    const next = this.conversationFor(config, this.conversation, keyRemoved);
+    if (!next) return;
+    this.outerConversation &&= this.conversationFor(config, this.outerConversation, keyRemoved);
     this.conversation = next;
-    this.outerConversation = outer;
+    this.config = config;
     if (this.offeredTools) next.setAvailableTools(this.offeredTools);
     this.task.useModel(config.model);
   }
@@ -422,11 +441,12 @@ export class AgentSession implements AgentHandler {
   }
 
   private async observeTurn(
-    pending: Promise<LlmTurnResult>,
+    send: (conversation: UnifiedConversation) => Promise<LlmTurnResult>,
     phase: "genesis" | "room",
   ): Promise<LlmTurnResult> {
+    this.takeSettings();
     try {
-      const turn = await pending;
+      const turn = await send(this.conversation!);
       if (turn.usage)
         this.onEvent(
           "log",
@@ -448,6 +468,8 @@ export class AgentSession implements AgentHandler {
       }
       return turn;
     } catch (error) {
+      if (error instanceof RequestReplacedError)
+        return this.observeTurn((conversation) => conversation.complete(), phase);
       this.onEvent("log", "[Usage] Provider turn interrupted", {
         telemetry: error instanceof LlmResponseError ? error.telemetry : undefined,
         totalUsage: this.conversation?.getUsage?.(),
@@ -455,16 +477,17 @@ export class AgentSession implements AgentHandler {
       // A room or a new game exists only in this turn, so once some of it is made any failure
       // waits here for Continue. Before that there is nothing to keep.
       const madeSomething = this.finishedBatches > 0;
-      if (this.conversation && (madeSomething || reachedLengthLimit(error))) {
+      if (this.conversation && (madeSomething || error instanceof LlmLengthError)) {
         const pause = pauseAfter(error, this.config.provider, false);
-        if (!reachedLengthLimit(error))
+        if (!(error instanceof LlmLengthError))
           this.onEvent("error", `[Request] ${providerFailureDetail(error)}`);
         this.task.pause(pause.reason, pause.kind);
         await this.task.checkpoint();
         return this.observeTurn(
-          error instanceof LlmResponseError
-            ? this.conversation.sendUserMessage(BUILD_REMINDERS.cutShort)
-            : this.conversation.complete(),
+          (conversation) =>
+            error instanceof LlmResponseError
+              ? conversation.sendUserMessage(BUILD_REMINDERS.cutShort)
+              : conversation.complete(),
           phase,
         );
       }
@@ -682,17 +705,6 @@ export class AgentSession implements AgentHandler {
     return result;
   }
 
-  /** Adopt a plan wholesale — a stored draft restoring into a fresh session. */
-  adoptWorldPlan(world: WorldPlan): void {
-    this.assertAdoptable();
-    if (this.task.snapshot().status !== "idle")
-      throw new Error("The agent is mid-turn — the plan can be adopted when it finishes.");
-    const result = commitWorld(this.state.authoring, world);
-    if (result.status !== "committed")
-      throw new Error(result.status === "invalid" ? result.error : "Plan conflict");
-    this.state.authoring = result.authoring;
-  }
-
   private emitGenesisToolArtifacts(
     tool: string,
     args: Record<string, unknown>,
@@ -852,7 +864,10 @@ export class AgentSession implements AgentHandler {
       seed,
       this.activeImageModelLabel(imageGenerator),
     );
-    let turn = await this.observeTurn(this.conversation.sendUserMessage(genesisPrompt), "genesis");
+    let turn = await this.observeTurn(
+      (conversation) => conversation.sendUserMessage(genesisPrompt),
+      "genesis",
+    );
 
     while (!this.state.genesisComplete) {
       await this.task.checkpoint(false);
@@ -908,7 +923,7 @@ export class AgentSession implements AgentHandler {
         this.conversation.appendToolResults(results);
         this.finishedBatches++;
         if (this.state.genesisComplete) break;
-        turn = await this.observeTurn(this.conversation.complete(), "genesis");
+        turn = await this.observeTurn((conversation) => conversation.complete(), "genesis");
       } else {
         this.task.recordTool(
           "unfinished_reply",
@@ -921,7 +936,7 @@ export class AgentSession implements AgentHandler {
           text: turn.text,
         });
         turn = await this.observeTurn(
-          this.conversation.sendUserMessage(BUILD_REMINDERS.unfinished),
+          (conversation) => conversation.sendUserMessage(BUILD_REMINDERS.unfinished),
           "genesis",
         );
       }
@@ -1016,7 +1031,7 @@ export class AgentSession implements AgentHandler {
       staged.finishTestsBase = this.state.testsPayload ?? null;
     const forkRevision = worldRevision(this.state.authoring.world);
     staged.genesisComplete = true;
-    staged.sources.objects = readInventoryObjects(staged.getFiles().get("OBJECT"), staged.profile);
+    const inventory = readInventoryObjects(staged.getFiles().get("OBJECT"), staged.profile);
     // Art aimed at the room being written counts as attached to the request.
     const art = await this.referenceTurn(
       (candidate) => candidate.target.kind === "room" && candidate.target.num === room,
@@ -1063,21 +1078,22 @@ export class AgentSession implements AgentHandler {
         : undefined;
     try {
       let turn = await this.observeTurn(
-        this.conversation.sendUserMessage(
-          art.text +
-            (typeof req.context["gameNotes"] === "string"
-              ? `${gameNotesBlock(req.context["gameNotes"])}\n`
-              : "") +
-            createRuntimeRoomPrompt(
-              room,
-              from,
-              playerNotes,
-              plannedExit,
-              this.activeImageModelLabel(imageGenerator),
-            ) +
-            `\nResources: ${resources.message ?? ""}\nInventory (preserve this order): ${JSON.stringify(staged.sources.objects)}\nPrevious room logic:\n${previous.message ?? ""}`,
-          art.images,
-        ),
+        (conversation) =>
+          conversation.sendUserMessage(
+            art.text +
+              (typeof req.context["gameNotes"] === "string"
+                ? `${gameNotesBlock(req.context["gameNotes"])}\n`
+                : "") +
+              createRuntimeRoomPrompt(
+                room,
+                from,
+                playerNotes,
+                plannedExit,
+                this.activeImageModelLabel(imageGenerator),
+              ) +
+              `\nResources: ${resources.message ?? ""}\nInventory (preserve this order): ${JSON.stringify(inventory)}\nPrevious room logic:\n${previous.message ?? ""}`,
+            art.images,
+          ),
         "room",
       );
       let completed = false;
@@ -1096,11 +1112,12 @@ export class AgentSession implements AgentHandler {
             computeResourceRevision(Object.fromEntries(staged.getFiles())),
           );
           turn = await this.observeTurn(
-            this.conversation.sendUserMessage(
-              missing
-                ? `Room ${room} still needs both logic and picture. Author the missing resources.`
-                : `Room ${room} is authored but not handed over. Call finish to validate and commit it; a text reply alone commits nothing.`,
-            ),
+            (conversation) =>
+              conversation.sendUserMessage(
+                missing
+                  ? `Room ${room} still needs both logic and picture. Author the missing resources.`
+                  : `Room ${room} is authored but not handed over. Call finish to validate and commit it; a text reply alone commits nothing.`,
+              ),
             "room",
           );
           continue;
@@ -1189,7 +1206,7 @@ export class AgentSession implements AgentHandler {
         this.conversation.appendToolResults(results);
         this.finishedBatches++;
         if (completed) break;
-        turn = await this.observeTurn(this.conversation.complete(), "room");
+        turn = await this.observeTurn((conversation) => conversation.complete(), "room");
       }
       if (!completed) throw new Error(`Room ${room} authoring did not finish.`);
       this.messages.push({
@@ -1213,6 +1230,9 @@ export class AgentSession implements AgentHandler {
         num,
         data: Array.from(payload),
       }));
+      // A room that adds no word leaves WORDS.TOK as the game has it, byte for byte.
+      if (staged.sources.words.size === this.state.sources.words.size)
+        staged.wordsPayload = this.state.wordsPayload;
       const response = JSON.stringify({
         room,
         resources: changed,

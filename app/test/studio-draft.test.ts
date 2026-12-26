@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { effectScope, nextTick, ref, shallowRef } from "vue";
+import { effectScope, nextTick, ref } from "vue";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { testRevision } from "./identity.ts";
 import { NO_UNLOCKS, type LensUnlocks } from "../src/studio/studioLocks.ts";
@@ -11,13 +11,11 @@ import { keyLabel } from "../src/ui/keyLabel.ts";
 import { useStudioDrag } from "../src/studio/useStudioDrag.ts";
 import { useStudioEditing } from "../src/studio/useStudioEditing.ts";
 import {
-  changeCount,
   type DraftOutcome,
   editedItems,
   freshItemId,
   useStudioDraft,
 } from "../src/studio/useStudioDraft.ts";
-import { useUndoOrder } from "../src/studio/useUndoOrder.ts";
 
 /**
  * A white room: an art box outline, the red paint filling it, a grey wall
@@ -82,66 +80,6 @@ const line = (draft: ReturnType<typeof setup>["draft"], n: number) =>
   draft.source.value.split("\n")[n - 1];
 
 describe("useStudioDraft", () => {
-  it("keeps the shared undo order exact when its history drops steps at the priority cap", () => {
-    const base = ref({ source: SOURCE, revision: testRevision("draft") });
-    const scope = effectScope();
-    const run = scope.run(() => {
-      const draft = useStudioDraft({
-        base,
-        profile: DEFAULT_V2_PROFILE,
-        lens: "priority",
-        unlocks: NO_UNLOCKS,
-        historyLimit: 2,
-      });
-      // The door history: counted steps, both counts changing in one assignment.
-      const door = shallowRef({ past: 0, future: 0 });
-      const order = useUndoOrder([
-        {
-          past: () => draft.history.value.past.length,
-          future: () => draft.history.value.future.length,
-          dropped: () => draft.dropped.value,
-          undo: draft.undo,
-          redo: draft.redo,
-        },
-        {
-          past: () => door.value.past,
-          future: () => door.value.future,
-          undo: () => {
-            const { past, future } = door.value;
-            if (past === 0) return false;
-            door.value = { past: past - 1, future: future + 1 };
-            return true;
-          },
-          redo: () => {
-            const { past, future } = door.value;
-            if (future === 0) return false;
-            door.value = { past: past + 1, future: future - 1 };
-            return true;
-          },
-        },
-      ]);
-      return { draft, door, order };
-    })!;
-    const { draft, door, order } = run;
-    const picture = () => assert.equal(draft.apply(move("occ", 1, 0), "Move Occluder").ok, true);
-    const doorStep = () => void (door.value = { past: door.value.past + 1, future: 0 });
-    // Picture, door, picture, picture (the cap drops the first), door, picture (drops another).
-    picture();
-    doorStep();
-    picture();
-    picture();
-    doorStep();
-    picture();
-    assert.equal(draft.history.value.dropped, 2);
-    const trail: string[] = [];
-    const mark = () => trail.push(`${draft.history.value.past.length}${door.value.past}`);
-    while (order.undo()) mark();
-    while (order.redo()) mark();
-    // Newest first: picture, door, picture, door; then redo walks them back.
-    assert.deepEqual(trail, ["12", "11", "01", "00", "01", "11", "12", "22"]);
-    scope.stop();
-  });
-
   it("records a whole drag as one undo step", () => {
     const { draft } = setup();
     draft.beginGesture("Move Occluder");
@@ -152,13 +90,9 @@ describe("useStudioDraft", () => {
     assert.equal(draft.endGesture(move("occ", 3, 0), "Move Occluder").ok, true);
     assert.equal(line(draft, 12), "rect 43,90 122,105");
     assert.equal(draft.history.value.past.length, 1);
-    assert.equal(draft.changes.value, 1);
     assert.equal(draft.preview.value, null);
     assert.equal(draft.undo(), true);
     assert.equal(draft.source.value, SOURCE);
-    assert.equal(draft.dirty.value, false);
-    assert.equal(draft.redo(), true);
-    assert.equal(line(draft, 12), "rect 43,90 122,105");
   });
 
   it("snaps a refused drag back and says why", () => {
@@ -178,7 +112,6 @@ describe("useStudioDraft", () => {
     assert.equal(draft.source.value, SOURCE);
     assert.equal(draft.history.value.past.length, 0);
     assert.equal(draft.gesturing.value, false);
-    assert.equal(draft.canUndo.value, false);
   });
 
   it("refuses painting on a lens-locked plane, in plain words with the count and box as detail", () => {
@@ -421,67 +354,15 @@ describe("useStudioDraft", () => {
     );
   });
 
-  it("rebases on commit and throws changes away on Discard", () => {
-    const { draft } = setup("priority");
-    assert.equal(draft.apply(move("occ", 0, 2), "Move Occluder").ok, true);
-    const edited = draft.source.value;
-    draft.markSaved(testRevision("kept"));
-    assert.equal(draft.saved.value.revision, testRevision("kept"));
-    assert.equal(draft.dirty.value, false);
-    assert.equal(draft.changes.value, 0);
-    assert.equal(draft.apply(move("occ", 0, 1), "Move Occluder").ok, true);
-    assert.equal(draft.changes.value, 1);
-    draft.discard();
-    assert.equal(draft.source.value, edited);
-  });
-
-  it("keeps the undo history across commit: undo then reverts the kept edit as an unkept change", () => {
-    const { draft } = setup("priority");
-    assert.equal(draft.apply(move("occ", 0, 2), "Move Occluder").ok, true);
-    assert.equal(draft.apply(move("occ", 0, 1), "Move Occluder").ok, true);
-    const kept = draft.source.value;
-    draft.markSaved(testRevision("kept"));
-    assert.equal(draft.changes.value, 0);
-    assert.equal(draft.canUndo.value, true, "the kept edits stay undoable");
-    assert.equal(draft.undo(), true);
-    assert.equal(draft.dirty.value, true, "undoing past commit is an unkept change");
-    assert.equal(draft.changes.value, 1);
-    assert.equal(draft.saved.value.source, kept, "the kept text stays the base");
-    assert.equal(draft.undo(), true);
-    assert.equal(draft.source.value, SOURCE);
-    assert.equal(draft.changes.value, 2);
-    assert.equal(draft.redo(), true);
-    assert.equal(draft.redo(), true);
-    assert.equal(draft.dirty.value, false, "redo back to the kept text is clean again");
-    assert.equal(draft.changes.value, 0);
-  });
-
-  it("counts a change only when the bytes differ; a note change keeps the same bytes", async () => {
+  it("a new name for an item keeps the same bytes", () => {
     const { draft } = setup("priority");
     const original = draft.compiled.value.bytes;
     assert.equal(
       draft.apply({ type: "setItemMeta", itemId: "occ", label: "Table" }, "Rename").ok,
       true,
     );
-    assert.deepEqual([draft.changes.value, draft.notesOnly.value], [1, true]);
-    assert.equal(changeCount(draft.changes.value, draft.notesOnly.value), "1 note change");
-
     assert.deepEqual(draft.compiled.value.bytes, original);
     assert.match(draft.source.value, /# @item occ "Table" depth/);
-    draft.markSaved(testRevision("notes"));
-    assert.deepEqual([draft.changes.value, draft.notesOnly.value], [0, false]);
-
-    // A move changes the bytes: a change like any other, counted with the note after it.
-    assert.equal(draft.apply(move("occ", 0, 1), "Move Occluder").ok, true);
-    assert.equal(
-      draft.apply({ type: "setItemMeta", itemId: "occ", locked: true }, "Lock").ok,
-      true,
-    );
-    assert.deepEqual([draft.changes.value, draft.notesOnly.value], [2, false]);
-    assert.equal(changeCount(2, false), "2 changes");
-    assert.equal(draft.undo(), true);
-    assert.equal(draft.undo(), true);
-    assert.deepEqual([draft.dirty.value, draft.notesOnly.value], [false, false]);
   });
 
   it("names the items an operation edits and fresh ids for copies", () => {
@@ -844,7 +725,6 @@ describe("several items as one", () => {
       ],
     );
     assert.deepEqual(draft.compiled.value.bytes, bytes);
-    assert.deepEqual([draft.changes.value, draft.notesOnly.value], [1, true]);
     assert.deepEqual(
       draft.history.value.past.map((step) => step.label),
       ["Group Red box"],

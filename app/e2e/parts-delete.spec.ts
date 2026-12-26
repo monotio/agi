@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect, reviewShot } from "./test.ts";
-import { isolateStorage, textHook, workspaceSaved } from "./engineProbe.ts";
+import { isolateStorage, textHook, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
 import { runningWorkspaceDocument } from "./workspaceShared.ts";
 
 async function start(page: Page): Promise<void> {
@@ -26,9 +26,17 @@ async function remove(page: Page, id: string, room = false): Promise<void> {
     .locator("..")
     .getByRole("button", { name: /^Actions for / })
     .click();
-  await page
-    .getByRole("menuitem", { name: room ? "Delete room…" : "Delete…", exact: true })
-    .click();
+  await page.getByRole("menuitem", { name: room ? "Delete room" : "Delete", exact: true }).click();
+}
+/** Undo opens the part that it brings back, which covers the parts list on a phone. */
+async function undo(page: Page): Promise<void> {
+  await page.getByTestId("workspace-undo").click();
+  if (page.viewportSize()!.width === 390) await expect(page.getByTestId("parts-list")).toBeHidden();
+  await parts(page);
+}
+/** Deleting asks nothing: no dialog opens. */
+async function noQuestion(page: Page): Promise<void> {
+  await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
 }
 async function draftDocument(page: Page, key: string): Promise<string | null> {
   return page.evaluate((key) => {
@@ -57,16 +65,11 @@ for (const [width, height] of [
       const original = await runningWorkspaceDocument(page, "logic:1");
       const originalPicture = await runningWorkspaceDocument(page, "picture:1");
       await remove(page, "part-picture:1");
-      const dialog = page.getByRole("dialog", { name: "Delete PICTURE 1", exact: true });
-      await expect(dialog).toBeVisible();
-      await expect(dialog).toContainText(/Used in LOGIC 1 line \d+/);
-      await expect(dialog).toContainText("These will show as problems until you change them.");
-      await reviewShot(page, `delete-dialog-${width}`);
-      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(page.getByTestId("part-picture:1")).toHaveCount(0);
+      await noQuestion(page);
+      await page.getByTestId("workspace-undo").click();
       expect(await draftDocument(page, "picture:1")).toBe(originalPicture);
       await remove(page, "part-room:1:picture:1");
-      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-      await expect(dialog).toBeHidden();
       await expect(page.getByTestId("part-picture:1")).toHaveCount(0);
       expect(await draftDocument(page, "picture:1")).toBeNull();
       expect(await draftDocument(page, "logic:1")).toBe(original);
@@ -98,7 +101,7 @@ for (const [width, height] of [
             const model = editor.getModel()!;
             return monaco.editor
               .getModelMarkers({ resource: model.uri })
-              .filter((marker) => marker.message.includes("picture:1"))
+              .filter((marker) => marker.message.includes("There is no PICTURE 1."))
               .map((marker) => ({
                 operand: model.getValueInRange(marker),
                 startLineNumber: marker.startLineNumber,
@@ -116,8 +119,11 @@ for (const [width, height] of [
       await parts(page);
       await page.getByTestId("part-problems").click();
       const problems = page.getByTestId("workspace-problems");
-      await expect(problems).toContainText("picture:1");
-      await problems.getByRole("button", { name: /picture:1.*load.pic/ }).click();
+      await expect(problems).toContainText("There is no PICTURE 1.");
+      await problems
+        .getByRole("button", { name: /There is no PICTURE 1\./ })
+        .first()
+        .click();
       await expect.poll(selection).toBe("v50");
       await parts(page);
       await page.getByRole("button", { name: "Add a picture", exact: true }).click();
@@ -126,6 +132,55 @@ for (const [width, height] of [
       await page.getByTestId("workspace-update").click();
       await expect.poll(() => runningWorkspaceDocument(page, "picture:1")).toBe("end\n");
       await expect(notice).toHaveCount(0);
+    });
+    test(`deleting a used part opens Problems, also when another part is open${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+      page,
+    }) => {
+      await start(page);
+      await parts(page);
+      await page.getByTestId("part-room:1:logic").click();
+      const editor = page.getByTestId("workspace-logic-editor").filter({ visible: true });
+      await expect(editor).toBeVisible();
+      await remove(page, "part-picture:1");
+      const problems = page.getByTestId("workspace-problems");
+      await expect(problems).toContainText("There is no PICTURE 1. Add it, or change this number.");
+      await reviewShot(page, `used-part-problems-${width}`);
+      await problems
+        .getByRole("button", { name: /There is no PICTURE 1/ })
+        .last()
+        .click();
+      await expect(editor).toBeVisible();
+      await page.getByTestId("workspace-undo").click();
+      await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
+    });
+    test(`a room that a LOGIC may jump to by number deletes with a note, and Update goes on${width === 390 ? " @phone" : ""}`, async ({
+      page,
+    }) => {
+      await start(page);
+      await page.evaluate(async () => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        const world = JSON.parse(String(session.workingSnapshot().read("world")!.content));
+        world.rooms["2"] = { title: "Lake", description: "", exits: {} };
+        await session.stage([
+          { key: "logic:2", content: "return;" },
+          { key: "logic:99", content: 'get.num("Room",v20);\nnew.room.v(v20);\nreturn;' },
+          { key: "world", content: JSON.stringify(world) },
+        ]);
+      });
+      await workspaceUpdated(page);
+      await remove(page, "part-room:2", true);
+      await noQuestion(page);
+      await expect(page.getByTestId("workspace-problems")).toContainText(
+        "Room 2 can still be reached by a computed room jump in LOGIC 99 (the debug teleport).",
+      );
+      await reviewShot(page, `computed-jump-problems-${width}`);
+      await workspaceUpdated(page);
+      await expect(runningWorkspaceDocument(page, "logic:2")).rejects.toThrow("Missing text");
+      await expect.poll(async () => (await textHook(page)).room).toBe(1);
+      await undo(page);
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
     });
     test(`an unused SOUND deletes immediately and Undo restores it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
@@ -136,8 +191,7 @@ for (const [width, height] of [
       await expect.poll(() => draftDocument(page, "sound:1")).not.toBeNull();
       const before = await draftDocument(page, "sound:1");
       expect(before).not.toBeNull();
-      await page.getByTestId("workspace-update-menu").click();
-      await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
+      await page.getByTestId("workspace-update").click();
       await expect
         .poll(() =>
           page.evaluate(() => {
@@ -150,15 +204,15 @@ for (const [width, height] of [
         )
         .toBe(before);
       await remove(page, "part-sound:1");
-      await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
-      expect(await draftDocument(page, "sound:1")).toBeNull();
       await expect(page.getByTestId("part-sound:1")).toHaveCount(0);
+      await noQuestion(page);
+      expect(await draftDocument(page, "sound:1")).toBeNull();
       await page.getByTestId("workspace-undo").click();
       expect(await draftDocument(page, "sound:1")).toBe(before);
       await parts(page);
       await expect(page.getByTestId("part-sound:1")).toBeVisible();
     });
-    test(`Tests never block game edits: room deletion offers checked test cleanup and Cancel${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    test(`deleting a room deletes the tests that use it, and one Undo brings them all back${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
       await start(page);
@@ -175,31 +229,12 @@ for (const [width, height] of [
         ).__AGI_PROJECT__.getSession();
         await session.stage([{ key: "tests", content: tests }]);
       }, tests);
+      await workspaceUpdated(page);
       const before = await draftDocument(page, "logic:1");
       await remove(page, "part-room:1", true);
-      const dialog = page.getByRole("dialog", { name: "Delete room", exact: true });
-      await expect(dialog).toContainText("Delete Room 1?");
-      const cleanup = dialog.getByRole("checkbox", {
-        name: /Also delete tests that use this room/,
-      });
-      await expect(cleanup).toBeChecked();
-      await cleanup.uncheck();
-      await expect(dialog).toContainText("Tests that use this room will fail when run.");
-      await reviewShot(page, `delete-room-tests-${width}`);
-      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-      expect(await draftDocument(page, "logic:1")).toBe(before);
-      expect(await draftDocument(page, "tests")).toBe(tests);
-      await remove(page, "part-room:1", true);
-      await expect(cleanup).toBeChecked();
-      await cleanup.uncheck();
-      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(page.getByTestId("part-room:1")).toHaveCount(0);
+      await noQuestion(page);
       expect(await draftDocument(page, "logic:1")).toBeNull();
-      expect(await draftDocument(page, "tests")).toBe(tests);
-      await page.getByTestId("workspace-undo").click();
-      expect(await draftDocument(page, "logic:1")).toBe(before);
-      await remove(page, "part-room:1", true);
-      await expect(cleanup).toBeChecked();
-      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
       expect(
         JSON.parse((await draftDocument(page, "tests"))!).tests.map(
           (test: { name: string }) => test.name,
@@ -209,38 +244,134 @@ for (const [width, height] of [
       expect(await draftDocument(page, "tests")).toBe(tests);
       expect(await draftDocument(page, "logic:1")).toBe(before);
     });
-    test(`a reopened review stays open after an earlier native close${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: width === 1063 ? 815 : height });
-      await start(page);
-      await remove(page, "part-room:1", true);
-      const dialog = page.getByRole("dialog", { name: "Delete room", exact: true });
-      await expect(dialog).toBeVisible();
-      // WebKit can deliver the earlier close after showModal reopens the dialog.
-      await dialog.evaluate((element) => element.dispatchEvent(new Event("close")));
-      await expect(dialog).toBeVisible();
-      await reviewShot(page, `reopened-delete-review-${width}`);
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeHidden();
-      expect(await draftDocument(page, "logic:1")).not.toBeNull();
-    });
-    test(`a deletion review closes when the room has already been removed${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    test(`two deletions undo one at a time, and Undo brings a deletion back after a reload, with or without an Update${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
       await start(page);
-      await remove(page, "part-room:1", true);
-      const dialog = page.getByRole("dialog", { name: "Delete room", exact: true });
-      await expect(dialog).toBeVisible();
       await page.evaluate(async () => {
         const session = (
           window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
         ).__AGI_PROJECT__.getSession();
-        await session.stage([{ key: "logic:1", content: null }]);
+        const world = JSON.parse(String(session.workingSnapshot().read("world")!.content));
+        world.rooms["2"] = { title: "Lake", description: "", exits: {} };
+        world.rooms["3"] = { title: "Cave", description: "", exits: {} };
+        await session.stage([
+          { key: "logic:2", content: "return;" },
+          { key: "logic:3", content: "return;" },
+          { key: "world", content: JSON.stringify(world) },
+        ]);
       });
+      await workspaceUpdated(page);
+      const world = await draftDocument(page, "world");
+      await remove(page, "part-room:2", true);
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await remove(page, "part-room:3", true);
+      await expect(page.getByTestId("part-room:3")).toHaveCount(0);
+      await noQuestion(page);
+      await undo(page);
+      await expect(page.getByTestId("part-room:3")).toBeVisible();
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await undo(page);
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
+      expect(await draftDocument(page, "world")).toBe(world);
+      await remove(page, "part-room:2", true);
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await workspaceUpdated(page);
+      await page.reload();
+      await expect(page.getByTestId("workspace-undo")).toBeEnabled();
+      await workspaceSaved(page);
+      await parts(page);
+      await expect(page.getByTestId("part-room:3")).toBeVisible();
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await undo(page);
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
+      expect(await draftDocument(page, "world")).toBe(world);
+      expect(await runningWorkspaceDocument(page, "logic:2")).toBe("return;");
+      await workspaceSaved(page);
+      await remove(page, "part-room:2", true);
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await workspaceSaved(page);
+      await page.reload();
+      await expect(page.getByTestId("workspace-undo")).toBeEnabled();
+      await parts(page);
+      await expect(page.getByTestId("part-room:3")).toBeVisible();
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await undo(page);
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
+      expect(await draftDocument(page, "world")).toBe(world);
+    });
+    test(`a deletion asks first when it holds edits that a reload would lose${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+      page,
+    }) => {
+      await start(page);
+      const question = page.getByRole("dialog", { name: /^Delete / });
+      const picture = "vis 4\nend\n";
+      await page.evaluate(async (picture) => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        await session.stage([
+          { key: "picture:1", content: picture },
+          { key: "logic:2", content: "if (" },
+        ]);
+      }, picture);
+      await remove(page, "part-picture:1");
+      await expect(question).toContainText("Delete PICTURE 1?");
+      await question.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(question).toBeHidden();
+      expect(await draftDocument(page, "picture:1")).toBe(picture);
+      // The new name is all that the game does not have of this room.
+      await parts(page);
+      const room = page.getByTestId("part-room:1");
+      await room
+        .locator("..")
+        .getByRole("button", { name: /^Actions for / })
+        .click();
+      await page.getByRole("menuitem", { name: /^Rename / }).click();
+      await page.getByTestId("room-rename-input").fill("Lake house");
+      await page.getByTestId("room-rename-input").press("Enter");
+      await expect(room).toContainText("Lake house");
+      await remove(page, "part-room:1", true);
+      await expect(question).toContainText("Lake house");
+      await expect(question).toContainText(
+        "It has edits that your game does not have yet. Undo cannot bring them back after you close or reload this page.",
+      );
+      await reviewShot(page, `delete-unsaved-room-${width}`);
+      await question.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(question).toBeHidden();
       expect(await draftDocument(page, "logic:1")).toBeNull();
-      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-      await expect(dialog).toBeHidden();
+      await undo(page);
+      await expect(room).toContainText("Lake house");
+    });
+    test(`a part that was just added goes without a question until somebody works on it${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+      page,
+    }) => {
+      await start(page);
+      const question = page.getByRole("dialog", { name: /^Delete / });
+      const addRoom = async (name?: string) => {
+        await parts(page);
+        await page.getByRole("button", { name: "Add a room", exact: true }).click();
+        const field = page.getByTestId("room-rename-input");
+        await expect(field).toHaveValue("Room 2");
+        if (name) await field.fill(name);
+        await field.press("Enter");
+        // Naming a new room shows its picture, which on a phone covers the parts list.
+        if (width === 390) await expect(page.getByTestId("parts-list")).toBeHidden();
+        await parts(page);
+        await expect(page.getByTestId("part-room:2")).toContainText(name ?? "Room 2");
+      };
+      await addRoom();
+      await remove(page, "part-room:2", true);
+      await expect(page.getByTestId("part-room:2")).toHaveCount(0);
+      await remove(page, "part-picture:2");
+      await expect(page.getByTestId("part-picture:2")).toHaveCount(0);
+      await noQuestion(page);
+      await addRoom("Lagoon");
+      await remove(page, "part-room:2", true);
+      await expect(question).toContainText("Delete Lagoon?");
+      await question.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(question).toBeHidden();
+      await expect(page.getByTestId("part-room:2")).toBeVisible();
     });
     test(`a committed edit requests one progress entry${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
@@ -286,34 +417,6 @@ for (const [width, height] of [
       });
       expect(count, "one committed code change requests one fresh progress entry").toBe(1);
     });
-    test(`Tests never block game edits: room deletion refreshes a stale tests preview${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
-      page,
-    }) => {
-      await start(page);
-      await remove(page, "part-room:1", true);
-      const dialog = page.getByRole("dialog", { name: "Delete room", exact: true });
-      const tests = JSON.stringify({
-        format: "monotio.agi.tests.v2",
-        tests: [{ name: "Late", room: 1, steps: [] }],
-      });
-      await page.evaluate(async (tests) => {
-        const session = (
-          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
-        ).__AGI_PROJECT__.getSession();
-        await session.stage([{ key: "tests", content: tests }]);
-      }, tests);
-      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-      await expect(dialog).toBeVisible();
-      expect(await draftDocument(page, "logic:1")).not.toBeNull();
-      expect(await draftDocument(page, "tests")).toBe(tests);
-      await dialog
-        .getByRole("checkbox", { name: /Also delete tests that use this room/ })
-        .uncheck();
-      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-      await expect(dialog).toBeHidden();
-      expect(await draftDocument(page, "logic:1")).toBeNull();
-      expect(await draftDocument(page, "tests")).toBe(tests);
-    });
     test(`Delete room preserves code and Undo restores its Launch metadata${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
       page,
     }) => {
@@ -330,13 +433,11 @@ for (const [width, height] of [
       const boot = await draftDocument(page, "logic:0");
       const logic = await draftDocument(page, "logic:1");
       await remove(page, "part-room:1", true);
-      const dialog = page.getByRole("dialog", { name: "Delete room", exact: true });
-      await expect(dialog).toBeVisible();
-      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(page.getByTestId("part-room:1")).toHaveCount(0);
+      await noQuestion(page);
       expect(await draftDocument(page, "logic:1")).toBeNull();
       expect(await draftDocument(page, "logic:0")).toBe(boot);
       expect(JSON.parse((await draftDocument(page, "world"))!).launches?.["1"]).toBeUndefined();
-      await expect(page.getByTestId("part-room:1")).toHaveCount(0);
       await page.getByTestId("workspace-undo").click();
       expect(await draftDocument(page, "logic:1")).toBe(logic);
       expect(await draftDocument(page, "world")).toBe(world);

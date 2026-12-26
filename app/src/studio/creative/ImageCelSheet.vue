@@ -319,12 +319,14 @@ function remove() {
   else surface.value?.focus();
 }
 function find() {
-  if (boxes.value.some((f) => f.edited) && !window.confirm("Replace the edited cel boxes?")) return;
   try {
-    boxes.value = mergeCelSuggestions(boxes.value, suggestions(), true);
-    manualOrder.value = false;
+    const kept = boxes.value.filter((f) => f.edited).length;
+    boxes.value = mergeCelSuggestions(boxes.value, suggestions());
+    if (!kept) manualOrder.value = false;
+    sort();
     selected.value = boxes.value[0] ? [boxes.value[0].id] : [];
-    notice.value = `${boxes.value.length} cels found.`;
+    const found = boxes.value.length - kept;
+    notice.value = `${found} ${found === 1 ? "cel" : "cels"} found.${kept ? " Boxes you edited stay." : ""}`;
   } catch (error) {
     notice.value = error instanceof Error ? error.message : String(error);
   }
@@ -344,11 +346,7 @@ function destination(event: Event) {
       ? Math.min(7, Math.max(4, props.mirrors.length, chosenLoop.value + 1))
       : Number(value);
   chosenLoop.value = loop;
-  boxes.value = assignCelLoop(
-    boxes.value,
-    boxes.value.map((f) => f.id),
-    loop,
-  );
+  boxes.value = boxes.value.map((f) => ({ ...f, loop }));
   celHeight.value = props.loopHeights[loop] ?? 24;
 }
 function reorder(source: string, destination: string) {

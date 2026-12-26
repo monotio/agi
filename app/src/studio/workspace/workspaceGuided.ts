@@ -1,12 +1,12 @@
 import { applySoundPreset } from "../../../../src/sound/presets.ts";
 import { createSoundDocument } from "../../../../src/sound/document.ts";
-import { ProjectDraft } from "../../../../src/authoring/projectDraft.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type { ProfileId } from "../../../../src/runtime/profile.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
 import { buildView } from "../../../../src/view/view.ts";
 import { nextWordGroup } from "./wordGroups.ts";
 import {
+  freeResourceNumber,
   prepareGuidedAddRoom,
   prepareGuidedBoilerplate,
   prepareGuidedPlaceEgo,
@@ -59,6 +59,12 @@ export function undrawnThing(): Uint8Array {
   return buildView({ loops: [{ cels: [cel] }] });
 }
 
+/** One search for each state of the game: a large one takes a moment, and a form asks per letter. */
+const freeNumbers = new WeakMap<
+  ProjectSnapshot,
+  Partial<Record<"view" | "sound", ReturnType<typeof freeResourceNumber>>>
+>();
+
 /** Guided kernels prepare detached changes; ProjectSession owns their admission and History. */
 export function prepareWorkspaceAction(
   snapshot: ProjectSnapshot,
@@ -66,9 +72,16 @@ export function prepareWorkspaceAction(
   action: WorkspaceAction,
 ) {
   const context = {
-    draft: new ProjectDraft(snapshot.documents()),
+    documents: snapshot.documents(),
     files: Object.fromEntries(snapshot.lastAdmissibleBuild!.files()),
+    built: snapshot.lastAdmissibleBuild!.documents(),
     profileId,
+  };
+  const freeNumber = (kind: "view" | "sound", full: string) => {
+    const found = freeNumbers.get(snapshot) ?? {};
+    freeNumbers.set(snapshot, found);
+    const free = (found[kind] ??= freeResourceNumber(context, kind));
+    return "id" in free || free.code !== "occupied" ? free : { ...free, message: full };
   };
   switch (action.kind) {
     case "add-room":
@@ -107,12 +120,12 @@ export function prepareWorkspaceAction(
       }
       const showCode = [];
       let prepared;
+      let note: string | undefined;
       for (const command of [action.command, ...(action.alsoCommands ?? [])]) {
-        context.draft = new ProjectDraft(documents);
+        context.documents = documents;
         prepared = prepareGuidedRespondToCommand(context, {
           ...action,
           command,
-          replaceExisting: true,
         });
         if (!prepared.ok) return prepared;
         for (const change of prepared.changes) {
@@ -121,9 +134,11 @@ export function prepareWorkspaceAction(
           else documents[change.key] = change.content;
         }
         showCode.push(...prepared.showCode);
+        note ??= prepared.note;
       }
       return {
         ...prepared!,
+        ...(note === undefined ? {} : { note }),
         changes: Object.entries(changes).map(([key, content]) => ({ key, content })),
         showCode,
       };
@@ -138,37 +153,33 @@ export function prepareWorkspaceAction(
     case "add-item": {
       if (action.view !== undefined)
         return prepareGuidedItem(context, { ...action, view: action.view });
-      const documents = snapshot.documents();
-      let view = 1;
-      while (documents[`view:${view}`] !== undefined && view < 256) view++;
-      if (view > 255) return { ok: false as const, message: "VIEWS is full. Pick a VIEW." };
+      const free = freeNumber("view", "VIEWS is full. Pick a VIEW.");
+      if (!("id" in free)) return free;
+      const view = free.id;
       const drawing = { key: `view:${view}`, content: undrawnThing() };
-      context.draft = new ProjectDraft({ ...documents, [drawing.key]: drawing.content });
+      context.documents = { ...context.documents, [drawing.key]: drawing.content };
       const prepared = prepareGuidedItem(context, { ...action, view, newView: true });
       return prepared.ok ? { ...prepared, changes: [...prepared.changes, drawing] } : prepared;
     }
     case "boilerplate":
       return prepareGuidedBoilerplate(context, { part: action.part });
     case "play-sound": {
-      let sound = action.sound;
-      const documents = snapshot.documents();
+      let { sound } = action;
       let cue: { key: string; content: Uint8Array } | undefined;
       if (action.preset) {
-        sound = 1;
-        while (documents[`sound:${sound}`] !== undefined && sound < 256) sound++;
-        if (sound > 255)
-          return { ok: false as const, message: "SOUNDS is full. Edit an existing sound." };
+        const free = freeNumber("sound", "SOUNDS is full. Edit an existing sound.");
+        if (!("id" in free)) return free;
+        sound = free.id;
         cue = {
           key: `sound:${sound}`,
           content: applySoundPreset(createSoundDocument({ profileId }), action.preset).encode(),
         };
-        context.draft = new ProjectDraft({ ...documents, [cue.key]: cue.content });
+        context.documents = { ...context.documents, [cue.key]: cue.content };
       }
       const prepared = prepareGuidedPlaySound(context, {
         room: action.room,
         sound,
-        on: { type: "command", command: action.command },
-        createCommand: true,
+        command: action.command,
       });
       return prepared.ok && cue ? { ...prepared, changes: [...prepared.changes, cue] } : prepared;
     }

@@ -1,4 +1,6 @@
 import type { Page } from "@playwright/test";
+import { renderPicture } from "../../src/picture/renderer.ts";
+import { createPictureSurface } from "../../src/types.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
@@ -8,7 +10,6 @@ async function picture(page: Page) {
   await page.goto("/#create-adventure");
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await page.getByTestId("part-room:1:picture:1").click();
   const studio = page.getByTestId("picture-studio");
   await expect(studio).toBeVisible();
@@ -91,6 +92,49 @@ for (const width of [1063, 390]) {
       await band.press("ControlOrMeta+z");
       await workspaceSaved(page);
       expect((await history(page)).source).toEqual(flat.source);
+    });
+
+    test(`a click on the cottage's roof recolours only the roof${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+      page,
+    }) => {
+      const studio = await picture(page);
+      const pane = studio.locator(".studio-pane").last();
+      const press = async (x: number, y: number) => {
+        const box = (await pane.boundingBox())!;
+        const at = [box.x + ((x + 0.5) * box.width) / 160, box.y + ((y + 0.5) * box.height) / 168];
+        if (width === 390) await page.touchscreen.tap(at[0]!, at[1]!);
+        else await page.mouse.click(at[0]!, at[1]!);
+      };
+      /** The roof, its edge, the door, a window, the wall and the path beside the house. */
+      const colours = async () => {
+        const surface = createPictureSurface();
+        const bytes = await page.evaluate(() => [...window.__AGI_STUDIO__!.bytes()]);
+        renderPicture(Uint8Array.from(bytes), surface);
+        const at = (x: number, y: number) => surface.visual[y * 160 + x];
+        return [at(28, 57), at(3, 67), at(21, 84), at(11, 79), at(27, 90), at(40, 108)];
+      };
+      const swatch = studio.getByTestId("studio-value-visual");
+      const colour = (n: number) => studio.locator(`.workspace-palette [data-colour="${n}"]`);
+      expect(await colours()).toEqual([4, 4, 4, 11, 7, 6]);
+      await press(28, 57);
+      await expect(swatch).toHaveAttribute("data-value", "4");
+      // Blue, then the wall's grey, then green: the roof alone each time.
+      for (const next of [1, 7, 2]) {
+        await colour(next).click();
+        await expect(swatch).toHaveAttribute("data-value", `${next}`);
+        await expect.poll(colours).toEqual([next, next, 4, 11, 7, 6]);
+        if (next === 1)
+          await page.screenshot({
+            path: test.info().outputPath(`roof-${width}.png`),
+            animations: "disabled",
+          });
+      }
+      // Chosen by its name, the cottage takes a colour whole.
+      await studio.getByRole("radio", { name: "Items", exact: true }).click();
+      await studio.locator('[role="treeitem"][data-row="cottage"]').click();
+      await expect(swatch).toHaveAttribute("data-value", "mixed");
+      await colour(1).click();
+      await expect.poll(colours).toEqual([1, 1, 1, 1, 1, 1]);
     });
   });
 }

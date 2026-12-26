@@ -36,10 +36,7 @@ import {
   type ProjectSessionStorage,
 } from "./projectSessionJournal.ts";
 
-export type {
-  ComputedRoomRemovalReview,
-  PendingProjectRestart,
-} from "./projectSessionAdmission.ts";
+export type { PendingProjectRestart } from "./projectSessionAdmission.ts";
 const owners = new Map<string, ReturnType<typeof createSession>>();
 export function openOwnedProjectSession(
   input: Parameters<typeof createSession>[0],
@@ -66,7 +63,7 @@ function createSession(
       admit(
         compiled: ProjectDocumentsCompile,
         versions: { key: string; version: number }[],
-        mode?: "keep",
+        launch?: RoomLaunchRequest,
       ): Promise<PreviewUpdateOutcome>;
       admitPreparedRoom?(
         compiled: ProjectDocumentsCompile,
@@ -312,6 +309,7 @@ function createSession(
       projectId,
       lifetime,
       currentImage: () => model.capture().documentId,
+      place: () => history.place,
       ...(transferFrom === undefined ? { savedHistory: acceptedHistory } : {}),
       canWrite: () => current() && journal.writeBlock === undefined && partDrafts?.store === store,
       read: (key) => model.capture().read(key)?.content,
@@ -339,6 +337,7 @@ function createSession(
       (previous.isBlocked() ||
         (previous.changes().length === 0 &&
           previous.waiting().length === 0 &&
+          !previous.status().canUndo &&
           !previous.hasPendingRenumber()))
     ) {
       previous.dispose();
@@ -399,6 +398,10 @@ function createSession(
      */
     draftClashes(changes: readonly ProjectChange[]): readonly string[] {
       return partDrafts?.store.clashes(changes) ?? [];
+    },
+    /** Unsaved edits this page holds, shown and waiting alike, without opening unopened drafts. */
+    pendingDrafts(): readonly ProjectChange[] {
+      return partDrafts ? [...partDrafts.store.changes(), ...partDrafts.store.waiting()] : [];
     },
     /**
      * Stores the unsaved edits this page holds and answers whether all of them are stored.
@@ -497,7 +500,7 @@ function createSession(
         sameWorldGameContent(session.workingSnapshot().read("world")?.content, world.content)
       ) {
         const edited = world.content;
-        const result = await schedule(() =>
+        const result = await admission.schedule(() =>
           admission.apply({
             proposal: model.propose(model.capture(), "Edit launches", [
               {
@@ -523,6 +526,7 @@ function createSession(
       return { status: "draft" as const, diagnostics: [] };
     },
     update: admission.update,
+    discardDrafts: admission.discardDrafts,
     get closed() {
       return !current();
     },
@@ -719,8 +723,8 @@ function createSession(
           model.propose(model.capture(), operation.metadata.label, operation.changes),
         metadata: operation.metadata,
         action,
-        reviewedComputedRoomJumps: operation.reviewedComputedRoomJumps,
-        reviewedRenumbering: operation.reviewedRenumbering,
+        // A 1.3.5 journal also names the number change that an Undo takes back.
+        reviewedRenumbering: action === undefined ? operation.reviewedRenumbering : undefined,
         beforeRenumber: operation.beforeRenumber,
       });
     },
@@ -761,20 +765,22 @@ function createSession(
     input.workingDocumentId === undefined &&
     journal.automaticWritesAllowed()
   )
-    void schedule(() =>
-      admission.apply({
-        proposal: model.propose(model.capture(), PROJECT_UPDATE_LABEL, updateChanges),
-        metadata: {
-          label: PROJECT_UPDATE_LABEL,
-          origin: "logic",
-          author: "creator",
-          time: Date.now(),
-        },
-        automatic: true,
-      }),
-    ).catch(() => {
-      /* Save status reports failures; reopening retries the stored old bytes. */
-    });
+    void admission
+      .schedule(() =>
+        admission.apply({
+          proposal: model.propose(model.capture(), PROJECT_UPDATE_LABEL, updateChanges),
+          metadata: {
+            label: PROJECT_UPDATE_LABEL,
+            origin: "logic",
+            author: "creator",
+            time: Date.now(),
+          },
+          automatic: true,
+        }),
+      )
+      .catch(() => {
+        /* Save status reports failures; reopening retries the stored old bytes. */
+      });
   return session;
 }
 /** The History entry an older authored game receives once (CHANGELOG 1.2.5). */

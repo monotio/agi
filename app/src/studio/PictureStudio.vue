@@ -24,7 +24,7 @@ import type { BindingKind } from "../../../src/agent/authoringState.ts";
 import type { RuleSession } from "../../../src/studio/rules/ruleEdit.ts";
 import { engineKey } from "../engine/engineContext.ts";
 import { projectLabelContext } from "../shell/projectLabelContext.ts";
-import { useMaybeWorkspaceEditor } from "../shell/workspaceEditor.ts";
+import { useWorkspaceEditor } from "../shell/workspaceEditor.ts";
 import type { StudioRoomSource } from "../world/studioSource.ts";
 import type { LessonSession } from "../lessons/lessonCheck.ts";
 import LessonCard from "../lessons/LessonCard.vue";
@@ -98,7 +98,6 @@ import { useStudioTools } from "./useStudioTools.ts";
 import { useStudioViewport } from "./useStudioViewport.ts";
 import { useRoomLogicDraft } from "./useRoomLogicDraft.ts";
 import { DEFAULT_EGO, useStudioWalk, type EgoShape } from "./useStudioWalk.ts";
-import { useUndoOrder } from "./useUndoOrder.ts";
 import { usePictureCanvasMenu } from "./usePictureCanvasMenu.ts";
 import { usePictureCanvasInput } from "./usePictureMarginPointer.ts";
 import { usePictureTraceUnderlay, type PictureTraceUnderlay } from "./usePictureTraceUnderlay.ts";
@@ -131,7 +130,7 @@ const {
   baseRevision = undefined,
   files = undefined,
   walk = undefined,
-  currentRoomSource = undefined,
+  currentText = undefined,
   underlay = null,
   readOnly = false,
   active = true,
@@ -156,7 +155,8 @@ const {
   files?: ReadonlyMap<string, Uint8Array> | undefined;
   /** The room framing the picture: its logic (doors), bindings, plan and tests. */
   walk?: StudioRoomSource | null | undefined;
-  currentRoomSource?: (() => string | undefined) | undefined;
+  /** A project part's text with its unsaved edits, by key. */
+  currentText?: ((key: string) => string | undefined) | undefined;
   /**
    * A prepared reference underlay (160x168 RGBA) from its project attachment,
    * blended over the art pane as a tracing guide — never a runtime bitmap.
@@ -249,9 +249,7 @@ const probeLabels = computed(() => {
       )
     : { bindings: walk?.authoring.bindings ?? {} };
 });
-const workspaceEditor = useMaybeWorkspaceEditor();
-/** In the frame this tab reports its sheet and shares to the frame's bars. */
-const inWorkspace = workspaceEditor !== null;
+const workspaceEditor = useWorkspaceEditor();
 /**
  * Share's caption and file name: the game, and the room by its title in the
  * world plan or on the map (Studio's title, unless it only names the
@@ -304,13 +302,19 @@ const ruleSession = computed<RuleSession | null>(() => {
   for (const [word, id] of walk.words) state.sources.words.set(word, id);
   return state;
 });
+/** A part's text with its unsaved edits. Typing in another tab asks no work of this one. */
+const latestText = (key: () => string) =>
+  computed<string | undefined>((last) => (active ? currentText?.(key()) : last));
+const roomSource = latestText(() => `logic:${walk?.room}`);
+const namesText = latestText(() => "bindings");
 const logic = useRoomLogicDraft({
   base: () =>
     walk?.logicSource !== undefined && walk.logicBytes
       ? { source: walk.logicSource, bytes: walk.logicBytes }
       : null,
   session: () => ruleSession.value,
-  currentSource: () => currentRoomSource?.(),
+  currentSource: () => roomSource.value,
+  currentNames: () => namesText.value,
 });
 /** Doors that follow picture art: Group and Ungroup keep them following. */
 const followingDoors = computed(() =>
@@ -321,16 +325,24 @@ const followingDoors = computed(() =>
 /** The art a door follows, by name: an item, or a member inside a group. */
 const followLabel = (id: string): string =>
   followedItem(draft.document.value, id)?.label ?? labelOf(id);
-/** The picture as last kept: door boxes are stored in its frame. */
-const savedDocument = computed(() => parsePictureDocument(draft.saved.value.source).document);
-watch([draft.source, draft.gesturing], ([source, gesturing]) => {
+/** The room's LOGIC after an edit of art that doors follow, or undefined when it stays as it is. */
+function followedLogic(before: string): string | undefined {
+  if (before === draft.source.value || followingDoors.value.length === 0) return undefined;
+  const followed = logic.forCommit(parsePictureDocument(before).document, draft.document.value);
+  const text = followed.ok ? followed.stayed[0] : followed.error;
+  if (text !== undefined) editing.say({ tone: "warn", text });
+  return followed.ok && followed.source !== logic.source.value ? followed.source : undefined;
+}
+watch([draft.source, draft.gesturing], ([source, gesturing], [before]) => {
   if (readOnly || gesturing) return;
   // Receiving native bytes resets an untouched draft; it is not a drawing edit.
-  // Undo back to saved text still has a future step and must reach the queue.
-  if (!draft.dirty.value && !draft.canUndo.value && !draft.canRedo.value) return;
+  // The Undo of a recolour can bring the saved text back, and that must reach the queue.
+  if (!draft.edited.value) return;
   // The saved source can still match an Undo while a newer write is pending.
   localPictureSource = source;
-  emit("edit", source);
+  const room = followedLogic(before);
+  if (walk && room !== undefined) emit("room-edit", walk.room, room, logic.added.value, source);
+  else emit("edit", source);
   lesson.check({
     kind: "picture",
     num: pictureNumber,
@@ -342,17 +354,9 @@ watch([draft.source, draft.gesturing], ([source, gesturing]) => {
 /** Editing is blocked while the picture is view only (no revision to write to). */
 const frozen = (): boolean => readOnly || draft.saved.value.revision === undefined;
 
-watch(logic.source, () => {
-  if (readOnly) return;
-  if (walk && logic.editable.value && logic.dirty.value) {
-    const followed = logic.forCommit(savedDocument.value, draft.document.value);
-    if (!followed.ok) {
-      editing.say({ tone: "warn", text: followed.error });
-      return;
-    }
-    if ("source" in followed)
-      emit("room-edit", walk.room, followed.source, followed.newBindings, undefined);
-  }
+watch(logic.source, (source) => {
+  if (!readOnly && walk && logic.dirty.value)
+    emit("room-edit", walk.room, source, logic.added.value, undefined);
 });
 /** The selected items the agent's context chip follows: an item, a group's members, or several items. */
 const askTargets = computed<string[]>(() => {
@@ -399,28 +403,10 @@ function unlockNow(patch: Partial<LensUnlocks>): void {
   editing.say({ tone: "ok", text: "Unlocked until you close the editor. Try it again." });
   keepFocus();
 }
-/** Cmd+Z undoes the newest change of the picture or the doors. */
-const undoOrder = useUndoOrder([
-  {
-    past: () => draft.history.value.past.length,
-    future: () => draft.history.value.future.length,
-    dropped: () => draft.dropped.value,
-    undo: editing.undo,
-    redo: editing.redo,
-  },
-  {
-    past: () => logic.past.value,
-    future: () => logic.future.value,
-    dropped: () => logic.dropped.value,
-    undo: () => !frozen() && logic.undo(),
-    redo: () => !frozen() && logic.redo(),
-  },
-]);
-
 const stage = useTemplateRef("stage");
 const panes = computed(() => panesFor(lens.value, mode.value));
 /** Enough to start a selection box beside the picture; on a phone the picture takes it all. */
-const pictureInset = computed(() => (workspaceEditor?.phoneFrame.value ? 0 : 12));
+const pictureInset = computed(() => (workspaceEditor.phoneFrame.value ? 0 : 12));
 const { viewport, zoom, dpr, fitted, stageWidth, zoomBy, zoomToFit } = useStudioViewport(
   stage,
   () => panes.value.length,
@@ -488,7 +474,7 @@ const walker = useStudioWalk({
   files: () => files,
   profile: () => profile,
   pictureNumber: () => pictureNumber,
-  savedPicture: () => savedDocument.value,
+  settledPicture: () => draft.document.value,
   shownPicture: () => draft.preview.value?.document ?? draft.document.value,
   pictureBytes: () => draft.compiled.value.bytes,
   priority: () => shown.value.priority,
@@ -650,7 +636,7 @@ const fillAdvice = computed(() => {
 
 /** Only the editor's width joins the two bars, so nothing you pick moves the picture. */
 const merged = computed(
-  () => active && !!workspaceEditor?.contextTarget.value && stageWidth.value >= 800,
+  () => active && !!workspaceEditor.contextTarget.value && stageWidth.value >= 800,
 );
 /** The options bar folds what it cannot fit: see StudioSelectionBar and StudioToolOptions. */
 const optionsBar = useTemplateRef("optionsBar");
@@ -679,6 +665,9 @@ const palette = useStudioPalette({
   lens,
   selected: () => selection.selectedIds.value.length > 0,
   timeline: () => model.value.timeline,
+  document: () => model.value.document,
+  compiled: () => doc.view.value,
+  clicked: () => selection.clickedCell.value,
   editing,
   current: tools.current,
   setValues: tools.setValues,
@@ -688,7 +677,7 @@ const palette = useStudioPalette({
 });
 
 const flagNames = computed(() =>
-  Object.entries({ ...walk?.authoring.bindings, ...logic.reserved.value })
+  Object.entries(logic.names.value)
     .filter(([, binding]) => binding.kind === "flag")
     .sort(([, a], [, b]) => a.num - b.num)
     .map(([name, { num }]) => ({ name, num })),
@@ -752,40 +741,38 @@ const keepFocus = useStudioFocus(
 exposeStudioDraft(draft, () => logic.source.value);
 
 /** The workspace's one Keys sheet: `?` opens it at this editor's section. */
-const sheetOpen = workspaceEditor?.keysOpen ?? ref(false);
+const sheetOpen = workspaceEditor.keysOpen;
 const keySheet = computed(() => roomKeySheet(tools.tool.value));
-if (workspaceEditor)
-  onBeforeUnmount(
-    workspaceEditor.registerKeySheet(`picture:${pictureNumber}`, () => ({
-      name: "PICTURE",
-      sections: keySheet.value,
-    })),
-  );
+onBeforeUnmount(
+  workspaceEditor.registerKeySheet(`picture:${pictureNumber}`, () => ({
+    name: "PICTURE",
+    sections: keySheet.value,
+  })),
+);
 
 /** Share sits behind the frame's ⋯ menu; the menu asks the menu component to run. */
 const shareMenu = useTemplateRef("shareMenu");
-if (workspaceEditor)
-  onBeforeUnmount(
-    workspaceEditor.registerFrameActions(`picture:${pictureNumber}`, () => [
-      {
-        id: "share-clip",
-        label: "Share a clip…",
-        testId: "studio-share-clip",
-        disabled: !(shareMenu.value?.clipAvailable() ?? true),
-        title:
-          (shareMenu.value?.clipAvailable() ?? true)
-            ? undefined
-            : "Video recording is unavailable in this browser",
-        run: () => shareMenu.value?.start("clip"),
-      },
-      {
-        id: "share-still",
-        label: "Share a still…",
-        testId: "studio-share-still",
-        run: () => shareMenu.value?.start("still"),
-      },
-    ]),
-  );
+onBeforeUnmount(
+  workspaceEditor.registerFrameActions(`picture:${pictureNumber}`, () => [
+    {
+      id: "share-clip",
+      label: "Share a clip…",
+      testId: "studio-share-clip",
+      disabled: !(shareMenu.value?.clipAvailable() ?? true),
+      title:
+        (shareMenu.value?.clipAvailable() ?? true)
+          ? undefined
+          : "Video recording is unavailable in this browser",
+      run: () => shareMenu.value?.start("clip"),
+    },
+    {
+      id: "share-still",
+      label: "Share a still…",
+      testId: "studio-share-still",
+      run: () => shareMenu.value?.start("still"),
+    },
+  ]),
+);
 /** A door's link handle on the move: the item it is over lights up, and the status bar names it. */
 const doorLink = shallowRef<{ item: string | undefined } | null>(null);
 function linkDoor(target: { item: string | undefined } | null): void {
@@ -846,8 +833,8 @@ const keys: StudioKeyActions = {
   group: openCombine,
   ungroup: () => void editing.ungroup(),
   reorder: editing.reorder,
-  undo: () => (workspaceEditor ? void workspaceEditor.step("undo") : undoOrder.undo()),
-  redo: () => (workspaceEditor ? void workspaceEditor.step("redo") : undoOrder.redo()),
+  undo: () => void workspaceEditor.step("undo"),
+  redo: () => void workspaceEditor.step("redo"),
   tool: toolKey,
   finish: tools.finish,
   insertPoint: insertPointAtCursor,
@@ -856,8 +843,10 @@ const keys: StudioKeyActions = {
 /** Workspace Undo first abandons the open drawing or drag; committed edits stay with workspace history. */
 function studioUndoStep(direction: "undo" | "redo"): boolean {
   if (direction === "undo" && tools.backspace()) return true;
-  if (tools.cancel()) return true;
-  return drag.abort();
+  if (tools.cancel() || drag.abort()) return true;
+  // What the undone edit said is no longer so.
+  editing.say(null);
+  return false;
 }
 emit("undo-step", studioUndoStep);
 watch(
@@ -939,7 +928,7 @@ function onKeyup(event: KeyboardEvent): void {
     </div>
 
     <!-- A wide editor has one bar: these join the frame's row, after Add and Generate. -->
-    <Teleport :disabled="!merged" defer :to="workspaceEditor?.contextTarget.value">
+    <Teleport :disabled="!merged" defer :to="workspaceEditor.contextTarget.value">
       <div
         ref="optionsBar"
         class="studio__options"
@@ -977,9 +966,9 @@ function onKeyup(event: KeyboardEvent): void {
         />
         <!-- In the frame, where new shapes draw and an open path ride the context row above. -->
         <Teleport
-          :disabled="!active || !workspaceEditor?.contextTarget.value"
+          :disabled="!active || !workspaceEditor.contextTarget.value"
           defer
-          :to="workspaceEditor?.contextTarget.value"
+          :to="workspaceEditor.contextTarget.value"
         >
           <StudioDrawingAt :at="position" @end="seek(total)" />
           <StudioPathBar
@@ -1286,7 +1275,7 @@ function onKeyup(event: KeyboardEvent): void {
       </PixelInspector>
     </aside>
 
-    <Teleport :disabled="!active || !inWorkspace" defer to="#workspace-status-left">
+    <Teleport :disabled="!active" defer to="#workspace-status-left">
       <footer
         class="studio__status"
         aria-label="Status bar"

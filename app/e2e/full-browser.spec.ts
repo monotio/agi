@@ -155,6 +155,12 @@ test("a finished new game that a full browser refuses says so and can be downloa
   await problem.getByRole("button", { name: "Download game", exact: true }).click();
   const game = await readGameZip(new Uint8Array(await readFile(await (await saved).path())));
   expect(Object.keys(game.files)).toContain("LOGDIR");
+  // Nothing was removed: the answer names only what this ZIP leaves out.
+  expect(game.progress?.autosave).toBeTruthy();
+  expect(game.map).toBeUndefined();
+  await expect(page.getByTestId("export-refusal")).toHaveText(
+    "Downloaded the game. The ZIP has a recovery file for recent play history. Reopening the game will not restore that history. This ZIP leaves out the map of visited rooms and its notes.",
+  );
   await expect(problem).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("new-game-downloaded.png") });
 
@@ -162,7 +168,24 @@ test("a finished new game that a full browser refuses says so and can be downloa
   await problem.getByRole("button", { name: "Exit", exact: true }).click();
   const leaving = page.getByTestId("eject-refusal");
   await expect(leaving).toContainText("Browser storage could not save latest progress.");
+  // The question is the one message: it says what is at stake and holds each way out.
+  await expect(leaving).toContainText("Download this new game to keep it.");
+  await expect(leaving).toContainText("Discard and exit removes the game.");
+  await expect(leaving).not.toContainText("previously saved progress");
+  // Retry can never save a game that has no place in this browser, so it is not offered.
+  await expect(leaving.getByRole("button")).toHaveText([
+    "Download game",
+    "Discard and exit",
+    "Cancel",
+  ]);
+  await expect(leaving.locator(".ui-btn--primary")).toHaveText("Download game");
+  await expect(problem).toBeHidden();
+  await expect(page.getByText("Create needs a saved game.")).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath("new-game-exit-asks.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(leaving.getByRole("button", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("new-game-exit-asks-phone.png") });
+  await page.setViewportSize({ width: 1280, height: 720 });
   await leaving.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(leaving).toBeHidden();
   await expect(problem).toBeVisible();

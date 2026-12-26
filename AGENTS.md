@@ -158,6 +158,9 @@ identifiers, comments, tests, docs and copy, based on actual AGI usage and neutr
 holds rename history; omit "formerly" notes. Keep stored and wire formats and deep links compatible;
 `FORMAT_LITERALS` lists preserved stored spellings.
 
+Tell errors apart by class, never by message text; only text from an AI service is matched as text.
+A failed read is not an empty result: never turn it into nothing before a delete or a write.
+
 Pointer drags, moves, resizes and wheel gestures stay smooth. A handler records the latest pointer
 state and applies it at most once per animation frame. Expensive work waits until the gesture ends
 or runs throttled: image preparation, hashing, thumbnails, worker messages, live game previews and
@@ -191,6 +194,8 @@ The audience includes children building their first game, so copy is plain and c
 - A test protects a product decision, not the current code. Name the player-visible rule in the
   test or cite it in `docs/`, and assert what the player sees; internal state agreeing with itself
   proves only the implementation.
+- Tests use the path the app uses. Code that only tests call is deleted, or moves to `test/` or
+  `evals/`.
 - When changing the behavior an existing test promises, get the owner's decision before changing
   the expectation. Reuse an explicit decision already given. Otherwise ask directly in the working
   conversation, explain the old and proposed behavior, and recommend a choice with its trade-off.
@@ -212,11 +217,11 @@ The audience includes children building their first game, so copy is plain and c
 - Budgets are a heads-up: a bundle over budget warns and fails only 10% beyond it. Raise a budget
   when its warning recurs, not by the size of one change.
 - In-app agent authority lives in code: tools are deny-by-default, the assembler and container
-  validate last, and destructive or uncertain changes go to manual review. Protect the creator with
-  transactional validation and review rather than heuristic subsystems trying to infer creative
-  intent from tool-call history. Validate model and prompt changes against the stored bad cases
-  within the authorized spend, and report paid-run limits. Limits on agents (rounds, reads, tokens)
-  follow evidence about the task.
+  validate last, and what Undo cannot take back, or is uncertain, waits for Apply. Protect the
+  creator with transactional validation, Undo and review rather than heuristic subsystems trying to
+  infer creative intent from tool-call history. Validate model and prompt changes against the stored
+  bad cases within the authorized spend, and report paid-run limits. Limits on agents (rounds,
+  reads, tokens) follow evidence about the task.
 
 ## Game fixtures and provenance
 

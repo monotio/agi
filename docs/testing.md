@@ -227,8 +227,8 @@ The worker's `boot` message carries an optional `profile` override, and its
 `booted` reply reports the profile with its detection kind; an override the
 resources cannot run under surfaces as the usual boot error. The app persists
 the override in the library entry (storage keys for saves and autosaves are
-unchanged), asks for it at import when the kind is `"default"`, and offers it
-from **Details… → Change…** in the menu on the game's card, rebooting a running game on change.
+unchanged) and offers it from **Details… → Change…** in the menu on the game's card, rebooting a
+running game on change.
 Browser tests read the active profile and kind from the text hook's `profile`
 and `profileKind` fields.
 
@@ -876,11 +876,9 @@ reference data stays in the selected output directory.
 
 ### Planning a walk
 
-[`src/agent/navigation.ts`](../src/agent/navigation.ts) provides `planWalk`,
-`walkPlanned`, `describePosition` and `renderNavigationSnapshot`. It accepts a
-runner exposing an engine, a room/position state reader and a `walkTo` input
-driver, such as [Speedrun](../test/speedrun/runner.ts). Read-only planning and
-rendering need only the engine and state reader.
+[`src/agent/navigation.ts`](../src/agent/navigation.ts) provides `planWalk`
+and `renderNavigationSnapshot`. Both need only an engine and a room/position
+state reader, such as [Speedrun](../test/speedrun/runner.ts).
 
 `planWalk(run, { x0, y0, x1, y1 })` uses deterministic A\* over legal player
 baseline anchors:
@@ -945,7 +943,7 @@ are not interchangeable with playtest cycles. `expect.reachable` also executes
 normal inputs through the shared controller.
 
 `Speedrun.traverse` uses
-[`NavigationTraversal`](../src/agent/navigationTraversal.ts) for a declared
+[`NavigationTraversal`](../test/navigationTraversal.ts) for a declared
 approach, activation input, observed state change, passage and verified landing.
 An approach can finish on an explicit state predicate when a script takes over
 before the coordinate target. Each phase declares its geometry and trigger
@@ -996,8 +994,8 @@ deleting rooms with their tests. Test writes use project history, Undo and
 autosave, send nothing to the running game's worker, and leave game admission
 and pending updates unchanged. Saving checks document structure; running checks
 game references and reports missing resources by name. A recorded setup's object
-locations do not make its test use those rooms. The room and optional test
-deletions share one Undo.
+locations do not make its test use those rooms. A room and the tests that use
+it share one Undo.
 
 Recorded game tests store a host snapshot and a bounded operation tape in
 `TESTS.JSON`: clocks, consumed input, random draws and prompt replies replay

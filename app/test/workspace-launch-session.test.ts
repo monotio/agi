@@ -49,7 +49,13 @@ async function openOwner(t: TestContext, name: string, onAdmit?: () => Promise<v
 
 function mountWorkspace(t: TestContext, first: ProjectSession) {
   let owner = first;
-  const state = reactive({ phase: "running", patchTick: 0, status: "ready", otherTab: false });
+  const state = reactive({
+    phase: "running",
+    patchTick: 0,
+    status: "ready",
+    otherTab: false,
+    recording: { active: false },
+  });
   const launched: Parameters<NonNullable<WorkspaceSessionHooks["runSelectedLaunch"]>>[0][] = [];
   const updateHooks: WorkspaceSessionHooks = {
     async runSelectedLaunch(entry) {
@@ -107,6 +113,8 @@ function mountWorkspace(t: TestContext, first: ProjectSession) {
         launches,
         launched,
         state,
+        engine,
+        updateHooks,
         switchOwner(next: ProjectSession) {
           owner = next;
           state.patchTick++;
@@ -195,6 +203,41 @@ test("Flag and name edits stay visible during staging and the clicked Launch use
   await run;
   assert.deepEqual(launched, [{ room: 1, beginning: false, fromMyGame: false, state: expected }]);
   assert.equal(editor.selectedLaunch.value, alternative.id);
+});
+
+test("only a room without LOGIC offers a start from the beginning beside its error", async (t) => {
+  const owner = await openOwner(t, "launch-without-logic");
+  const { editor, engine, launches, project, updateHooks } = mountWorkspace(t, owner);
+  updateHooks.runSelectedLaunch = launches.runSelectedLaunch;
+  await launches.selectRoomLaunch(1, initial.id);
+  const refuse = async (reason: string, unbuiltRoom?: number) => {
+    engine.launchRoom = async () => ({
+      type: "playedHere",
+      id: 1,
+      ok: false,
+      room: 1,
+      x: 0,
+      y: 0,
+      reason,
+      ...(unbuiltRoom === undefined ? {} : { unbuiltRoom }),
+    });
+    await editor.update.value!();
+    assert.equal(editor.error.value, reason);
+    return project.missingRoomNotice.value;
+  };
+  assert.equal(await refuse("Room 1 needs a LOGIC to enter.", 1), true);
+  assert.equal(await refuse("Take back to play this game."), false);
+
+  t.mock.method(owner, "update", async () => ({
+    status: "refused",
+    reason: "The current room needs a LOGIC to re-enter.",
+    unbuiltRoom: 1,
+    diagnostics: [],
+  }));
+  await owner.stage([{ key: "logic:1", content: "// Changed\nreturn;" }]);
+  await editor.update.value!();
+  assert.equal(editor.error.value, "The current room needs a LOGIC to re-enter.");
+  assert.equal(project.missingRoomNotice.value, true);
 });
 
 test("a rejected Launch edit reports its error and cancels the waiting run", async (t) => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { WORKSPACE_AGENT_TOOLS } from "../src/agent/workspaceAgentTools.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
@@ -13,6 +13,10 @@ import { parseView } from "../../src/view/view.ts";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import type { LlmTurnResult } from "../src/agent/llmClient.ts";
 import { testProjectId } from "./identity.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 const rgba = Uint8Array.of(255, 0, 0, 255, 0, 0, 0, 0, 0, 255, 0, 255);
 const image = {

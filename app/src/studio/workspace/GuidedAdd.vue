@@ -50,6 +50,8 @@ const props = defineProps<{
   busy: boolean;
   initialCommand?: string;
   snapshot: ProjectSnapshot;
+  /** A part as its editor shows it: an untouched LOGIC of an imported game reads as text too. */
+  text: (key: string) => string | undefined;
   profileId: ProfileId;
   groups: readonly WorkspacePartGroup[];
   thumbnails: Readonly<Record<string, string>>;
@@ -215,6 +217,7 @@ function drawRoom(
   canvas.getContext("2d")!.putImageData(image, 0, 0);
   return canvas.toDataURL("image/png");
 }
+const roomPicture = computed(() => roomSurface(props.room));
 const roomImages = computed(() => {
   const images = { ...props.thumbnails };
   const rows = props.groups.find((group) => group.label === "ROOMS")?.entries ?? [];
@@ -311,7 +314,7 @@ function open(next: WorkspaceAction["kind"]): void {
     Number(
       props.groups.find((group) => group.label === "VIEWS")?.entries[0]?.key.split(":")[1] ?? 0,
     );
-  if (next === "place-ego" && documentText(`logic:${props.room}`) !== undefined) {
+  if (next === "place-ego" && props.text(`logic:${props.room}`) !== undefined) {
     const spot =
       (existing === null ? undefined : egoPosition(props.room)) ?? freeSpot(props.room, view.value);
     x.value = spot.x;
@@ -348,8 +351,7 @@ function place(target: "ego" | "box" | "arrival" | "item"): void {
   editor.phonePlaytest.value = true;
   editor.partsOpen.value = false;
   placing.value = true;
-  const spot =
-    target === "arrival" ? arrivalSpot.value : target === "item" ? lies.value : undefined;
+  const spot = target === "arrival" ? standsAt.value : target === "item" ? lies.value : undefined;
   function close(): void {
     placing.value = false;
     editor.focus.value = wasFocused;
@@ -373,8 +375,10 @@ function place(target: "ego" | "box" | "arrival" | "item"): void {
             ? "Drag the thing to its place"
             : "Drag the hero to the start",
     done(value: GuidedPlacement) {
-      if (target === "arrival") arrival.value = { x: value.x, y: value.y };
-      else if (target === "item") itemSpot.value = { x: value.x, y: value.y };
+      if (target === "arrival") {
+        arrival.value = { x: value.x, y: value.y };
+        arrival.value = standsAt.value;
+      } else if (target === "item") itemSpot.value = { x: value.x, y: value.y };
       else if (target === "ego") {
         x.value = value.x;
         y.value = value.y;
@@ -411,14 +415,9 @@ async function pickNewRoom(): Promise<void> {
     addingRoom.value = false;
   }
 }
-/** A text document as the open drafts have it. */
-function documentText(key: string): string | undefined {
-  const content = props.snapshot.read(key)?.content;
-  return typeof content === "string" ? content : undefined;
-}
 const existingEgoView = computed(() => {
-  const source = documentText(`logic:${props.room}`);
-  return source === undefined ? null : roomEgoView(source, documentText("bindings"));
+  const source = props.text(`logic:${props.room}`);
+  return source === undefined ? null : roomEgoView(source, props.text("bindings"));
 });
 function celOf(viewNumber: number | undefined): ViewDocumentCel | undefined {
   try {
@@ -450,8 +449,8 @@ const egoSubmitLabel = computed(() => (hasHero.value ? "Update hero" : "Place he
 function egoPosition(room: number): { x: number; y: number } | undefined {
   try {
     const { program } = parseRoomSource(
-      documentText(`logic:${room}`)!,
-      readBindingsDocument(documentText("bindings") ?? "{}"),
+      props.text(`logic:${room}`)!,
+      readBindingsDocument(props.text("bindings") ?? "{}"),
     );
     const entries = initBlocks(program);
     if (entries.length !== 1) return undefined;
@@ -524,7 +523,7 @@ function freeSpot(
 ): { x: number; y: number } {
   const fallback = { x: 80, y: 140 };
   const foot = viewFootprint(viewNumber) ?? { width: 8, height: 24 };
-  const source = documentText(`logic:${room}`);
+  const source = props.text(`logic:${room}`);
   if (source === undefined) return fallback;
   const horizon = roomHorizon(source);
   const minY = Math.max(horizon + 1, foot.height - 1);
@@ -568,7 +567,7 @@ watch(
 /** The LOGIC of the room behind the door, once a room of this game is chosen. */
 const behindDoor = computed(() =>
   kind.value === "door" && rooms.value.some((row) => row.room === destination.value)
-    ? documentText(`logic:${destination.value}`)
+    ? props.text(`logic:${destination.value}`)
     : undefined,
 );
 /** The room behind the door has nobody in it: the door brings the hero. */
@@ -576,7 +575,7 @@ const newEgo = computed(
   () =>
     behindDoor.value !== undefined &&
     viewChoices.value.length > 0 &&
-    roomWithoutEgo(behindDoor.value, documentText("bindings"), PROFILES[props.profileId]),
+    roomWithoutEgo(behindDoor.value, props.text("bindings"), PROFILES[props.profileId]),
 );
 /** Where the hero stands behind the door: the spot dragged, the room's own start or a free one. */
 const arrivalSpot = computed(() =>
@@ -589,13 +588,15 @@ const arrivalSpot = computed(() =>
 const arrivalSent = computed(() =>
   newEgo.value ? { ...arrivalSpot.value!, view: view.value } : arrival.value,
 );
+/** The hero dragged onto a door of that room comes in beside it. */
+const standsAt = computed(
+  () => (prepared.value?.ok ? prepared.value.arrival : undefined) ?? arrivalSpot.value,
+);
 function roomImage(room: number, spot?: { x: number; y: number }, cel?: ViewDocumentCel): string {
   return drawRoom(roomSurface(room), spot && { ...spot, cel });
 }
 const arrivalImage = computed(() =>
-  behindDoor.value === undefined
-    ? ""
-    : roomImage(destination.value!, arrivalSpot.value, egoCel.value),
+  behindDoor.value === undefined ? "" : roomImage(destination.value!, standsAt.value, egoCel.value),
 );
 const itemImage = computed(() => roomImage(props.room, lies.value, itemCel.value));
 const doorReady = computed(
@@ -677,6 +678,7 @@ function add(): void {
         :words
         :profile="PROFILES[profileId]"
         :reply="kind === 'response'"
+        :visual="roomPicture?.visual"
         :disabled="busy"
       />
       <template v-if="kind === 'place-ego'">
@@ -912,6 +914,9 @@ function add(): void {
       </template>
       <div class="guided-submit">
         <p v-if="problem" role="status">{{ problem }}</p>
+        <p v-else-if="kind === 'response' && prepared?.ok && prepared.note" role="status">
+          {{ prepared.note }}
+        </p>
         <p v-if="kind === 'door' && destination === room" role="status">
           Choose another room for this door.
         </p>

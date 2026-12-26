@@ -435,3 +435,102 @@ test("a language client shows dividing by zero as a warning", () => {
     [[2, "Line 1: Dividing by zero gives 0 here. Original interpreters may do something else."]],
   );
 });
+
+test("a plain number where a command reads a variable gets a hint, and stays legal", () => {
+  const warnings = (source: string) =>
+    editor(source).diagnostics.map(({ severity, message, start, end }) => [
+      severity,
+      message,
+      source.slice(start, end),
+    ]);
+  const source = "animate.obj(o3);\ncycle.time(o3, 5);";
+  assert.deepEqual(warnings(source), [
+    ["warning", "Line 2: cycle.time reads a variable here. 5 means v5.", "5"],
+  ]);
+  const [fix] = editor(source).quickFixes();
+  assert.equal(fix!.title, "Change to v5");
+  const fixed = apply(source, fix!.edits[0]!);
+  assert.equal(fixed, "animate.obj(o3);\ncycle.time(o3, v5);");
+  assert.deepEqual(
+    assembleLogic(fixed, { dictionary }).payload,
+    assembleLogic(source, { dictionary }).payload,
+  );
+  assert.deepEqual(warnings("if (greatern(5, 3)) { load.pic(v30); }"), [
+    ["warning", "Line 1: greatern reads a variable here. 5 means v5.", "5"],
+  ]);
+  // A number that is a value, a place for a result, or a name of the creator's own.
+  for (const plain of [
+    "cycle.time(o3, v5);",
+    "assignn(v30, 5);",
+    "assignn(30, 5);",
+    "random(1, 6, 30);",
+    "v30 = 5;",
+    "if (v30 == 5) { set(f30); }",
+    "#define pace 5\ncycle.time(o3, pace);",
+  ])
+    assert.deepEqual(warnings(plain), [], plain);
+});
+
+test("said with a word that the game skips before another word warns that it is never true", () => {
+  const known = new Map([...words, ["at", 0], ["the", 0]] as const);
+  const snapshot = (source: string) =>
+    createProjectLogicLanguageSnapshot({ source, profile, dictionary: known, bindings: {} });
+  const heard = (source: string, sentence: string) => {
+    const container = createContainer();
+    container.putResource("logic", 0, assembleLogic(source, { dictionary: known }).payload);
+    // The first pass runs accept.input; the sentence is typed after it.
+    const lines = [null, sentence];
+    const host = {
+      print() {},
+      displayAt() {},
+      statusLine() {},
+      takeKeys: () => [],
+      takeInputLine: () => lines.shift() ?? null,
+    };
+    const engine = new Engine(container, host, known);
+    engine.tick();
+    engine.tick();
+    return engine.flags[30] !== 0;
+  };
+  const program = (said: string) => `accept.input();\nif (${said}) { set(f30); }`;
+  const sentences = ["look at door", "look door", "look xyzzy door", "look the door", "look xyzzy"];
+  for (const [said, word, fixed] of [
+    ['said("look", "at", "door")', "at", 'said("look", "door")'],
+    ['said("the", "look")', "the", 'said("look")'],
+    ['said("look", "at", "*")', "at", 'said("look", "*")'],
+  ] as const) {
+    const source = program(said);
+    const { diagnostics } = snapshot(source);
+    assert.deepEqual(
+      diagnostics.map(({ severity, message, start, end }) => [
+        severity,
+        message,
+        source.slice(start, end),
+      ]),
+      [
+        [
+          "warning",
+          `Line 2: The game skips "${word}", so this said is never true. Remove "${word}".`,
+          `"${word}"`,
+        ],
+      ],
+    );
+    const [fix] = snapshot(source).quickFixes();
+    assert.equal(fix!.title, `Remove "${word}"`);
+    assert.equal(apply(source, fix!.edits[0]!), program(fixed));
+    for (const sentence of sentences) assert.equal(heard(source, sentence), false, sentence);
+  }
+  assert.equal(heard(program('said("look", "door")'), "look at the door"), true);
+  // An unknown word stands where the skipped word is, so these lines can be true.
+  assert.equal(heard(program('said("look", "at")'), "look xyzzy"), true);
+  // Beside another sentence the line still answers.
+  const either = 'said("look", "at", "door") || said("look", "door")';
+  assert.equal(heard(program(either), "look at door"), true);
+  for (const said of [
+    'said("look", "at")',
+    'said("look", "at", "...")',
+    'said("look", "door")',
+    either,
+  ])
+    assert.deepEqual(snapshot(program(said)).diagnostics, [], said);
+});

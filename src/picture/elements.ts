@@ -1,14 +1,13 @@
 /**
  * Picture elements: groups of source lines that draw one thing, from one
- * traced render. Behind `annotatePictureSource` (agent orientation) and the
- * PICTURE editor's native items (`src/studio/nativeItems.ts`).
+ * traced render, for the PICTURE editor's native items
+ * (`src/studio/nativeItems.ts`).
  */
 
 import { createPictureSurface, SCREEN_HEIGHT, SCREEN_WIDTH } from "../types.ts";
 import { renderPicture } from "./renderer.ts";
 import {
   compilePictureSource,
-  disassemblePicture,
   type CompilePictureResult,
   type PictureSourceOptions,
 } from "./source.ts";
@@ -301,71 +300,4 @@ export function groupPictureElements(source: string, opts?: GroupPictureOptions)
     elementOf[k] = ids.get(root)!;
   }
   return { lines, compiled, elementOf, count: ids.size, pixels, boxes, planes };
-}
-
-/**
- * Disassemble a picture and annotate it with its drawing elements
- * (`groupPictureElements`). Output is the plain disassembly plus comments:
- * a header `# element N: lines a-b, c-d  bbox x0-x1 y0-y1  colours 6,2` per
- * element (line numbers of the annotated text, usable with `copy`) and a
- * `# --- element N` marker before each range. Compiling the annotated text
- * yields the identical byte stream.
- */
-export function annotatePictureSource(bytes: Uint8Array, opts?: PictureSourceOptions): string {
-  const profile = opts?.profile ?? DEFAULT_V2_PROFILE;
-  const source = disassemblePicture(bytes, { profile });
-  const { lines, elementOf, count, pixels, boxes } = groupPictureElements(source, { profile });
-  const srcLines = lines.slice();
-  if (srcLines[srcLines.length - 1] === "") srcLines.pop();
-  const n = srcLines.length;
-  const W = SCREEN_WIDTH;
-  const H = SCREEN_HEIGHT;
-
-  // Runs of consecutive lines per element -> output line numbers (headers + markers included).
-  const runs: { id: number; from: number; to: number }[] = [];
-  for (let k = 0; k < n; k++) {
-    const id = elementOf[k]!;
-    const last = runs[runs.length - 1];
-    if (last && last.id === id && last.to === k - 1) last.to = k;
-    else runs.push({ id, from: k, to: k });
-  }
-  const body: string[] = [];
-  const ranges = new Map<number, string[]>();
-  const info = new Map<number, PictureBox & { colours: Set<number> }>();
-  let colour = -1; // runs cover every line in order
-  for (const run of runs) {
-    if (run.id > 0) body.push(`# --- element ${run.id}`);
-    const start = count + body.length + 1;
-    for (let k = run.from; k <= run.to; k++) {
-      const vis = /^vis (\d+)/i.exec(srcLines[k]!);
-      if (vis) colour = Number(vis[1]) & 0x0f;
-      body.push(srcLines[k]!);
-      if (run.id === 0) continue;
-      const rec = info.get(run.id) ?? { x0: W, y0: H, x1: -1, y1: -1, colours: new Set<number>() };
-      const b = boxes[k];
-      if (b) {
-        rec.x0 = Math.min(rec.x0, b.x0);
-        rec.y0 = Math.min(rec.y0, b.y0);
-        rec.x1 = Math.max(rec.x1, b.x1);
-        rec.y1 = Math.max(rec.y1, b.y1);
-      }
-      if (pixels[k]!.length > 0 && colour >= 0) rec.colours.add(colour);
-      info.set(run.id, rec);
-    }
-    if (run.id > 0) {
-      const end = count + body.length;
-      const list = ranges.get(run.id) ?? [];
-      list.push(`${start}-${end}`);
-      ranges.set(run.id, list);
-    }
-  }
-  const header: string[] = [];
-  for (let id = 1; id <= count; id++) {
-    const rec = info.get(id)!;
-    const colours = [...rec.colours].sort((a, b) => a - b).join(",");
-    header.push(
-      `# element ${id}: lines ${ranges.get(id)!.join(", ")}  bbox x${rec.x0}-${rec.x1} y${rec.y0}-${rec.y1}  colours ${colours}`,
-    );
-  }
-  return [...header, ...body].join("\n") + "\n";
 }

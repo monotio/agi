@@ -455,8 +455,6 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await start(page);
-    if (viewport.width < 600)
-      await page.getByRole("button", { name: "Parts", exact: true }).click();
     await page.getByTestId("part-room:1:picture:1").click();
     await page.getByRole("button", { name: "Generate", exact: true }).click();
     await expect(page.getByTestId("generate-prompt")).toBeVisible();
@@ -486,8 +484,6 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await start(page);
-    if (viewport.width < 600)
-      await page.getByRole("button", { name: "Parts", exact: true }).click();
     await page.getByTestId("part-view:0").click();
     await page.getByRole("button", { name: "Make cels from an image", exact: true }).click();
     await upload(page);
@@ -553,13 +549,10 @@ test("rewind preserves saved PNG attachments and trace settings", async ({ page 
   await expect(timeline).toBeVisible();
   await expect(timeline).toHaveAttribute("aria-valuenow", "100");
   const box = (await timeline.boundingBox())!;
-  // Resume from here stays off from the tape's start until a few cycles after the room re-enters,
-  // and a fixed fraction of the tape lands there when many cycles ran before the update. Rewind
-  // halfway from the re-entry mark to the paused end, where the room is playing.
-  const reentry = page.locator('.history-marker[title*="re-entered after a remix"]').last();
-  const from = Number.parseFloat(
-    await reentry.evaluate((mark) => (mark as HTMLElement).style.left),
-  );
+  // Resume from here stays off until a few cycles after the room starts. Rewind halfway from the
+  // tape's last mark to the paused end, where the room is playing.
+  const mark = page.locator(".history-marker").last();
+  const from = Number.parseFloat(await mark.evaluate((mark) => (mark as HTMLElement).style.left));
   await timeline.click({ position: { x: (box.width * (from + 100)) / 200, y: box.height / 2 } });
   await expect(page.getByTestId("btn-history-resume")).toBeEnabled();
   await page.getByTestId("btn-history-resume").click();

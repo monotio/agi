@@ -235,6 +235,35 @@ test("Back refuses a removed cached resource before changing the live moment", (
   assert.deepEqual(ctx.run.engine!.captureReplayState(), replay);
 });
 
+test("Back starts the room again when an item is gone, and other rooms still open", () => {
+  const container = game();
+  const items = [
+    { name: "key", startingRoom: 255 },
+    { name: "coin", startingRoom: 1 },
+  ];
+  container.putFile("OBJECT", buildObjectFile(items));
+  const { ctx, control } = workerHarness(container);
+  ctx.fns.tickEngine();
+  ctx.fns.onPlayHere({ type: "playHere", id: 81, room: 2, x: 0, y: 0, visit: "start" });
+  ctx.run.engine!.ackPrint();
+  const current = openContainer(ctx.run.engine!.containerFiles);
+  current.putFile("OBJECT", buildObjectFile(items.slice(0, 1)));
+  installProjectRestart(ctx, new Engine(current, ctx.host, new Map()));
+  ctx.fns.tickEngine();
+  for (const [id, visit, room] of [
+    [82, "back", 1],
+    [83, "start", 2],
+    [84, "back", 1],
+  ] as const) {
+    ctx.fns.onPlayHere({ type: "playHere", id, room, x: 0, y: 0, visit });
+    const reply = control.findLast((m) => m.type === "playedHere");
+    assert.ok(reply?.type === "playedHere" && reply.ok, JSON.stringify(reply));
+    ctx.fns.tickEngine();
+    assert.equal(ctx.run.engine!.vars[0], room);
+    assert.deepEqual(ctx.run.engine!.containerFiles, current.files);
+  }
+});
+
 test("a room that redirects a Create visit reports the failed entry and keeps Back", () => {
   const { send, tick, control } = harness();
   tick(6);

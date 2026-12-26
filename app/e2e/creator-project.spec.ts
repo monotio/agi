@@ -5,7 +5,7 @@ import { DEV_KEYS_PATH } from "../devKeys.config.ts";
 import { readZipEntries } from "../src/archive/gameZip.ts";
 import { DEADLINES } from "./deadlines.ts";
 import { playFromCreate, savedGameCard, textHook, waitForGameInput } from "./engineProbe.ts";
-import { expect, keepDetectedProfile, reviewShot, test } from "./test.ts";
+import { expect, reviewShot, test } from "./test.ts";
 import { findWorkspaceLogic, openWorkspaceLogic, workspaceDocument } from "./workspaceShared.ts";
 
 const TITLE = "Bluebird meadow";
@@ -155,7 +155,6 @@ for (const touch of [false, true]) {
         try {
           await guardNetwork(freshContext);
           const fresh = await freshContext.newPage();
-          await keepDetectedProfile(fresh);
           await openDownload(fresh, path, touch);
           await verify(fresh);
         } finally {

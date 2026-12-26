@@ -51,7 +51,7 @@ export function useStudioEditing(options: {
   readonly selectItems?: (ids: readonly string[]) => void;
   /** Editing is blocked (view only, or a commit that needs a reload). */
   readonly frozen: () => boolean;
-  /** Edits wait (an AI request or its proposal is open); undo and redo still run. */
+  /** Edits wait (an AI request or its proposal is open); a recolour can still be undone. */
   readonly paused?: () => boolean;
   /** The step a lock refusal offers: Unlock for now, or Allow priority. */
   readonly offer?: (check: StudioCheck) => NoticeAction | undefined;
@@ -258,14 +258,15 @@ export function useStudioEditing(options: {
     return outcome.ok;
   }
 
-  const setColour = (plane: PicturePlane, value: number | null): boolean =>
+  /** Colour the selection, or of one item only the steps on `lines`. */
+  const setColour = (plane: PicturePlane, value: number | null, lines?: number[]): boolean =>
     several.value
       ? runAll(
           (target) => ({ type: "setItemColor", itemId: target.id, plane, value }),
           plane === "visual" ? "Colour" : "Priority",
         )
       : run(
-          (target) => ({ type: "setItemColor", itemId: target.id, plane, value }),
+          (target) => ({ type: "setItemColor", itemId: target.id, plane, value, lines }),
           plane === "visual" ? "Colour" : "Priority",
         );
 
@@ -353,9 +354,9 @@ export function useStudioEditing(options: {
       "Add point to",
     );
 
-  function history(which: "undo" | "redo"): boolean {
+  function undo(): boolean {
     if (options.frozen()) return false;
-    const done = which === "undo" ? draft.undo() : draft.redo();
+    const done = draft.undo();
     if (done) say(null);
     return done;
   }
@@ -388,8 +389,7 @@ export function useStudioEditing(options: {
     setMeta,
     setPoint,
     insertPoint,
-    undo: () => history("undo"),
-    redo: () => history("redo"),
+    undo,
   };
 }
 

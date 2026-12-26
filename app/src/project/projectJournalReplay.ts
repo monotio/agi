@@ -16,7 +16,6 @@ export type ProjectJournalOperation =
       };
       readonly reviewedRenumbering?: ReviewedRenumbering;
       readonly beforeRenumber?: readonly ProjectChange[];
-      readonly reviewedComputedRoomJumps?: readonly string[];
     }
   | { readonly kind: "tag"; readonly name: string }
   | { readonly kind: "renameTag"; readonly name: string; readonly next: string | null }

@@ -23,13 +23,11 @@ import type { prepareLocalProject } from "../project/localProject.ts";
 
 const {
   aiReady,
-  aiUnavailable,
   aiValid,
   initialChoice = undefined,
   suggestedTitle = undefined,
 } = defineProps<{
   aiReady: boolean;
-  aiUnavailable: boolean;
   aiValid: boolean;
   initialChoice?: NewGameChoice | undefined;
   suggestedTitle?: string | undefined;
@@ -237,10 +235,7 @@ defineExpose({ focus, select: choice.select });
         <span class="note" data-testid="create-ai-connect"
           >Needs an AI key. Connect one in Settings.</span
         >
-        <UiButton
-          :disabled="aiUnavailable"
-          data-testid="connect-create-ai"
-          @click="emit('connect', $event)"
+        <UiButton data-testid="connect-create-ai" @click="emit('connect', $event)"
           >Connect</UiButton
         >
       </template>

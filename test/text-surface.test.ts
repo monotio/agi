@@ -19,7 +19,6 @@ import {
   attr,
   cellChar,
   placePrintWindow,
-  placeWindow,
   printWindowLayout,
   windowLines,
   wrapLines,
@@ -124,13 +123,6 @@ test("wrapLines: greedy word wrap, explicit newlines, over-long words", () => {
   assert.deepEqual(wrapLines("one\ntwo three", 30), ["one", "two three"]);
   assert.deepEqual(wrapLines("abcdefghijkl end", 5), ["abcde", "fghij", "kl", "end"]);
   assert.deepEqual(wrapLines("", 30), [""]);
-});
-
-test("placeWindow: centred in the 21-row display area", () => {
-  // "hello" -> 5 + 2 frame = 7 cols, 1 + 2 = 3 rows. Overrides are verbatim
-  // and covered by the print.at placement test below.
-  assert.deepEqual(placeWindow(["hello"], 1), { top: 10, left: 16, rows: 3, cols: 7 });
-  assert.deepEqual(placeWindow(["hello"], 0), { top: 9, left: 16, rows: 3, cols: 7 });
 });
 
 test("display writes cells with the text attribute; clear.lines / clear.text.rect paint rectangles", () => {

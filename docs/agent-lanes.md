@@ -17,7 +17,7 @@ storage, save and sync, worker and engine internals, and complex architecture.
 | Model (how it runs)                                                                           | Use it for                                                       | Watch for                                                                                                                                                                                                          |
 | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | GPT-6.2 Sol (`sol-low`, `sol-medium`, `sol-high`, `sol-xhigh`, `sol-max`, Codex)              | Engine, worker, integration and well-specified fixes             | Pins `service_tier="default"` and `project_doc_max_bytes=65536`; read its diff, not its summary                                                                                                                    |
-| GPT-6.2 Astra (`astra-high`, `astra-xhigh`, `astra-max`, Codex)                               | Reviews (`--read-only`), design, state machines and hard fixes   | Same vendor as Sol: pair it with another vendor's reviewer on Sol-built deep changes when quota allows                                                                                                             |
+| GPT-6.3 Astra (`astra-high`, `astra-xhigh`, `astra-max`, Codex)                               | Reviews (`--read-only`), design, state machines and hard fixes   | Same vendor as Sol: pair it with another vendor's reviewer on Sol-built deep changes when quota allows                                                                                                             |
 | Gemini 4 Carbon (`carbon-low`, `carbon-medium`, `carbon-high`, agy)                           | Architecture, plans and cross-vendor reviews                     | Prints only when the run ends, so an empty log is not a hang                                                                                                                                                       |
 | Gemini 4 Neon (`neon-low`, `neon-medium`, `neon-high`, `neon-xhigh`, agy)                     | Primary builder across engine, worker, UI and tests              | Prints only when the run ends, so an empty log is not a hang                                                                                                                                                       |
 | Gemini 4 Hydrogen (`hydrogen-low`, `hydrogen-medium`, `hydrogen-high`, `hydrogen-xhigh`, agy) | Fast bounded edits, docs and mechanical passes                   | Does not review; prints only when the run ends                                                                                                                                                                     |
@@ -50,7 +50,8 @@ permutation matrix.
 A different vendor reviews where quota allows; otherwise a different model of the
 same vendor, and the review says which. Choose review effort for the risk and
 scope: deep design and whole-change reviews suit high effort; narrow checks need
-less.
+less. Models of different vendors miss different faults, so a whole change that
+Opus built goes to both Astra (`astra-xhigh`) and Neon (`neon-xhigh`).
 
 ## Prepare
 
@@ -219,9 +220,14 @@ npm run lane:reply -- --wait parser-fix "Address review finding 1 and rerun test
 # Stop a running lane's whole process tree:
 npm run lane:stop -- parser-fix
 npm run lane:status
+# How much of each provider's allowance is used, without a model call:
+npm run lane:quota
 ```
 
-Presets: `sol-*` and `astra-*` run `codex exec -m gpt-6.2-sol|gpt-6.2-astra` with
+Read `npm run lane:quota` before starting a lane, and about once an hour while lanes run. A Codex
+lane that starts on a used-up week spends paid credits, so ask the owner first.
+
+Presets: `sol-*` and `astra-*` run `codex exec -m gpt-6.2-sol|gpt-6.3-astra` with
 `service_tier="default"`, `project_doc_max_bytes=65536`, and `--json`; `--read-only` restricts
 Codex lanes to `--sandbox read-only` and writes the final reply to `reports/<name>.md`.
 `carbon-*`, `neon-*`, `hydrogen-*`, and `agy-*` run `agy -p --output-format json`; `opus-*` and

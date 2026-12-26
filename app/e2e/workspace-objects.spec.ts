@@ -4,6 +4,7 @@ import { workspaceSaved } from "./engineProbe.ts";
 import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
+import { openParts } from "./workspaceShared.ts";
 
 async function workingDocument(page: Page, key: string): Promise<string> {
   return page.evaluate((key) => {
@@ -117,7 +118,6 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await start(page);
     const parts = page.getByTestId("parts-list");
-    if (!(await parts.isVisible())) await page.getByTestId("workspace-parts").click();
     await parts.getByRole("button", { name: "Add an object", exact: true }).click();
     const room = page.getByTestId("workspace-table-editor").getByRole("combobox").first();
     await expect(room.locator("option:checked")).toHaveText("Nowhere");
@@ -129,7 +129,7 @@ for (const [width, height] of [
       });
     const updated = page.getByTestId("workspace-updated");
     await page.getByTestId("workspace-update").click();
-    await expect(updated).toContainText("restarted");
+    await expect(updated).toContainText("Updated · kept your place");
     expect(await lies()).toBe(0);
 
     // A phone shows the game after an update.
@@ -254,7 +254,7 @@ for (const [width, height] of [
     const table = page.getByTestId("workspace-table-editor");
     // OBJECTS opens for the first one, and is open already for the second.
     for (const [index, name] of ["lamp", "rope"].entries()) {
-      if (width === 390) await page.getByTestId("workspace-parts").click();
+      await openParts(page);
       await page.getByRole("button", { name: "Add an object", exact: true }).click();
       const field = table.getByRole("textbox").nth(index);
       await expect(field).toBeFocused();
@@ -280,4 +280,150 @@ test("typing names a new object @webkit-desktop", async ({ page }) => {
   await workspaceSaved(page);
   const objects = JSON.parse(await workingDocument(page, "inventory")) as { name: string }[];
   expect(objects.map((object) => object.name)).toEqual(["lamp", "rope"]);
+});
+
+test("names still being typed when the tab closes are kept @webkit-desktop", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-inventory");
+  const objectName = (tab: Page) =>
+    tab.getByTestId("workspace-table-editor").getByRole("textbox").first();
+  await page.getByRole("button", { name: "Add object", exact: true }).click();
+  await expect(objectName(page)).toBeFocused();
+  await page.keyboard.type("key");
+  const address = page.url();
+  await page.close({ runBeforeUnload: true });
+
+  const second = await context.newPage();
+  await second.setViewportSize({ width: 1280, height: 720 });
+  await second.goto(address);
+  await expect(objectName(second)).toHaveValue("key");
+  await reviewShot(second, "object-name-reopened");
+  await second.getByRole("button", { name: "Add a room", exact: true }).click();
+  await expect(second.getByTestId("room-rename-input")).toBeFocused();
+  await second.keyboard.type("Moonlit grove");
+  await second.close({ runBeforeUnload: true });
+
+  const third = await context.newPage();
+  await third.setViewportSize({ width: 1280, height: 720 });
+  await third.goto(address);
+  await expect(third.getByTestId("parts-list")).toContainText("Moonlit grove");
+});
+
+// WebKit can crash when a text field loses the cursor while the page closes.
+test("a page that goes away stores the typed name and leaves the cursor where it is @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  const name = page.getByTestId("room-rename-input");
+  await expect(name).toBeFocused();
+  await page.keyboard.type("Moonlit grove");
+  const moved = await page.evaluate(() => {
+    let left = false;
+    document.addEventListener("focusout", () => (left = true), { once: true });
+    window.dispatchEvent(new PageTransitionEvent("pagehide"));
+    return left;
+  });
+  expect(moved).toBe(false);
+  await expect(page.getByTestId("parts-list")).toContainText("Moonlit grove");
+});
+
+test("a page that the browser sets aside comes back with its name field open and its code editor ready @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  const setAside = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  const name = page.getByTestId("room-rename-input");
+  await expect(name).toBeFocused();
+  await page.keyboard.type("Moon");
+  await setAside();
+  await page.keyboard.type("lit grove");
+  await expect(name).toHaveValue("Moonlit grove");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("parts-list")).toContainText("Moonlit grove");
+
+  await open(page, "part-room:1:logic");
+  const code = page.getByTestId("workspace-logic-editor").filter({ visible: true });
+  await code.locator("textarea.inputarea").focus();
+  await setAside();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(page.getByRole("textbox", { name: "Find", exact: true })).toBeFocused();
+});
+
+test("a page that goes away stores a valid typed room number, skips an invalid one, and keeps the cursor @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-inventory");
+  const table = page.getByTestId("workspace-table-editor");
+  await table.getByRole("button", { name: "Add object", exact: true }).click();
+  await table.getByRole("combobox").first().selectOption("other");
+  const number = table.getByRole("spinbutton").first();
+  await number.click();
+  await page.keyboard.type("12");
+  await expect(number).toBeFocused();
+  const pageHide = () =>
+    page.evaluate(() => {
+      let left = false;
+      let changed = false;
+      const active = document.activeElement;
+      document.addEventListener("focusout", () => (left = true), { once: true });
+      active?.addEventListener("change", () => (changed = true), { once: true });
+      window.dispatchEvent(new PageTransitionEvent("pagehide"));
+      return { left, changed };
+    });
+  expect(await pageHide()).toEqual({ left: false, changed: true });
+  await expect(number).toBeFocused();
+  expect(JSON.parse(await workingDocument(page, "inventory"))[0].startingRoom).toBe(12);
+
+  // An out-of-range or cleared number is half-typed and must not overwrite the stored room.
+  for (const invalid of ["999", ""]) {
+    await number.fill(invalid);
+    await expect(number).toBeFocused();
+    expect(await pageHide()).toEqual({ left: false, changed: false });
+    await expect(number).toBeFocused();
+    expect(JSON.parse(await workingDocument(page, "inventory"))[0].startingRoom).toBe(12);
+  }
+
+  // A step only says how far the arrows go, as for the length of a note: 12 is no half-typed number.
+  await number.evaluate((field: HTMLInputElement) => (field.step = "5"));
+  await number.fill("12");
+  expect(await pageHide()).toEqual({ left: false, changed: true });
+});
+
+test("a page that goes to the back keeps the typed name and the cursor, as one Undo", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await open(page, "part-inventory");
+  const field = page.getByTestId("workspace-table-editor").getByRole("textbox");
+  await page.getByRole("button", { name: "Add object", exact: true }).click();
+  await expect(field).toBeFocused();
+  await page.keyboard.type("lamp");
+  const show = (visibility: string) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, visibility);
+  await show("hidden");
+  expect(await workingDocument(page, "inventory")).toContain('"lamp"');
+  await show("visible");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await workspaceSaved(page);
+  await page.getByTestId("workspace-undo").click();
+  await expect(field).toHaveValue("Object");
 });

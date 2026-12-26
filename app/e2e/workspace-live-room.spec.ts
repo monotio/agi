@@ -1,5 +1,6 @@
 import { test, expect } from "./test.ts";
 import {
+  agentAsksFirst,
   configureAi,
   isolateStorage,
   openCreateAdventure,
@@ -17,6 +18,7 @@ test("Update and agent approval work after walking into a live-built room", asyn
   browserName,
 }) => {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await openCreateAdventure(page);
@@ -122,7 +124,7 @@ test("Update and agent approval work after walking into a live-built room", asyn
   await page.keyboard.insertText(`${source}\n// Edited after the live room arrived.\n`);
   const action = page.getByTestId("workspace-update");
   await expect(action).toBeVisible();
-  await expect(action).toHaveAccessibleName("Update and restart The Clearing");
+  await expect(action).toHaveAccessibleName("Update");
   await action.click();
   await expect(page.getByTestId("workspace-updated")).toBeVisible();
   await expect(action).toHaveAccessibleName("Restart The Clearing");

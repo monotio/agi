@@ -183,7 +183,7 @@ const STAMPING = (version: number, cel: number) =>
 const frame = (color: number) => ({ width: 2, height: 2, pixels: [color, color, color, color] });
 const STAMP_PIXEL = 100 * 160 + 40;
 
-test("returning to Play offers Restart when changed art cannot be redrawn", async (t) => {
+test("Play shows changed art where the player left the game, though its room draws it only once", async (t) => {
   const room =
     "if(isset(f5)){increment(v83);}if(v80 == 0){load.pic(v0);draw.pic(v0);load.view(0);add.to.pic(0,0,0,40,100,4,0);show.pic();v80 = 1;}return;";
   const art = (color: number) => ({
@@ -193,7 +193,7 @@ test("returning to Play offers Restart when changed art cannot be redrawn", asyn
   });
   const other = "if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();}return;";
   const first = candidate(room, other, LOGIC_0, art(1));
-  const { ctx, control, presentations, update } = await created(t, false, false, first);
+  const { ctx, presentations, update, play } = await created(t, false, false, first);
   const next = candidate(room, other, LOGIC_0, art(2));
   const recorded = ctx.run.engine!;
   const direct = recorded.commitRoomReentry(
@@ -204,23 +204,12 @@ test("returning to Play offers Restart when changed art cannot be redrawn", asyn
   createPlayHere(ctx).onPlayHere({ type: "playHere", id: 2, room: 2, x: 0, y: 0, launch: {} });
   assert.equal(ctx.run.engine!.vars[0], 2);
   update(next, 3);
-  const temporary = ctx.run;
-  const autosaves = presentations.filter((message) => message.type === "autosave").length;
-  onWorkerMessage(ctx, { type: "projectPlay", id: 4 });
-  const reply = control.findLast((message) => message.type === "projectPlayed");
-  assert.ok(reply?.type === "projectPlayed" && !reply.ok, JSON.stringify(reply));
-  assert.match(reply.reason!, /does not redraw.*Choose Restart/);
-  assert.equal(ctx.run, temporary, "the refusal leaves the Create visit intact");
-  assert.equal(ctx.run.progress.mode, "create");
-  assert.equal(ctx.run.engine!.vars[0], 2);
-  assert.equal(
-    presentations.filter((message) => message.type === "autosave").length,
-    autosaves,
-    "the refused Play does not save a stale room",
-  );
-  onWorkerMessage(ctx, { type: "projectPlay", id: 5, restart: true });
-  assert.ok(control.findLast((message) => message.type === "projectPlayed")?.ok);
-  ctx.run.engine!.tick();
+  const { restartedRoom } = play();
+  assert.equal(restartedRoom, undefined);
+  assert.deepEqual([ctx.run.engine!.vars[0], ctx.run.engine!.vars[83]], [1, 1]);
+  assert.equal(ctx.fns.autosave(true), true);
+  const saved = presentations.findLast((message) => message.type === "autosave");
+  assert.ok(saved?.type === "autosave" && saved.revision === next.revision);
   assert.equal(ctx.run.progress.mode, "play");
   assert.equal(ctx.run.engine!.getPresentation().visual[161], 2);
   assert.equal(ctx.run.engine!.getPresentation().visual[STAMP_PIXEL], 7);

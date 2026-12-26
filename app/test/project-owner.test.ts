@@ -117,6 +117,23 @@ test("a page that does not answer keeps a project from opening for three seconds
   assert.deepEqual(second.events, []);
 });
 
+test("of two pages that open a project at the same moment, only one has it", async () => {
+  const { locks } = navigator;
+  const { query } = locks;
+  // Both ask before either has the project, and the browser lists a waiting page a little late.
+  const before = Promise.withResolvers<void>();
+  void locks.request(`monotio_agi.edit.${PROJECT}`, () => before.promise);
+  locks.query = async () => ({ ...(await query.call(locks)), pending: [] });
+  const [first, second] = [await page(), await page()];
+  void first.take(PROJECT);
+  const opening = watch(second.take(PROJECT));
+  await settled();
+  before.resolve();
+  await opens(opening);
+  assert.deepEqual(first.events, ["saving", "closed"]);
+  assert.deepEqual(second.events, []);
+});
+
 test("a page that keeps its project says so to every page that asks, until it is done", async () => {
   const [first, second, third] = [await page(), await page(), await page()];
   await first.take(PROJECT);

@@ -232,7 +232,7 @@ export interface RoomMap {
   retryPlanSave(): Promise<void>;
   /** Room a map-triggered build is authoring, if any. */
   readonly buildingRoom: Ref<number | undefined>;
-  /** That build is paused: its card offers Continue and Discard, over the map or the workspace. */
+  /** That build waits for the player: its card says why, over the map or the workspace. */
   readonly buildWaits: ComputedRef<boolean>;
   setBuilding(room: number | undefined): void;
   /** Author one planned room's resources just-in-time from the map. */
@@ -289,7 +289,9 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   const planError = ref("");
   const buildingRoom = ref<number>();
   const buildWaits = computed(
-    () => buildingRoom.value !== undefined && state.agentTask?.status === "paused",
+    () =>
+      buildingRoom.value !== undefined &&
+      (state.agentTask?.status === "paused" || !!state.roomGeneration?.error),
   );
   /** Bumped when a map edit changes the plan — the graph re-merges intent. */
   const planVersion = ref(0);
@@ -421,6 +423,14 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   let admittedThumb: { room: number; generation: number } | undefined;
   /** Rendered picture thumbs by room; cleared when the scan revision moves. */
   const staticThumbs = new Map<number, MapThumbnail>();
+  /** What rooms showed before an update, for as long as their new picture is being found. */
+  const oldThumbs = new Map<number, MapThumbnail>();
+  function retireThumbs(...from: Map<number, MapThumbnail>[]): void {
+    for (const thumbs of from) {
+      for (const [room, thumb] of thumbs) oldThumbs.set(room, thumb);
+      thumbs.clear();
+    }
+  }
   /** Auto-assigned positions (in-memory only; manual moves persist). */
   const autoPositions = new Map<number, { x: number; y: number }>();
   let isolatedCursor = 0;
@@ -471,7 +481,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
         )
           return;
         analysisStatus.value = answer.phase;
-        if (answer.phase === "failed") return;
+        if (answer.phase === "failed") return prepareStaticThumbs();
         scanned = { ...scan, scans: answer.scans, shared: answer.shared };
         // Keep the same owner across both staged answers.
         scan = scanned;
@@ -555,7 +565,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       profile,
       testCoverage: storedTestCoverage(game.files, profile),
     };
-    staticThumbs.clear();
+    retireThumbs(staticThumbs);
     if (request) analyze(scanned, logicPayloads);
     return scanned;
   }
@@ -768,6 +778,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     for (const k of Object.keys(edgeNotes)) delete edgeNotes[k];
     thumbs.clear();
     staticThumbs.clear();
+    oldThumbs.clear();
     pendingThumbs.clear();
     autoPositions.clear();
     isolatedCursor = 0;
@@ -1075,7 +1086,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   function thumbnailFor(room: number): MapThumbnail | null {
     void thumbVersion.value;
-    return thumbs.get(room) ?? staticThumbs.get(room) ?? null;
+    return thumbs.get(room) ?? staticThumbs.get(room) ?? oldThumbs.get(room) ?? null;
   }
 
   const resources = computed(() => {
@@ -1084,12 +1095,22 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     return scanResources(true);
   });
 
+  /** Runs on each graph revision; a warm cache reduces it to a cheap scan. */
+  function prepareStaticThumbs(): void {
+    const drawn = renderStaticThumbs();
+    // Once the rooms are read, one without a new picture has none any more.
+    const done =
+      oldThumbs.size > 0 &&
+      (analysisStatus.value === "resolved" || analysisStatus.value === "failed");
+    if (done) oldThumbs.clear();
+    if (drawn || done) thumbVersion.value++;
+  }
+
   /**
    * Render the static-picture thumbs the current graph needs and does not yet
-   * have — one container and profile per pass, one version bump at the end.
-   * Runs on each graph revision; a warm cache reduces it to a cheap scan.
+   * have — one container and profile per pass; says whether it drew one.
    */
-  function prepareStaticThumbs(): void {
+  function renderStaticThumbs(): boolean {
     const scan = scanResources();
     const missing: [number, number][] = [];
     for (const n of graph.value.nodes) {
@@ -1098,7 +1119,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       const pic = scan.scans.get(n.room)?.pictures.find((p) => scan.picture.has(p));
       if (pic !== undefined) missing.push([n.room, pic]);
     }
-    if (missing.length === 0) return;
+    if (missing.length === 0) return false;
     const files = new Map(Object.entries(scan.files));
     const profile = scan.profile ?? detectProfile(files);
     const container = openContainer(files, { profile });
@@ -1117,7 +1138,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
         /* an undrawable picture leaves the node faceless */
       }
     }
-    if (produced) thumbVersion.value++;
+    return produced;
   }
   let positionedAnalysisVersion = analysisVersion.value;
   watch(graph, () => {
@@ -1266,7 +1287,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
 
   /**
    * The bubble stood in for the closed map's progress. A landed build hands control back, a failed
-   * one keeps its error, and the card of a paused one takes over.
+   * one keeps its error, and the card of one that waits takes over.
    */
   function settleBubble(room: number): void {
     if (buildBubble && state.powerUp.mode === "room" && state.powerUp.room === room) {
@@ -1534,8 +1555,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     thumbnailFor,
     resources,
     projectImageAdmitted(generation) {
-      thumbs.clear();
-      staticThumbs.clear();
+      retireThumbs(staticThumbs, thumbs);
       const room = currentRoom.value;
       admittedThumb = room === null ? undefined : { room, generation };
       thumbVersion.value++;

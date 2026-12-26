@@ -20,11 +20,12 @@ first and edit that. The bundled tutorial makes a copy by itself the first time 
 ## Pick the interpreter
 
 Sierra changed its interpreter for almost every game, so a game can play a little wrong on another
-version. The app recognises Sierra's own releases and picks the right one. For other games it asks.
-Games made with AGI Studio or WinAGI usually want 2.917 or 2.936. Not sure? Keep the suggestion.
+version. The app recognises Sierra's own releases and picks the right one. For other games it picks
+the one that fits the files best, usually 2.936.
 
-You can change it later. Choose **Details…** in the **⋯** menu on the game's card, then **Change…**
-beside Interpreter. Try another one if text, timing or the hero's walking looks off.
+Try another one if text, timing or the hero's walking looks off. Choose **Details…** in the **⋯**
+menu on the game's card, then **Change…** beside Interpreter. Games made with AGI Studio or WinAGI
+usually want 2.917 or 2.936.
 
 ## Read its LOGIC
 
@@ -40,7 +41,9 @@ This is how you find your way:
   top.
 - Each room's LOGIC has the room's number. LOGIC 0 runs all the time and calls the room.
 - Search for `said(` to find what the room answers. It is a good first change: edit a message,
-  click the lit button in the top bar and type the words in the game.
+  click **Update** in the top bar and type the words in the game.
+- The **Add** menu of a room works here too. It writes its lines into this text, and **Undo** takes
+  them out again.
 
 The [LOGIC reference](logic-language.md) explains every command, and the
 [cookbook](logic-cookbook.md) shows how the common ones are used together.
@@ -72,7 +75,6 @@ Whatever Problems shows, the game keeps running its last working version until a
 | The game is missing `WORDS.TOK` | A file is missing from your copy. Copy the whole game again.                                                                |
 | This disk has no AGI game files | It is another disk of the set. Add all the disks together.                                                                  |
 | Use an unencrypted ZIP…         | Unpack the ZIP on your computer and add the folder.                                                                         |
-| Choose an interpreter           | The app does not know this edition. Keep the suggestion and play. See [Pick the interpreter](#pick-the-interpreter).        |
 
 Sierra's later games, such as King's Quest V, use a different system called SCI. They do not run
 here.

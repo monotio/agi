@@ -9,9 +9,15 @@
 import UiButton from "../ui/UiButton.vue";
 import UiToast from "../ui/UiToast.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
+import { useShellBridge } from "../shell/shellBridge.ts";
 
 const engine = useEngineApi();
+const bridge = useShellBridge();
 const { state } = engine;
+
+function undoStartOver(): void {
+  if (!bridge.roomKeepsGame()) void engine.undoStartOver();
+}
 </script>
 
 <template>
@@ -22,7 +28,7 @@ const { state } = engine;
     @dismiss="engine.dismissStartOverNote()"
   >
     Started over.
-    <UiButton size="sm" data-testid="btn-undo-start-over" @click="engine.undoStartOver()">
+    <UiButton size="sm" data-testid="btn-undo-start-over" @click="undoStartOver">
       Undo start over
     </UiButton>
   </UiToast>

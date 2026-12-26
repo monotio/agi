@@ -404,7 +404,7 @@ test("Game state creation from Parts validates the first name before building a 
   );
 });
 
-test("renumbering an unreferenced VIEW can restart instead of asking forever @webkit-desktop", async ({
+test("a new number for a VIEW that no room uses goes in without a question @webkit-desktop", async ({
   page,
 }) => {
   await start(page);
@@ -430,12 +430,8 @@ test("renumbering an unreferenced VIEW can restart instead of asking forever @we
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Number", { exact: true }).fill("2");
   await dialog.getByRole("button", { name: "Continue", exact: true }).click();
-  const restart = dialog.getByRole("button", { name: "Update and restart", exact: true });
-  await expect(restart).toBeVisible();
-  await expect(dialog.getByRole("alert")).toContainText("This change removes VIEW 1");
-  await expect(dialog.getByRole("alert")).toContainText("Choose Update and restart.");
-  await restart.click();
   await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("workspace-updated")).toContainText("Updated · kept your place");
   await workspaceSaved(page);
   await expect(page.getByTestId("project-tab-view:2")).toBeVisible();
   await expect

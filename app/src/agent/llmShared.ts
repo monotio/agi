@@ -39,6 +39,9 @@ export class LlmResponseError extends Error {
   }
 }
 
+/** A reply the model cut short at its own length limit; the work before it stands. */
+export class LlmLengthError extends LlmResponseError {}
+
 export class LlmRefusalError extends LlmResponseError {
   readonly outcome = "refused";
 }

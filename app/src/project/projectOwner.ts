@@ -9,6 +9,8 @@ import type { ProjectId } from "../../../src/gameIdentity.ts";
 
 /** How long an opening page waits for one that does not answer, such as a page that hangs. */
 const ANSWER_MS = 3_000;
+/** Of pages that open at the same moment, one can miss the first question. */
+const ASK_AGAIN_MS = 500;
 
 export const PROJECT_OPEN_ELSEWHERE =
   "This game is open in another tab. Close that tab, then try again.";
@@ -49,6 +51,7 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
   const ready = new Promise<void>((resolve, reject) => {
     open = () => {
       opened = true;
+      clearInterval(asking);
       resolve();
     };
     refuse = () => reject(new ProjectKeptError());
@@ -62,6 +65,7 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
     handOver,
     ready,
     release() {
+      clearInterval(asking);
       channel?.close();
       if (holds.get(projectId) === held) holds.delete(projectId);
       waiting.abort();
@@ -81,6 +85,8 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
       } else held.release();
     }
   }
+  const ask = () => channel?.postMessage("open");
+  const asking = setInterval(ask, ASK_AGAIN_MS);
   const timer = setTimeout(open, ANSWER_MS);
   channel?.addEventListener("message", ({ data }) => {
     if (data === "open") void giveUp();
@@ -99,7 +105,7 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
       await released;
     })
     .catch(open);
-  channel?.postMessage("open");
+  ask();
   return held;
 }
 

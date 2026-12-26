@@ -244,15 +244,19 @@ test("AI settings settle a pending Agent attachment before saving @webkit-deskto
   }
 });
 
-test("a running Agent task refuses settings without publishing the draft @webkit-desktop", async ({
+test("AI settings save while the Agent answers, and count from its next task @webkit-desktop", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
   await isolateStorage(page);
   const requestStarted = Promise.withResolvers<void>();
   const answer = Promise.withResolvers<void>();
   const authorizations: string[] = [];
+  const efforts: string[] = [];
   await page.route("**/api/openai/v1/responses", async (route) => {
     authorizations.push(route.request().headers()["authorization"]!);
+    const { reasoning } = route.request().postDataJSON() as { reasoning: { effort: string } };
+    efforts.push(reasoning.effort);
     requestStarted.resolve();
     await answer.promise;
     await route.fulfill(
@@ -275,9 +279,9 @@ test("a running Agent task refuses settings without publishing the draft @webkit
     await dialog.getByTestId("provider-select").selectOption("openai");
     await dialog.getByTestId("api-key-input").fill("test-original-key-for-3333");
     await dialog.getByTestId("effort-select").selectOption("low");
+    await expect(dialog.getByTestId("ai-task-running")).toHaveCount(0);
     await dialog.getByTestId("ai-settings-save").click();
     await expect(dialog).toBeHidden();
-    const saved = await page.evaluate(() => localStorage.getItem("monotio_agi.aiSettings"));
     await page.getByTestId("catalog-play-adventure-department").click();
     await waitForRoom(page, 1, { coldBoot: true });
     await enterPlayMode(page);
@@ -287,24 +291,33 @@ test("a running Agent task refuses settings without publishing the draft @webkit
     await page.getByTestId("agent-send").click();
     await requestStarted.promise;
     await openAiSettings(page);
-    await dialog.getByTestId("api-key-input").fill("test-rejected-key");
+    await expect(dialog.getByTestId("ai-task-running")).toHaveText(
+      "The current task keeps its model and budget.",
+    );
+    await page.screenshot({ path: test.info().outputPath("settings-task-1280.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: test.info().outputPath("settings-task-390.png") });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await dialog.getByTestId("api-key-input").fill("test-next-key-for-4444");
+    await dialog.getByTestId("effort-select").selectOption("high");
     await dialog.getByTestId("ai-settings-save").click();
-    await expect(dialog.getByRole("alert")).toBeVisible();
-    await expect(dialog.getByRole("alert")).toContainText("Wait for the current agent task");
-    expect(await page.evaluate(() => localStorage.getItem("monotio_agi.aiSettings"))).toBe(saved);
-    await dialog.getByTestId("ai-settings-cancel").click();
+    await expect(dialog).toBeHidden();
+    expect(await storedKeys(page)).toEqual({ openai: "test-next-key-for-4444" });
     answer.resolve();
     await expect(page.getByTestId("agent-conversation")).toContainText("Read the mural.");
     await expect(page.getByTestId("agent-task-controls")).toBeHidden();
     await openAiSettings(page);
-    await expectSavedKey(dialog.getByTestId("api-key-input"), "test-original-key-for-3333");
+    await expect(dialog.getByTestId("ai-task-running")).toHaveCount(0);
+    await expectSavedKey(dialog.getByTestId("api-key-input"), "test-next-key-for-4444");
     await dialog.getByTestId("ai-settings-cancel").click();
     await page.getByTestId("agent-message").fill("What else?");
     await page.getByTestId("agent-send").click();
-    await expect.poll(() => authorizations.length).toBeGreaterThan(1);
-    expect(authorizations.every((value) => value === "Bearer test-original-key-for-3333")).toBe(
-      true,
-    );
+    await expect.poll(() => authorizations.length).toBe(2);
+    expect(authorizations).toEqual([
+      "Bearer test-original-key-for-3333",
+      "Bearer test-next-key-for-4444",
+    ]);
+    expect(efforts).toEqual(["low", "high"]);
   } finally {
     answer.resolve();
   }
@@ -1008,6 +1021,54 @@ test("a task stops when another tab removes its key, and goes on with the key sa
   expect(keys).toEqual(["Bearer test-first-key-for-1a2B", "Bearer test-second-key-for-5e6F"]);
 });
 
+test("a task stops when another tab removes its key, also after another provider was saved", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("input-line")).toBeEnabled();
+  await configureAi(page, { provider: "anthropic", key: "test-first-key-for-1a2B" });
+  await openWorkspaceAgent(page);
+  let requests = 0;
+  // No answer comes; the request ends when the task stops.
+  await page.route("**/api/anthropic/v1/messages*", () => void requests++);
+  await page.route("**/api/openai/v1/responses", (route) =>
+    route.fulfill(
+      providerReply("openai", {
+        id: "next",
+        usage: { input_tokens: 0, output_tokens: 1 },
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "A lamp needs a room first." }],
+          },
+        ],
+      }),
+    ),
+  );
+  await page.getByTestId("agent-message").fill("Add a lamp");
+  await page.getByTestId("agent-send").click();
+  await expect.poll(() => requests).toBe(1);
+  await configureAi(page, { provider: "openai", key: "test-second-key-for-5e6F" });
+  await expect(page.getByTestId("agent-stop")).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await openAiSettings(other);
+  await other.getByTestId("provider-select").selectOption("anthropic");
+  await other.getByTestId("api-key-remove").click();
+  await expect.poll(() => storedKeys(other)).toEqual({ openai: "test-second-key-for-5e6F" });
+  await expect(page.getByTestId("agent-pause-reason")).toHaveText("Stopped. Your work is kept.");
+  await page.getByTestId("agent-continue").click();
+  await expect(page.getByText("A lamp needs a room first.")).toBeVisible();
+  expect(requests).toBe(1);
+});
+
 test("Create with AI stops when another tab removes its key", async ({ page, context }) => {
   await isolateStorage(page);
   await page.goto("/");
@@ -1035,9 +1096,70 @@ test("Create with AI stops when another tab removes its key", async ({ page, con
   expect(requests).toBe(1);
 });
 
-test("a waiting task whose key is removed says so and goes on with the next key", async ({
-  page,
-}, testInfo) => {
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+])
+  test(`a new game that stopped, or reached its budget, goes on with another model at ${size.width}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(size);
+    await isolateStorage(page);
+    await page.goto("/");
+    await configureAi(page, {
+      provider: "openai",
+      key: "test-openai-key-for-1a2B",
+      model: "gpt-6.2-sol",
+      budget: 1,
+    });
+    const models: string[] = [];
+    await page.route("**/api/openai/v1/responses", async (route) => {
+      const { model } = route.request().postDataJSON() as { model: string };
+      const request = models.push(model);
+      if (request !== 2) return; // The reply is still on its way.
+      await route.fulfill(
+        providerReply("openai", {
+          id: "over-budget",
+          // More than one budget of $1, and less than the two that Continue makes of it.
+          usage: { input_tokens: 0, output_tokens: 30_000 },
+          output: [
+            {
+              type: "function_call",
+              call_id: "words",
+              name: "write_words",
+              arguments: JSON.stringify({ words: [{ word: "lamp", id: 20 }] }),
+            },
+          ],
+        }),
+      );
+    });
+    await page.goto("/#create-adventure");
+    await page.getByTestId("local-create-kind-ai").click();
+    await page.getByTestId("template-custom").click();
+    await page.getByRole("textbox", { name: "Your idea" }).fill("Find a blue lantern.");
+    await page.getByTestId("boot-game").click();
+    await expect.poll(() => models.length).toBe(1);
+
+    const reason = page.getByTestId("agent-pause-reason");
+    const chooseModel = async (model: string) => {
+      await page.getByTestId("agent-pause-settings").click();
+      const dialog = page.getByTestId("ai-settings-dialog");
+      await dialog.getByTestId("model-select").selectOption(model);
+      await dialog.getByTestId("ai-settings-save").click();
+      await expect(dialog).toBeHidden();
+      await page.getByTestId("agent-continue").click();
+    };
+    await page.getByTestId("agent-stop").click();
+    await expect(reason).toContainText("Stopped");
+    await page.screenshot({ path: testInfo.outputPath(`new-game-stopped-${size.width}.png`) });
+    await chooseModel("gpt-6.3-astra");
+    await expect(reason).toContainText("Budget reached");
+    await page.screenshot({ path: testInfo.outputPath(`new-game-budget-${size.width}.png`) });
+    await chooseModel("gpt-6.2-sol");
+    await expect.poll(() => models).toEqual(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-sol"]);
+  });
+
+test("a task whose key is removed waits for the next key", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await isolateStorage(page);
   await page.goto("/#create-adventure");
@@ -1066,15 +1188,14 @@ test("a waiting task whose key is removed says so and goes on with the next key"
   await page.getByTestId("agent-message").fill("Add a lamp");
   await page.getByTestId("agent-send").click();
   await expect.poll(() => keys.length).toBe(1);
-  await page.getByTestId("agent-stop").click();
-  const reason = page.getByTestId("agent-pause-reason");
-  await expect(reason).toContainText("Stopped");
-  release.resolve();
 
   await openAiSettings(page);
   const dialog = page.getByTestId("ai-settings-dialog");
   await dialog.getByTestId("api-key-remove").click();
   await expect(dialog.getByTestId("api-key-note")).toContainText("The key is removed");
+  const reason = page.getByTestId("agent-pause-reason");
+  await expect(reason).toContainText("Stopped");
+  release.resolve();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(reason).toContainText("Stopped");

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./test.ts";
 import {
+  agentAsksFirst,
   textHook,
   configureAi,
   isolateStorage,
@@ -18,6 +19,7 @@ import {
 test.use({ viewport: { width: 1440, height: 900 } });
 async function start(page: Page) {
   await isolateStorage(page);
+  await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(page, { provider: "stub" });
   await page.getByTestId("create-adventure-toggle").click();

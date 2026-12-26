@@ -5,12 +5,11 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { nextTick, ref } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { buildTutorial } from "../../games/adventure-department/game.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import {
-  buildViewDocument,
   openViewDocument,
   samePixels,
   type ViewDocumentCel,
@@ -65,24 +64,25 @@ const celOf = (document: ViewDocument, loop: number, cel = 0) => document.loops[
 function setup() {
   const base = ref({ bytes: APPRENTICE, revision: testRevision("view") });
   const draft = useViewDraft({ base, profile: DEFAULT_V2_PROFILE });
-  return { draft, base };
+  // The workspace makes one Undo step of each change the editor reports.
+  let changes = 0;
+  watch(draft.bytes, () => changes++, { flush: "sync" });
+  return { draft, base, steps: () => changes };
 }
 
 describe("useViewDraft", () => {
   it("opens on the stored bytes and copies a mirrored loop on write", () => {
-    const { draft } = setup();
+    const { draft, steps } = setup();
     assert.equal(draft.bytes.value, draft.document.value.original);
     assert.deepEqual(draft.bytes.value, APPRENTICE);
     assert.equal(draft.document.value.loops[1]!.alias, 0);
     const before = draft.document.value;
-    const outcome = draft.apply(
-      {
-        op: { type: "setPixels", loop: 1, cel: 0, changes: [{ x: 4, y: 12, color: 4 }] },
-        targets: [1],
-      },
-      "Pencil",
-    );
-    assert.deepEqual(outcome, { ok: true, isolated: [1] });
+    const outcome = draft.apply({
+      op: { type: "setPixels", loop: 1, cel: 0, changes: [{ x: 4, y: 12, color: 4 }] },
+      targets: [1],
+    });
+    assert.deepEqual(outcome, { ok: true });
+    assert.deepEqual(draft.isolated.value, [1]);
     const after = draft.document.value;
     assert.equal(after.loops[1]!.alias, null);
     assert.equal(at(celOf(after, 1), 4, 12), 4);
@@ -91,14 +91,7 @@ describe("useViewDraft", () => {
       after.loops[loop]!.cels.forEach((cel, index) =>
         assert.ok(samePixels(cel.pixels, before.loops[loop]!.cels[index]!.pixels)),
       );
-    assert.equal(draft.dirty.value, true);
-    assert.equal(draft.changes.value, 1);
-    // One undo returns the opened bytes themselves.
-    assert.equal(draft.undo(), true);
-    assert.deepEqual(draft.bytes.value, APPRENTICE);
-    assert.equal(draft.dirty.value, false);
-    assert.equal(draft.redo(), true);
-    assert.equal(at(celOf(draft.document.value, 1), 4, 12), 4);
+    assert.equal(steps(), 1);
   });
 
   it("edits a linked group together only when asked, and refuses a change beyond the target loops", () => {
@@ -107,27 +100,22 @@ describe("useViewDraft", () => {
     const width = celOf(original, 0).width;
     const change = { x: 2, y: 12, color: 4 } as const;
     // Propagating while claiming only loop 0 as the target: loop 1 would change too.
-    const refused = draft.apply(
-      {
-        op: { type: "setPixels", loop: 0, cel: 0, propagate: true, changes: [change] },
-        targets: [0],
-      },
-      "Pencil",
-    );
+    const refused = draft.apply({
+      op: { type: "setPixels", loop: 0, cel: 0, propagate: true, changes: [change] },
+      targets: [0],
+    });
     assert.equal(refused.ok, false);
     assert.match(
       !refused.ok ? refused.refusal.message : "",
       /would also change loop 1\. Turn on Edit both, or edit only this loop\./,
     );
     assert.equal(draft.document.value, original);
-    const outcome = draft.apply(
-      {
-        op: { type: "setPixels", loop: 0, cel: 0, propagate: true, changes: [change] },
-        targets: [0, 1],
-      },
-      "Pencil",
-    );
-    assert.deepEqual(outcome, { ok: true, isolated: [] });
+    const outcome = draft.apply({
+      op: { type: "setPixels", loop: 0, cel: 0, propagate: true, changes: [change] },
+      targets: [0, 1],
+    });
+    assert.deepEqual(outcome, { ok: true });
+    assert.deepEqual(draft.isolated.value, []);
     const after = draft.document.value;
     assert.equal(after.loops[1]!.alias, 0, "the loops stay linked");
     assert.equal(at(celOf(after, 0), 2, 12), 4);
@@ -136,30 +124,27 @@ describe("useViewDraft", () => {
   });
 
   it("refuses the transparent colour and says to use the eraser", () => {
-    const { draft } = setup();
+    const { draft, steps } = setup();
     const transparent = celOf(draft.document.value, 0).transparent;
-    const outcome = draft.apply(
-      {
-        op: {
-          type: "setPixels",
-          loop: 2,
-          cel: 0,
-          changes: [{ x: 1, y: 1, color: transparent }],
-        },
-        targets: [2],
+    const outcome = draft.apply({
+      op: {
+        type: "setPixels",
+        loop: 2,
+        cel: 0,
+        changes: [{ x: 1, y: 1, color: transparent }],
       },
-      "Pencil",
-    );
+      targets: [2],
+    });
     assert.equal(outcome.ok, false);
     assert.equal(
       !outcome.ok && outcome.refusal.message,
       "That is the transparent colour. Use the eraser to paint it.",
     );
-    assert.equal(draft.changes.value, 0);
+    assert.equal(steps(), 0);
   });
 
   it("makes a stroke one undo step, and a cancelled stroke nothing", () => {
-    const { draft } = setup();
+    const { draft, steps } = setup();
     const op = (xs: number[]) => ({
       op: {
         type: "setPixels" as const,
@@ -169,90 +154,69 @@ describe("useViewDraft", () => {
       },
       targets: [2],
     });
-    draft.beginGesture("Pencil");
+    draft.beginGesture();
     draft.moveGesture(op([1]));
     draft.moveGesture(op([1, 2]));
     assert.equal(at(celOf(draft.shown.value, 2), 2, 20), 4, "the preview shows the stroke");
-    assert.equal(draft.dirty.value, false, "nothing is recorded mid-stroke");
-    draft.endGesture(op([1, 2, 3]), "Pencil");
-    assert.equal(draft.changes.value, 1);
+    assert.equal(steps(), 0, "nothing changes mid-stroke");
+    draft.endGesture(op([1, 2, 3]));
+    assert.equal(steps(), 1);
     assert.equal(at(celOf(draft.document.value, 2), 3, 20), 4);
-    draft.undo();
-    assert.deepEqual(draft.bytes.value, APPRENTICE);
-    draft.beginGesture("Pencil");
+    draft.beginGesture();
     draft.moveGesture(op([5]));
     draft.cancelGesture();
-    assert.deepEqual(draft.bytes.value, APPRENTICE);
-    assert.equal(draft.canRedo.value, true, "a cancelled stroke leaves redo alone");
+    assert.equal(at(celOf(draft.shown.value, 2), 3, 20), 4);
+    assert.equal(steps(), 1, "a cancelled stroke changes nothing");
   });
 
-  it("an autosave echo retains the next open stroke and local undo history", async () => {
-    const { draft, base } = setup();
+  it("an autosave echo retains the next open stroke", async () => {
+    const { draft, base, steps } = setup();
     const op = (x: number) => ({
       op: { type: "setPixels" as const, loop: 2, cel: 0, changes: [{ x, y: 20, color: 4 }] },
       targets: [2],
     });
-    draft.beginGesture("Pencil");
-    draft.endGesture(op(1), "Pencil");
+    draft.beginGesture();
+    draft.endGesture(op(1));
     const saved = draft.bytes.value.slice();
-    draft.beginGesture("Pencil");
+    draft.beginGesture();
     draft.moveGesture(op(2));
     base.value = { bytes: saved, revision: testRevision("saved-stroke") };
     await nextTick();
     assert.equal(draft.gesturing.value, true);
     assert.equal(at(celOf(draft.shown.value, 2), 2, 20), 4);
-    draft.endGesture(op(2), "Pencil");
-    assert.equal(draft.history.value.past.length, 2);
+    draft.endGesture(op(2));
+    assert.equal(steps(), 2);
     assert.equal(at(celOf(draft.document.value, 2), 2, 20), 4);
   });
 
   it("moves a cel to another loop as one undo step, and a refused part changes nothing", () => {
-    const { draft } = setup();
+    const { draft, steps } = setup();
     const moved = celOf(draft.document.value, 2, 1);
     const move = [
       { op: { type: "addCel", loop: 3, at: 4, from: { loop: 2, cel: 1 } }, targets: [3] },
       { op: { type: "deleteCel", loop: 2, cel: 1 }, targets: [2] },
     ] as const;
-    assert.deepEqual(draft.applyAll(move, "Move cel to loop"), { ok: true, isolated: [] });
+    assert.deepEqual(draft.applyAll(move), { ok: true });
+    assert.deepEqual(draft.isolated.value, []);
     const after = draft.document.value;
     assert.equal(after.loops[2]!.cels.length, 3);
     assert.equal(after.loops[3]!.cels.length, 5);
     assert.ok(samePixels(celOf(after, 3, 4).pixels, moved.pixels));
-    assert.equal(draft.changes.value, 1);
-    assert.equal(draft.undo(), true);
-    assert.deepEqual(draft.bytes.value, APPRENTICE);
+    assert.equal(steps(), 1);
     // The delete claims the wrong loop: the check refuses it, and the copy before it goes too.
-    const wrong = [move[0], { ...move[1], targets: [3] }];
-    assert.equal(draft.applyAll(wrong, "Move cel to loop").ok, false);
-    assert.deepEqual(draft.bytes.value, APPRENTICE);
-    assert.equal(draft.canRedo.value, true, "a refusal leaves the history alone");
-  });
-
-  it("rebases on commit and discards back to the kept bytes", () => {
-    const { draft } = setup();
-    const paint = (x: number) =>
-      draft.apply(
-        {
-          op: { type: "setPixels", loop: 3, cel: 0, changes: [{ x, y: 5, color: 1 }] },
-          targets: [3],
-        },
-        "Pencil",
-      );
-    paint(1);
-    draft.markSaved(testRevision("kept"));
-    const kept = draft.bytes.value;
-    assert.equal(draft.dirty.value, false);
-    paint(2);
-    assert.equal(draft.changes.value, 1);
-    draft.discard();
-    assert.deepEqual(draft.bytes.value, kept);
-    assert.equal(draft.saved.value.revision, testRevision("kept"));
+    const wrong = [
+      { ...move[0], op: { ...move[0].op, at: 5 } },
+      { ...move[1], targets: [3] },
+    ];
+    assert.equal(draft.applyAll(wrong).ok, false);
+    assert.equal(draft.document.value, after);
+    assert.equal(steps(), 1);
   });
 });
 
 describe("useViewTools", () => {
   function tools(loop = 2) {
-    const { draft } = setup();
+    const { draft, steps } = setup();
     const said: string[] = [];
     const color = ref(4);
     const t = useViewTools({
@@ -268,7 +232,7 @@ describe("useViewTools", () => {
       say: (notice) => notice && said.push(notice.text),
       frozen: () => false,
     });
-    return { draft, t, said, color };
+    return { draft, steps, t, said, color };
   }
 
   it("keeps every fast stroke point, previews once per frame and prepares only on release", (context) => {
@@ -280,7 +244,7 @@ describe("useViewTools", () => {
     context.mock.method(globalThis, "cancelAnimationFrame", () => {
       frame = undefined;
     });
-    const { draft, t } = tools();
+    const { draft, steps, t } = tools();
     const prepare = context.mock.method(draft, "moveGesture");
     t.pressAt({ x: 0, y: 0 });
     t.dragTo({ x: 4, y: 0 });
@@ -298,12 +262,12 @@ describe("useViewTools", () => {
       assert.equal(at(result, i, 4), 4);
       assert.equal(at(result, 0, i), 4, "release retains the last segment too");
     }
-    assert.equal(draft.changes.value, 1);
+    assert.equal(steps(), 1);
     assert.equal(frame, undefined);
   });
 
   it("draws a pencil line from the keyboard: pen down, move, pen up, one step", () => {
-    const { draft, t } = tools();
+    const { draft, steps, t } = tools();
     t.arrow(-5, -16, false); // from the centre (5,16) to 0,0
     t.click();
     t.arrow(3, 0, false);
@@ -313,7 +277,7 @@ describe("useViewTools", () => {
       [0, 1, 2, 3].map((x) => at(cel, x, 0)),
       [4, 4, 4, 4],
     );
-    assert.equal(draft.changes.value, 1);
+    assert.equal(steps(), 1);
     assert.equal(draft.gesturing.value, false);
   });
 
@@ -334,7 +298,7 @@ describe("useViewTools", () => {
   });
 
   it("draws a line and a rect with two clicks each, and the eraser writes transparency", () => {
-    const { draft, t } = tools();
+    const { draft, steps, t } = tools();
     t.setTool("line");
     t.pressAt({ x: 0, y: 30 });
     t.hover({ x: 3, y: 30 });
@@ -347,11 +311,11 @@ describe("useViewTools", () => {
       [0, 1, 2, 3].map((x) => at(cel, x, 30)),
       [4, cel.transparent, 4, 4],
     );
-    assert.equal(draft.changes.value, 2);
+    assert.equal(steps(), 2);
   });
 
   it("selects, moves and copies a selection with the arrows, and Delete clears it", () => {
-    const { draft, t } = tools();
+    const { draft, steps, t } = tools();
     const source = celOf(draft.document.value, 2);
     // The first 2x2 block of opaque pixels whose right neighbours differ from them.
     const opaque = (x: number, y: number) => at(source, x, y) !== source.transparent;
@@ -383,7 +347,7 @@ describe("useViewTools", () => {
     assert.equal(at(cleared, x + 1, y), cleared.transparent);
     assert.equal(at(cleared, x + 2, y + 1), cleared.transparent);
     assert.equal(at(cleared, x, y), at(source, x, y), "outside the selection stays");
-    assert.equal(draft.changes.value, 2);
+    assert.equal(steps(), 2);
   });
 
   it("picks a colour with the pipette, and the eraser for a transparent pixel", () => {
@@ -398,7 +362,7 @@ describe("useViewTools", () => {
   });
 
   it("picks the recolour's colour from a pixel, never a transparent one, and puts the tool away", () => {
-    const { draft, t, said } = tools();
+    const { draft, steps, t, said } = tools();
     t.setTool("select");
     t.setTool("recolor");
     t.pressAt({ x: 0, y: 0 });
@@ -406,7 +370,7 @@ describe("useViewTools", () => {
     assert.equal(said.at(-1), "That pixel is transparent: pick a coloured pixel to recolour.");
     t.pressAt({ x: 5, y: 12 });
     assert.equal(t.recolorFrom.value, at(celOf(draft.document.value, 2), 5, 12));
-    assert.equal(draft.changes.value, 0, "picking changes nothing");
+    assert.equal(steps(), 0, "picking changes nothing");
     assert.equal(t.closeRecolor(), true);
     assert.equal(t.tool.value, "select", "back to the tool it was opened from");
     assert.equal(t.closeRecolor(), false);
@@ -636,7 +600,7 @@ describe("view preview helpers", () => {
       assert.equal(rgba[hole * 4 + 3], 0);
     }
     assert.deepEqual({ pixels: [...cel.pixels], transparent: cel.transparent }, before);
-    assert.deepEqual(buildViewDocument(document, DEFAULT_V2_PROFILE), APPRENTICE);
+    assert.deepEqual(document.payload, APPRENTICE);
     assert.deepEqual(parseBackground("colour-16"), DEFAULT_BACKGROUND);
     assert.deepEqual(parseBackground(null), DEFAULT_BACKGROUND);
   });

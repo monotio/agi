@@ -184,7 +184,6 @@ test.describe("narrow and touch controls", () => {
     const title = page.getByRole("heading", { name: "Meadow", level: 1 });
     await expect(title).toBeVisible();
     expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await page.getByTestId("workspace-parts").click();
     await page.getByTestId("part-sound:1").click();
     const sound = page.getByTestId("workspace-sound").filter({ visible: true });
     const help = sound.getByRole("button", { name: "What is SOUND?", exact: true });
@@ -206,7 +205,9 @@ test.describe("narrow and touch controls", () => {
 
     test("tap the named Add and Help controls in Sound @phone", async ({ page }) => {
       await openStarter(page);
-      await page.getByTestId("workspace-parts").tap();
+      // The start clicks with a mouse, which then rests on a heading that explains itself. A finger
+      // rests nowhere.
+      await page.mouse.move(0, 0);
       const add = page.getByTestId("parts-list").getByRole("button", {
         name: "Add a sound",
         exact: true,

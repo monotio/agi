@@ -15,18 +15,26 @@ import type { DebugBindings } from "../../../src/runtime/debugExpression.ts";
 import {
   canonicalizeCandidateFiles,
   openStagedContainer,
+  renumberedRooms,
+  replacesPart,
   type PreviewUpdatePlan,
   type PreviewUpdateResult,
 } from "../../../src/runtime/previewAdmission.ts";
 import { PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { validateCompleteImage } from "../../../src/runtime/projectImageValidation.ts";
 import { prepareProjectRestart } from "../../../src/runtime/projectRestart.ts";
-import { commitRoomReentry } from "./hostRequests.ts";
-import { enterCreateRun } from "./resumePoint.ts";
-import { roomResourcesChanged } from "./roomChange.ts";
+import { commitRoomReentry, restartInSegment } from "./hostRequests.ts";
+import { UnbuiltRoomError } from "./gameStop.ts";
+import { enterCreateRun, followRooms } from "./resumePoint.ts";
+import { compareRoomStart, roomStartsAgain } from "./roomArrival.ts";
 import { installProjectRestart } from "./projectRestart.ts";
 import { detachedHost } from "./runSession.ts";
-import { prepareRoomLaunch, runRoomLaunch, type PreparedRoomLaunch } from "./roomLaunch.ts";
+import {
+  prepareRoomLaunch,
+  runRoomLaunch,
+  type PreparedRoomLaunch,
+  type RoomLaunchRequest,
+} from "./roomLaunch.ts";
 import type { Inbound, WorkerContext } from "./context.ts";
 import type { PreviewPreparedSession } from "./debuggerState.ts";
 import type { Engine } from "../../../src/runtime/engine.ts";
@@ -482,13 +490,22 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       }
       post(outcome);
     };
-    const settleRefused = (reason: string): void =>
+    const settleRefused = (reason: string, cause?: unknown): void =>
       settle({
         status: "refused",
         expected,
         current: projectAdmissionIdentity(ctx, liveLane()),
         patchGeneration: engine.patchGeneration,
         reason,
+        ...(cause instanceof UnbuiltRoomError ? { unbuiltRoom: cause.room } : {}),
+      });
+
+    const settleDeferred = (): void =>
+      settle({
+        status: "deferred",
+        expected,
+        current: projectAdmissionIdentity(ctx, liveLane()),
+        patchGeneration: engine.patchGeneration,
       });
 
     // The expected identity must equal the live lane identity exactly — a
@@ -520,7 +537,6 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       msg.mode !== undefined &&
       msg.mode !== "restart" &&
       msg.mode !== "reenter" &&
-      msg.mode !== "keep" &&
       msg.mode !== "adoptRoom"
     ) {
       settleRefused("Unknown project admission action.");
@@ -695,18 +711,53 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       return;
     }
 
-    if (msg.launch && msg.mode !== "reenter") {
+    const ordinary = msg.mode === undefined && ctx.run.projectAdmission === lane;
+    if (msg.launch && msg.mode !== "reenter" && !ordinary) {
       settleRefused("Update and launch needs room-entry admission.");
       return;
     }
-    const removedCurrentRoom =
-      msg.mode === "reenter" &&
-      openContainer(engine.containerFiles, { profile: engine.profile }).getResource(
-        "logic",
-        engine.vars[0]!,
-      ) !== null &&
-      openContainer(candidate.files, { profile }).getResource("logic", engine.vars[0]!) === null;
-    if (msg.mode === "restart" || msg.launch || removedCurrentRoom) {
+    const before = openContainer(engine.containerFiles, { profile: engine.profile });
+    const after = openContainer(candidate.files, { profile });
+    // A room that gets another number keeps its game: the hero, and what lies there.
+    const rooms = renumberedRooms(before, after);
+    const renumbered = replacesPart(before, after);
+    const room = rooms.get(engine.vars[0]!) ?? engine.vars[0]!;
+    const roomStays = after.getResource("logic", room) !== null;
+    const removedCurrentRoom = !roomStays && before.getResource("logic", room) !== null;
+    // An ordinary update goes in where the game stands when its room starts the same on the new
+    // files, and starts the room again when it does not. A question waits for its answer first.
+    // A game that stopped has nothing to keep going: every change starts its room again.
+    const image = {
+      files: candidate.files,
+      ...(candidate.profile === undefined ? {} : { profile: candidate.profile }),
+    };
+    const stopped = ctx.run.cycle.stopped !== null && ctx.run.projectAdmission === lane;
+    const asked = engine.hostInteractionPending && !engine.awaitingKey;
+    const keeping =
+      ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
+    const startsAgain = stopped
+      ? roomStays && !launchMetadataOnly
+      : // LOGIC 0 can run a room that has no LOGIC of its own: nothing there can start again.
+        (roomStays || removedCurrentRoom) &&
+        keeping !== null &&
+        !(
+          engine.previewKeepsMoment(keeping) &&
+          (asked ||
+            engine.roomEntryPending ||
+            !roomStartsAgain(
+              compareRoomStart(
+                engine,
+                candidate.files,
+                ctx.boot.selectedSoundDevice,
+                ctx.run.rng.word,
+                ctx.ports.now,
+              ),
+              engine,
+              candidate.files,
+            ))
+        );
+    /** Replace the run: the whole game, or the room of a launch, on the new files. */
+    const replaceRunWith = (request: RoomLaunchRequest | null): void => {
       let replacement;
       let launch: PreparedRoomLaunch | undefined;
       let debugSession: PreviewPreparedSession | undefined;
@@ -717,14 +768,8 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       };
       const facade = detachedHost(ctx);
       try {
-        if (msg.launch || removedCurrentRoom) {
-          launch = prepareRoomLaunch(
-            ctx,
-            msg.launch ?? { room: engine.vars[0]!, beginning: true },
-            candidate.files,
-            profile,
-            authority,
-          );
+        if (request) {
+          launch = prepareRoomLaunch(ctx, request, candidate.files, profile, authority);
           replacement = launch.engine;
           debugSession = launch.debugSession;
         } else {
@@ -742,9 +787,10 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
             debugSession = ctx.fns.prepareDebugReplacement(replacement, authority);
         }
       } catch (error) {
-        settleRefused(error instanceof Error ? error.message : String(error));
+        settleRefused(error instanceof Error ? error.message : String(error), error);
         return;
       }
+      followRooms(ctx.run.progress, rooms, before);
       // Replacement starts only after complete native, document and reference validation.
       const next = newProjectAdmissionState(
         launch ? lane.runToken : mintPreviewRunToken(),
@@ -799,6 +845,29 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         patchGeneration: replacement.patchGeneration,
         replacementRunToken: next.runToken,
       });
+    };
+    // Undo, the Agent and Change number name no room. A game that stopped, or that has a part in use
+    // under its old number, starts the one it is in.
+    const launch =
+      msg.launch ??
+      (startsAgain && roomStays && (stopped || renumbered)
+        ? { room, beginning: room === 0 }
+        : undefined);
+    if (asked && startsAgain && roomStays && renumbered) {
+      settleDeferred();
+      return;
+    }
+    const launches = launch && (msg.mode === "reenter" || (startsAgain && !asked));
+    const recorded =
+      launches && !removedCurrentRoom && ctx.run.projectAdmission === lane
+        ? restartInSegment(ctx, engine, launch, image)
+        : null;
+    if (
+      msg.mode === "restart" ||
+      (launches && !recorded) ||
+      (msg.mode === "reenter" && removedCurrentRoom)
+    ) {
+      replaceRunWith(msg.mode === "restart" ? null : (launch ?? { room, beginning: true }));
       return;
     }
 
@@ -843,11 +912,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // broke.
     let plan: PreviewUpdatePlan;
     try {
-      plan = engine.preparePreviewUpdate(
-        candidate.profile === undefined
-          ? { files: candidate.files }
-          : { files: candidate.files, profile: candidate.profile },
-      );
+      plan = recorded?.plan ?? keeping ?? engine.preparePreviewUpdate(image, { refit: true });
     } catch (error) {
       settleRefused(
         `preview staging failed: ${String(error instanceof Error ? error.message : error)}`,
@@ -865,28 +930,16 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       );
       return;
     }
-    const explicitReentry =
-      msg.mode === "reenter" ||
-      (msg.mode === undefined &&
-        !launchMetadataOnly &&
-        ctx.run.projectAdmission === lane &&
-        engine.continuationPending &&
-        (engine.modalKind === "print" || engine.awaitingKey));
-    const liveApply =
-      !explicitReentry &&
-      msg.mode === undefined &&
-      !launchMetadataOnly &&
-      ctx.run.projectAdmission === lane;
-    const needsReentry = liveApply && engine.previewNeedsRoomReentry(plan);
     // Applied changes to the room's own parts show through one admitted entry.
-    // A room entry already waiting to run picks up the new bytes by itself.
-    const roomReentry =
-      explicitReentry ||
-      needsReentry ||
-      (liveApply &&
-        !engine.roomEntryPending &&
-        roomResourcesChanged(engine, engine.containerFiles, candidate.files));
-    const segment = explicitReentry || needsReentry ? "resume" : "continue";
+    const roomReentry = !recorded && (msg.mode === "reenter" || startsAgain);
+    // The timeline replays an entry after its image only where that image went in by itself.
+    const segment =
+      msg.mode === "reenter" ||
+      engine.modalKind === "print" ||
+      engine.awaitingKey ||
+      engine.previewNeedsRoomReentry(plan)
+        ? "resume"
+        : "continue";
     const recordImage = (nativeChanged: boolean) =>
       ctx.fns.historyRecord({
         kind: "projectImage",
@@ -914,7 +967,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         : engine.commitPreviewUpdate(plan, {
             // Adoption publishes sources for bytes the room answer installed.
             sourceAuthorityChanged: sourceAuthorityChanged && !adoptingRoom && !launchMetadataOnly,
-            messageWaiting: msg.mode === "keep",
+            messageWaiting: ordinary || recorded !== null,
           });
     const result = options.commitAtBoundary ? options.commitAtBoundary(commit) : commit();
 
@@ -922,12 +975,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       // A busy boundary is a terminal, honest answer: nothing is queued,
       // nothing was written; the host retries at a natural boundary with a
       // fresh transaction id.
-      settle({
-        status: "deferred",
-        expected,
-        current: projectAdmissionIdentity(ctx, liveLane()),
-        patchGeneration: engine.patchGeneration,
-      });
+      settleDeferred();
       return;
     }
     if (result.status === "restartRequired" || result.status === "refused") {
@@ -938,6 +986,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
         patchGeneration: result.patchGeneration,
         ...(result.reason !== undefined ? { reason: result.reason } : {}),
         ...(result.roomReentry === true ? { roomReentry: true } : {}),
+        ...(result.unbuiltRoom === undefined ? {} : { unbuiltRoom: result.unbuiltRoom }),
       });
       return;
     }
@@ -947,8 +996,9 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     // identity and same typed bindings) reports unchanged; any
     // source/binding drift commits the verified authority with the native
     // revision untouched.
-    const installed = result.status === "committed" || sourceAuthorityChanged;
+    const installed = result.status === "committed" || sourceAuthorityChanged || recorded !== null;
     if (installed) {
+      followRooms(ctx.run.progress, rooms, before);
       if (ctx.run.projectAdmission === lane)
         ctx.boot.project = { documents: admittedDocuments!, documentId: documentId! };
       if (ctx.run.projectAdmission === lane && !roomReentry)
@@ -988,6 +1038,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       if (segment === "resume") ctx.fns.historyResume();
       ctx.fns.postFrame(true);
     }
+    if (recorded) ctx.fns.onReenter({ type: "reenter", room: recorded.room }, true);
     // A reload needs progress for these admitted bytes, even when the last
     // periodic checkpoint belongs to the image before the edit.
     if (ctx.run.projectAdmission === lane && result.status === "committed") ctx.fns.autosave(true);
@@ -996,6 +1047,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       expected,
       current: projectAdmissionIdentity(ctx, liveLane()),
       patchGeneration: engine.patchGeneration,
+      ...(recorded ? { replacementRunToken: lane.runToken } : {}),
       ...(result.reason !== undefined ? { reason: result.reason } : {}),
     });
   }

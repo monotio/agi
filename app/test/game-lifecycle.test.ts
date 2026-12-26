@@ -28,7 +28,7 @@ import { EGA_PALETTE } from "../src/render/palette.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import type { BootMessage } from "../src/worker/workerProtocol.ts";
 
-installIndexedDbFixture();
+const records = installIndexedDbFixture();
 // The project index lives in localStorage; each test file runs in its own process.
 const localValues = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
@@ -411,7 +411,7 @@ test("Exit still refuses when browser storage fails or the autosave times out", 
 });
 
 /** A boot-path lifecycle: real storage and binding, fake worker and session seams. */
-function bootHarness(overrides: Partial<GameLifecycleOptions> = {}) {
+function bootHarness(overrides: Partial<GameLifecycleOptions> = {}, closing = () => {}) {
   const workers: { posted: unknown[]; postMessage(m: unknown): void }[] = [];
   const sessions: unknown[] = [];
   let currentWorker: (typeof workers)[number] | null = null;
@@ -433,6 +433,7 @@ function bootHarness(overrides: Partial<GameLifecycleOptions> = {}) {
     logAgent: noop,
     link: {
       spawnWorker: () => {
+        closing();
         const worker = {
           posted: [] as unknown[],
           postMessage(msg: unknown) {
@@ -583,6 +584,72 @@ for (const path of ["installed", "cached"] as const) {
       });
     assert.equal(workers.length, 1);
     assert.equal(workers[0]!.posted.length, 1, "the admitted worker receives its boot");
+  });
+}
+
+for (const path of ["installed", "installed again", "new", "stored"] as const) {
+  test(`an Agent change made while the next game loads is saved before the open game closes (${path})`, async (t) => {
+    const id = testProjectId(`change-while-loading-${path.replaceAll(" ", "-")}`);
+    await saveBody(id, 11);
+    t.after(() => clearCachedGame(id));
+    const files = { "WORDS.TOK": new Uint8Array(52) };
+    const { locator } = installedProgressTarget(
+      { folder: "synthetic" },
+      await gameRevision(files),
+    )!;
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = async (input) =>
+      String(input).endsWith("/")
+        ? new Response(JSON.stringify(Object.keys(files)))
+        : new Response(files["WORDS.TOK"]);
+    let open = true;
+    let made = 0;
+    let stored = 0;
+    let refuse = true;
+    // The open game takes changes until its worker is replaced.
+    const change = async () => {
+      if (open) made++;
+    };
+    const { lifecycle, workers, state } = bootHarness(
+      {
+        devFixtures: true,
+        prepareRun: change,
+        acquirePlayOwnership: change,
+        flushProject: async () => {
+          if (made && refuse) throw new Error("Could not save. Retry");
+          stored = made;
+        },
+      },
+      () => {
+        open = false;
+        assert.equal(stored, made, "nothing is left unsaved in the game that closes");
+      },
+    );
+    const boot = () =>
+      path === "installed"
+        ? lifecycle.bootGame("synthetic")
+        : path === "installed again"
+          ? lifecycle.bootInstalledFresh(
+              { kind: "installed", locator, folder: "synthetic" },
+              { admitted: () => true, commit: () => {} },
+            )
+          : path === "new"
+            ? lifecycle.finishAuthoredBoot(
+                { getAuthoringState: () => ({}), getMessages: () => [] } as never,
+                { files, words: [], transcript: [], sessionId: "s1" },
+                { projectId: id, title: id, config: STUB_CONFIG },
+              )
+            : lifecycle.bootAuthoredGame("", STUB_CONFIG, { projectId: id, useCached: true });
+    const refusal = await boot().then(() => state.error, String);
+    assert.match(refusal, /Could not save\. Retry/);
+    assert.equal(workers.length, 0, "the open game keeps a change that storage refuses");
+    refuse = false;
+    await boot();
+    assert.equal(workers.length, 1, state.error);
+    assert.ok(made > 0);
   });
 }
 
@@ -1075,6 +1142,27 @@ test("a refused opening keeps the running game's picture; leaving the game drops
   assert.equal(state.phase, "idle");
   state.phase = "running";
   assert.equal(screen.corner(), null, "the next screen waits for its own game's frame");
+});
+
+test("a game that the browser cannot read says how to try again", async (t) => {
+  const projectId = testProjectId("boot-unread");
+  await saveAuthoredGame(projectId, {
+    title: "Unread",
+    files: { "VOL.0": Uint8Array.of(1) },
+    words: [],
+  });
+  t.after(() => clearCachedGame(projectId));
+  const { lifecycle, state } = bootHarness();
+  const refuse = t.mock.method(records, "get", () => {
+    throw new DOMException("Internal error.", "UnknownError");
+  });
+  await lifecycle.bootAuthoredGame("", STUB_CONFIG, { projectId, useCached: true });
+  refuse.mock.restore();
+  assert.equal(state.phase, "error");
+  assert.equal(
+    state.error,
+    "Browser storage could not read this game. Reload the page and try again.",
+  );
 });
 
 for (const mode of ["play", "create"] as const) {

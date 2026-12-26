@@ -38,7 +38,6 @@ for (const width of [1280, 390] as const)
     await workspaceUpdated(page);
 
     const shot = (name: string) => reviewShot(page, `${name}-${width}`);
-    if (width === 390) await page.getByTestId("workspace-parts").click();
     await page.getByTestId("part-room:1").click();
     await clickContextAction(page, "room-action-add-item");
     const form = page.getByTestId("workspace-guided-form");
@@ -105,7 +104,6 @@ async function openForm(page: Page, action: string): Promise<Locator> {
   await page.getByTestId("local-create-submit").click();
   await waitForRoom(page, 1);
   await workspaceUpdated(page);
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await page.getByTestId("part-room:1").click();
   await clickContextAction(page, action);
   return page.getByTestId("workspace-guided-form");
@@ -155,7 +153,7 @@ test("the drawing of a new thing belongs to its room before the update", async (
   await form.getByLabel("What is it called?", { exact: true }).fill("lamp");
   await form.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByRole("tab", { selected: true })).toContainText("lamp_view");
-  await expect(page.getByTestId("workspace-update")).toContainText("Meadow");
+  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName("Update and play Meadow");
   await expect(page.getByText(/^Not used by/)).toBeHidden();
   await reviewShot(page, "item-other-room");
   await workspaceUpdated(page);

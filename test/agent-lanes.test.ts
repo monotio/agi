@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
+import { agyQuota, claudeQuota, codexQuota, quotaLine } from "../scripts/agent-lanes/quota.mjs";
 import { activeChild, formatElapsed, laneStatus } from "../scripts/agent-lanes/status.mjs";
 import { DEADLINES } from "./deadlines.ts";
 
@@ -233,9 +234,9 @@ test("each preset starts its fixed command with the brief path as the prompt, in
     "sol-high": codex("gpt-6.2-sol", "high"),
     "sol-xhigh": codex("gpt-6.2-sol", "xhigh"),
     "sol-max": codex("gpt-6.2-sol", "max"),
-    "astra-high": codex("gpt-6.2-astra", "high"),
-    "astra-xhigh": codex("gpt-6.2-astra", "xhigh"),
-    "astra-max": codex("gpt-6.2-astra", "max"),
+    "astra-high": codex("gpt-6.3-astra", "high"),
+    "astra-xhigh": codex("gpt-6.3-astra", "xhigh"),
+    "astra-max": codex("gpt-6.3-astra", "max"),
     "carbon-high": agy("gemini-4-carbon-high"),
     "neon-xhigh": agy("gemini-4-neon-xhigh"),
     "hydrogen-low": agy("gemini-4-hydrogen-low"),
@@ -328,7 +329,7 @@ test("--read-only runs Codex in read-only sandbox, saves the final reply to repo
   assert.deepEqual(recorded(), [
     "exec",
     "-m",
-    "gpt-6.2-astra",
+    "gpt-6.3-astra",
     "-c",
     'model_reasoning_effort="high"',
     "-c",
@@ -401,7 +402,7 @@ test("lane:reply resumes recorded sessions across CLIs, logs to inbox, and refus
     "exec",
     "resume",
     "-m",
-    "gpt-6.2-astra",
+    "gpt-6.3-astra",
     "-c",
     'model_reasoning_effort="high"',
     "-c",
@@ -979,4 +980,55 @@ test("simultaneous launches of one lane name admit exactly one agent", async () 
   } finally {
     rmSync(grep);
   }
+});
+
+test("the quota overview shows what each provider has used, and says when it cannot tell", () => {
+  const home = mkdtempSync(join(tmpdir(), "agi-quota-"));
+  try {
+    assert.match(claudeQuota(home).map(quotaLine).join(), /Claude .*no reading/);
+    assert.match(codexQuota(home).map(quotaLine).join(), /Codex .*no reading yet/);
+    assert.match(agyQuota("Not logged in").map(quotaLine).join(), /agy .*no reading/);
+
+    mkdirSync(join(home, ".claude/quota"), { recursive: true });
+    writeFileSync(
+      join(home, ".claude/quota/claude.json"),
+      JSON.stringify({ readAt: "2030-01-01", seven_day: { used_percentage: 87, resets_at: 9 } }),
+    );
+    assert.match(claudeQuota(home).map(quotaLine).join(), /^Claude +week +87% used/);
+
+    const day = join(home, ".codex/sessions/2030/01/01");
+    mkdirSync(day, { recursive: true });
+    const limits = (used_percent: number) =>
+      JSON.stringify({
+        timestamp: "2030-01-01T09:00:00Z",
+        payload: {
+          rate_limits: {
+            primary: { used_percent, window_minutes: 10080, resets_at: 9 },
+            secondary: null,
+            credits: { has_credits: true },
+          },
+        },
+      });
+    writeFileSync(
+      join(day, "rollout-a.jsonl"),
+      `${limits(40)}\n${limits(100)}\n{"last":"reply"}\n`,
+    );
+    // A session that just started has no limits yet; the one before it still answers.
+    writeFileSync(join(day, "rollout-b.jsonl"), '{"type":"session"}\n');
+    const codex = codexQuota(home).map(quotaLine);
+    assert.equal(codex.length, 1);
+    assert.match(codex[0]!, /week +100% used .*spends paid credits/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+  const agy = agyQuota(
+    "Gemini Models\tWeekly Limit Remaining\t88%\t2030-01-01T09:00:00Z\nGemini Models\tFive Hour Limit Remaining\t97.5%\t",
+  );
+  assert.deepEqual(
+    agy.map(({ window, used }) => [window, used]),
+    [
+      ["week", 12],
+      ["5 hours", 2.5],
+    ],
+  );
 });

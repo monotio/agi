@@ -1,9 +1,21 @@
+import { readFile } from "node:fs/promises";
 import { DEADLINES } from "./deadlines.ts";
 import type { Page } from "@playwright/test";
+import { readInventoryObjects } from "../../src/authoring/inventory.ts";
+import { PROFILES } from "../../src/runtime/profile.ts";
+import { readGameZip } from "../src/archive/gameZip.ts";
 import { test, expect, reviewShot } from "./test.ts";
-import { isolateStorage, waitForRoom, workspaceSaved, textHook } from "./engineProbe.ts";
+import {
+  downloadFromSettings,
+  isolateStorage,
+  waitForRoom,
+  workspaceSaved,
+  textHook,
+} from "./engineProbe.ts";
+import { open, start } from "./pictureWorkspaceShared.ts";
 import {
   openWorkspaceLogic,
+  projectOpen,
   replaceWorkspaceDocument,
   runningWorkspaceDocument,
 } from "./workspaceShared.ts";
@@ -19,7 +31,6 @@ async function starter(page: Page): Promise<void> {
   await page.getByTestId("local-create-kind-starter").click();
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   await waitForRoom(page, 1, { coldBoot: true });
-  if (page.viewportSize()!.width <= 600) await page.getByTestId("workspace-parts").click();
   await expect(page.getByTestId("parts-list")).toBeVisible({ timeout: DEADLINES.project });
   await expect
     .poll(() =>
@@ -79,9 +90,7 @@ test("invalid drafts report a problem and discard restores the editor @webkit-de
   const before = await runningWorkspaceDocument(page, "logic:1");
   await replaceWorkspaceDocument(page, "logic:1", "if (", false);
   await expect(page.getByTestId("workspace-update")).toBeVisible();
-  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
-    "Update and restart Meadow",
-  );
+  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName("Update");
   await expect(page.locator(".workspace-build-error")).toBeHidden();
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.locator(".workspace-build-error")).toHaveCount(1);
@@ -89,9 +98,7 @@ test("invalid drafts report a problem and discard restores the editor @webkit-de
     "LOGIC 1 has errors. Fix them to update the game.",
   );
   await expect(page.getByTestId("workspace-update")).toBeVisible();
-  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName(
-    "Update and restart Meadow",
-  );
+  await expect(page.getByTestId("workspace-update")).toHaveAccessibleName("Update");
   expect(await runningWorkspaceDocument(page, "logic:1")).toBe(before);
   await page.getByTestId("workspace-update").click();
   await expect(page.locator(".workspace-build-error")).toHaveCount(1);
@@ -99,18 +106,89 @@ test("invalid drafts report a problem and discard restores the editor @webkit-de
   await page.getByRole("button", { name: "Go to error", exact: true }).click();
   await expect(page.getByTestId("workspace-logic-editor").locator("textarea")).toBeFocused();
   await page.getByTestId("workspace-update-menu").click();
-  await expect(page.getByRole("menuitem", { name: "Discard changes…", exact: true })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Discard changes…", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Discard changes?", exact: true });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Discard changes", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  // Undo brings the edit back, so nothing is asked.
+  await page.getByRole("menuitem", { name: "Discard changes", exact: true }).click();
+  await expect(page.getByTestId("workspace-updated")).toHaveText("Changes discarded · Undo");
+  await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
   await expect(page.getByTestId("workspace-pending")).toBeHidden();
-  await expect(page.getByTestId("workspace-logic-editor").locator(".view-lines")).toBeVisible();
-  await expect(page.getByTestId("workspace-logic-editor").locator(".view-lines")).toContainText(
-    "draw.pic",
-  );
+  const lines = page.getByTestId("workspace-logic-editor").locator(".view-lines");
+  await expect(lines).toBeVisible();
+  await expect(lines).toContainText("draw.pic");
+  await page.getByRole("button", { name: "Undo change", exact: true }).click();
+  await expect(page.getByTestId("workspace-pending")).toHaveText("1 pending");
+  await expect(lines).toHaveText("if (");
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+] as const)
+  test(`one Undo brings discarded edits back on every part at ${width}${width === 390 ? " @phone" : " @webkit-desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await starter(page);
+    const source = await runningWorkspaceDocument(page, "logic:1");
+    const read = (key: string) =>
+      page.evaluate((key) => {
+        const session = (
+          window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+        ).__AGI_PROJECT__.getSession();
+        const content = session.workingSnapshot().read(key)?.content;
+        return content === undefined ? null : String(content);
+      }, key);
+    const parts = async () => {
+      if (!(await page.getByTestId("parts-list").isVisible()))
+        await page.getByTestId("workspace-parts").click();
+    };
+    const picture = await read("picture:1");
+    await parts();
+    await page
+      .getByTestId("part-room:1:picture:1")
+      .locator("..")
+      .getByRole("button", { name: /^Actions for / })
+      .click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect.poll(() => read("picture:1")).toBeNull();
+    await parts();
+    await page.getByTestId("part-notes").click();
+    const notes = page.getByLabel("Game notes", { exact: true });
+    await notes.fill("A plan for the cave.");
+    const pending = page.getByTestId("workspace-pending");
+    await expect(pending).toHaveText("2 pending");
+
+    const discard = async () => {
+      await page.getByTestId("workspace-update-menu").click();
+      const item = page.getByRole("menuitem", { name: "Discard changes", exact: true });
+      await expect(item).toBeVisible();
+      await reviewShot(page, `discard-menu-${width}`);
+      await item.click();
+      await expect(pending).toBeHidden();
+    };
+    await discard();
+    await expect(notes).toHaveValue("");
+    expect(await read("picture:1")).toBe(picture);
+    expect(await read("logic:1")).toBe(source);
+    await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(0);
+    await reviewShot(page, `discarded-${width}`);
+
+    await page.getByTestId("workspace-undo").click();
+    await expect(pending).toHaveText("2 pending");
+    expect(await read("notes")).toBe("A plan for the cave.");
+    expect(await read("picture:1")).toBeNull();
+    await page.getByTestId("workspace-redo").click();
+    await expect(pending).toBeHidden();
+    expect(await read("picture:1")).toBe(picture);
+    await workspaceSaved(page);
+
+    // Closing the page right after leaves the game as it was, without the edits.
+    await page.reload();
+    await waitForRoom(page, 1, { coldBoot: true });
+    await projectOpen(page);
+    expect(await runningWorkspaceDocument(page, "logic:1")).toBe(source);
+    expect(await read("picture:1")).toBe(picture);
+    await expect(pending).toBeHidden();
+  });
 
 for (const [width, height] of [
   [1063, 815],
@@ -256,7 +334,7 @@ test("Help explains Update game after the retired live-edit tips are removed", a
   await expect(help).toBeVisible();
   await page.getByTestId("help-section-creating").click();
   await expect(help).toContainText(
-    "Update and restart puts the changed parts in the game together and starts the open room.",
+    "Update puts the changed parts in the running game. The room starts again only when your change needs it.",
   );
   for (const [width, height] of [
     [1440, 900],
@@ -294,7 +372,7 @@ test("reopening restores a saved draft and its dot while the game keeps its last
   );
 });
 
-test("Update shortcuts restart the room and the keep-playing menu preserves its moment @webkit-desktop", async ({
+test("Update starts the room again only for a change it needs, and its menu and ⇧⌘Enter always do @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -306,58 +384,164 @@ test("Update shortcuts restart the room and the keep-playing menu preserves its 
     before.replace("position(o0, 80, 140)", "position(o0, 42, 140)"),
     false,
   );
-  await page.keyboard.press("ControlOrMeta+Shift+Enter");
-  await expect(page.getByTestId("workspace-updated")).toBeVisible();
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(42);
-  await replaceWorkspaceDocument(
-    page,
-    "logic:1",
-    before.replace("position(o0, 80, 140)", "position(o0, 64, 140)"),
-    false,
-  );
+  const result = page.getByTestId("workspace-updated");
+  const egoX = async () => (await textHook(page)).egoX;
+  // The new place shows only when the room starts again, so Update starts it.
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(result).toContainText("Updated · Meadow restarted");
+  await expect.poll(egoX).toBe(42);
+  const placed = await runningWorkspaceDocument(page, "logic:1");
+  await page.locator(".game-surface:visible").click();
+  await page.keyboard.down("ArrowRight");
+  await expect.poll(egoX).toBeGreaterThan(50);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  const answer = async (text: string) =>
+    replaceWorkspaceDocument(page, "logic:1", placed.replace("You stand", text), false);
+  // An answer reaches the game where the hero stands.
+  await answer("Now you stand");
+  await page.getByTestId("workspace-update").click();
+  await expect(result).toContainText("Updated · kept your place");
+  expect(await egoX()).toBeGreaterThan(50);
+  await reviewShot(page, "update-kept-place");
+  await answer("Here you stand");
   await page.getByTestId("workspace-update-menu").click();
-  const keep = page.getByRole("menuitem", { name: "Update and keep playing", exact: true });
-  await expect(keep).toBeVisible();
-  await keep.click();
-  await expect(page.getByTestId("workspace-updated")).toBeVisible();
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(42);
-  await expect
-    .poll(() => runningWorkspaceDocument(page, "logic:1"))
-    .toContain("position(o0, 64, 140)");
-  const restart = page.getByTestId("workspace-update");
-  await expect(restart).toBeVisible();
-  await restart.click();
-  await expect.poll(async () => (await textHook(page)).egoX).toBe(64);
+  await reviewShot(page, "update-menu");
+  await page.getByRole("menuitem", { name: "Update and restart room", exact: true }).click();
+  await expect(result).toContainText("Updated · Meadow restarted");
+  await expect.poll(egoX).toBe(42);
+  await answer("There you stand");
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await expect(result).toContainText("Updated · Meadow restarted");
 });
 
-test("a change the running game cannot take offers Update and restart", async ({ page }) => {
+test("Update never asks: a new item name keeps the moment, and a removed item starts the room again", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await starter(page);
   const pending = page.getByTestId("workspace-pending");
-  const nameObject = async (name: string) => {
-    await page.evaluate(async (object) => {
+  const result = page.getByTestId("workspace-updated");
+  const nameObjects = async (...names: string[]) => {
+    await page.evaluate(async (objects) => {
       const session = (
         window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
       ).__AGI_PROJECT__.getSession();
       await session.stage([
-        { key: "inventory", content: JSON.stringify([{ name: object, startingRoom: 1 }]) },
+        {
+          key: "inventory",
+          content: JSON.stringify(objects.map((name) => ({ name, startingRoom: 1 }))),
+        },
       ]);
-    }, name);
+    }, names);
     await expect(pending).toHaveText("1 pending");
   };
-  await nameObject("lantern");
-  await page.getByTestId("workspace-update").click();
-  await expect(pending).toBeHidden();
-  await nameObject("brass lantern");
-  await page.getByTestId("workspace-update-menu").click();
-  await page.getByRole("menuitem", { name: "Update and keep playing", exact: true }).click();
-  const notice = page.getByRole("alert").filter({ hasText: "Choose Update and restart." });
-  await expect(notice).toContainText("This change reorders or renames OBJECT entry");
-  await expect(notice.getByRole("button")).toHaveText(["Update and restart"]);
-  await expect(page.getByTestId("workspace-status-problems")).toBeHidden();
-  await reviewShot(page, "fresh-room");
-  await notice.getByRole("button", { name: "Update and restart", exact: true }).click();
-  await expect(notice).toBeHidden();
-  await expect(pending).toBeHidden();
-  await expect.poll(() => runningWorkspaceDocument(page, "inventory")).toContain("brass lantern");
+  for (const [names, text] of [
+    [["lantern", "rope"], "Updated · kept your place"],
+    [["brass lantern", "rope"], "Updated · kept your place"],
+    [["brass lantern"], "Updated · Meadow restarted"],
+  ] as const) {
+    await nameObjects(...names);
+    await page.getByTestId("workspace-update").click();
+    await expect(result).toContainText(text);
+    await expect(pending).toBeHidden();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect
+      .poll(async () => JSON.parse(await runningWorkspaceDocument(page, "inventory")).length)
+      .toBe(names.length);
+  }
+});
+
+/** The colour near the top left of a room's small picture, in the parts list or on the World map. */
+const roomFace = (page: Page, selector: string) =>
+  page.evaluate(async (selector) => {
+    const shown = document.querySelector(selector);
+    const source = shown?.getAttribute("src") ?? shown?.getAttribute("href");
+    if (!source) return "none";
+    const picture = new Image();
+    picture.src = source;
+    await picture.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(picture, 10, 10, 1, 1, 0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+  }, selector);
+
+test("an Update into another room gives that room its own small picture @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  await workspaceSaved(page);
+  const [sky, garden] = ["85,85,255", "0,170,170"];
+  for (const [room, name] of [
+    [8, "Garden"],
+    [1, "Home"],
+  ] as const) {
+    await open(page, `part-room:${room}:logic`);
+    const source = await runningWorkspaceDocument(page, `logic:${room}`);
+    const edited = source.replace("accept.input();", `accept.input(); reset(f9${room});`);
+    expect(edited).not.toBe(source);
+    await replaceWorkspaceDocument(page, `logic:${room}`, edited, false);
+    await page.getByTestId("workspace-update").click();
+    await expect(page.getByTestId("workspace-updated")).toContainText(`${name} restarted`);
+    expect((await textHook(page)).room).toBe(room);
+    await expect
+      .poll(() => roomFace(page, `[data-testid="part-room:${room}"] img`))
+      .toBe(room === 8 ? garden : sky);
+  }
+  // Home was drawn last; Garden keeps what it showed when it was entered.
+  expect(await roomFace(page, '[data-testid="part-room:8"] img')).toBe(garden);
+  await page.getByTestId("btn-world-map").click();
+  await expect.poll(() => roomFace(page, '[data-testid="map-node-8"] image')).toBe(garden);
+  await expect.poll(() => roomFace(page, '[data-testid="map-node-1"] image')).toBe(sky);
+});
+
+test("a download holds the last update whole while the game waits to restart", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await starter(page);
+  const submit = (...names: string[]) =>
+    page.evaluate(async (objects) => {
+      const session = (
+        window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
+      ).__AGI_PROJECT__.getSession();
+      const content = JSON.stringify(objects.map((name) => ({ name, startingRoom: 1 })));
+      const result = await session.submit({
+        proposal: session.model.propose(session.model.capture(), "Name object", [
+          { key: "inventory", content },
+        ]),
+        origin: "inventory",
+        author: "creator",
+        label: "Name object",
+      });
+      await session.flush();
+      return result.status;
+    }, names);
+  expect(await submit("lantern", "coin")).toBe("committed");
+  // The game goes on with a new name, but an item that is gone needs a restart.
+  expect(await submit("brass lantern")).toBe("restartRequired");
+  await expect(page.getByTestId("project-restart-notice")).toBeVisible();
+
+  const dialog = page.getByTestId("settings-download-dialog");
+  const download = async (project: boolean) => {
+    const pending = page.waitForEvent("download");
+    await downloadFromSettings(page, project);
+    const archive = await readGameZip(new Uint8Array(await readFile(await (await pending).path())));
+    expect(
+      readInventoryObjects(archive.files["OBJECT"]!, PROFILES["2.936"]).map(({ name }) => name),
+    ).toEqual(["brass lantern"]);
+    return archive;
+  };
+  await download(false);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  const { project } = await download(true);
+  expect(
+    JSON.stringify(project?.workspace?.documents.find(({ key }) => key === "inventory")),
+  ).toContain("brass lantern");
+  await expect(page.getByRole("alert").filter({ hasText: "Downloaded the game." })).toContainText(
+    "Your play position is from before the last update, so this ZIP leaves it out.",
+  );
+  await page.screenshot({ path: test.info().outputPath("download-waiting-update.png") });
 });

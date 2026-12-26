@@ -52,6 +52,8 @@ const commands = useOptionalCommands();
 const editor = useWorkspaceEditor();
 const workspace = useCreateWorkspace();
 const partsShortcut = keyLabel("Mod+B");
+/** A touch screen has no keys to name. */
+const agentShortcut = matchMedia("(pointer: coarse)").matches ? "" : ` (${keyLabel("Mod+I")})`;
 const partsVisible = computed(() =>
   editor.phoneFrame.value
     ? editor.partsOpen.value
@@ -192,7 +194,7 @@ const shortcutsBlocked = computed(
         class="play-bar__pending"
         data-testid="workspace-updated"
         >{{ editor.updateResult.value }} ·
-        <button type="button" aria-label="Undo update" @click="editor.step('undo')">
+        <button type="button" aria-label="Undo change" @click="editor.step('undo')">
           Undo
         </button></span
       >
@@ -219,6 +221,7 @@ const shortcutsBlocked = computed(
             data-testid="workspace-undo"
             :disabled="
               blank !== undefined ||
+              editor.readOnly.value ||
               !editor.canUndo.value ||
               (editor.busy.value && !editor.stepsWait.value)
             "
@@ -231,6 +234,7 @@ const shortcutsBlocked = computed(
             data-testid="workspace-redo"
             :disabled="
               blank !== undefined ||
+              editor.readOnly.value ||
               !editor.canRedo.value ||
               (editor.busy.value && !editor.stepsWait.value)
             "
@@ -243,7 +247,7 @@ const shortcutsBlocked = computed(
             aria-label="Agent"
             :aria-pressed="state.powerUp.open"
             data-testid="workspace-agent"
-            title="Ask questions or describe changes to your game. (⌘I)"
+            :title="`Ask questions or describe changes to your game.${agentShortcut}`"
             :disabled="
               blank === undefined &&
               !commands?.commands.value.some((command) => command.id === 'agent.focus')

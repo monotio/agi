@@ -268,6 +268,8 @@ test("the game's Start over waits for an unsaved timeline, and Start over anyway
       "This session's rewind timeline is not saved yet, so Start over stopped. Your game is as you left it.",
       { timeout: 15_000 },
     );
+    // The notice has its own Retry, so the line about saving in the background steps back.
+    await expect(page.getByTestId("history-unsaved")).toHaveCount(0);
     // The game plays on where it was.
     await waitForCycles(page, 2);
     const here = await textHook(page);

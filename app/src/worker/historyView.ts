@@ -32,6 +32,14 @@ const V_SCORE = 3;
 /** Wall-clock budget per drive chunk so a long seek never starves the worker. */
 const CHUNK_BUDGET_MS = 12;
 
+/** The project a segment ends with: its last Update's, or the one it started with. */
+function lastDocumentId({ boot, events }: HistorySegment): string | undefined {
+  const updates = events.flatMap(({ cause }) =>
+    cause.kind === "projectImage" ? [cause.documentId] : [],
+  );
+  return updates.at(-1) ?? boot.project?.documentId;
+}
+
 export function createHistoryView(
   ctx: WorkerContext,
   /** Builds each scratch session's context: createWorkerContext, which passes itself. */
@@ -336,6 +344,22 @@ export function createHistoryView(
   }
 
   /**
+   * A game that stopped on an error stands inside the pass that threw. The moment to keep is the
+   * one before it, where its timeline ends: the open timeline can play it again, or the segment
+   * the page sends.
+   */
+  function lastGoodMoment(sent?: HistorySegment): HistoryBoot | null {
+    const end = ctx.history.resumedFrom;
+    const segment = sent ?? ctx.view.recording?.segments.find(({ id }) => id === end?.segment);
+    if (end === null || segment?.end === undefined) return null;
+    const drive = openDrive(segment, end.tick);
+    drive.ctx.replay.isSeeking = true;
+    while (!drive.halted) drive.step();
+    if (drive.error ?? drive.diverged ?? drive.incompatible) return null;
+    return drive.ctx.fns.historySnapshot();
+  }
+
+  /**
    * The parked live session's resume point for the retained-original slot. A
    * game paused before its first cycle after a cold boot (Pause pressed as
    * Play starts it) is kept as a cold boot: its start is the moment Undo
@@ -346,7 +370,8 @@ export function createHistoryView(
   function onHistoryRetain(msg: Inbound<"historyRetain">): void {
     const h = ctx.history;
     const engine = ctx.run.engine;
-    const boot = ctx.fns.historySnapshot(runUnstarted(ctx));
+    const stopped = ctx.run.cycle.stopped !== null;
+    const boot = stopped ? lastGoodMoment(msg.segment) : ctx.fns.historySnapshot(runUnstarted(ctx));
     // A room still starting (a re-entry owed, or a started game that has not
     // drawn its first room) has no moment a history boot can verify; the
     // refusal says so instead of naming a prompt.
@@ -369,23 +394,26 @@ export function createHistoryView(
       type: "historyRetained",
       id: msg.id,
       boot,
-      from:
-        h.segment === null
+      from: stopped
+        ? h.resumedFrom
+        : h.segment === null
           ? null
           : { segment: h.segment, seq: h.seq, tick: ctx.run.cycle.tickCount - h.tickBase },
       ...(boot === null
         ? {
-            reason: prompt
-              ? ("prompt" as const)
-              : ctx.fns.debugCaptureBlocked()
-                ? ("busy" as const)
-                : gameStuck(ctx)
-                  ? ("stuck" as const)
-                  : engine?.textModeActive
-                    ? ("text-mode" as const)
-                    : starting
-                      ? ("starting" as const)
-                      : ("busy" as const),
+            reason: stopped
+              ? ("stopped" as const)
+              : prompt
+                ? ("prompt" as const)
+                : ctx.fns.debugCaptureBlocked()
+                  ? ("busy" as const)
+                  : gameStuck(ctx)
+                    ? ("stuck" as const)
+                    : engine?.textModeActive
+                      ? ("text-mode" as const)
+                      : starting
+                        ? ("starting" as const)
+                        : ("busy" as const),
           }
         : {}),
     });
@@ -515,6 +543,9 @@ export function createHistoryView(
     let session: Record<string, unknown> | undefined;
     scan: for (let s = view.segment; s >= 0; s--) {
       const seg = view.recording!.segments[s]!;
+      // An Update may have started the later segment, whose sources are then not these.
+      const later = view.recording!.segments[s + 1]?.boot.project;
+      if (s < view.segment && lastDocumentId(seg) !== later?.documentId) break;
       const last = s === view.segment ? drive.seq : Number.MAX_SAFE_INTEGER;
       for (let i = seg.events.length - 1; i >= 0; i--) {
         const event = seg.events[i]!;
@@ -527,6 +558,7 @@ export function createHistoryView(
         if (
           cause.kind === "patch" ||
           cause.kind === "patchMeta" ||
+          cause.kind === "projectImage" ||
           (cause.kind === "answer" && cause.prepared === true)
         )
           break scan;

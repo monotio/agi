@@ -21,7 +21,11 @@ import type { RoomTransitionNotice } from "../src/worker/workerProtocol.ts";
  * everything but the pixels. `state` must be reactive for the phase and
  * journal watchers; the tests only touch the fields the map reads.
  */
-function makeHarness(storage?: Pick<Storage, "getItem" | "setItem">): {
+function makeHarness(
+  storage?: Pick<Storage, "getItem" | "setItem">,
+  /** Rooms are read off the page: the answer comes when this runs it. */
+  whenRead: (answer: (failed?: true) => void) => void = (answer) => answer(),
+): {
   map: ReturnType<typeof useRoomMap>;
   state: EngineState;
   hook: TextHook;
@@ -64,8 +68,15 @@ function makeHarness(storage?: Pick<Storage, "getItem" | "setItem">): {
   };
   const map = useRoomMap({
     startAnalysis: ({ logics, profile }, answer) => {
-      answer({ phase: "resolved", ...scanContainerExits(logics, profile, { main: true }) });
-      return () => {};
+      let cancelled = false;
+      whenRead((failed) => {
+        if (cancelled) return;
+        if (failed) answer({ phase: "failed", error: "Room paths could not be read." });
+        else answer({ phase: "resolved", ...scanContainerExits(logics, profile, { main: true }) });
+      });
+      return () => {
+        cancelled = true;
+      };
     },
     state,
     hook,
@@ -429,6 +440,48 @@ test("thumbnail reads are pure — no render, no version churn", async () => {
   const settled = map.thumbVersion.value;
   for (let i = 0; i < 3; i++) assert.equal(map.thumbnailFor(1), first);
   assert.equal(map.thumbVersion.value, settled);
+});
+
+test("rooms keep their small picture until the one after an Update is drawn", async () => {
+  const files = (pictures: Record<number, number>) => {
+    const game = createContainer();
+    for (const [num, color] of Object.entries(pictures))
+      game.putResource("picture", Number(num), Uint8Array.of(0xf0, color, 0xf8, 0, 0, 0xff));
+    for (const room of [1, 2, 3])
+      game.putResource(
+        "logic",
+        room,
+        assembleLogic("load.pic(v0);draw.pic(v0);return;", { dictionary: new Map() }).payload,
+      );
+    return Object.fromEntries(game.files);
+  };
+  let read: (failed?: true) => void = () => {};
+  const { map, state, boot } = makeHarness(undefined, (answer) => (read = answer));
+  await boot(files({ 1: 3, 2: 3, 3: 3 }));
+  map.openMap({ experience: "create" });
+  const colors = () => [1, 2, 3].map((room) => map.thumbnailFor(room)?.pixels[0]);
+  void map.graph.value;
+  read();
+  await nextTick();
+  assert.deepEqual(colors(), [3, 3, 3]);
+
+  await boot(files({ 1: 3, 2: 4 }));
+  state.patchTick++;
+  map.projectImageAdmitted(1);
+  await nextTick();
+  assert.deepEqual(colors(), [3, 3, 3], "nothing disappears while the rooms are read");
+  read();
+  await nextTick();
+  assert.deepEqual(colors(), [3, 4, undefined]);
+
+  await boot(files({ 2: 5 }));
+  state.patchTick++;
+  map.projectImageAdmitted(2);
+  await nextTick();
+  assert.deepEqual(colors(), [3, 4, undefined]);
+  read(true);
+  await nextTick();
+  assert.deepEqual(colors(), [undefined, undefined, undefined], "nor do old ones stay after it");
 });
 
 test("a stored test references its rooms but proves no traversal", async () => {
@@ -818,13 +871,19 @@ test("a build that pauses hands the bubble's place to its card, also when the ma
   map.closeMap();
   assert.equal(state.powerUp.open, false);
 
-  // Continue, and the room cannot be saved: the closed map leaves it to the bubble to say so.
-  state.agentTask = { status: "running" } as EngineState["agentTask"];
-  build.reject(new Error("Browser storage could not save the room."));
+  // Continue, and the finished room cannot be saved: it waits on the same card for Retry.
+  state.agentTask = { status: "idle" } as EngineState["agentTask"];
+  assert.equal(map.buildWaits.value, false);
+  state.roomGeneration = { room: 2, busy: false, error: "Not saved." };
+  assert.equal(map.buildWaits.value, true);
+
+  // A build that ends with an error has no card: the closed map leaves it to the bubble to say so.
+  state.roomGeneration = null;
+  build.reject(new Error("The running game could not load the room."));
   await building;
   assert.equal(state.powerUp.open, true);
   assert.equal(state.powerUp.busy, false);
-  assert.match(state.powerUp.error, /could not save the room/);
+  assert.match(state.powerUp.error, /could not load the room/);
 });
 
 test("live edits commit through the session's revision check", async () => {

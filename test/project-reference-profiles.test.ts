@@ -21,7 +21,6 @@ for (const [profileId, source, expected] of [
     );
     const native = inspectProjectReferences({ container, profile });
     const authored = inspectProjectSourceDependencies({ source, profile, bindings: {} });
-    assert.deepEqual(native.dependencies["logic:0"] ?? [], expected);
     assert.deepEqual(authored.dependencies, expected);
     assert.deepEqual(authored.unresolved, []);
     assert.deepEqual(

@@ -1,5 +1,5 @@
 import { observeSentence } from "./missedSentences.ts";
-import { interpreterFailed } from "./unbuiltRoom.ts";
+import { interpreterFailed } from "./gameStop.ts";
 /**
  * The worker's timers: the 60 Hz host-poll interval and the sound clock
  * interval, plus the functions a logic cycle is made of. Pure functions of
@@ -30,13 +30,18 @@ export function createCycle(ctx: WorkerContext) {
    */
   function runTickEntry(run: () => void): boolean {
     const engine = ctx.run.engine;
-    if (!engine || !ctx.run.owner.active || ctx.run.cycle.unbuiltRoom !== null) return false;
+    if (!engine || !ctx.run.owner.active || ctx.run.cycle.stopped !== null) return false;
     // The debugger's stop latch freezes every entry: a parked or yielded
     // pass counts zero, never reaches the tape or the unarmed completion
     // branch below.
     if (ctx.fns.debugStoppedHeld()) return false;
     const armedSerial = engine.executionControlActive ? engine.completedCycleSerial : null;
-    run();
+    try {
+      run();
+    } catch (error) {
+      ctx.fns.historyStop();
+      throw error;
+    }
     // Timed confirmations can finish at any resumed tick entry, including
     // host answers and queued input outside the host poll.
     if (ctx.run.input.keyWaiting && !engine.awaitingKey && !engine.hostInteractionPending)
@@ -133,7 +138,7 @@ export function createCycle(ctx: WorkerContext) {
 
   function advanceSoundClock(authoring = false): void {
     if (ctx.replay.replay && !ctx.replay.historyReplay) return;
-    if (ctx.run.cycle.unbuiltRoom !== null) return;
+    if (ctx.run.cycle.stopped !== null) return;
     const frozen = authoring || ctx.run.cycle.paused || !ctx.run.owner.active;
     const ticks = ctx.run.clocks.sound.advance(ctx.ports.now(), frozen);
     for (let tick = 0; tick < ticks; tick++) {
@@ -295,16 +300,19 @@ export function createCycle(ctx: WorkerContext) {
 
   /**
    * One host-poll pass — the timer body, also driven directly by Node tests
-   * with a controllable ports.now().
+   * with a controllable ports.now(). `entering` runs the cycle a room entry
+   * owes without waiting for the cycle clock.
    */
-  function hostTick(): void {
+  function hostTick(entering = false): void {
     const now = ctx.ports.now();
-    if (!ctx.run.engine || ctx.run.cycle.unbuiltRoom !== null) return;
+    if (!ctx.run.engine || ctx.run.cycle.stopped !== null) return;
     // The recorded tick axis is the host poll, not the sound tick: a poll
     // carries as many sound ticks as elapsed wall time discharges — the
     // post-pause backlog burst replays inside this one boundary.
+    // A room entry and its first pass are one: a game that stops there ends before both.
+    if (!entering) ctx.fns.historyMoment();
     ctx.run.cycle.tickCount++;
-    const cycleFired = stepHostTick(now);
+    const cycleFired = stepHostTick(now, entering ? { cycle: true } : undefined);
     // The poll's clock observation: the sound ticks wall time discharged
     // since the previous poll plus whether its cycle poll fired — the tape
     // records the scheduler's output, never the wall clock itself.
@@ -334,13 +342,22 @@ export function createCycle(ctx: WorkerContext) {
 
   /**
    * The game cannot go on from here, so the autosave from before it stays the one to resume.
-   * The timers outlive an unbuilt room, so a Launch out of it runs.
+   * The timers outlive a stop that the page answers, so a Launch out of it runs.
    */
   function stopOnError(error: unknown): void {
-    const report = interpreterFailed(ctx, error);
-    if (report.unbuiltRoom === undefined) stopTimers();
+    const report = interpreterFailed(ctx, error, true);
+    if (ctx.run.cycle.stopped === null) stopTimers();
     ctx.run.autosave.heldCycle = ctx.run.cycle.cycleCount;
     ctx.ports.control(report);
+  }
+
+  /** One poll; an error stops the game, and the page hears why. */
+  function poll(entering = false): void {
+    try {
+      hostTick(entering);
+    } catch (error) {
+      stopOnError(error);
+    }
   }
 
   function startTimers(): void {
@@ -354,13 +371,7 @@ export function createCycle(ctx: WorkerContext) {
       }, 1000 / 60) as unknown as number;
     }
     if (ctx.run.cycle.timer === null) {
-      ctx.run.cycle.timer = setInterval(() => {
-        try {
-          hostTick();
-        } catch (e) {
-          stopOnError(e);
-        }
-      }, HOST_POLL_MS) as unknown as number;
+      ctx.run.cycle.timer = setInterval(() => poll(), HOST_POLL_MS) as unknown as number;
     }
   }
 
@@ -399,6 +410,7 @@ export function createCycle(ctx: WorkerContext) {
     advanceSoundClock,
     stepHostTick,
     hostTick,
+    poll,
     startTimers,
   };
 }

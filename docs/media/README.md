@@ -47,7 +47,7 @@ picture. Validation, compiling and resource previews run through the real app.
 | [WORDS](words-1.2.png)                         | Word meanings and sentence testing                          |
 | [SOUND grid](sound-grid-1.2.png)               | Musical step grid in Focus                                  |
 | [Launches](launch-menu-1.2.png)                | The action menu's Launches and a room's Launch editor       |
-| [Action button](action-states-1.2.png)         | Restart, Play and Update and restart, named by their room   |
+| [Action button](action-states-1.2.png)         | Restart and Play, named by their room, and Update           |
 | [Test run](test-run-1.2.png)                   | Create's game bar marks progress made there as a test       |
 | [Agent drawer](agent-drawer-1.2.png)           | The agent beside the editors, with the selection as context |
 | [Agent review](agent-review-1.2.png)           | Code differences, art previews, Apply and Reject            |
@@ -74,7 +74,7 @@ picture. Validation, compiling and resource previews run through the real app.
 
 ![The action menu lists Carry over, From my game, From the beginning and the room's Launches above the Launch editor](launch-menu-1.2.png)
 
-![The action button as Restart Home, Play Garden and Update and restart Garden](action-states-1.2.png)
+![The action button as Restart Home, Play Garden and Update](action-states-1.2.png)
 
 ![The agent drawer with a PICTURE item as context](agent-drawer-1.2.png)
 

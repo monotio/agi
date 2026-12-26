@@ -496,14 +496,13 @@ test("keep-playing Update settles during a message and resumes the old pass befo
   ctx.fns.stopTimers();
   ctx.fns.tickEngine();
   const edited = candidate(
-    'if(isset(f5)){print("Changed");assignn(v80,2);}assignn(v81,9);return;',
+    'if(isset(f5)){print("Waiting");assignn(v80,1);}if(v82==1){assignn(v81,9);}return;',
     "{}",
     initial.files,
   );
   onWorkerMessage(ctx, {
     type: "previewUpdate",
     id: 301,
-    mode: "keep",
     runToken: ctx.run.projectAdmission!.runToken,
     expected: projectAdmissionIdentity(ctx, ctx.run.projectAdmission)!,
     candidate: edited,
@@ -523,6 +522,7 @@ test("keep-playing Update settles during a message and resumes the old pass befo
   ctx.run.engine!.ackPrint();
   ctx.fns.tickEngine();
   assert.equal(ctx.run.engine!.vars[80], 1, "the parked pass completes its own instructions");
+  ctx.run.engine!.vars[82] = 1;
   ctx.fns.tickEngine();
   assert.equal(ctx.run.engine!.vars[81], 9, "the following cycle runs the new instructions");
 });
@@ -567,6 +567,45 @@ test("Update and launch refuses invalid entry inputs before changing resources o
   assert.ok(ctx.run.engine === engine);
   assert.equal(sha256Hex(engine.serialize()), bytes);
   assert.deepEqual(projectAdmissionIdentity(ctx, ctx.run.projectAdmission), identity);
+});
+
+test("an Update that enters a room without LOGIC names that room beside the refusal", async (t) => {
+  const control: WorkerControl[] = [];
+  const ctx = createWorkerContext({
+    control: (msg) => control.push(msg),
+    presentation() {},
+    now: () => 0,
+  });
+  ctx.host = createEngineHost(ctx);
+  t.after(() => ctx.fns.stopTimers());
+  const initial = candidate("return;");
+  onWorkerMessage(ctx, {
+    type: "boot",
+    files: initial.files,
+    words: [],
+    projectMode: "create",
+    projectDocuments: initial.documents!,
+  });
+  await ctx.projectLoader.loading;
+  ctx.fns.stopTimers();
+  ctx.fns.tickEngine();
+  const update = (id: number, launch?: { room: number }) => {
+    onWorkerMessage(ctx, {
+      type: "previewUpdate",
+      id,
+      mode: "reenter",
+      runToken: ctx.run.projectAdmission!.runToken,
+      expected: projectAdmissionIdentity(ctx, ctx.run.projectAdmission)!,
+      candidate: candidate("assignn(v70,99);return;", "{}", initial.files),
+      ...(launch ? { launch } : {}),
+    });
+    const result = control.findLast((m) => m.type === "previewUpdateResult");
+    assert.ok(result?.type === "previewUpdateResult");
+    return [result.status, result.reason, result.unbuiltRoom];
+  };
+  assert.deepEqual(update(304, { room: 9 }), ["refused", "Room 9 needs a LOGIC to enter", 9]);
+  ctx.run.engine!.vars[0] = 8;
+  assert.deepEqual(update(305), ["refused", "The current room needs a LOGIC to re-enter.", 8]);
 });
 
 test("Update and launch uses the new LOGIC 0 with carried state, pause holds and random state", async (t) => {

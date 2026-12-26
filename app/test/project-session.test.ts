@@ -367,7 +367,7 @@ test("a fresh draft blocks Redo of an older Update", async () => {
   }
 });
 
-test("Undo restores the newest unselected draft before offering a computed jump review", async () => {
+test("Undo takes back the newest draft first, then a room that a computed jump may reach", async () => {
   const documents = {
     "logic:0": "return;",
     "logic:99": 'get.num("Room",v20);new.room.v(v20);return;',
@@ -379,8 +379,8 @@ test("Undo restores the newest unselected draft before offering a computed jump 
   });
   const session = openProjectSession({
     data: {
-      projectId: requireProjectId("room-undo-review"),
-      title: "Room review",
+      projectId: requireProjectId("room-undo"),
+      title: "Room undo",
       authoredAt: "",
       files: Object.fromEntries(compiled.files()),
       words: [],
@@ -420,24 +420,10 @@ test("Undo restores the newest unselected draft before offering a computed jump 
     assert.equal(session.model.capture().documentId, before.documentId);
     assert.equal(session.history.capture().cursor, cursor);
     await drafts.clear();
-    const warning = await session.undo();
-    assert.equal(warning?.status, "reviewRequired");
-    if (warning?.status !== "reviewRequired") throw new Error("Expected review");
-    assert.equal(session.model.capture().documentId, before.documentId);
-    assert.match(warning.review.messages[0]!, /Room 254.*LOGIC 99.*debug teleport/);
-    assert.equal((await session.undo(warning.review))?.status, "committed");
+    assert.equal((await session.undo())?.status, "committed");
     assert.equal(session.model.capture().read("logic:254"), undefined);
-    await session.redo();
-    assert.ok(session.model.capture().read("logic:254"));
-    await session.submit({
-      proposal: session.model.propose(session.model.capture(), "Changed entry", [
-        { key: "logic:0", content: "// A later change\nreturn;" },
-      ]),
-      origin: "logic",
-      label: "Changed entry",
-      author: "creator",
-    });
-    await assert.rejects(session.undo(warning.review), /This Undo changed/);
+    assert.equal((await session.redo())?.status, "committed");
+    assert.equal(session.model.capture().documentId, before.documentId);
   } finally {
     session.dispose();
   }
@@ -664,6 +650,9 @@ test("a deferred prepared room retries its native image adoption", async () => {
     },
   });
   try {
+    session.drafts().stageTransaction([{ key: "notes", content: "Mine" }]);
+    assert.equal((await session.undo())?.status, "draft");
+    assert.equal(session.drafts().status().canRedo, true);
     await session.submitPreparedRoom({
       proposal: session.model.propose(session.model.capture(), "Room", [
         { key: "logic:0", content: "// room\nreturn;" },
@@ -677,6 +666,7 @@ test("a deferred prepared room retries its native image adoption", async () => {
     assert.equal(attempts, 2);
     assert.equal(committed, true);
     assert.equal(session.capture().pendingAdmission, false);
+    assert.equal(session.drafts().status().canRedo, false, "a room that AI made ends Redo");
   } finally {
     session.dispose();
   }
@@ -1744,7 +1734,7 @@ test("progress entry preparation returns not ready before a future admission bou
   }
 });
 
-test("a missing room restart names Update and keep playing", async () => {
+test("a missing room restart names Update", async () => {
   const documents = { "logic:0": "return;" };
   const compiled = compileProjectDocuments({
     files: Object.fromEntries(createContainer().files),
@@ -1777,7 +1767,7 @@ test("a missing room restart names Update and keep playing", async () => {
   try {
     await assert.rejects(
       session.update([{ key: "logic:0", content: "// Changed\nreturn;" }], true),
-      /Use Update and keep playing/,
+      /Choose Update\./,
     );
   } finally {
     session.dispose();
@@ -1964,4 +1954,37 @@ test("Update with nothing changed adds no version to History", async (t) => {
   const versions = session.history.capture().commits.length;
   assert.equal((await update()).status, "committed");
   assert.equal(session.history.capture().commits.length, versions);
+});
+
+test("Undo of a version or of one change goes back although the running game refuses it", async (t) => {
+  let refuse = false;
+  const { openSession } = notesSessions(t, requireProjectId("undo-refused"), async () => ({
+    status: refuse ? "refused" : "committed",
+    reason: "The game changed while this edit was waiting.",
+    expected: null,
+    current: null,
+    patchGeneration: 1,
+  }));
+  const session = openSession("refusing");
+  t.after(() => session.dispose());
+  const before = session.model.capture().documentId;
+  const submit = (content: string, origin: "logic" | "history" = "logic") =>
+    session.submit({
+      proposal: session.model.propose(session.model.capture(), "Room", [
+        { key: "logic:2", content },
+      ]),
+      origin,
+      label: "Room",
+      author: "creator",
+    });
+  await submit("return;");
+  refuse = true;
+  const changed = session.model.capture().documentId;
+  assert.equal((await submit("// Another\nreturn;")).status, "refused");
+  assert.equal(session.model.capture().documentId, changed, "a new change is still refused");
+  assert.equal((await session.undo())?.status, "restartRequired");
+  assert.equal(session.model.capture().documentId, before);
+  assert.deepEqual(session.pendingRestart, { action: "restart", reason: "" });
+  assert.equal((await submit("return;", "history")).status, "restartRequired");
+  assert.equal(session.model.capture().documentId, changed);
 });

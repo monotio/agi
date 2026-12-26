@@ -10,6 +10,7 @@ const {
   disabled,
   keyboardDisabled,
   navigating,
+  typing,
   hold,
   profile,
   menu,
@@ -18,6 +19,8 @@ const {
   disabled: boolean;
   keyboardDisabled: boolean;
   navigating: boolean;
+  /** The game's open prompt takes text or a number. */
+  typing: boolean;
   hold: boolean;
   profile: string | null;
   /** The game's Amiga menu strip can open now: offer it, since touch has no right button. */
@@ -206,13 +209,15 @@ onBeforeUnmount(() => {
     </div>
     <p class="movement-help">
       {{
-        navigating
-          ? "Arrows select · Enter accepts · Esc returns"
-          : assistiveHeld
-            ? "Activate this arrow again to stop."
-            : hold
-              ? "Hold an arrow to walk. Release to stop."
-              : "Tap an arrow to walk. Tap it again to stop."
+        typing
+          ? "Tap Type to write · Enter accepts · Esc returns"
+          : navigating
+            ? "Arrows select · Enter accepts · Esc returns"
+            : assistiveHeld
+              ? "Activate this arrow again to stop."
+              : hold
+                ? "Hold an arrow to walk. Release to stop."
+                : "Tap an arrow to walk. Tap it again to stop."
       }}
     </p>
     <details class="extra-keys">

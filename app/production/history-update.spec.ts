@@ -1,4 +1,4 @@
-/** Production Update timing, with the worker resume/frame endpoint used by the latency probe. */
+/** Production Update timing: from the click to the first frame of the changed game. */
 import { expect, test } from "@playwright/test";
 import { recordPerformance } from "../e2e/performanceTrend.ts";
 import { createStarterProject } from "../../src/authoring/starterProject.ts";
@@ -34,7 +34,7 @@ const compiled = compileProjectDocuments({ files, documents, profileId: "2.936" 
 interface UpdateProbe {
   active: boolean;
   click: number;
-  resume: number;
+  updated: number;
   done: number;
 }
 
@@ -77,7 +77,7 @@ for (const edits of [0, 200, 400]) {
       };
       await page.route(/api\.(openai|anthropic)\.com/, (route) => route.abort());
       await page.addInitScript(() => {
-        const probe: UpdateProbe = { active: false, click: 0, resume: 0, done: 0 };
+        const probe: UpdateProbe = { active: false, click: 0, updated: 0, done: 0 };
         (window as unknown as { historyUpdateProbe: UpdateProbe }).historyUpdateProbe = probe;
         const NativeWorker = window.Worker;
         window.Worker = class extends NativeWorker {
@@ -85,9 +85,10 @@ for (const edits of [0, 200, 400]) {
             super(url, options);
             if (String(url).includes("engine.worker"))
               this.addEventListener("message", ({ data }) => {
+                if (probe.active && data.type === "previewUpdateResult")
+                  probe.updated ||= performance.now();
                 if (
-                  probe.active &&
-                  probe.resume &&
+                  probe.updated &&
                   !probe.done &&
                   (data.type === "frame" || data.type === "cycle")
                 )
@@ -95,18 +96,6 @@ for (const edits of [0, 200, 400]) {
                     probe.done ||= performance.now();
                   });
               });
-          }
-          override postMessage(message: unknown, transfer: Transferable[]): void;
-          override postMessage(message: unknown, options?: StructuredSerializeOptions): void;
-          override postMessage(
-            message: unknown,
-            options?: Transferable[] | StructuredSerializeOptions,
-          ): void {
-            const command = message as { type: string; paused?: boolean };
-            if (probe.active && command.type === "pause" && command.paused === false)
-              probe.resume = performance.now();
-            if (Array.isArray(options)) super.postMessage(message, options);
-            else super.postMessage(message, options);
           }
         };
         document.addEventListener(
@@ -207,7 +196,7 @@ for (const edits of [0, 200, 400]) {
         return probe.done - probe.click;
       });
       await recordPerformance("history-update", { edits, elapsed });
-      await expect(page.getByTestId("workspace-updated")).toBeVisible();
+      await expect(page.getByTestId("workspace-updated")).toContainText("kept your place");
       await expect(page.getByTestId("workspace-saved")).toHaveText("Saved");
     },
   );

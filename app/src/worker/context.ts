@@ -18,6 +18,7 @@ import type { OperationRecorder } from "../../../src/agent/recordedReplay.ts";
 import type { RecordedEvent } from "../authoring/gameRecording.ts";
 import type {
   DebugEvent,
+  GameStop,
   HostRequestOp,
   StampedTrace,
   WorkerControl,
@@ -224,8 +225,8 @@ interface CycleState {
   pendingClock: { remainder: number; increments: number; paused: boolean } | null;
   /** A pass that never returns: since when, for which image, and what the page was told. */
   repeating: { since: number | null; patchGeneration: number; logic: number | null };
-  /** The room without LOGIC this run walked into: it neither runs nor saves from there. */
-  unbuiltRoom: number | null;
+  /** What the page was told when this run stopped: it neither runs nor saves from there. */
+  stopped: GameStop | null;
 }
 
 /** worker/autosave.ts */
@@ -353,6 +354,8 @@ interface HistoryState {
   segment: string | null;
   /** Next event sequence number within the open segment. */
   seq: number;
+  /** The last moment outside every pass: where the segment ends when the game stops in one. */
+  moment: { seq: number; tick: number };
   /** tickCount/cycleCount at segment start — event stamps are relative. */
   tickBase: number;
   cycleBase: number;
@@ -480,7 +483,7 @@ export interface WorkerFns {
     committed?: HistoryCommittedPatch | null,
   ): HostAnswerOutcome | undefined;
   onHostAnswer(msg: Inbound<"hostAnswer">, committed?: HistoryCommittedPatch | null): void;
-  onReenter(msg: Inbound<"reenter">): void;
+  onReenter(msg: Inbound<"reenter">, atOnce?: boolean): void;
   // playHere.ts
   onPlayHere(msg: Inbound<"playHere">): void;
   // replay.ts
@@ -517,7 +520,8 @@ export interface WorkerFns {
    */
   stepHostTick(now: number, obs?: { sound?: number; cycle?: boolean }): boolean;
   /** One host-poll pass — the timer body, also driven directly by tests. */
-  hostTick(): void;
+  hostTick(entering?: boolean): void;
+  poll(entering?: boolean): void;
   finishCycle(): void;
   startTimers(): void;
   stopTimers(): void;
@@ -564,6 +568,8 @@ export interface WorkerFns {
   historyAnchor(reason: HistoryAnchor["reason"]): void;
   historyBoundary(): void;
   historyEnd(reason: HistoryEndReason): void;
+  historyMoment(): void;
+  historyStop(): void;
   historyResume(): void;
   historyFlush(reason?: HistoryAnchor["reason"]): void;
   /** The parked live session's resume point — the retained original. */
@@ -644,8 +650,19 @@ export interface CreateProgress {
   cycle: number;
   tick: number;
   room: number;
+  /** Rooms of that moment that Create gave another number since. */
+  rooms?: Map<number, number>;
   /** The game was stuck in a pass when Create opened, and its moment leaves that pass out. */
   stuck?: boolean;
+}
+
+/**
+ * Play's own progress. A message that Create's change left open has no moment of its own until it
+ * closes, so `held` is the one it came from: Create can open on it again.
+ */
+interface PlayProgress {
+  mode: "play";
+  held?: { engine: Engine; message: number; progress: CreateProgress };
 }
 
 /** All authority whose lifetime follows the running interpreter. */
@@ -657,7 +674,7 @@ export interface RunSession {
     epoch: number;
     answers: { generation: number; id: number; response: string }[];
   };
-  progress: { mode: "play" } | CreateProgress;
+  progress: PlayProgress | CreateProgress;
   rng: HostRngState;
   scratchSlots: Record<string, { image: string; amigaRegion: "ntsc" | "pal" }>;
   engine: Engine | null;
@@ -770,6 +787,7 @@ export function createWorkerContext(ports: WorkerPorts): WorkerContext {
       segmentSerial: 0,
       segment: null,
       seq: 0,
+      moment: { seq: 0, tick: 0 },
       tickBase: 0,
       cycleBase: 0,
       open: { events: [], marks: [], sync: [], clock: [] },

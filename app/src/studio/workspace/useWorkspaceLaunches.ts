@@ -317,7 +317,10 @@ export function useWorkspaceLaunches(input: {
       ...(state ? { state } : {}),
     });
     if (!project.ownsConnection(active) || current?.() === false) return;
-    if (!result.ok) throw new Error(result.reason ?? "Launch could not start. Try again.");
+    if (!result.ok) {
+      if (result.unbuiltRoom !== undefined) project.missingRoomMessage.value = result.reason!;
+      throw new Error(result.reason ?? "Launch could not start. Try again.");
+    }
     if (serial === launchSerial && input.creating()) {
       returnRoom.value = result.returnRoom;
       visitingRoom.value = result.room;
@@ -570,7 +573,8 @@ export function useWorkspaceLaunches(input: {
           command: figure.command,
         },
       };
-      edit(key, source, true);
+      project.drawnLogic.add(source);
+      edit(key, source);
       if (!editor.tabs.value.includes(key)) editor.tabs.value.push(key);
       draftChanged(true);
     } catch (cause) {

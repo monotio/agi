@@ -1,6 +1,6 @@
 /**
- * Visual release highlights shown in the in-app What's New guide
- * (WhatsNewDialog.vue). Prepend new visual releases at the top of
+ * Release highlights shown in the in-app What's New guide
+ * (WhatsNewDialog.vue). Prepend new releases at the top of
  * RELEASE_HIGHLIGHTS so players who open the site directly can see what
  * changed without leaving the app.
  */
@@ -17,8 +17,8 @@ interface ReleaseHighlightItem {
   readonly title: string;
   readonly body: string;
   /** Path relative to `import.meta.env.BASE_URL` (served from `app/public/`). */
-  readonly image: string;
-  readonly alt: string;
+  readonly image?: string;
+  readonly alt?: string;
   readonly action?: ReleaseAction;
 }
 
@@ -49,6 +49,75 @@ interface ReleaseHighlight {
 }
 
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
+  {
+    version: "1.3.6",
+    tag: "v1.3.6",
+    date: "2026-12-26",
+    title: "Release 1.3.6",
+    intro:
+      "Version 1.3.6 keeps you building. The game keeps running while you change it, and fewer questions stand in the way.",
+    releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.6",
+    items: [
+      {
+        id: "change-while-it-runs",
+        title: "Change the game while it runs",
+        body: "Update puts your changes in the running game. The hero, an open message and the music stay as they are, and the room starts again only when your change needs it.",
+        action: { kind: "create", label: "Make a new game" },
+      },
+      {
+        id: "one-undo",
+        title: "One Undo for everything",
+        body: "Undo takes back the latest step, whether you or the Agent made it. It also brings back a room or a part you deleted.",
+      },
+      {
+        id: "agent-applies",
+        title: "Let the Agent do its work",
+        body: "The Agent's changes go into your game by themselves, and Undo this takes them back. To see each change first, turn off Apply changes automatically in the Agent's settings.",
+      },
+      {
+        id: "imported-forms",
+        title: "Add to the games you open",
+        body: "Answer a sentence, Door, Thing to pick up and the other forms work in games you import, too.",
+      },
+    ],
+  },
+  {
+    version: "1.3.5",
+    tag: "v1.3.5",
+    date: "2026-12-25",
+    title: "Release 1.3.5",
+    intro:
+      "Version 1.3.5 is about making a game. The editors give your work more room, on a laptop, a tablet and a phone.",
+    releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.5",
+    items: [
+      {
+        id: "first-game",
+        title: "Build your first game",
+        body: "The guide for beginners builds a small game with two rooms, a key and an ending. Most of it needs no code. Find it in Help, under Creating.",
+        action: { kind: "create", label: "Make a new game" },
+      },
+      {
+        id: "thing-to-pick-up",
+        title: "Add a thing to pick up",
+        body: "One form adds an object to a room: its picture, its words and what the game says when a player takes it.",
+      },
+      {
+        id: "more-room",
+        title: "Edit with more room",
+        body: "With a part open, the game stands on one side and the editor has the rest of the window. On a phone, a PICTURE takes the whole width, and a finger can draw in it.",
+      },
+      {
+        id: "logic-mistakes",
+        title: "Fix a mistake in LOGIC",
+        body: "LOGIC marks a mistake on the line where it is and says what to do about it.",
+      },
+      {
+        id: "newest-tab",
+        title: "Go on in a new tab",
+        body: "The newest tab opens your game with everything the older tab had, also a task in the Agent chat. The older tab offers Take back.",
+      },
+    ],
+  },
   {
     version: "1.3",
     tag: "v1.3.0",

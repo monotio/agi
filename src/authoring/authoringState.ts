@@ -216,9 +216,10 @@ export function validateAuthoringState(value: unknown): AuthoringState {
       exits,
     };
   }
-  for (const [name, value] of Object.entries(record(world["facts"], "facts", 512)))
+  // Version 1.3.5 could save a World without its facts and quests, and then refused the game.
+  for (const [name, value] of Object.entries(record(world["facts"] ?? {}, "facts", 512)))
     result.world.facts[text(name, "fact name", 80)] = text(value, "fact");
-  for (const [name, entry] of Object.entries(record(world["quests"], "quests", 256))) {
+  for (const [name, entry] of Object.entries(record(world["quests"] ?? {}, "quests", 256))) {
     const item = record(entry, "quest", 5);
     const requires = item["requires"];
     if (!Array.isArray(requires) || requires.length > 64)

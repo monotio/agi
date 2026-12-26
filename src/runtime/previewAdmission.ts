@@ -44,6 +44,8 @@ export interface PreviewUpdateResult {
   readonly patchGeneration: number;
   /** All current blockers can be resolved by a real entry into the current room. */
   readonly roomReentry?: true;
+  /** The room to enter has no LOGIC. */
+  readonly unbuiltRoom?: number;
 }
 
 /**
@@ -100,6 +102,10 @@ export interface InventoryAppend {
  * only through a successful commit.
  */
 export interface StagedPreviewUpdate {
+  /** The update keeps the running moment, so loaded objects follow the new resources. */
+  readonly refit: boolean;
+  /** Rooms that get another number, by their old one. */
+  readonly rooms: ReadonlyMap<number, number>;
   readonly container: GameContainer;
   readonly changed: readonly ResourceChange[];
   readonly logicParses: ReadonlyMap<
@@ -117,6 +123,8 @@ export interface StagedPreviewUpdate {
   readonly compositionAffected: boolean;
   /** Detached rebuilt background when an affected composition is feasible. */
   readonly surface: PictureSurface | null;
+  /** The pixels its add.to.pic cels own, when the record drew them again. */
+  readonly stampMask: Uint8Array | null;
   /** Why an affected composition cannot commit, when it cannot. */
   readonly compositionBlocked: string | null;
   /**
@@ -367,6 +375,35 @@ export function diffResources(
   return { changes, removals };
 }
 
+const onlyIn = (one: GameContainer, other: GameContainer, kind: ResourceKind): number[] =>
+  Array.from({ length: 256 }, (_, num) => num).filter(
+    (num) => one.hasResource(kind, num) && !other.hasResource(kind, num),
+  );
+
+/** The room that a change gives another number, by its old one: one LOGIC leaves, one comes. */
+export function renumberedRooms(
+  before: GameContainer,
+  after: GameContainer,
+): ReadonlyMap<number, number> {
+  const [left, ...others] = onlyIn(before, after, "logic");
+  const came = onlyIn(after, before, "logic");
+  return new Map(
+    left !== undefined && !others.length && came.length === 1 ? [[left, came[0]!]] : [],
+  );
+}
+
+/** Where an item is once `rooms` have other numbers. 255 is no room: the player carries the item. */
+export function itemRoomAfter(room: number, rooms: ReadonlyMap<number, number>): number {
+  return room === 0xff ? room : (rooms.get(room) ?? room);
+}
+
+/** Whether a part leaves while one of its kind comes, as when it gets another number. */
+export function replacesPart(before: GameContainer, after: GameContainer): boolean {
+  return RESOURCE_KINDS.some(
+    (kind) => onlyIn(before, after, kind).length && onlyIn(after, before, kind).length,
+  );
+}
+
 export interface ValidatedResource {
   readonly logic?: { readonly resource: LogicResource; readonly codeChanged: boolean };
   readonly view?: AgiView;
@@ -500,13 +537,16 @@ function readCandidateInventory(
  * candidate may only append new entries. Anything else refuses the whole
  * candidate with a Restart-required outcome rather than silently omitting a
  * deletion. `before` and `objectRecordsOverride` are read from the live
- * engine (`inventoryMetadata`, `itemNames`, `maxDrawnObjectsCount`).
+ * engine (`inventoryMetadata`, `itemNames`, `maxDrawnObjectsCount`). A
+ * `refit` also takes a new name or starting room: the item keeps its index, and
+ * where the player put it. A name another item had is a changed order.
  */
 export function analyzeInventoryAppend(
   before: InventoryTable,
   candidateBytes: Uint8Array,
   profile: AgiProfile,
   objectRecordsOverride: number | null,
+  refit = false,
 ): InventoryAppend {
   const after = readCandidateInventory(candidateBytes, profile, objectRecordsOverride);
   if (after.objectRecords !== before.objectRecords) {
@@ -516,10 +556,11 @@ export function analyzeInventoryAppend(
     throw unsupported("preview candidate removes OBJECT entries");
   }
   for (let i = 0; i < before.entryCount; i++) {
-    if ((after.names[i] ?? "") !== (before.names[i] ?? "")) {
+    const name = after.names[i] ?? "";
+    if (name !== (before.names[i] ?? "") && !(refit && !before.names.includes(name))) {
       throw unsupported(`preview candidate reorders or renames OBJECT entry ${i}`);
     }
-    if ((after.initials[i] ?? 0) !== (before.initials[i] ?? 0)) {
+    if (!refit && (after.initials[i] ?? 0) !== (before.initials[i] ?? 0)) {
       throw unsupported(`preview candidate moves OBJECT entry ${i}'s initial location`);
     }
   }

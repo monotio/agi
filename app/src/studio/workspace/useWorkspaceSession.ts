@@ -7,7 +7,10 @@ import {
   readWordsDocument,
 } from "../../../../src/authoring/projectDocuments.ts";
 import type { ProjectChange, ProjectContent } from "../../../../src/authoring/projectContent.ts";
-import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
+import {
+  StaleProposalError,
+  type ProjectSnapshot,
+} from "../../../../src/authoring/projectModel.ts";
 import type { AuthoringState } from "../../../../src/authoring/authoringState.ts";
 import { renameRoomTitle } from "../../../../src/authoring/world.ts";
 import {
@@ -16,7 +19,6 @@ import {
   type ProjectValidationPolicy,
 } from "../../../../src/authoring/projectEdit.ts";
 import type { ProjectHistoryState } from "../../../../src/authoring/projectHistoryData.ts";
-import type { ComputedRoomRemovalReview } from "../../project/projectSessionCore.ts";
 import type { ProjectSession } from "../../project/projectSession.ts";
 import { soundProjectChanges } from "../sound/soundEdits.ts";
 import { parseWordsTok } from "../../../../src/logic/words.ts";
@@ -54,8 +56,10 @@ export interface WorkspaceSessionHooks {
     entry: { room: number; beginning: boolean; fromMyGame: boolean; state?: Launch } | undefined,
     current: () => boolean,
   ) => Promise<void>;
+  breakpoints?: () => boolean;
   armRun?: (current: () => boolean) => Promise<void>;
   revealProblem?: (problem: ProjectEditDiagnostic) => void;
+  showStep?: (direction: "undo" | "redo", before: Record<string, ProjectContent>) => void;
   debugStopped?: () => boolean;
 }
 
@@ -71,7 +75,6 @@ interface WorkspaceConnection {
 
 interface WaitingStep {
   readonly direction: "undo" | "redo";
-  readonly review: ComputedRoomRemovalReview | undefined;
   readonly done: () => void;
 }
 
@@ -267,6 +270,7 @@ export function useWorkspaceSession(input: {
   }
   function clearSessionCaches(): void {
     coordinatedChanges.clear();
+    drawnLogic.clear();
     nativeCache.clear();
     derivedText.clear();
     for (const key of Object.keys(pendingNative)) delete pendingNative[key];
@@ -294,6 +298,7 @@ export function useWorkspaceSession(input: {
           }
         : undefined;
       connection.value = active;
+      editor.update.value = active && updateGame;
       busyActions.clear();
       hostingSteps.value = false;
       sessionOpen.value = next?.drafts().isReady() ?? false;
@@ -354,6 +359,8 @@ export function useWorkspaceSession(input: {
   function stagedRequest(key: string) {
     return editor.studioRequests.value[key]?.staged;
   }
+  /** LOGIC texts written by a drag in a PICTURE. Undo of the drag stays in the drawing. */
+  const drawnLogic = new Set<ProjectContent>();
   function editRoom(
     pictureKey: string,
     room: number,
@@ -364,6 +371,7 @@ export function useWorkspaceSession(input: {
     const key = pictureSource === undefined ? `logic:${room}` : pictureKey;
     const value = pictureSource ?? source;
     const changes: ProjectChange[] = [{ key: `logic:${room}`, content: source }];
+    drawnLogic.add(source);
     if (pictureSource !== undefined) changes.push({ key, content: pictureSource });
     if (Object.keys(bindings).length) {
       const current = text("bindings");
@@ -372,8 +380,12 @@ export function useWorkspaceSession(input: {
         content: JSON.stringify({ ...(current ? readBindingsDocument(current) : {}), ...bindings }),
       });
     }
-    coordinatedChanges.set(`${key}\0${value}`, changes);
+    // LOGIC that waits for the creator's choice takes no edit: the art moves, and its doors stay.
+    if (pictureSource === undefined || !waitingEdits.value.includes(`logic:${room}`))
+      coordinatedChanges.set(`${key}\0${value}`, changes);
     edit(key, value);
+    // The other parts belong to this edit only: the same text later must not bring them back.
+    coordinatedChanges.delete(`${key}\0${value}`);
   }
   function editView(key: string, bytes: Uint8Array): void {
     const staged = stagedRequest(key);
@@ -485,7 +497,7 @@ export function useWorkspaceSession(input: {
       if (current) hostingSteps.value = false;
       const next =
         current && !failed && !busyActions.size ? active.waitingSteps.shift() : undefined;
-      if (next) void runStep(active, next.direction, next.review).then(next.done);
+      if (next) void runStep(active, next.direction).then(next.done);
       else for (const step of active.waitingSteps.splice(0)) step.done();
     };
   }
@@ -663,23 +675,16 @@ export function useWorkspaceSession(input: {
     draftChanged();
   }
 
-  async function stepHistory(
-    direction: "undo" | "redo",
-    review?: ComputedRoomRemovalReview,
-  ): Promise<void> {
+  async function stepHistory(direction: "undo" | "redo"): Promise<void> {
     const active = getConnection();
     if (!active || imageBusy.value || editingPaused.value) return;
     if (actionBusy.value) {
       if (active.stepHost === undefined) return;
-      return new Promise((done) => active.waitingSteps.push({ direction, review, done }));
+      return new Promise((done) => active.waitingSteps.push({ direction, done }));
     }
-    return runStep(active, direction, review);
+    return runStep(active, direction);
   }
-  async function runStep(
-    active: WorkspaceConnection,
-    direction: "undo" | "redo",
-    review?: ComputedRoomRemovalReview,
-  ): Promise<void> {
+  async function runStep(active: WorkspaceConnection, direction: "undo" | "redo"): Promise<void> {
     const { owner } = active;
     const finish = beginAction(active, true);
     let failed = true;
@@ -694,33 +699,11 @@ export function useWorkspaceSession(input: {
         requireConnection(active);
         if (editingPaused.value) return;
       }
-      const outcome = direction === "undo" ? await owner.undo(review) : await owner.redo();
-      if (!ownsConnection(active)) return;
-      if (outcome?.status === "reviewRequired") {
-        editor.removalReview.value = outcome.review;
-        return;
-      }
-      editor.removalReview.value = undefined;
-      failed = !["committed", "draft", "unchanged", "restartRequired"].includes(
-        outcome?.status ?? "unchanged",
-      );
-      if (outcome?.status === "diagnostics") {
-        const problem =
-          outcome.diagnostics.find(
-            (d) => d.severity === "error" && d.code !== "computed-room-jump",
-          ) ?? outcome.diagnostics.find((d) => d.severity === "error");
-        if (problem)
-          editor.error.value = `${problem.message} Change its references and try Undo again.`;
-      } else if (
-        outcome &&
-        !["committed", "draft", "diagnostics", "unchanged", "restartRequired"].includes(
-          outcome.status,
-        )
-      )
-        editor.error.value =
-          ("diagnostics" in outcome &&
-            outcome.diagnostics.find((d) => d.severity === "error")?.message) ||
-          "This change needs a fresh room. Return to the room and retry.";
+      const before = workingDocuments.value;
+      // The step always lands. Problems lists what was already wrong in the version it returns to.
+      await (direction === "undo" ? owner.undo(editor.selected.value) : owner.redo());
+      failed = false;
+      if (ownsConnection(active)) updateHooks.showStep?.(direction, before);
     } catch (cause) {
       failed = true;
       if (ownsConnection(active) && !writeConflict.value)
@@ -732,8 +715,10 @@ export function useWorkspaceSession(input: {
   editor.historyStep.value = stepHistory;
 
   const buildErrorLocation = ref<{ problem: ProjectEditDiagnostic; message: string }>();
-  const missingRoomNotice = computed(() =>
-    /needs a LOGIC to (enter|re-enter)/.test(editor.error.value),
+  /** The refusal to enter a room without LOGIC; only another start helps. */
+  const missingRoomMessage = ref("");
+  const missingRoomNotice = computed(
+    () => !!editor.error.value && missingRoomMessage.value === editor.error.value,
   );
   const buildErrorNotice = computed(() => buildErrorLocation.value?.message === editor.error.value);
   const restartMessage = ref("");
@@ -785,40 +770,72 @@ export function useWorkspaceSession(input: {
         }));
     await saveWorkspace();
   }
-  async function updateGame(restartRoom = true, launchOverride?: "beginning"): Promise<void> {
+  /** What became of the running game; `waiting` says that it waited at a message or for a key. */
+  const updateNote = (
+    owner: ProjectSession,
+    result: Awaited<ReturnType<ProjectSession["update"]>>,
+    room: string,
+    waiting: boolean,
+  ): string =>
+    "restarted" in result && result.restarted
+      ? `Updated · ${room} restarted`
+      : owner.capture().pendingAdmission
+        ? "Updated · applies when the game resumes"
+        : waiting
+          ? "Updated · applies after this message"
+          : "Updated · kept your place";
+  /**
+   * Put the waiting edits in the game. The room it is in starts again only when they change how it
+   * starts; `restartRoom`, another room or another Launch always starts one.
+   */
+  async function updateGame(restartRoom = false, launchOverride?: "beginning"): Promise<void> {
     const active = getConnection();
     if (!active || actionBusy.value || imageBusy.value || editingPaused.value) return;
     const { owner } = active;
     const pendingWorldEdits = [...active.pendingWorldEdits];
     const firstError = diagnostics.value.find(
       (entry) =>
-        entry.severity === "error" &&
-        (entry.code !== "launch-input" || (restartRoom && !pendingLaunches.value)),
+        entry.severity === "error" && (entry.code !== "launch-input" || !pendingLaunches.value),
     );
     if (editor.problemCount.value && firstError) {
       refuseBuild(firstError);
       return;
     }
     buildErrorLocation.value = undefined;
-    const room = editor.actionRoom.value;
+    // A start from the beginning needs no room.
+    const room = editor.actionRoom.value ?? (launchOverride ? 0 : undefined);
     const roomName = editor.actionRoomName.value;
     const launchId = editor.selectedLaunch.value;
     const beginning =
       editor.actionBeginning.value || launchOverride === "beginning" || launchId === "beginning";
     const fromMyGame = !beginning && launchId === "my-game";
+    const elsewhere =
+      beginning ||
+      launchId !== "carry" ||
+      (room !== undefined && room !== engine.roomMap.currentRoom.value);
     const finish = beginAction(active, true);
     let failed = true;
+    let again = false;
     let pause: RuntimePauseLease | undefined;
     try {
-      if (restartRoom) {
+      await flushWriteBuffers(active, pendingWorldEdits);
+      requireConnection(active);
+      const starts =
+        restartRoom ||
+        elsewhere ||
+        !(
+          owner.pendingRestart ||
+          pendingParts.changes(snapshot.value, owner.drafts().changes()).length
+        );
+      // The new LOGIC gets its breakpoints first, and the old one must not stop at them.
+      const arms = starts || updateHooks.breakpoints?.() === true;
+      if (arms) {
         pause = await engine.acquireRuntimePauseLease("debugLaunch");
         requireConnection(active);
       }
-      await flushWriteBuffers(active, pendingWorldEdits);
-      requireConnection(active);
       if (editingPaused.value) return;
       let state: Launch | undefined;
-      if (restartRoom && room !== undefined && !beginning && !fromMyGame && launchId !== "carry") {
+      if (room !== undefined && !beginning && !fromMyGame && launchId !== "carry") {
         const source = owner.workingSnapshot().read("world")?.content;
         const world = JSON.parse(String(source ?? "{}")) as { launches?: unknown };
         state = readWorldLaunches(world.launches ?? {})[room]?.entries.find(
@@ -831,14 +848,14 @@ export function useWorkspaceSession(input: {
         room === undefined
           ? undefined
           : { room, ...(state ? { state } : {}), beginning, fromMyGame };
-      if (restartRoom && updateHooks.armRun) {
+      if (arms && updateHooks.armRun) {
         await updateHooks.armRun(() => ownsConnection(active) && !editingPaused.value);
         requireConnection(active);
         if (editingPaused.value) return;
       }
       const changes = pendingParts.changes(snapshot.value, owner.drafts().changes());
       if (!changes.length && !owner.pendingRestart) {
-        if (restartRoom) {
+        if (starts) {
           await runSelectedLaunch(active, launch);
           requireConnection(active);
         }
@@ -852,7 +869,7 @@ export function useWorkspaceSession(input: {
       const waiting = engine.state.modal !== null || engine.state.waitingForKey;
       const objects = snapshot.value?.read("inventory")?.content;
       const saveUpdate = prepareUpdateSave(active);
-      const result = await owner.update(changes, restartRoom, restartRoom ? launch : undefined);
+      const result = await owner.update(changes, starts, launch);
       requireConnection(active);
       if (!["committed", "unchanged", "draft"].includes(result.status)) {
         // A change that needs a fresh room is no problem in the game: Problems has no row for it.
@@ -867,8 +884,10 @@ export function useWorkspaceSession(input: {
           editor.partsOpen.value = false;
         }
         if (first) refuseBuild(first);
-        else if (result.status === "refused" && reason) editor.error.value = reason;
-        else
+        else if (result.status === "refused" && reason) {
+          if (result.unbuiltRoom !== undefined) missingRoomMessage.value = reason;
+          editor.error.value = reason;
+        } else
           editor.error.value = restartMessage.value = reason
             ? `${reason.replace(/[.]+$/, "")}. Choose Update and restart.`
             : "The game needs a fresh room. Choose Update and restart.";
@@ -876,28 +895,24 @@ export function useWorkspaceSession(input: {
       }
       await saveUpdate();
       requireConnection(active);
-      if (restartRoom && fromMyGame) {
+      if (fromMyGame) {
         await runSelectedLaunch(active, launch);
         requireConnection(active);
       }
       editor.updatedParts.value = updatedParts;
-      editor.updateResult.value = updatedParts
-        ? restartRoom
-          ? beginning
-            ? "Updated · started from beginning"
-            : movesObjects(
-                  profile.value,
-                  objects,
-                  changes.find(({ key }) => key === "inventory")?.content,
-                )
-              ? "Restart from the beginning to see it"
-              : fromMyGame
-                ? "Updated · returned to my game"
-                : `Updated · ${roomName} restarted`
-          : waiting
-            ? "Updated · applies after this message"
-            : "Updated · kept your place"
-        : "";
+      editor.updateResult.value = !updatedParts
+        ? ""
+        : beginning
+          ? "Updated · started from beginning"
+          : movesObjects(
+                profile.value,
+                objects,
+                changes.find(({ key }) => key === "inventory")?.content,
+              )
+            ? "Restart from the beginning to see it"
+            : fromMyGame
+              ? "Updated · returned to my game"
+              : updateNote(owner, result, roomName, waiting);
       editor.problemCount.value = 0;
       editor.error.value = "";
       placementPreviews.value = {};
@@ -908,7 +923,9 @@ export function useWorkspaceSession(input: {
       failed = false;
     } catch (cause) {
       failed = true;
-      if (ownsConnection(active) && !writeConflict.value)
+      // The Agent changed the same part meanwhile, so the edit follows that change first.
+      again = cause instanceof StaleProposalError && ownsConnection(active);
+      if (!again && ownsConnection(active) && !writeConflict.value)
         editor.error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
       try {
@@ -921,12 +938,20 @@ export function useWorkspaceSession(input: {
         finish(failed);
       }
     }
+    if (again) await updateGame(restartRoom, launchOverride);
   }
-  async function discardDrafts(active: WorkspaceConnection): Promise<void> {
+  /** Discard the edits as one step that Undo brings back, or for good once the creator is `sure`. */
+  async function discardDrafts(active: WorkspaceConnection, sure = true): Promise<void> {
     const finish = beginAction(active);
     try {
-      await active.owner.drafts().clear();
+      if (sure) await active.owner.drafts().clear();
+      else if (!(await active.owner.discardDrafts())) {
+        editor.discardAsked.value = true;
+        return;
+      }
       requireConnection(active);
+      editor.updatedParts.value = 0;
+      editor.updateResult.value = sure ? "" : "Changes discarded";
       clearDraftOverlay();
       coordinatedChanges.clear();
       placementPreviews.value = {};
@@ -940,17 +965,16 @@ export function useWorkspaceSession(input: {
       finish();
     }
   }
-  async function discardChanges(): Promise<void> {
+  async function discardChanges(sure = false): Promise<void> {
     const active = getConnection();
-    if (!active) return;
+    if (!active || editor.busy.value) return;
     try {
-      await discardDrafts(active);
+      await discardDrafts(active, sure);
     } catch (cause) {
       if (ownsConnection(active)) throw cause;
     }
   }
   watch(snapshot, () => draftChanged());
-  editor.update.value = updateGame;
   editor.discardDrafts.value = discardChanges;
   async function saveWorkspace(retry = false): Promise<void> {
     if (!connection.value && !retired) {
@@ -1094,16 +1118,16 @@ export function useWorkspaceSession(input: {
       editor.error.value = cause instanceof Error ? cause.message : String(cause);
     }
   }
-  /** Stage typed changes. A change that reaches a waiting part is refused, and says so. */
+  /** Stage one edit, or typing that may join the last. One that reaches a waiting part is refused. */
   function stageEdits(
     owner: ProjectSession,
     changes: readonly ProjectChange[],
-    transaction = false,
+    typed = false,
   ): boolean {
     const drafts = owner.drafts();
     try {
-      if (transaction) drafts.stageTransaction(changes);
-      else drafts.stage(changes);
+      if (typed) drafts.stage(changes);
+      else drafts.stageTransaction(changes);
       return true;
     } catch (cause) {
       const waiting = drafts.status().waiting;
@@ -1112,7 +1136,7 @@ export function useWorkspaceSession(input: {
       return false;
     }
   }
-  function edit(key: string, value: ProjectContent, transaction = false): void {
+  function edit(key: string, value: ProjectContent, typed = false): void {
     const active = getConnection();
     if (!active || editingPaused.value || !sessionOpen.value) return;
     const { owner } = active;
@@ -1144,7 +1168,7 @@ export function useWorkspaceSession(input: {
     editor.error.value = "";
     buildErrorLocation.value = undefined;
     const changes = editorChanges(key, value);
-    if (!stageEdits(owner, changes, transaction)) return;
+    if (!stageEdits(owner, changes, typed)) return;
     const next = { ...optimistic.value };
     for (const change of changes) if (change.content !== null) next[change.key] = change.content;
     optimistic.value = next;
@@ -1437,7 +1461,7 @@ export function useWorkspaceSession(input: {
     offDrafts?.();
     clearSessionCaches();
     unsubscribe?.();
-    if (editor.update.value === updateGame) {
+    if (!editor.update.value || editor.update.value === updateGame) {
       editor.update.value = undefined;
       editor.busy.value = false;
     }
@@ -1490,6 +1514,7 @@ export function useWorkspaceSession(input: {
     placementPreviews,
     buildErrorLocation,
     missingRoomNotice,
+    missingRoomMessage,
     buildErrorNotice,
     restartNotice,
     container,
@@ -1519,11 +1544,13 @@ export function useWorkspaceSession(input: {
     retrySave,
     goToBuildError,
     workingSnapshot,
+    drawnLogic,
     restoreVersion,
     nameVersion,
     clearVersionName,
     clearNativeTextCaches,
     prepareUpdateSave,
     saveRenumber,
+    updateNote,
   };
 }

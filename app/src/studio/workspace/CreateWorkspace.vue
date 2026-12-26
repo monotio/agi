@@ -123,14 +123,14 @@ const workspace = useCreateWorkspace();
 const editor = useWorkspaceEditor();
 const studioUndoSteps = new Map<string, (direction: "undo" | "redo") => boolean>();
 const workspaceStep = editor.step;
-editor.step = async (direction, review) => {
+editor.step = async (direction) => {
   const key = editor.selected.value;
   if (
     (key?.startsWith("picture:") || key?.startsWith("view:")) &&
     studioUndoSteps.get(key)?.(direction)
   )
     return;
-  await workspaceStep(direction, review);
+  await workspaceStep(direction);
 };
 // Vue calls a function ref on every patch of its element; writing the same element to the
 // shallowRef again triggers nothing, so PICTURE editor moves only when the row mounts or unmounts.
@@ -155,6 +155,7 @@ const {
   logicEditors,
   reveal: revealDebug,
   toggleBreakpoint,
+  breakpoints,
   armRun,
 } = useWorkspaceDebug({
   creating: () => props.creating,
@@ -163,6 +164,7 @@ const {
   snapshot: project.snapshot,
   profile: () => profile.value.id,
 });
+updateHooks.breakpoints = breakpoints;
 updateHooks.armRun = armRun;
 updateHooks.debugStopped = () => !!debug.value?.stopped.value;
 const parts = useWorkspaceParts({
@@ -175,6 +177,7 @@ const parts = useWorkspaceParts({
   breakpointCount: () => debug.value?.state.breakpoints.length ?? 0,
 });
 updateHooks.revealProblem = parts.revealProblem;
+updateHooks.showStep = parts.showStep;
 const launches = useWorkspaceLaunches({
   creating: () => props.creating,
   engine,
@@ -185,7 +188,7 @@ const launches = useWorkspaceLaunches({
   debug,
 });
 updateHooks.runSelectedLaunch = launches.runSelectedLaunch;
-const numbering = useWorkspaceRenumber({ engine, editor, project, parts, launches });
+const numbering = useWorkspaceRenumber({ engine, editor, project, parts });
 const {
   session,
   snapshot,
@@ -262,10 +265,8 @@ const {
   wordResponse,
   wordChange,
   guidedAction,
-  deleteRoomTests,
-  partRemovalReview,
-  confirmPartRemoval,
   deletePart,
+  removalQuestion,
   roomName,
   add,
   openPart,
@@ -309,15 +310,25 @@ const {
   numberResource,
   numberSnapshot,
   numberError,
-  numberRestart,
   numberedPart,
   changeNumber,
   applyNumber,
 } = numbering;
 const { phoneFrame } = editor;
-watch(phoneFrame, (phone) => {
-  if (phone) editor.partsOpen.value = false;
+watch(phoneFrame, () => {
+  editor.partsOpen.value = false;
 });
+// With no part open, a phone shows the parts to choose from. A new room's name keeps the list open,
+// and a game that stopped has a note under it.
+watch(
+  [() => props.creating && editor.selected.value === undefined, engine.gameStop],
+  ([choosing, stop], [chose]) => {
+    if (!phoneFrame.value || renamingRoom.value !== undefined) return;
+    if (stop) editor.partsOpen.value = false;
+    else if (choosing !== chose) editor.partsOpen.value = choosing;
+  },
+  { immediate: true },
+);
 // A temporary fold never writes the saved dock setting. Opening Parts beside the Agent lasts only while the Agent is open.
 /**
  * The waiting parts to name in the notice. An open choice speaks for itself, so they are named
@@ -610,59 +621,18 @@ onBeforeUnmount(() => {
 
 <template>
   <UiDialog
-    :open="!!editor.removalReview.value"
-    title="Remove room"
-    @update:open="
-      (value) => {
-        if (!value) editor.removalReview.value = undefined;
-      }
-    "
-  >
-    <p v-for="message in editor.removalReview.value?.messages" :key="message">{{ message }}</p>
-    <template #footer>
-      <UiButton variant="ghost" @click="editor.removalReview.value = undefined">Cancel</UiButton>
-      <UiButton
-        :disabled="editor.busy.value || editingPaused"
-        @click="editor.step('undo', editor.removalReview.value)"
-        >Remove anyway</UiButton
-      >
-    </template>
-  </UiDialog>
-  <UiDialog
-    :open="!!partRemovalReview"
+    :open="!!removalQuestion"
     :title="
-      partRemovalReview?.room === undefined
-        ? `Delete ${documentLabel(partRemovalReview?.key ?? '')}`
-        : 'Delete room'
+      removalQuestion?.room === undefined
+        ? `Delete ${documentLabel(removalQuestion?.key ?? '')}?`
+        : `Delete ${numberedLabel('room', removalQuestion.room, { rooms: allRooms })}?`
     "
+    description="It has edits that your game does not have yet. Undo cannot bring them back after you close or reload this page."
     size="sm"
-    @update:open="
-      (value) => {
-        if (!value) partRemovalReview = undefined;
-      }
-    "
+    @update:open="removalQuestion = undefined"
   >
-    <p v-if="partRemovalReview?.room !== undefined">
-      Delete {{ numberedLabel("room", partRemovalReview.room, { rooms: allRooms }) }}?
-    </p>
-    <label v-if="partRemovalReview?.room !== undefined">
-      <input v-model="deleteRoomTests" type="checkbox" />
-      Also delete tests that use this room<span v-if="partRemovalReview.plan.testCount">
-        ({{ partRemovalReview.plan.testCount }}
-        {{ partRemovalReview.plan.testCount === 1 ? "test" : "tests" }})</span
-      >
-    </label>
-    <p v-if="partRemovalReview?.room !== undefined && !deleteRoomTests">
-      Tests that use this room will fail when run.
-    </p>
-    <p v-if="partRemovalReview?.plan.testNotice">{{ partRemovalReview.plan.testNotice }}</p>
-    <p v-for="message in partRemovalReview?.plan.messages" :key="message">{{ message }}</p>
-    <p v-if="partRemovalReview?.plan.problems.length">
-      These will show as problems until you change them.
-    </p>
-    <p v-for="message in partRemovalReview?.plan.metadata" :key="message">{{ message }}</p>
     <template #footer>
-      <UiButton variant="ghost" @click="partRemovalReview = undefined">Cancel</UiButton>
+      <UiButton variant="ghost" @click="removalQuestion = undefined">Cancel</UiButton>
       <UiButton
         :disabled="editingPaused || actionBusy"
         :title="
@@ -672,7 +642,7 @@ onBeforeUnmount(() => {
               ? 'Wait for the current change to finish.'
               : ''
         "
-        @click="confirmPartRemoval"
+        @click="deletePart(removalQuestion!.key, removalQuestion!.room, true)"
         >Delete</UiButton
       >
     </template>
@@ -892,7 +862,6 @@ onBeforeUnmount(() => {
       :profile
       :busy="actionBusy || editingPaused"
       :error="numberError"
-      :restart-required="numberRestart"
       @change="applyNumber"
     />
     <div
@@ -916,6 +885,7 @@ onBeforeUnmount(() => {
         :initial-command="guidedCommand"
         :busy="actionBusy || editingPaused"
         :snapshot="guidedSnapshot ?? snapshot"
+        :text
         :profile-id="profile.id"
         :groups
         :thumbnails
@@ -1121,9 +1091,7 @@ onBeforeUnmount(() => {
         @agent-context="editor.setAgentContext(key, $event)"
         :underlay="traceUnderlays[key] ?? null"
         :walk="pictureWalks[key]"
-        :current-room-source="
-          () => (pictureWalks[key] ? text(`logic:${pictureWalks[key]!.room}`) : undefined)
-        "
+        :current-text="text"
         :priority-base="livePreview.state?.priorityBase"
         :lesson-session="editor.studioRequests.value[key]?.lesson"
         @room-edit="
@@ -1149,7 +1117,6 @@ onBeforeUnmount(() => {
         v-else-if="key.startsWith('view:') && (native(key) || stagedRequest(key)) && profile"
         v-show="imagePanel !== key"
         :active="creating && key === editor.selected.value && imagePanel !== key"
-        embedded
         :usage="viewUsages[key] ?? { rooms: [], logics: [], dynamic: false }"
         :rooms="viewContexts[key]?.rooms ?? []"
         :speed="livePreview.state?.vars[10] ?? 2"
@@ -1197,7 +1164,7 @@ onBeforeUnmount(() => {
         :profile-id="profile.id"
         :diagnostics
         :active="creating && key === editor.selected.value"
-        @edit="edit(key, $event)"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
         @selection="editor.setAgentContext(key, $event)"
       />
@@ -1251,7 +1218,8 @@ onBeforeUnmount(() => {
         v-else-if="key === 'notes'"
         :document-key="key"
         :source="text(key) ?? ''"
-        @edit="edit(key, $event)"
+        :location="documentLocation?.key === key ? documentLocation : undefined"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
       />
       <ReferencesTab
@@ -1313,7 +1281,7 @@ onBeforeUnmount(() => {
         :source="text(key)!"
         :read-only="editingPaused || actionBusy"
         :location="documentLocation?.key === key ? documentLocation : undefined"
-        @edit="edit(key, $event)"
+        @edit="edit(key, $event, true)"
         @typing-end="endTyping"
       />
       <EditorLoading v-else-if="!sessionOpen" />

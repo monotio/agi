@@ -5,7 +5,7 @@ import { numberedLabel } from "../../../../src/logic/numberedLabels.ts";
 import { useProjectLabels } from "../../shell/useProjectLabels.ts";
 import UiIcon from "../../ui/UiIcon.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { useMaybeWorkspaceEditor } from "../../shell/workspaceEditor.ts";
+import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import { keyLabel } from "../../ui/keyLabel.ts";
 import { VOCABULARY } from "../../../../src/vocabulary.ts";
 import type { ProfileId } from "../../../../src/runtime/profile.ts";
@@ -315,7 +315,7 @@ function keys(key: KeyboardEvent): void {
   const element = key.target;
   if (!(element instanceof Element)) return;
   const isTrackerCell = element.matches("input[data-cell]");
-  if (key.key === "?" && !key.altKey && workspace) {
+  if (key.key === "?" && !key.altKey) {
     if (!isTrackerCell && element.closest("button, input, select, textarea, summary")) return;
     key.preventDefault();
     key.stopPropagation();
@@ -329,7 +329,7 @@ function keys(key: KeyboardEvent): void {
     if (!key.repeat) transport();
   }
 }
-const workspace = useMaybeWorkspaceEditor();
+const workspace = useWorkspaceEditor();
 const soundKeySheet = computed(() =>
   mode.value === "tracker"
     ? [
@@ -372,7 +372,6 @@ const soundKeySheet = computed(() =>
 watch(
   () => props.documentKey,
   (documentKey, _, onCleanup) => {
-    if (!workspace) return;
     onCleanup(
       workspace.registerKeySheet(documentKey, () => ({
         name: "SOUND",

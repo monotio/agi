@@ -1,6 +1,6 @@
 /** An applied change can be undone and brought back from its message, and the message says which. */
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { beforeEach, test, type TestContext } from "node:test";
 import { borrowWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import {
@@ -11,6 +11,10 @@ import {
   write,
   type Step,
 } from "./agentTaskFixture.ts";
+import { useAutoApply } from "../src/settings/autoApply.ts";
+
+// The creator turned "Apply changes automatically" off, so a change waits for Apply.
+beforeEach(() => useAutoApply().setEnabled(false));
 
 const browser = installBrowser();
 const LOOK = 'if (said("look")) { print("A bright room."); }\nreturn;';
@@ -148,11 +152,35 @@ test("Undo on a message leaves an unsaved edit of another part alone", async (t)
   session.dispose();
 });
 
-test("an Undo that the game refuses says why and leaves the change applied", async (t) => {
-  const jump = 'if (said("look")) { new.room.v(v40); }\nreturn;';
-  const { session, agent, read, shows, message } = await applied(t, 5, [], { "logic:1": jump });
-  await assert.rejects(agent.undoMessage(message), /room.* Open Project history to go back\.$/);
-  assert.equal(read("logic:5"), LOOK);
-  assert.deepEqual(shows(message), ["Applied", false]);
+const JUMP = 'if (said("look")) { new.room.v(v40); }\nreturn;';
+for (const [since, change] of [
+  ["nothing else", async () => {}],
+  ["a later update of another part", ({ edit }) => edit("notes", "A plan.")],
+  [
+    "an unsaved edit of another part",
+    async ({ session }) => session.drafts().stage([{ key: "notes", content: "A plan." }]),
+  ],
+] as readonly [string, (page: Awaited<ReturnType<typeof applied>>) => Promise<unknown>][])
+  test(`Undo takes back a new room that a computed jump may still reach, after ${since}`, async (t) => {
+    const page = await applied(t, 5, [], { "logic:1": JUMP });
+    const { session, agent, read, shows, message } = page;
+    await change(page);
+    await agent.undoMessage(message);
+    assert.equal(read("logic:5"), undefined);
+    assert.deepEqual(shows(message), ["Undone", true]);
+    assert.equal((await page.edit("logic:2", LOOK)).status, "committed", "the next update goes in");
+    await agent.redoMessage(message);
+    assert.equal(read("logic:5"), LOOK);
+    assert.deepEqual(shows(message), ["Applied", false]);
+    session.dispose();
+  });
+
+test("Undo on a message takes a new room's later Launch along", async (t) => {
+  const { session, agent, read, edit, message } = await applied(t, 5);
+  const launches = { "5": { entries: [{ id: "door", name: "At the door" }] } };
+  await edit("world", JSON.stringify({ rooms: {}, facts: {}, quests: {}, launches }));
+  await agent.undoMessage(message);
+  assert.equal(read("logic:5"), undefined);
+  assert.equal(JSON.parse(String(read("world"))).launches, undefined);
   session.dispose();
 });

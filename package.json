@@ -1,6 +1,6 @@
 {
   "name": "agi-is-here",
-  "version": "1.3.5",
+  "version": "1.3.6",
   "description": "Create, play and remix authentic AGI adventures with AI. Open-source TypeScript engine and browser authoring tools.",
   "private": true,
   "workspaces": [
@@ -43,6 +43,7 @@
     "lane:reply": "scripts/agent-lanes/reply-lane.sh",
     "lane:stop": "node scripts/agent-lanes/stop.mjs",
     "lane:status": "node scripts/agent-lanes/status.mjs",
+    "lane:quota": "node scripts/agent-lanes/quota.mjs",
     "skills:sync": "node scripts/sync-skills.mjs",
     "skills:check": "node scripts/sync-skills.mjs --check",
     "skills:extract-context": "node .claude/skills/ask-expert/scripts/extract-context.mjs",

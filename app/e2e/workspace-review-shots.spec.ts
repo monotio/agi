@@ -8,6 +8,7 @@ import {
   editFromCard,
   savedGameCard,
 } from "./engineProbe.ts";
+import { openParts } from "./workspaceShared.ts";
 
 for (const [width, height] of [
   [390, 844],
@@ -30,7 +31,9 @@ for (const [width, height] of [
       await expect(page.getByTestId("game-canvas")).toBeAttached();
       await expect.poll(() => canvasColors(page)).toBeGreaterThan(8);
       await workspaceSaved(page);
-      if (width === 390) await page.getByTestId("workspace-parts").click();
+      // Edit opens a part, and on a phone that part lies over the list.
+      await expect(page.getByTestId("workspace-editor")).toBeVisible();
+      if (width === 390) await openParts(page);
       else {
         const show = page.getByTestId("workspace-show-game");
         if (await show.isVisible()) await show.click();

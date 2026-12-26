@@ -62,3 +62,9 @@ test("naming evidence reads current and legacy roles without rewriting saved val
     assert.deepEqual(validateAuthoringState(JSON.parse(JSON.stringify(state))), state);
   }
 });
+
+test("a World that was saved without its facts and quests still opens", () => {
+  const rooms = { "1": { title: "Cave", description: "Dark.", exits: {} } };
+  const { world } = validateAuthoringState({ version: 1, bindings: {}, world: { rooms } });
+  assert.deepEqual(world, { rooms, facts: {}, quests: {} });
+});
