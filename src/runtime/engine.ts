@@ -1400,8 +1400,12 @@ export class Engine {
     tests?: Uint8Array;
   }): void {
     this.assertResourcePatchBoundary();
+    const dictionary = files.words ? stageDictionary(files.words) : null;
     const existingItems = this.inventoryMetadata().entryCount;
-    if (files.words) this.container.putFile("WORDS.TOK", files.words);
+    if (files.words && dictionary !== null) {
+      this.container.putFile("WORDS.TOK", files.words);
+      this.dictionary = dictionary;
+    }
     if (files.tests) this.container.putFile("TESTS.JSON", files.tests);
     if (files.objects) {
       this.container.putFile("OBJECT", files.objects);
