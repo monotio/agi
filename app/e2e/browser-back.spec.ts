@@ -32,6 +32,14 @@ async function home(page: Page): Promise<void> {
   await expect.poll(() => new URL(page.url()).hash).toBe("");
 }
 
+/** Forward from Home, which the browser reaches a moment after it shows. */
+async function forward(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (history.state as { stepsAdded: number }).stepsAdded))
+    .toBe(0);
+  await page.goForward();
+}
+
 async function leavesTheSite(page: Page): Promise<void> {
   await page.goBack();
   // The app's own step Home can still be landing, so read where the browser ends.
@@ -87,7 +95,7 @@ for (const [width, height, tag] of [
     await home(page);
     await expect(savedGameCard(page, "Back saves")).toBeVisible();
     await reviewShot(page, `back-new-game-home-${width}`);
-    await page.goForward();
+    await forward(page);
     await expect(page.getByRole("heading", { name: "Back saves", level: 1 })).toBeVisible();
     await expect(mode(page, "Create")).toHaveAttribute("aria-checked", "true");
     await expect.poll(() => new URL(page.url()).hash).toBe(address);
@@ -107,7 +115,7 @@ for (const [width, height, tag] of [
     await page.goBack();
     await home(page);
     await reviewShot(page, `back-tutorial-home-${width}`);
-    await page.goForward();
+    await forward(page);
     await waitForRoom(page, 1, { coldBoot: true });
     await expect(await gameHint(page, "resume-caption")).toBeVisible();
     await expect.poll(() => new URL(page.url()).hash).toBe(address);
@@ -142,7 +150,7 @@ test("Back goes from Create to Play and then Home, also after a reload @webkit-d
   // Home was reloaded too: Forward still knows the game.
   await page.reload();
   await expect(savedGameCard(page, "Adventure Department")).toBeVisible();
-  await page.goForward();
+  await forward(page);
   await expect(page).toHaveURL(/#play\//);
   await waitForRoom(page, 1, { coldBoot: true });
   await page.goBack();
@@ -236,7 +244,7 @@ test("Back right after Forward goes Home again @webkit-desktop", async ({ page }
   await page.goBack();
   await home(page);
   const game = await holdLoading(page);
-  await page.goForward();
+  await forward(page);
   await game.loading();
   await page.goBack();
   game.release();
@@ -368,7 +376,7 @@ test("Back saves the name that is still being typed @webkit-desktop", async ({ p
   await expect(object).toBeFocused();
   await page.goBack();
   await home(page);
-  await page.goForward();
+  await forward(page);
   await expect.poll(() => new URL(page.url()).hash).toBe(address);
   await workspaceSaved(page);
   // The project opens first, and its saved edits come back into it.
@@ -380,7 +388,7 @@ test("Back saves the name that is still being typed @webkit-desktop", async ({ p
   await expect(room).toBeFocused();
   await page.goBack();
   await home(page);
-  await page.goForward();
+  await forward(page);
   await expect.poll(() => new URL(page.url()).hash).toBe(address);
   await workspaceSaved(page);
   await expect(page.getByTestId("parts-list")).toContainText("Harbour");
@@ -416,7 +424,7 @@ test("Back pauses a working Agent, and its request waits with Continue", async (
   await expect.poll(() => requests).toBe(1);
   await page.goBack();
   await home(page);
-  await page.goForward();
+  await forward(page);
   await expect(mode(page, "Create")).toHaveAttribute("aria-checked", "true");
   await openWorkspaceAgent(page);
   const panel = page.getByTestId("workspace-agent-panel");

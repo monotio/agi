@@ -53,8 +53,8 @@ test("each version says what changed and when", async ({ page }) => {
   await page.getByRole("button", { name: "Start building", exact: true }).click();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
   await workspaceUpdated(page);
-  const change = (keys: string[]) =>
-    page.evaluate(async (keys) => {
+  const change = async (keys: string[]) => {
+    await page.evaluate(async (keys) => {
       const session = (
         window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }
       ).__AGI_PROJECT__.getSession();
@@ -72,6 +72,9 @@ test("each version says what changed and when", async ({ page }) => {
       );
       await session.flush();
     }, keys);
+    // Create can still be opening its editor, and Update is there once the change is on screen.
+    await expect(page.getByTestId("workspace-pending")).toBeVisible();
+  };
   await change(["inventory"]);
   await workspaceUpdated(page);
   await change(["logic:0", "logic:1", "words", "notes"]);
