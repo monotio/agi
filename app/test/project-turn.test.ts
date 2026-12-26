@@ -441,22 +441,42 @@ test("a finished room avoids flags used in unsaved edits, with or without an Upd
   }
 });
 
-test("a finished room keeps its flag apart from a LOGIC that is still half typed", async () => {
-  const f = finishedRoom("room-half-typed-flag");
+for (const typed of [
+  "if (new_room) { reset(f33); set(",
+  "if (new_room) { reset(33); set(",
+  "#define door_open 33\nif (new_room) { reset(door_open); set(",
+  "assignn(v45, 33);\nreset.v(v45);\nset(",
+  "set(f33);\nrese",
+])
+  test(`a finished room keeps its flag apart from a LOGIC half typed as ${JSON.stringify(typed)}`, async () => {
+    const f = finishedRoom(`room-half-typed-${typed.length}`);
+    try {
+      await f.session.ready;
+      await f.session.drafts().ready;
+      f.tool("reserve_name", reserve("hall_seen", "flag", 32));
+      f.tool("write_logic", { room: 2, source: "set(hall_seen);\n" + enter("The hall.") });
+      await f.creator({ key: "logic:9", content: "set(f32);\nreturn;\n" });
+      f.session.drafts().stageTransaction([{ key: "logic:9", content: "set(f32);\n" + typed }]);
+      assert.equal((await f.land())?.status, "committed");
+      const names = JSON.parse(String(f.read("bindings"))) as Record<string, { num: number }>;
+      // As in the ready-made forms: nothing is provably free, so the highest that nothing names.
+      assert.equal(names["hall_seen"]?.num, 255);
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+test("a comment in an unsaved LOGIC takes no flag from a finished room", async () => {
+  const f = finishedRoom("room-comment-flag");
   try {
     await f.session.ready;
     await f.session.drafts().ready;
-    f.tool("reserve_name", reserve("hall_seen", "flag", 32));
-    f.tool("write_logic", { room: 2, source: "set(hall_seen);\n" + enter("The hall.") });
-    await f.creator({ key: "logic:9", content: "set(f32);\nreturn;\n" });
+    f.tool("write_logic", { room: 2, source: "set(f32);\n" + enter("The hall.") });
     f.session
       .drafts()
-      .stageTransaction([
-        { key: "logic:9", content: "set(f32);\nif (new_room) { reset(f33); set(" },
-      ]);
+      .stageTransaction([{ key: "logic:9", content: "// set(f32);\nset(f40);\nreturn;\n" }]);
     assert.equal((await f.land())?.status, "committed");
-    const names = JSON.parse(String(f.read("bindings"))) as Record<string, { num: number }>;
-    assert.equal(names["hall_seen"]?.num, 34);
+    assert.match(f.running(2), /\bf32\b/);
   } finally {
     f.session.dispose();
   }
@@ -464,18 +484,34 @@ test("a finished room keeps its flag apart from a LOGIC that is still half typed
 
 /** A VIEW that promises three loops and ends there, as in a damaged imported game. */
 const THREE_LOOPS_MISSING = Uint8Array.of(1, 1, 3, 0, 0);
+const NOTE = { key: "notes", content: "Remember the bell." };
 
-test("a finished room goes in beside unsaved Notes although the game has a damaged VIEW", async () => {
-  const f = finishedRoom("room-beside-notes-damaged-view", {}, [], THREE_LOOPS_MISSING);
-  try {
-    await f.session.ready;
-    await f.session.drafts().ready;
-    f.session.drafts().stageTransaction([{ key: "notes", content: "Remember the bell." }]);
-    assert.equal((await f.land())?.status, "committed");
-  } finally {
-    f.session.dispose();
-  }
-});
+for (const [how, change] of [
+  [
+    "unsaved Notes",
+    (f: ReturnType<typeof finishedRoom>) => void f.session.drafts().stageTransaction([NOTE]),
+  ],
+  ["updated Notes", (f: ReturnType<typeof finishedRoom>) => f.creator(NOTE)],
+  [
+    "an updated LOGIC",
+    (f: ReturnType<typeof finishedRoom>) =>
+      f.creator({ key: "logic:9", content: "set(f40);\nreturn;\n" }),
+  ],
+] as const)
+  test(`a finished room goes in beside ${how} although the game has a damaged VIEW`, async () => {
+    const f = finishedRoom(`room-damaged-view-${how.length}`, {}, [], THREE_LOOPS_MISSING);
+    try {
+      await f.session.ready;
+      await f.session.drafts().ready;
+      f.tool("reserve_name", reserve("hall_visits", "variable", 60));
+      f.tool("write_logic", { room: 2, source: "increment(hall_visits);\n" + enter("The hall.") });
+      await change(f);
+      assert.equal((await f.land())?.status, "committed");
+      assert.match(f.running(2), /\bv60\b/);
+    } finally {
+      f.session.dispose();
+    }
+  });
 
 /** A test as the game stores it. */
 const expects = (name: string, field: string, id: number, value: unknown) => {

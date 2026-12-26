@@ -8,11 +8,13 @@ import { PROFILES, type AgiProfile } from "../../../src/runtime/profile.ts";
 import { captureAgentWorkspace } from "../../../src/authoring/projectAgentCandidate.ts";
 import {
   freeStateId,
+  numbersInText,
   occupiedIds,
   sourceStateUse,
   type AllocationContext,
 } from "../../../src/authoring/resourceAllocation.ts";
 import { readBindingsDocument } from "../../../src/authoring/projectBindings.ts";
+import { compileProjectLogic } from "../../../src/authoring/projectLogic.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { RESOURCE_KINDS } from "../../../src/types.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
@@ -108,10 +110,6 @@ function numbersOf(snapshot: ProjectSnapshot, profile: AgiProfile): AllocationCo
   };
 }
 
-/** Parts that can name a flag, a variable or a resource by number or by name. */
-const namesState = ({ key }: ProjectChange) =>
-  /^(?:logic|view):|^(?:bindings|inventory|tests|world)$/.test(key);
-
 /**
  * Keep the numbers that a finished room started to use apart from those that the creator started to
  * use meanwhile: both took the lowest free ones. A flag or variable that the room knows only by its
@@ -143,14 +141,23 @@ function apartFromCreator(
   for (const { key, content } of pending) {
     if (typeof content !== "string") continue;
     if (key.startsWith("logic:")) {
+      try {
+        const { profile, dictionary } = room;
+        compileProjectLogic(content, { profile, dictionary, bindings: allBindings });
+      } catch {
+        // Nothing is provably free while a LOGIC is half typed, as in the ready-made forms.
+        indirect.flag = indirect.variable = true;
+        for (const num of numbersInText(content, allBindings)) {
+          draft.flag.add(num);
+          draft.variable.add(num);
+        }
+        continue;
+      }
       const use = sourceStateUse(content, allBindings, room.profile);
       use.flags.forEach((id) => draft.flag.add(id));
       use.vars.forEach((id) => draft.variable.add(id));
       indirect.flag ||= use.indirectFlag;
       indirect.variable ||= use.indirectVar;
-      // A half-typed LOGIC may not parse to its end. A few too many is fine here too.
-      for (const [, type, num] of content.matchAll(/\b([fv])0*(\d{1,3})\b/g))
-        draft[type === "f" ? "flag" : "variable"].add(Number(num));
     } else if (key.startsWith("view:") || key === "inventory") {
       for (const match of content.matchAll(/%[vo]0*(\d{1,3})/g))
         draft.variable.add(Number(match[1]));
@@ -273,7 +280,7 @@ export async function submitAgentState(input: {
       throw new Error(
         "The project changed while the agent worked. Retry the task with its current documents.",
       );
-    const pending = room ? (session.pendingDrafts?.() ?? []).filter(namesState) : [];
+    const pending = room ? (session.pendingDrafts?.() ?? []) : [];
     const offered =
       room && (moved || pending.length > 0)
         ? apartFromCreator(

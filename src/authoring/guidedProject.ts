@@ -79,7 +79,7 @@ import { copyProjectDocuments, sameProjectContent } from "./projectContent.ts";
 import { compileProjectLogic } from "./projectLogic.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
-import { freeStateId, sourceStateUse } from "./resourceAllocation.ts";
+import { freeStateId, numbersInText, sourceStateUse } from "./resourceAllocation.ts";
 import { occupiedProjectNumbers } from "./projectRenumber.ts";
 import {
   BOILERPLATE_PART_LABEL,
@@ -326,9 +326,8 @@ function consult(
       compileProjectLogic(source, { profile, dictionary, bindings });
     } catch {
       const names = source.match(/[a-z_]\w*/gi) ?? [];
-      const numbers = source.match(/\d+/g) ?? [];
-      const bound = names.flatMap((name) => bindings[name]?.num ?? []);
-      unfinished.set(key, new Set([...names, ...[...numbers, ...bound].map((n) => `${+n}`)]));
+      const numbers = [...numbersInText(source, bindings)].map(String);
+      unfinished.set(key, new Set([...names, ...numbers]));
     }
   }
   return { documents, bindings, world, words, dictionary, profile, savedContainer, unfinished };

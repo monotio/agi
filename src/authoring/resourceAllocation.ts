@@ -118,14 +118,21 @@ export function occupiedIds(
         reserveFormattedVariables(message ?? "", used, warnings);
   }
   if (kind === "variable") {
-    for (const payload of readableResources(context.container, "view").values())
-      reserveFormattedVariables(
-        parseView(payload, context.profile).description ?? "",
-        used,
-        warnings,
-      );
-    for (const item of readInventoryObjects(context.container.files.get("OBJECT"), context.profile))
-      reserveFormattedVariables(item.name, used, warnings);
+    const reserve = (texts: () => readonly string[]) => {
+      try {
+        for (const text of texts()) reserveFormattedVariables(text, used, warnings);
+      } catch (error) {
+        // The texts of a damaged resource stay unknown.
+        if (!unproven) throw error;
+        unproven();
+      }
+    };
+    const { container, profile } = context;
+    for (const payload of readableResources(container, "view").values())
+      reserve(() => [parseView(payload, profile).description ?? ""]);
+    reserve(() =>
+      readInventoryObjects(container.files.get("OBJECT"), profile).map(({ name }) => name),
+    );
   }
   return used;
 }
@@ -193,6 +200,20 @@ export function sourceStateUse(
     for (const match of token.text.matchAll(/%[vo](\d{1,3})/g)) vars.add(Number(match[1]));
   }
   return { vars, flags, indirectVar, indirectFlag };
+}
+
+/**
+ * Every number in the text of a LOGIC that does not build, also behind its bound names. Nobody can
+ * tell yet which of them are flags or variables, and a few too many is fine.
+ */
+export function numbersInText(
+  source: string,
+  bindings: Readonly<Record<string, { readonly num: number }>>,
+): ReadonlySet<number> {
+  const numbers = (source.match(/\d+/g) ?? []).map(Number);
+  // `f33` and `v45` hold their number after a letter; a name such as `door_2` gives one too many.
+  const bound = (source.match(/[a-z_]\w*/gi) ?? []).flatMap((name) => bindings[name]?.num ?? []);
+  return new Set([...numbers, ...bound]);
 }
 
 /** Mirrors formatter token consumption; %o reads a variable holding an item ID. */
