@@ -5,11 +5,13 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
+  diffProjectDocuments,
   sameProjectContent,
   type ProjectChange,
   type ProjectContent,
 } from "../../src/authoring/projectContent.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { prepareProjectRenumber } from "../../src/authoring/projectRenumber.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -846,6 +848,62 @@ test("Undo brings discarded edits back also after an edit was made in its way", 
   assert.deepEqual(drafts.status().waiting, ["logic:10"]);
 });
 
+test("Undo of Discard never replaces a newer waiting edit of the same part", async (t) => {
+  // Single-part case: only the waiting part was discarded before the Agent changed it.
+  {
+    const projectId = await originalGame("discard-same-part-alone");
+    let page = await open(projectId);
+    t.after(() => page.session.dispose());
+    const drafts = page.session.drafts();
+    await agentChange(page, { key: "logic:10", content: logic("Game") });
+    drafts.stageTransaction([{ key: "logic:10", content: logic("Old") }]);
+    assert.equal(await page.session.discardDrafts(), true);
+    await agentChange(page, { key: "logic:10", content: logic("Agent") });
+    page.during(() => drafts.stageTransaction([{ key: "logic:10", content: logic("New") }]));
+    assert.equal((await press(page, "undo", "logic:10"))[0], "a version");
+    assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+    // The next Undo steps cleanly past without bringing back the discarded text.
+    assert.deepEqual(await press(page, "undo", "logic:10"), ["a version", undefined, undefined]);
+    assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+    // Its recovery copy still holds the newer edit after a reopen.
+    await drafts.flush();
+    await page.session.flush();
+    page.session.dispose();
+    page = await open(projectId);
+    assert.deepEqual(page.session.drafts().waiting(), [
+      { key: "logic:10", content: logic("New") },
+    ]);
+  }
+  // Multi-part case across an intermediate version: the other discarded part still returns.
+  const page = await open(await originalGame("discard-same-part-waiting"));
+  t.after(() => page.session.dispose());
+  const drafts = page.session.drafts();
+  await agentChange(page, { key: "logic:10", content: logic("Game") });
+  drafts.stageTransaction([{ key: "logic:10", content: logic("Old") }]);
+  drafts.stageTransaction([{ key: "notes", content: "Mine" }]);
+  assert.equal(await page.session.discardDrafts(), true);
+  await agentChange(page, { key: "picture:10", content: picture(1) });
+  await agentChange(page, { key: "logic:10", content: logic("Agent") });
+  // Pasting into the same LOGIC while Undo runs leaves the newer edit waiting for a choice.
+  page.during(() => drafts.stageTransaction([{ key: "logic:10", content: logic("New") }]));
+  assert.equal((await press(page, "undo", "logic:10"))[0], "a version");
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  // Stepping back over the intermediate version and the Discard keeps the waiting edit intact.
+  assert.equal((await press(page, "undo", "picture:10"))[0], "a version");
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, "Mine"]);
+  assert.equal(screen(page)["logic:10"], logic("Game"));
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  // Redo of the Discard discards Notes again and leaves the waiting LOGIC untouched.
+  assert.deepEqual(await press(page, "redo", "notes"), ["an edit", undefined, undefined]);
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  // Undo steps past Notes and the first version without letting an older step replace LOGIC 10.
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, "Mine"]);
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, undefined]);
+  assert.deepEqual(await press(page, "undo", "logic:10"), ["a version", undefined, undefined]);
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+});
+
 test("edits made while an Agent change is on its way go back in the order they were made", async (t) => {
   const page = await open(await originalGame("typed-on-the-way-in-order"));
   t.after(() => page.session.dispose());
@@ -1050,6 +1108,53 @@ test("an Update after Discard changes keeps the way back to the discarded edits"
   for (const shown of [logic("Two"), logic("One"), undefined])
     assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", undefined, shown]);
   assert.deepEqual(await press(page, "undo", "logic:10"), ["nothing", undefined, undefined]);
+});
+
+test("Change number after Discard changes keeps the way back to the discarded edits", async (t) => {
+  const page = await open(await originalGame("discard-then-renumber"));
+  t.after(() => page.session.dispose());
+  const { session } = page;
+  const drafts = session.drafts();
+  await agentChange(page, { key: "view:10", content: view(1) });
+  drafts.stageTransaction([{ key: "notes", content: "My notes" }]);
+  drafts.stageTransaction([{ key: "view:10", content: view(2) }]);
+  assert.equal(await session.discardDrafts(), true);
+
+  const plan = prepareProjectRenumber({
+    key: "view:10",
+    number: 11,
+    documents: session.workingSnapshot().documents(),
+    profile: PROFILES["2.936"],
+  });
+  assert.ok(plan.ok);
+  const version = drafts.editVersion();
+  const result = await session.update(
+    diffProjectDocuments(session.model.capture().documents(), plan.documents),
+    false,
+    undefined,
+    { key: "view:10", number: 11 },
+  );
+  assert.equal(result.status, "committed");
+  await session.flush();
+  await drafts.clear(version, { from: "view:10", to: "view:11" });
+  assert.equal(page.documents()["view:10"], undefined);
+  assert.equal(page.documents()["view:11"], view(1));
+
+  // First Undo restores the VIEW's number; the next brings both discarded edits back as they stood.
+  assert.deepEqual(await press(page, "undo", "view:10"), ["a version", view(1), view(1)]);
+  assert.equal(page.documents()["view:11"], undefined);
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, "My notes"]);
+  assert.equal(screen(page)["view:10"], view(2));
+  assert.equal(screen(page)["view:11"], undefined);
+  // Earlier steps keep their original resource numbers.
+  assert.deepEqual(await press(page, "undo", "view:10"), ["an edit", view(1), view(1)]);
+  assert.equal(screen(page)["view:11"], undefined);
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, undefined]);
+  // Redo walks back forward through the edits, the Discard, and the number change.
+  assert.deepEqual(await press(page, "redo", "notes"), ["an edit", undefined, "My notes"]);
+  assert.deepEqual(await press(page, "redo", "view:10"), ["an edit", view(1), view(2)]);
+  assert.deepEqual(await press(page, "redo", "notes"), ["an edit", undefined, undefined]);
+  assert.deepEqual(await press(page, "redo", "view:11"), ["a version", view(1), view(1)]);
 });
 
 test("Undo past a Discard and an Agent change shows the edit as it stood before both", async (t) => {
