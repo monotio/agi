@@ -837,6 +837,7 @@ export type WorkerControl =
       boot: HistoryBoot | null;
       cycle: number;
       room: number;
+      temporary?: true;
     }
   | {
       type: "historyViewRestored";

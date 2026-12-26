@@ -1945,7 +1945,7 @@ export function createGameLibrary(
             "This play position could not be matched to the game. Keep this tab open and try downloading again.",
           );
         }
-      } else if (running && project) {
+      } else if (running && project && !snapshot?.temporary) {
         notes.push(
           "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.",
         );

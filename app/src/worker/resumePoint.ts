@@ -413,3 +413,36 @@ export function returnToPlay(ctx: WorkerContext, restart = false): { restartedRo
   if (ctx.livePause) ctx.fns.poll(true);
   return { restartedRoom };
 }
+
+/**
+ * Play's own checkpoint for a Project download. Create returns the captured
+ * Play moment while the files and profile still match, never a temporary visit.
+ */
+export function recoverySnapshot(ctx: WorkerContext): {
+  boot: HistoryBoot | null;
+  cycle: number;
+  room: number;
+  temporary?: true;
+} {
+  const { progress, engine } = ctx.run;
+  if (progress.mode !== "create") {
+    return {
+      boot: ctx.fns.historySnapshot(),
+      cycle: ctx.run.cycle.cycleCount,
+      room: engine?.vars[0] ?? 0,
+    };
+  }
+  const { returnPoint, cycle, room, stuck } = progress;
+  const matches =
+    !stuck &&
+    engine !== null &&
+    returnPoint.image !== undefined &&
+    returnPoint.profile === engine.profile.id &&
+    returnPoint.dictionary.length === ctx.boot.liveDictionary.size &&
+    returnPoint.dictionary.every(([word, id]) => ctx.boot.liveDictionary.get(word) === id) &&
+    filesIdentical(
+      new Map(Object.entries(returnPoint.files).map(([name, data]) => [name, base64ToBytes(data)])),
+      engine.containerFiles,
+    );
+  return { boot: matches ? returnPoint : null, cycle, room, temporary: true };
+}

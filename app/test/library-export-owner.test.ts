@@ -78,6 +78,11 @@ import {
 } from "../src/project/projectWorkspaceSource.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { testProjectId } from "./identity.ts";
+import { createWorkerContext } from "../src/worker/context.ts";
+import { createEngineHost } from "../src/worker/host.ts";
+import { createPlayHere } from "../src/worker/playHere.ts";
+import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
 /** A game with none of the parts these edits touch. */
 const noParts = (): undefined => undefined;
 
@@ -2285,3 +2290,217 @@ for (const route of ["Resume here", "Undo rewind"] as const) {
     }
   });
 }
+
+test("a Project file downloaded in Create keeps Play progress and never saves a temporary Create visit", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const twoRooms = createContainer();
+  twoRooms.putResource(
+    "logic",
+    0,
+    assembleLogic("if (equaln(v0, 0)) { new.room(1); } call.v(v0); return;", {
+      dictionary: new Map(),
+    }).payload,
+  );
+  twoRooms.putResource(
+    "logic",
+    1,
+    assembleLogic(
+      "if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); accept.input(); } increment(v80); return;",
+      { dictionary: new Map() },
+    ).payload,
+  );
+  twoRooms.putResource(
+    "logic",
+    2,
+    assembleLogic(
+      "if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); accept.input(); } assignn(v81, 99); return;",
+      { dictionary: new Map() },
+    ).payload,
+  );
+  twoRooms.putResource("picture", 1, Uint8Array.of(0xf0, 1, 0xf8, 10, 10, 0xff));
+  twoRooms.putResource("picture", 2, Uint8Array.of(0xf0, 2, 0xf8, 10, 10, 0xff));
+  twoRooms.putFile("WORDS.TOK", buildWordsTok([]));
+  const files = Object.fromEntries(twoRooms.files);
+  const id = testProjectId("create-visit-export");
+  assert.equal(
+    await saveAuthoredGame(id, {
+      title: "Two rooms",
+      files,
+      words: [],
+    }),
+    true,
+  );
+  const stored = await loadAuthoredGameWithHistoryLifetime(id);
+  assert.ok(stored !== null && stored.lifetime !== null);
+  const target = projectProgressTarget(id, computeResourceRevision(files), stored.lifetime);
+  assert.ok(target !== null);
+  cleanup.later(() => removeProjectWithProgress(target, []));
+
+  const control: WorkerControl[] = [];
+  let now = 0;
+  const ctx = createWorkerContext({
+    control: (message) => {
+      control.push(message);
+      if (message.type === "historyBatch")
+        onWorkerMessage(ctx, {
+          type: "historyAck",
+          epoch: message.epoch,
+          batch: message.batch.batch,
+        });
+    },
+    presentation: () => {},
+    now: () => now,
+    seedWord: () => 4711,
+  });
+  ctx.host = createEngineHost(ctx);
+  Object.assign(ctx.fns, createPlayHere(ctx));
+  t.after(() => ctx.fns.stopTimers());
+  const send = (message: WorkerInbound) => onWorkerMessage(ctx, message);
+  const tick = (polls = 1) => {
+    for (let i = 0; i < polls; i++) {
+      now += 50;
+      ctx.fns.hostTick();
+    }
+  };
+  let queryId = 1;
+  const recover = () => {
+    const qid = ++queryId;
+    send({ type: "historyRecover", id: qid });
+    const reply = control.findLast((m) => m.type === "historyRecovery" && m.id === qid);
+    assert.ok(reply?.type === "historyRecovery");
+    return reply;
+  };
+
+  send({
+    type: "boot",
+    files,
+    words: [],
+    profile: "2.936",
+    projectMode: "create",
+    progressMode: "play",
+  });
+  await ctx.projectLoader.loading;
+  ctx.fns.stopTimers();
+  tick(10);
+  assert.equal(ctx.run.engine!.vars[0], 1);
+  const savedV80 = ctx.run.engine!.vars[80]!;
+  assert.ok(savedV80 > 0);
+  const savedImage = bytesToB64(ctx.run.engine!.autosaveImage()!);
+  assert.ok(writeAutosave(localStorage, target, autosaveFor(target, 1, savedImage)));
+
+  // 1. Play moves further without writing storage: a Play Project download holds that newer moment.
+  tick(20);
+  const newerV80 = ctx.run.engine!.vars[80]!;
+  assert.ok(newerV80 > savedV80);
+  const { engine } = liveEngine({
+    files,
+    image: savedImage,
+    target,
+    projectId: id,
+    generation: stored.data.generation ?? 0,
+    bootProfile: "2.936",
+  });
+  engine.recoverHistory = async () => recover();
+  const lib = library(engine);
+  await lib.onExportAgiZip(true, "project");
+  assert.equal(lib.exportRefusal.value, "");
+  const playZip = await readGameZip(await downloads.at(-1)!.bytes());
+  assert.equal(playZip.backupWarning, undefined);
+  assert.equal(playZip.progress?.autosave?.room, 1);
+  const playRestored = new Engine(openContainer(new Map(Object.entries(playZip.files))), HOST);
+  playRestored.restoreImage(
+    Uint8Array.from(atob(playZip.progress!.autosave!.image), (c) => c.charCodeAt(0)),
+  );
+  assert.equal(playRestored.vars[80], newerV80, "Play download includes progress newer than storage");
+
+  // 2. Open Create, visit Room 2 without editing, and download Project file: ZIP keeps Room 1.
+  send({ type: "projectCreate", id: ++queryId });
+  send({ type: "playHere", id: ++queryId, room: 2, x: 0, y: 0, visit: "start" });
+  tick(10);
+  assert.equal(ctx.run.engine!.vars[0], 2);
+  await lib.onExportAgiZip(true, "project");
+  assert.equal(lib.exportRefusal.value, "");
+  const createZip = await readGameZip(await downloads.at(-1)!.bytes());
+  assert.equal(createZip.backupWarning, undefined);
+  assert.equal(
+    createZip.progress?.autosave?.room,
+    1,
+    "Create visit in Room 2 must not replace Play progress in Room 1",
+  );
+  const createRestored = new Engine(openContainer(new Map(Object.entries(createZip.files))), HOST);
+  createRestored.restoreImage(
+    Uint8Array.from(atob(createZip.progress!.autosave!.image), (c) => c.charCodeAt(0)),
+  );
+  assert.equal(createRestored.vars[0], 1);
+  assert.equal(createRestored.vars[80], newerV80);
+
+  // 3. A cold Create boot keeps the stored Room 1 Play autosave across a Create visit to Room 2.
+  send({
+    type: "boot",
+    files,
+    words: [],
+    profile: "2.936",
+    projectMode: "create",
+    progressMode: "create",
+  });
+  await ctx.projectLoader.loading;
+  ctx.fns.stopTimers();
+  tick(10);
+  send({ type: "playHere", id: ++queryId, room: 2, x: 0, y: 0, visit: "start" });
+  tick(10);
+  assert.equal(ctx.run.engine!.vars[0], 2);
+  await lib.onExportAgiZip(true, "project");
+  assert.equal(lib.exportRefusal.value, "");
+  const coldCreateZip = await readGameZip(await downloads.at(-1)!.bytes());
+  assert.equal(coldCreateZip.backupWarning, undefined);
+  assert.equal(coldCreateZip.progress?.autosave?.room, 1);
+  const coldRestored = new Engine(
+    openContainer(new Map(Object.entries(coldCreateZip.files))),
+    HOST,
+  );
+  coldRestored.restoreImage(
+    Uint8Array.from(atob(coldCreateZip.progress!.autosave!.image), (c) => c.charCodeAt(0)),
+  );
+  assert.equal(coldRestored.vars[0], 1);
+  assert.equal(coldRestored.vars[80], savedV80);
+
+  // 4. After editing in Create, a visit to Room 2 is never exported as Play progress.
+  const edited = openContainer(new Map(Object.entries(files)));
+  edited.putResource("picture", 2, Uint8Array.of(0xf0, 4, 0xf8, 10, 10, 0xff));
+  const editedFiles = Object.fromEntries(edited.files);
+  assert.equal(
+    ctx.run.engine!.commitPreviewUpdate(
+      ctx.run.engine!.preparePreviewUpdate({ files: edited.files }),
+    ).status,
+    "committed",
+  );
+  assert.equal(
+    await saveAuthoredGame(id, { title: "Two rooms", files: editedFiles, words: [] }),
+    true,
+  );
+  const editedStored = await loadAuthoredGameWithHistoryLifetime(id);
+  assert.ok(editedStored !== null && editedStored.lifetime !== null);
+  const editedTarget = projectProgressTarget(
+    id,
+    computeResourceRevision(editedFiles),
+    editedStored.lifetime,
+  );
+  assert.ok(editedTarget !== null);
+  const { engine: editedEngine } = liveEngine({
+    files: editedFiles,
+    image: savedImage,
+    target: editedTarget,
+    projectId: id,
+    generation: editedStored.data.generation ?? 0,
+    bootProfile: "2.936",
+  });
+  editedEngine.recoverHistory = async () => recover();
+  const editedLib = library(editedEngine);
+  await editedLib.onExportAgiZip(true, "project");
+  assert.equal(editedLib.exportRefusal.value, "");
+  const editedZip = await readGameZip(await downloads.at(-1)!.bytes());
+  assert.equal(editedZip.backupWarning, undefined);
+  assert.equal(editedZip.progress?.autosave, undefined);
+});
