@@ -1407,6 +1407,12 @@ export function useEngine(
     // A saved copy keeps the worker, and a restart keeps the game.
     return lifecycle.getBootedGame() === game || link.getWorker() === worker ? controller : null;
   }
+  async function loadAuthoringForReference(): Promise<ReturnType<typeof useAuthoringController>> {
+    const controller = await loadAuthoringForGame();
+    if (!controller)
+      throw new Error("The game changed. Open it again to add or remove a reference.");
+    return controller;
+  }
 
   const testRecorder = useTestRecorder({
     state,
@@ -2519,32 +2525,16 @@ export function useEngine(
     ) => (await loadAuthoringForGame())?.listReferences(...args) ?? [],
     attachRoomReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachRoomReference"]>
-    ) => {
-      const controller = await loadAuthoringForGame();
-      if (!controller) throw new Error("The game changed. Attach the reference again.");
-      return controller.attachRoomReference(...args);
-    },
+    ) => (await loadAuthoringForReference()).attachRoomReference(...args),
     attachCharacterReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachCharacterReference"]>
-    ) => {
-      const controller = await loadAuthoringForGame();
-      if (!controller) throw new Error("The game changed. Attach the reference again.");
-      return controller.attachCharacterReference(...args);
-    },
+    ) => (await loadAuthoringForReference()).attachCharacterReference(...args),
     attachStudioReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachStudioReference"]>
-    ) => {
-      const controller = await loadAuthoringForGame();
-      if (!controller) throw new Error("The game changed. Attach the reference again.");
-      return controller.attachStudioReference(...args);
-    },
+    ) => (await loadAuthoringForReference()).attachStudioReference(...args),
     detachReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["detachReference"]>
-    ) => {
-      const controller = await loadAuthoringForGame();
-      if (!controller) throw new Error("The game changed. Remove the reference again.");
-      return controller.detachReference(...args);
-    },
+    ) => (await loadAuthoringForReference()).detachReference(...args),
     isInstalledGame: lifecycle.isInstalledGame,
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,

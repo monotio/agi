@@ -3,16 +3,6 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
-## [1.3.7] - Unreleased
-
-### Fixed
-
-- World map notes and layout written in another tab are no longer overwritten when an
-  older tab wakes up or closes.
-- Building a room from the World map, saving a World plan edit, or attaching and
-  removing reference art no longer runs against the next game if you switch games
-  before the Agent finishes loading.
-
 ## [1.3.6] - 2026-12-26
 
 This release lets you build with fewer questions and fewer restarts. Undo takes
