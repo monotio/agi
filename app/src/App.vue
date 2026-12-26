@@ -444,6 +444,18 @@ async function restartRepeatingGame(): Promise<void> {
 let modeChange = 0;
 let claimKeyboard = false;
 let modeKeyboard = false;
+/** Gives the game the keyboard, unless the player went to a menu, a dialog or a field meanwhile. */
+function focusGameIfFree(fromMode: boolean, before: Element | null = null): void {
+  const focused = document.activeElement;
+  if (
+    focused &&
+    focused !== document.body &&
+    focused !== before &&
+    !(fromMode && focused.closest('[role="radiogroup"][aria-label="Mode"]'))
+  )
+    return;
+  playArea.value?.focusInput();
+}
 watch(shell.mode, async (mode, previous) => {
   // A room that waits on its card belongs to this run, and Play starts another one.
   if (mode === "play" && engine.unsavedRoom() === "waiting" && shellBridge.roomKeepsGame()) {
@@ -451,6 +463,7 @@ watch(shell.mode, async (mode, previous) => {
     return;
   }
   const change = ++modeChange;
+  const focusedBefore = document.activeElement;
   playAgent.retire();
   releaseMovement();
   const game = engine.getBootedGame();
@@ -479,7 +492,7 @@ watch(shell.mode, async (mode, previous) => {
   if (mode === "play" && !state.powerUp.open && !touchControls.value) {
     claimKeyboard = !state.inputReady;
     modeKeyboard = claimKeyboard;
-    if (!claimKeyboard) nextTick(() => playArea.value?.focusInput());
+    if (!claimKeyboard) nextTick(() => focusGameIfFree(true, focusedBefore));
   }
 });
 // A game that starts from the keyboard (Enter on a Play button) takes the
@@ -500,15 +513,7 @@ watch(
     const fromMode = modeKeyboard;
     modeKeyboard = false;
     void nextTick(() => {
-      const focused = document.activeElement;
-      if (
-        state.walkthrough.active ||
-        (focused &&
-          focused !== document.body &&
-          !(fromMode && focused.closest('[role="radiogroup"][aria-label="Mode"]')))
-      )
-        return;
-      playArea.value?.focusInput();
+      if (!state.walkthrough.active) focusGameIfFree(fromMode);
     });
   },
 );

@@ -92,6 +92,7 @@ back every step, also the ones the Agent made.
   when it never was.
 - A name you are still typing is kept when the tab closes.
 - When a game asks for text on a phone, the screen says how to type.
+- A menu or a field that you go to while the game gets ready for Play keeps the cursor.
 - The Agent button's tooltip names your own keyboard's keys.
 
 ## [1.3.5] - 2026-12-25
