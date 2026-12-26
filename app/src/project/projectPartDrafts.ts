@@ -1864,13 +1864,35 @@ export function openProjectDrafts(input: {
     await clear(through, undefined, undefined, undefined, again);
     return true;
   }
-  /** Steps on this version let go of a part whose edit waits or was chosen. */
-  function letGo(key: string): void {
+  /** Remove `key` from one saved draft snapshot, keeping every other part intact. */
+  function withoutPart(was: EditsOnVersion, key: string): EditsOnVersion {
+    const kept = was.drafts.filter((edit) => edit.key !== key);
+    if (kept.length === was.drafts.length) return was;
+    const nextHeld = new Map(was.held);
+    const nextCombined = new Map(was.combined);
+    const nextOverlapped = new Set(was.overlapped);
+    nextHeld.delete(key);
+    nextCombined.delete(key);
+    nextOverlapped.delete(key);
+    return { drafts: kept, held: nextHeld, combined: nextCombined, overlapped: nextOverlapped };
+  }
+  /** Steps let go of a part whose edit waits or was chosen. */
+  function letGo(key: string, all = false): void {
     const reaching = past.flatMap((step) => {
-      if (step.place?.version !== place?.version) return [step];
+      if (!all && step.place?.version !== place?.version) return [step];
       const before = step.before.filter((change) => change.key !== key);
       const after = step.after.filter((change) => change.key !== key);
-      return before.length || after.length || step.discarded ? [{ ...step, before, after }] : [];
+      let { discarded } = step;
+      if (discarded) {
+        const next = withoutPart(discarded, key);
+        const keptLeft = new Map(
+          [...discarded.left].map(([version, was]) => [version, withoutPart(was, key)]),
+        );
+        discarded = next.drafts.length ? { ...next, left: keptLeft } : undefined;
+      }
+      return before.length || after.length || discarded
+        ? [{ ...step, before, after, discarded }]
+        : [];
     });
     past.splice(0, past.length, ...reaching);
   }
@@ -1902,17 +1924,21 @@ export function openProjectDrafts(input: {
     appliedKeys?: readonly string[],
     asStep?: Partial<DraftEdit>,
   ): Promise<void> {
+    const redoing = asStep?.discarded;
     const explicitDiscard = appliedThrough === undefined || asStep !== undefined;
     const expectedEditVersion = appliedThrough ?? creatorEditVersion;
     const later = (key: string) => (creatorVersions.get(key) ?? 0) > expectedEditVersion;
     const applied = appliedKeys === undefined ? undefined : new Set(appliedKeys);
-    // Discard takes every edit. An Update takes the parts it applied and the edits with nothing
-    // of the creator's in them; a waiting edit leaves only as one of the applied parts.
+    // Discard takes every edit. Redo of a Discard takes only what that step discarded. An Update
+    // takes the parts it applied and the edits with nothing of the creator's in them; a waiting
+    // edit leaves only as one of the applied parts.
     const consumes = (key: string) =>
-      explicitDiscard ||
-      (applied === undefined
-        ? heldAs(key) !== "waiting"
-        : applied.has(key) || heldAs(key) === "removed");
+      redoing !== undefined
+        ? redoing.drafts.some((draft) => draft.key === key)
+        : explicitDiscard ||
+          (applied === undefined
+            ? heldAs(key) !== "waiting"
+            : applied.has(key) || heldAs(key) === "removed");
     typing = undefined;
     clearTimeout(timer);
     let unjournaledSource: string | undefined;
@@ -2099,7 +2125,8 @@ export function openProjectDrafts(input: {
           writeRecoveryCopy(destination);
       }
       const late = past.filter((step) => step.version > expectedEditVersion);
-      const discarded = asStep ? { ...editsBefore(late), left: new Map(left) } : undefined;
+      const discarded =
+        redoing ?? (asStep ? { ...editsBefore(late), left: new Map(left) } : undefined);
       for (const key of cleared) {
         const latest = drafts[key];
         // Typing after the sample keeps its original parent and the normal write conflict check.
@@ -2763,9 +2790,8 @@ export function openProjectDrafts(input: {
       // Made while the game went back, and in the way of it: the edit waits, without a step.
       for (const { key } of back ? later.flatMap((step) => step.after) : [])
         if (heldAs(key) === "waiting") {
-          letGo(key);
-          for (const [version, was] of left)
-            left.set(version, { ...was, drafts: was.drafts.filter((edit) => edit.key !== key) });
+          letGo(key, true);
+          for (const [version, was] of left) left.set(version, withoutPart(was, key));
         }
       notify();
     },

@@ -848,6 +848,62 @@ test("Undo brings discarded edits back also after an edit was made in its way", 
   assert.deepEqual(drafts.status().waiting, ["logic:10"]);
 });
 
+test("Undo of Discard never replaces a newer waiting edit of the same part", async (t) => {
+  // Single-part case: only the waiting part was discarded before the Agent changed it.
+  {
+    const projectId = await originalGame("discard-same-part-alone");
+    let page = await open(projectId);
+    t.after(() => page.session.dispose());
+    const drafts = page.session.drafts();
+    await agentChange(page, { key: "logic:10", content: logic("Game") });
+    drafts.stageTransaction([{ key: "logic:10", content: logic("Old") }]);
+    assert.equal(await page.session.discardDrafts(), true);
+    await agentChange(page, { key: "logic:10", content: logic("Agent") });
+    page.during(() => drafts.stageTransaction([{ key: "logic:10", content: logic("New") }]));
+    assert.equal((await press(page, "undo", "logic:10"))[0], "a version");
+    assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+    // The next Undo steps cleanly past without bringing back the discarded text.
+    assert.deepEqual(await press(page, "undo", "logic:10"), ["a version", undefined, undefined]);
+    assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+    // Its recovery copy still holds the newer edit after a reopen.
+    await drafts.flush();
+    await page.session.flush();
+    page.session.dispose();
+    page = await open(projectId);
+    assert.deepEqual(page.session.drafts().waiting(), [
+      { key: "logic:10", content: logic("New") },
+    ]);
+  }
+  // Multi-part case across an intermediate version: the other discarded part still returns.
+  const page = await open(await originalGame("discard-same-part-waiting"));
+  t.after(() => page.session.dispose());
+  const drafts = page.session.drafts();
+  await agentChange(page, { key: "logic:10", content: logic("Game") });
+  drafts.stageTransaction([{ key: "logic:10", content: logic("Old") }]);
+  drafts.stageTransaction([{ key: "notes", content: "Mine" }]);
+  assert.equal(await page.session.discardDrafts(), true);
+  await agentChange(page, { key: "picture:10", content: picture(1) });
+  await agentChange(page, { key: "logic:10", content: logic("Agent") });
+  // Pasting into the same LOGIC while Undo runs leaves the newer edit waiting for a choice.
+  page.during(() => drafts.stageTransaction([{ key: "logic:10", content: logic("New") }]));
+  assert.equal((await press(page, "undo", "logic:10"))[0], "a version");
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  // Stepping back over the intermediate version and the Discard keeps the waiting edit intact.
+  assert.equal((await press(page, "undo", "picture:10"))[0], "a version");
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, "Mine"]);
+  assert.equal(screen(page)["logic:10"], logic("Game"));
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  // Redo of the Discard discards Notes again and leaves the waiting LOGIC untouched.
+  assert.deepEqual(await press(page, "redo", "notes"), ["an edit", undefined, undefined]);
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+  // Undo steps past Notes and the first version without letting an older step replace LOGIC 10.
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, "Mine"]);
+  assert.deepEqual(await press(page, "undo", "notes"), ["an edit", undefined, undefined]);
+  assert.deepEqual(await press(page, "undo", "logic:10"), ["a version", undefined, undefined]);
+  assert.deepEqual(drafts.waiting(), [{ key: "logic:10", content: logic("New") }]);
+});
+
 test("edits made while an Agent change is on its way go back in the order they were made", async (t) => {
   const page = await open(await originalGame("typed-on-the-way-in-order"));
   t.after(() => page.session.dispose());
