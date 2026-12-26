@@ -286,7 +286,8 @@ async function main() {
   process.once("exit", () => {
     if (ticket.kind === "alone" && (isLate(ticket) || !fs.existsSync(fileOf(ticket))))
       console.error("Other commands may have run beside this one. Do not trust its times.");
-    fs.rmSync(fileOf(ticket), { force: true });
+    // Without a queue there is no ticket, and `force` hides only a missing file.
+    if (fs.existsSync(fileOf(ticket))) fs.rmSync(fileOf(ticket), { force: true });
   });
   const leave = () => process.exit(130);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, leave);
