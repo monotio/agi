@@ -12,7 +12,12 @@ import {
   workspaceUpdated,
 } from "./engineProbe.ts";
 import { expect, reviewShot, test } from "./test.ts";
-import { clickContextAction, focusWorkspaceGame, workspaceDocument } from "./workspaceShared.ts";
+import {
+  clickContextAction,
+  focusWorkspaceGame,
+  openParts,
+  workspaceDocument,
+} from "./workspaceShared.ts";
 
 const room = (num: number, x: number) => `
 if (isset(f5)) {
@@ -68,6 +73,8 @@ async function importGame(page: Page): Promise<void> {
   });
   await editFromCard(page, savedGameCard(page, "Old woods"));
   await waitForRoom(page, 1);
+  // Edit opens a part, and on a phone that part lies over the list.
+  await expect(page.getByTestId("workspace-editor")).toBeVisible();
 }
 
 /** The bytes of a LOGIC that nobody has edited, or undefined once it is text. */
@@ -91,7 +98,7 @@ for (const width of [1280, 390] as const)
     await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
     await importGame(page);
     const shot = (name: string) => reviewShot(page, `imported-${name}-${width}`);
-    if (width === 390) await page.getByTestId("workspace-parts").click();
+    await openParts(page);
     await page.getByTestId("part-room:1").click();
     const original = await untouched(page, "logic:1");
     const behind = await untouched(page, "logic:2");

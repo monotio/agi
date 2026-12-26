@@ -706,6 +706,12 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   and a hand is hardly quick enough: after **Discard changes** and an Agent change, a door is moved in
   the picture before **Undo this** has ended. Its LOGIC waits for a choice, and the next Undo puts the
   discarded picture over the new one. `app/src/project/projectPartDrafts.ts`, `rebase`.
+- **A very early tap on Parts can be lost on a phone.** A creator can meet it who chooses **Edit** on a
+  game's card and taps **Parts** before the game's own part is open: that part then covers the list.
+  A second tap shows it. `app/src/studio/workspace/CreateWorkspace.vue`, the watch on `selected`.
+- **Undo can put the cursor at the other of two equal lines.** A creator can meet it after deleting one of
+  them: the text alone does not tell which one went. The text itself is right.
+  `app/src/project/projectTextMerge.ts`, `changeEnd`.
 - **A half-typed name of a Launch is stored when the page goes to the back.** A creator can meet it on a
   phone. The page may never come back, so its field stores what it holds, and the cursor stays for
   the rest of the name. `app/src/App.vue`, `commitTypedText`.
