@@ -8,7 +8,7 @@ import {
 } from "./worker-ctx.ts";
 import { historySyncDigest } from "../../src/agent/history.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
-import { enterProjectCreate } from "../src/worker/projectAdmission.ts";
+import { enterProjectCreate, projectAdmissionIdentity } from "../src/worker/projectAdmission.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { Engine } from "../../src/runtime/engine.ts";
@@ -20,6 +20,13 @@ import { installProjectRestart } from "../src/worker/projectRestart.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { openHistoryDrive } from "../src/worker/historyDrive.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
+import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { projectDocumentId } from "../../src/authoring/projectContent.ts";
+import { sha256Hex } from "../../src/crypto.ts";
+import { createContainer } from "../../src/container/container.ts";
+import { createEngineHost } from "../src/worker/host.ts";
+import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
 
 test("Play names what is missing when its room cannot start, and starts the room again for an item or a kept place that is gone", (t) => {
   const cached = gameContainer(
@@ -515,3 +522,152 @@ for (const op of ["getnum", "room"] as const) {
     });
   }
 }
+
+test("an AI-generated room accepts its new verb in live Play after Create restarts the current room, and replays identically", async (t) => {
+  const baseWords: [string, number][] = [
+    ["look", 10],
+    ["enter", 11],
+  ];
+  const baseDocs: Record<string, string> = {
+    "logic:0": "if (equaln(v0, 0)) { new.room(1); } call.v(v0); return;",
+    "logic:1":
+      'if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); accept.input(); } if (said("enter")) { new.room(2); } return;',
+    "picture:1": "vis 1\nfill 1,1\nend\n",
+    words: JSON.stringify(baseWords),
+    inventory: "[]",
+    world: "{}",
+  };
+  const compile = (documents: Record<string, string>) => {
+    const compiled = compileProjectDocuments({
+      files: Object.fromEntries(createContainer().files),
+      documents,
+      profileId: "2.936",
+    });
+    return {
+      files: Object.fromEntries(compiled.files()),
+      sources: Object.fromEntries(
+        Object.entries(documents)
+          .filter(([key]) => key.startsWith("logic:"))
+          .map(([key, text]) => [key.slice(6), text]),
+      ),
+      buildId: compiled.build.identity.buildId,
+      revision: compiled.build.identity.revision,
+      documents: writeProjectWorkspace(compiled.documents()),
+      documentId: projectDocumentId(compiled.documents(), sha256Hex),
+    };
+  };
+  const first = compile(baseDocs);
+  const control: WorkerControl[] = [];
+  let now = 0;
+  const ctx = createWorkerContext({
+    control: (message) => {
+      control.push(message);
+      if (message.type === "historyBatch")
+        onWorkerMessage(ctx, {
+          type: "historyAck",
+          epoch: message.epoch,
+          batch: message.batch.batch,
+        });
+    },
+    presentation: () => {},
+    now: () => now,
+    seedWord: () => 4711,
+  });
+  ctx.host = createEngineHost(ctx);
+  t.after(() => ctx.fns.stopTimers());
+  const send = (message: WorkerInbound) => onWorkerMessage(ctx, message);
+  const tick = (polls = 1) => {
+    for (let i = 0; i < polls; i++) {
+      now += 50;
+      ctx.fns.hostTick();
+    }
+  };
+  send({
+    type: "boot",
+    files: first.files,
+    words: baseWords,
+    profile: "2.936",
+    projectMode: "create",
+    progressMode: "play",
+    projectDocuments: first.documents,
+    authorRooms: true,
+  });
+  await ctx.projectLoader.loading;
+  ctx.fns.stopTimers();
+  tick(20);
+  assert.equal(ctx.run.engine!.vars[0], 1);
+
+  // Open Create, change room 1's arrival so returning to Play restarts it, Update, and return to Play.
+  send({ type: "projectCreate", id: 10 });
+  const created = control.findLast((m) => m.type === "projectCreated");
+  assert.ok(created?.type === "projectCreated" && created.grant);
+  const updated = compile({
+    ...baseDocs,
+    "logic:1": baseDocs["logic:1"]!.replace("accept.input();", "assignn(v81, 2); accept.input();"),
+  });
+  const lane = ctx.run.projectAdmission!;
+  send({
+    type: "previewUpdate",
+    id: 11,
+    runToken: lane.runToken,
+    expected: projectAdmissionIdentity(ctx, lane)!,
+    candidate: {
+      files: updated.files,
+      profile: "2.936",
+      sources: updated.sources,
+      sourceBindings: {},
+      buildId: updated.buildId,
+      revision: updated.revision,
+      origins: [],
+      documents: updated.documents,
+      documentId: updated.documentId,
+    },
+  });
+  const admitted = control.findLast((m) => m.type === "previewUpdateResult");
+  assert.ok(admitted?.type === "previewUpdateResult" && admitted.status === "committed", JSON.stringify(admitted));
+  send({ type: "projectPlay", id: 12 });
+  const played = control.findLast((m) => m.type === "projectPlayed");
+  assert.ok(played?.type === "projectPlayed" && played.ok && played.restartedRoom === 1);
+  tick(10);
+
+  // Enter an AI-generated room 2 that adds a new verb "sparkle".
+  send({ type: "input", text: "enter" });
+  tick(10);
+  const roomReq = control.findLast((m) => m.type === "hostRequest" && m.op === "room");
+  assert.ok(roomReq?.type === "hostRequest");
+  const roomWords: [string, number][] = [...baseWords, ["sparkle", 12]];
+  const room2Logic = assembleLogic(
+    'if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); accept.input(); } if (said("sparkle")) { assignn(v80, 77); } return;',
+    { dictionary: new Map(roomWords) },
+  ).payload;
+  const roomResponse = JSON.stringify({
+    room: 2,
+    words: roomWords,
+    resources: [
+      { kind: "logic", num: 2, data: Array.from(room2Logic) },
+      { kind: "picture", num: 2, data: [0xff] },
+    ],
+  });
+  send({
+    type: "hostAnswer",
+    generation: roomReq.generation,
+    id: roomReq.id,
+    response: roomResponse,
+  });
+  tick(10);
+  assert.equal(ctx.run.engine!.vars[0], 2);
+  assert.deepEqual(
+    ctx.run.engine!.containerFiles.get("WORDS.TOK"),
+    buildWordsTok(roomWords.map(([word, id]) => ({ word, id }))),
+  );
+
+  // The live game accepts the new verb immediately, and replay reaches the same state.
+  send({ type: "input", text: "sparkle" });
+  tick(10);
+  assert.equal(ctx.run.engine!.vars[80], 77, "live Play recognizes the generated room's new verb");
+  send({ type: "flush", id: 13 });
+  const replayed = replayHistorySegment(collectSegments(control).at(-1)!);
+  assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
+  assert.equal(replayed.ctx.run.engine!.vars[80], 77);
+  assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+});
