@@ -669,3 +669,30 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   says so; undoing the Launch and **Retry** lets the room in. In an imported game whose tests were
   never edited, a moved flag can also meet the number that such a test checks.
   `app/src/agent/projectTurn.ts`, `apartFromCreator`.
+- **A Project file downloaded in Create after an Update holds the place of the visit.** A creator meets
+  it: the player's own moment fits only the files it was made with, and Play puts it on the new files
+  as it starts. **Play**, then **Download**, puts it in the file. Doing the same for a download means
+  splitting the code that Play returns with. `app/src/worker/resumePoint.ts`, `recoverySnapshot`.
+- **A timeline can refuse a moment made after a playing sound got shorter.** A creator can meet it: they
+  shorten a SOUND with an Update while the game plays it. The game plays the old notes to their end, and
+  a pause in that time cannot be resumed from the timeline. Other moments can. `src/runtime/engine.ts`,
+  `captureReplayState`.
+- **From my game runs the open room once before it returns.** Nobody is known to have met it: a room
+  that quits the game as it starts, updated together with **From my game**, ends the game on Home. The
+  project is saved. `app/src/worker/roomLaunch.ts`, `prepareRoomLaunch`.
+- **A game that stops right after a restart under an open message keeps no moment of it.** Nobody is
+  known to have met it: a message is open, **Update and restart** is chosen, and the room fails on a
+  part it picks by chance. Create names the mistake, and an Update goes on from there.
+  `app/src/worker/history.ts`, `historyStop`.
+- **Back to a room can lead to a new room that took an old number.** Nobody is known to have met it: a
+  room gets another number, an older version is restored, and a new room takes the number that the
+  first one had meanwhile. **Restart** begins afresh. `app/src/worker/resumePoint.ts`, `movedRooms`.
+- **A room given number 255 takes its things to the player.** Nobody is known to have met it: 255 means
+  "carried" in the list of items, so what lies in that room counts as carried, also after Undo.
+  `src/authoring/projectRenumber.ts`.
+- **A room asked for on the World map can go to the next game.** Nobody is known to have met it: the
+  Agent's code is still loading, and another game is opened before it has loaded.
+  `app/src/engine/useEngine.ts`, `buildRoomFromMap`.
+- **Undo rewind can leave a stopped game's last moment behind.** Nobody is known to have met it: the
+  browser fails to read the timeline without saying why. The project and saved games stay.
+  `app/src/history/useHistoryView.ts`.

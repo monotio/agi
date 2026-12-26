@@ -90,7 +90,9 @@ back every step, also the ones the Agent made.
   provider.
 - Exit asks once when a game cannot be saved, and offers **Download game** first
   when it never was.
-- A name you are still typing is kept when the tab closes.
+- A name or a number you are still typing is kept when the tab closes.
+- A new word that AI adds with a room works at once, also when you were in Create before.
+- A Project file that you download while you look around in Create holds your own place in Play.
 - When a game asks for text on a phone, the screen says how to type.
 - A menu or a field that you go to while the game gets ready for Play keeps the cursor.
 - The Agent button's tooltip names your own keyboard's keys.
