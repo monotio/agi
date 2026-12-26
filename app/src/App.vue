@@ -696,10 +696,12 @@ function resizeViewport(): void {
  * A field stores what was typed as the cursor leaves it. A hidden page may never come back on a
  * phone, so its field stores now, and the cursor stays for the creator who does come back.
  */
-function commitTypedText(): void {
+function commitTypedText(leaving = false): void {
   const field = document.activeElement;
-  if (field?.matches(':is(input:not([type]), input[type="text"], textarea):read-write'))
-    field.dispatchEvent(new Event("change", { bubbles: true }));
+  if (!field?.matches(':is(input:not([type]), input[type="text"], textarea):read-write')) return;
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+  // A name stores on blur. The cursor itself stays: WebKit can crash when it leaves a closing page.
+  if (leaving) field.dispatchEvent(new FocusEvent("blur"));
 }
 
 /**
@@ -717,7 +719,7 @@ function onPageHidden(): void {
 }
 
 function onPageHide(): void {
-  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  commitTypedText(true);
   flushWatchHash();
   void flushAutosave();
 }

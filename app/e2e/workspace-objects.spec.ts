@@ -313,6 +313,26 @@ test("names still being typed when the tab closes are kept @webkit-desktop", asy
   await expect(third.getByTestId("parts-list")).toContainText("Moonlit grove");
 });
 
+// WebKit can crash when a text field loses the cursor while the page closes.
+test("a page that goes away stores the typed name and leaves the cursor where it is @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await start(page);
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  const name = page.getByTestId("room-rename-input");
+  await expect(name).toBeFocused();
+  await page.keyboard.type("Moonlit grove");
+  const moved = await page.evaluate(() => {
+    let left = false;
+    document.addEventListener("focusout", () => (left = true), { once: true });
+    window.dispatchEvent(new PageTransitionEvent("pagehide"));
+    return left;
+  });
+  expect(moved).toBe(false);
+  await expect(page.getByTestId("parts-list")).toContainText("Moonlit grove");
+});
+
 test("a page that goes to the back keeps the typed name and the cursor, as one Undo", async ({
   page,
 }) => {
