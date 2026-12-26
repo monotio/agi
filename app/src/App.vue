@@ -723,8 +723,9 @@ function onPageHidden(): void {
   }
 }
 
-function onPageHide(): void {
-  commitTypedText(true);
+function onPageHide(event: PageTransitionEvent): void {
+  // A page that the browser only sets aside comes back as the creator left it.
+  commitTypedText(!event.persisted);
   flushWatchHash();
   void flushAutosave();
 }

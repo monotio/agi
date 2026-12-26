@@ -333,6 +333,34 @@ test("a page that goes away stores the typed name and leaves the cursor where it
   await expect(page.getByTestId("parts-list")).toContainText("Moonlit grove");
 });
 
+test("a page that the browser sets aside comes back with its name field open and its code editor ready @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await start(page);
+  const setAside = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+  await page.getByRole("button", { name: "Add a room", exact: true }).click();
+  const name = page.getByTestId("room-rename-input");
+  await expect(name).toBeFocused();
+  await page.keyboard.type("Moon");
+  await setAside();
+  await page.keyboard.type("lit grove");
+  await expect(name).toHaveValue("Moonlit grove");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("parts-list")).toContainText("Moonlit grove");
+
+  await open(page, "part-room:1:logic");
+  const code = page.getByTestId("workspace-logic-editor").filter({ visible: true });
+  await code.locator("textarea.inputarea").focus();
+  await setAside();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(page.getByRole("textbox", { name: "Find", exact: true })).toBeFocused();
+});
+
 test("a page that goes to the back keeps the typed name and the cursor, as one Undo", async ({
   page,
 }) => {
