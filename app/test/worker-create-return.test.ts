@@ -624,7 +624,10 @@ test("an AI-generated room accepts its new verb in live Play after Create restar
     },
   });
   const admitted = control.findLast((m) => m.type === "previewUpdateResult");
-  assert.ok(admitted?.type === "previewUpdateResult" && admitted.status === "committed", JSON.stringify(admitted));
+  assert.ok(
+    admitted?.type === "previewUpdateResult" && admitted.status === "committed",
+    JSON.stringify(admitted),
+  );
   send({ type: "projectPlay", id: 12 });
   const played = control.findLast((m) => m.type === "projectPlayed");
   assert.ok(played?.type === "projectPlayed" && played.ok && played.restartedRoom === 1);

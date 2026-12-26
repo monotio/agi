@@ -870,9 +870,7 @@ test("Undo of Discard never replaces a newer waiting edit of the same part", asy
     await page.session.flush();
     page.session.dispose();
     page = await open(projectId);
-    assert.deepEqual(page.session.drafts().waiting(), [
-      { key: "logic:10", content: logic("New") },
-    ]);
+    assert.deepEqual(page.session.drafts().waiting(), [{ key: "logic:10", content: logic("New") }]);
   }
   // Multi-part case across an intermediate version: the other discarded part still returns.
   const page = await open(await originalGame("discard-same-part-waiting"));

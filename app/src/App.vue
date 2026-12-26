@@ -709,12 +709,11 @@ function commitTypedText(leaving = false): void {
     )
   )
     return;
-  if (
-    field instanceof HTMLInputElement &&
-    field.type === "number" &&
-    (field.value === "" || !field.validity.valid)
-  )
-    return;
+  if (field instanceof HTMLInputElement && field.type === "number") {
+    // A step only says how far the arrows go, so a number between two steps counts.
+    const { badInput, rangeUnderflow, rangeOverflow } = field.validity;
+    if (field.value === "" || badInput || rangeUnderflow || rangeOverflow) return;
+  }
   field.dispatchEvent(new Event("change", { bubbles: true }));
   // A name stores on blur. The cursor itself stays: WebKit can crash when it leaves a closing page.
   if (leaving) field.dispatchEvent(new FocusEvent("blur"));

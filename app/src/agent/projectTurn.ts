@@ -108,6 +108,10 @@ function numbersOf(snapshot: ProjectSnapshot, profile: AgiProfile): AllocationCo
   };
 }
 
+/** Parts that can name a flag, a variable or a resource by number or by name. */
+const namesState = ({ key }: ProjectChange) =>
+  /^(?:logic|view):|^(?:bindings|inventory|tests|world)$/.test(key);
+
 /**
  * Keep the numbers that a finished room started to use apart from those that the creator started to
  * use meanwhile: both took the lowest free ones. A flag or variable that the room knows only by its
@@ -144,8 +148,12 @@ function apartFromCreator(
       use.vars.forEach((id) => draft.variable.add(id));
       indirect.flag ||= use.indirectFlag;
       indirect.variable ||= use.indirectVar;
+      // A half-typed LOGIC may not parse to its end. A few too many is fine here too.
+      for (const [, type, num] of content.matchAll(/\b([fv])0*(\d{1,3})\b/g))
+        draft[type === "f" ? "flag" : "variable"].add(Number(num));
     } else if (key.startsWith("view:") || key === "inventory") {
-      for (const match of content.matchAll(/%[vo]0*(\d{1,3})/g)) draft.variable.add(Number(match[1]));
+      for (const match of content.matchAll(/%[vo]0*(\d{1,3})/g))
+        draft.variable.add(Number(match[1]));
     }
   }
   // No LOGIC shows the numbers in tests and Launches, which stay as they are. A few too many is fine.
@@ -265,7 +273,7 @@ export async function submitAgentState(input: {
       throw new Error(
         "The project changed while the agent worked. Retry the task with its current documents.",
       );
-    const pending = room ? (session.pendingDrafts?.() ?? []) : [];
+    const pending = room ? (session.pendingDrafts?.() ?? []).filter(namesState) : [];
     const offered =
       room && (moved || pending.length > 0)
         ? apartFromCreator(

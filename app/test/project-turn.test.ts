@@ -32,8 +32,11 @@ const entry = (name: string, room = 1) => ({ name, room, steps: [] });
 function fixture(
   extra: Record<string, string> = {},
   tests: readonly unknown[] = [entry("Echo"), entry("Change")],
+  damagedView?: Uint8Array,
 ) {
-  const files = Object.fromEntries(createStarterProject("starter").files());
+  const starter = openContainer(createStarterProject("starter").files());
+  if (damagedView) starter.putResource("view", 9, damagedView);
+  const files = Object.fromEntries(starter.files);
   const documents = {
     ...readProjectDocuments({ files, profileId: "2.936" }).documents,
     tests: document(tests),
@@ -181,6 +184,7 @@ function finishedRoom(
   id: string,
   extra: Record<string, string> = {},
   tests: readonly unknown[] = [],
+  damagedView?: Uint8Array,
 ) {
   const f = fixture(
     {
@@ -189,6 +193,7 @@ function finishedRoom(
       ...extra,
     },
     tests,
+    damagedView,
   );
   const session = openRealSession(id, f.base);
   const base = session.model.capture();
@@ -429,12 +434,46 @@ test("a finished room avoids flags used in unsaved edits, with or without an Upd
     await direct.session.ready;
     await direct.session.drafts().ready;
     direct.tool("write_logic", { room: 2, source: "set(f32);\n" + enter("The hall.") });
-    direct.session
-      .drafts()
-      .stageTransaction([{ key: "logic:9", content: "set(f32);\nreturn;\n" }]);
+    direct.session.drafts().stageTransaction([{ key: "logic:9", content: "set(f32);\nreturn;\n" }]);
     await assert.rejects(direct.land(), bothUse("flag 32"));
   } finally {
     direct.session.dispose();
+  }
+});
+
+test("a finished room keeps its flag apart from a LOGIC that is still half typed", async () => {
+  const f = finishedRoom("room-half-typed-flag");
+  try {
+    await f.session.ready;
+    await f.session.drafts().ready;
+    f.tool("reserve_name", reserve("hall_seen", "flag", 32));
+    f.tool("write_logic", { room: 2, source: "set(hall_seen);\n" + enter("The hall.") });
+    await f.creator({ key: "logic:9", content: "set(f32);\nreturn;\n" });
+    f.session
+      .drafts()
+      .stageTransaction([
+        { key: "logic:9", content: "set(f32);\nif (new_room) { reset(f33); set(" },
+      ]);
+    assert.equal((await f.land())?.status, "committed");
+    const names = JSON.parse(String(f.read("bindings"))) as Record<string, { num: number }>;
+    assert.equal(names["hall_seen"]?.num, 34);
+  } finally {
+    f.session.dispose();
+  }
+});
+
+/** A VIEW that promises three loops and ends there, as in a damaged imported game. */
+const THREE_LOOPS_MISSING = Uint8Array.of(1, 1, 3, 0, 0);
+
+test("a finished room goes in beside unsaved Notes although the game has a damaged VIEW", async () => {
+  const f = finishedRoom("room-beside-notes-damaged-view", {}, [], THREE_LOOPS_MISSING);
+  try {
+    await f.session.ready;
+    await f.session.drafts().ready;
+    f.session.drafts().stageTransaction([{ key: "notes", content: "Remember the bell." }]);
+    assert.equal((await f.land())?.status, "committed");
+  } finally {
+    f.session.dispose();
   }
 });
 

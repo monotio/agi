@@ -396,6 +396,11 @@ test("a page that goes away stores a valid typed room number, skips an invalid o
     await expect(number).toBeFocused();
     expect(JSON.parse(await workingDocument(page, "inventory"))[0].startingRoom).toBe(12);
   }
+
+  // A step only says how far the arrows go, as for the length of a note: 12 is no half-typed number.
+  await number.evaluate((field: HTMLInputElement) => (field.step = "5"));
+  await number.fill("12");
+  expect(await pageHide()).toEqual({ left: false, changed: true });
 });
 
 test("a page that goes to the back keeps the typed name and the cursor, as one Undo", async ({
