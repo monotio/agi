@@ -276,6 +276,144 @@ test("a finished room goes in beside a change to another part, and Undo takes ba
   }
 });
 
+/** A stored Launch without a scene of its own. */
+const launches = (room: number, id: string, name: string) => ({
+  [room]: { entries: [{ id, name }] },
+});
+for (const [what, mine] of [
+  ["changed the plan", world({ 1: { title: "Meadow", description: "Blue.", exits: {} } })],
+  [
+    "added a Launch to another room",
+    world(
+      { 1: { title: "Meadow", description: "Green.", exits: {} } },
+      { launches: launches(1, "mine", "At the gate") },
+    ),
+  ],
+  [
+    "planned the same room",
+    world({
+      1: { title: "Meadow", description: "Green.", exits: {} },
+      2: { title: "Hall", description: "A long hall.", exits: {} },
+    }),
+  ],
+] as const)
+  test(`a finished room keeps the Launch that it brings when the creator ${what} meanwhile`, async () => {
+    const f = finishedRoom(`room-launch-${what.replaceAll(" ", "-")}`);
+    const saved = () => JSON.parse(String(f.read("world"))) as { launches?: object };
+    try {
+      await f.session.ready;
+      const flags = [{ id: 70, value: true }];
+      f.tool("configure_launch", { room: 2, action: "create", id: null, name: "Late", flags });
+      await f.creator({ key: "world", content: mine });
+      const before = saved();
+      assert.equal((await f.land())?.status, "committed");
+      assert.deepEqual(saved().launches, {
+        ...before.launches,
+        2: { entries: [{ id: "launch-1", name: "Late", flags: { 70: true } }] },
+      });
+      assert.equal(f.rooms()["1"]!.description, JSON.parse(mine).rooms[1].description);
+      await f.session.undo();
+      assert.deepEqual(saved(), before, "Undo takes back the room's Launch alone");
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+/** Room 1 with the Launches that the game had, and what each side did with them meanwhile. */
+const GATE = { id: "gate", name: "At the gate" };
+const NIGHT = { id: "night", name: "At night" };
+const meadow = (...entries: { id: string; name: string }[]) =>
+  world(
+    { 1: { title: "Meadow", description: "Green.", exits: {} } },
+    entries.length ? { launches: { 1: { entries } } } : {},
+  );
+const launch = (action: string, id: string, name: string) => ({ room: 1, action, id, name });
+
+for (const [what, before, room, mine, both] of [
+  [
+    "each added one",
+    [],
+    launch("create", "late", "Late"),
+    [NIGHT],
+    [{ id: "late", name: "Late" }, NIGHT],
+  ],
+  [
+    "one added and the other changed one",
+    [GATE],
+    launch("create", "late", "Late"),
+    [{ ...GATE, name: "My gate" }],
+    [
+      { ...GATE, name: "My gate" },
+      { id: "late", name: "Late" },
+    ],
+  ],
+  [
+    "each changed another one",
+    [GATE, NIGHT],
+    launch("update", "gate", "The room's gate"),
+    [GATE, { ...NIGHT, name: "My night" }],
+    [
+      { ...GATE, name: "The room's gate" },
+      { ...NIGHT, name: "My night" },
+    ],
+  ],
+] as const)
+  test(`a finished room and the creator both keep their Launches of one room when ${what}`, async () => {
+    const f = finishedRoom(`room-launches-${what.length}`, { world: meadow(...before) });
+    const saved = () => JSON.parse(String(f.read("world"))) as { launches: unknown };
+    try {
+      await f.session.ready;
+      f.tool("configure_launch", room);
+      await f.creator({ key: "world", content: meadow(...mine) });
+      assert.equal((await f.land())?.status, "committed");
+      assert.deepEqual(saved().launches, { 1: { entries: both } });
+      await f.session.undo();
+      assert.deepEqual(saved().launches, { 1: { entries: mine } });
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+for (const [what, before, room, mine] of [
+  [
+    "both changed the same Launch",
+    [GATE],
+    launch("update", "gate", "The room's gate"),
+    [{ ...GATE, name: "My gate" }],
+  ],
+  [
+    "both gave the same id to two different Launches",
+    [],
+    launch("create", "late", "Late"),
+    [{ id: "late", name: "Mine" }],
+  ],
+  [
+    "it opens with a Launch that the creator removed",
+    [GATE],
+    { ...launch("update", "gate", GATE.name), selected: true },
+    [],
+  ],
+] as const)
+  test(`a finished room waits when ${what}, and goes in once that change is undone`, async () => {
+    const f = finishedRoom(`room-launch-waits-${what.length}`, { world: meadow(...before) });
+    try {
+      await f.session.ready;
+      f.tool("configure_launch", room);
+      await f.creator({ key: "world", content: meadow(...mine) });
+      const documentId = f.session.model.capture().documentId;
+      await assert.rejects(f.land(), {
+        message:
+          "You and the room both changed World. Your version stays. Undo it and Retry, or discard.",
+      });
+      assert.equal(f.session.model.capture().documentId, documentId, "nothing of the room went in");
+      await f.session.undo();
+      assert.equal((await f.land())?.status, "committed");
+      assert.match(String(f.read("world")), new RegExp(`"name":"${room.name}"`));
+    } finally {
+      f.session.dispose();
+    }
+  });
+
 test("a finished room waits when the creator changed the same part, and goes in once that change is undone", async () => {
   const { session, creator, land, read } = finishedRoom("room-same-part");
   try {

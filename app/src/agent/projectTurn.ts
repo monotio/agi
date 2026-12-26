@@ -24,7 +24,7 @@ import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import { StaleProposalError, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { mergeDocumentDraft } from "../project/projectDocumentMerge.ts";
 import { judgePartDraft, partBaseOf } from "../project/projectPartDraftRule.ts";
-import { copyWorldLaunches } from "../project/projectWorld.ts";
+import { mergeFinishedWorld } from "../project/projectWorld.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import { forkAgentState } from "./sessionState.ts";
@@ -69,8 +69,9 @@ export function validateAgentState(
 /**
  * What a finished room changes in the project as it is now, beside what the creator changed since
  * the room was started. Documents without an editor of their own merge entry by entry, as unsaved
- * edits do. Where both changed the same part the creator's version stays: in the plan only that
- * entry, elsewhere the room waits, because its LOGIC was written for its own version.
+ * edits do, and the Launches one by one. Where both changed the same part the creator's version stays:
+ * in the plan only that entry, elsewhere the room waits, because its LOGIC was written for its own
+ * version.
  */
 function besideCreator(
   base: ProjectSnapshot,
@@ -89,11 +90,13 @@ function besideCreator(
       draft: mine ?? null,
     });
     if (verdict === "remove") return [change];
-    if (verdict === "hidden" || verdict === "keep") return [];
-    if (verdict === "merge" && typeof content === "string" && typeof mine === "string") {
-      const theirs = key === "world" ? copyWorldLaunches(content, mine) : content;
-      const merged = mergeDocumentDraft(key, { content: before }, theirs, mine);
-      if (key === "world" || !merged.overlap) return [{ key, content: merged.content }];
+    if (key === "world" && typeof content === "string" && typeof mine === "string") {
+      const merged = mergeFinishedWorld(before, content, mine);
+      if (merged !== undefined) return [{ key, content: merged }];
+    } else if (verdict === "hidden" || verdict === "keep") return [];
+    else if (verdict === "merge" && typeof content === "string" && typeof mine === "string") {
+      const merged = mergeDocumentDraft(key, { content: before }, content, mine);
+      if (!merged.overlap) return [{ key, content: merged.content }];
     }
     throw new Error(
       `You and the room both changed ${documentLabel(key)}. Your version stays. Undo it and Retry, or discard.`,
