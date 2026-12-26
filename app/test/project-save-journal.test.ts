@@ -591,3 +591,54 @@ test("readProjectSaveRecoveries and discardProjectSaveRecoveries never expose or
     "discardProjectSaveRecoveries must never delete an unmarked live journal",
   );
 });
+
+test("readProjectSaveRecoveries and discardProjectSaveRecoveries find source-keyed journals targeting a forked remix", async () => {
+  const { discardProjectSaveRecoveries, markProjectSaveRecovery } =
+    await import("../src/project/projectSaveJournal.ts");
+  const data = new Map<string, string>();
+  const storage = {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (key: string) => data.get(key) ?? null,
+    key: (index: number) => [...data.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  } as Storage;
+  const catalogSource = testProjectId("catalog-adventure-department");
+  const forkedRemix = testProjectId("remix-123");
+  const journalKey = projectSaveJournalKey(catalogSource, "tab1");
+  writeProjectSaveJournal(storage, journalKey, [
+    {
+      attempted: true,
+      request: {
+        projectId: forkedRemix,
+        commitId: "edit-1",
+        workspaceId: "editor",
+        buildId: "a".repeat(64),
+        expected: null,
+        documents: [{ key: "logic:1", version: 1 }],
+        data: {
+          title: "Adventure Department",
+          files: { "VOL.0": Uint8Array.of(1, 2, 3) },
+          words: [],
+        },
+      },
+    },
+  ]);
+  const raw = storage.getItem(journalKey)!;
+  markProjectSaveRecovery(storage, journalKey, "Another tab edited this project.");
+
+  const recoveries = readProjectSaveRecoveries(storage, forkedRemix);
+  assert.equal(recoveries.length, 1);
+  assert.equal(recoveries[0]!.key, journalKey);
+
+  discardProjectSaveRecoveries(storage, forkedRemix, [{ key: journalKey, raw }]);
+  assert.equal(readProjectSaveRecoveries(storage, forkedRemix).length, 0);
+  assert.equal(storage.getItem(journalKey), null);
+});
