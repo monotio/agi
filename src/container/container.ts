@@ -303,7 +303,8 @@ class ResourceContainer implements GameContainer {
   }
 
   hasResource(kind: ResourceKind, num: number): boolean {
-    return this.#readEntry(kind, num) !== null;
+    const addressable = Number.isInteger(num) && num >= 0 && num < INITIAL_DIRECTORY_ENTRIES;
+    return addressable && this.#readEntry(kind, num) !== null;
   }
 
   getResource(kind: ResourceKind, num: number): Uint8Array | null {
