@@ -392,6 +392,11 @@ export function renumberedRooms(
   );
 }
 
+/** Where an item is once `rooms` have other numbers. 255 is no room: the player carries the item. */
+export function itemRoomAfter(room: number, rooms: ReadonlyMap<number, number>): number {
+  return room === 0xff ? room : (rooms.get(room) ?? room);
+}
+
 /** Whether a part leaves while one of its kind comes, as when it gets another number. */
 export function replacesPart(before: GameContainer, after: GameContainer): boolean {
   return RESOURCE_KINDS.some(

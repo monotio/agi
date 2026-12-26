@@ -398,6 +398,41 @@ test("Play's moment is in the room's first number again after History brings tha
   }
 });
 
+// 255 is a room's highest number, and as an item's room it means that the player carries it.
+for (const stands of [1, 255])
+  test(`the player keeps what they carry when room 255 gets another number${stands === 255 ? " under the hero" : ""}`, async () => {
+    const fixture = await renumberFixture(
+      `number-carried-${stands}`,
+      ROOM_ENTRY(),
+      {},
+      `if (equaln(v0, 0)) { new.room(${stands}); } call.v(v0); return;`,
+      {
+        "logic:255": ROOM_ENTRY(),
+        inventory:
+          '[{"name":"key","startingRoom":255},{"name":"coin","startingRoom":2},{"name":"map","startingRoom":1}]',
+      },
+    );
+    const { ctx, session, messages, ask } = fixture;
+    const now = () => [ctx.run.engine!.vars[0], ...itemRooms(ctx.run.engine!)];
+    try {
+      assert.deepEqual(now(), [stands, 255, 2, 1]);
+      assert.ok(ask("projectCreate").type === "projectCreated");
+      await renumber(fixture, "logic:255", 7);
+      const room = stands === 255 ? 7 : 1;
+      assert.deepEqual(now(), [room, 255, 2, 1]);
+      ctx.fns.historyFlush();
+      const played = replayHistorySegment(collectSegments(messages).at(-1)!);
+      assert.deepEqual([played.error, played.diverged], [null, null]);
+      const back = ask("projectPlay");
+      assert.ok(back.type === "projectPlayed" && back.ok, JSON.stringify(back));
+      ctx.fns.stopTimers();
+      assert.deepEqual(now(), [room, 255, 2, 1], "also back in Play");
+    } finally {
+      session.dispose();
+      ctx.fns.stopTimers();
+    }
+  });
+
 for (const waiting of ["", 'print("Hello");'])
   test(`a new number for the room the hero stands in starts that room again under it${waiting ? ", also while a message waits" : ""}`, async () => {
     const fixture = await renumberFixture(

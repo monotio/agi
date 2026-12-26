@@ -155,6 +155,7 @@ import {
   analyzeInventoryAppend,
   canonicalizeCandidateFiles,
   diffResources,
+  itemRoomAfter,
   renumberedRooms,
   filesIdentical,
   imageLayout,
@@ -2124,7 +2125,7 @@ export class Engine {
     }
     // What lies in a room keeps lying there under the room's new number.
     this.itemLocations.forEach((at, item) => {
-      this.itemLocations[item] = staged.rooms.get(at) ?? at;
+      this.itemLocations[item] = itemRoomAfter(at, staged.rooms);
     });
     if (staged.surface !== null) {
       this.surface.visual.set(staged.surface.visual);

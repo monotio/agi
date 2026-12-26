@@ -1,7 +1,11 @@
 import { Engine, type EngineHost } from "../../../src/runtime/engine.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { roomEntryProblem, type RoomEntryState } from "../../../src/runtime/roomEntry.ts";
-import { renumberedRooms, stageDictionary } from "../../../src/runtime/previewAdmission.ts";
+import {
+  itemRoomAfter,
+  renumberedRooms,
+  stageDictionary,
+} from "../../../src/runtime/previewAdmission.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { detachedHost } from "./runSession.ts";
 import type { HostRngState } from "../../../src/runtime/rng.ts";
@@ -102,7 +106,7 @@ export function enterFrom(
   engine.abortInteraction();
   for (const item of added) engine.setItemLocation(item.num, item.room);
   for (const { num, room } of engine.readState().inventory)
-    engine.setItemLocation(num, rooms.get(room) ?? room);
+    engine.setItemLocation(num, itemRoomAfter(room, rooms));
   engine.reenterRoom(room, state);
 }
 
