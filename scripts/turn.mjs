@@ -188,9 +188,10 @@ function describe(tickets) {
 }
 
 /** Waits until `ticket` may start, and marks it as started. Returns who is late by then. */
-async function takeTurn(ticket) {
+async function takeTurn(ticket, onWrite) {
   for (let told = 0; ;) {
     writeTicket(ticket);
+    onWrite();
     await sleep(told ? SECOND : SECOND / 4);
     const tickets = readTickets();
     const workers = nextTurns(tickets, CORES)[ticket.id];
@@ -283,16 +284,19 @@ async function main() {
     cores: cost.cores,
     minutes: minutes || cost.minutes,
   };
+  let hasTicket = false;
   process.once("exit", () => {
     if (ticket.kind === "alone" && (isLate(ticket) || !fs.existsSync(fileOf(ticket))))
       console.error("Other commands may have run beside this one. Do not trust its times.");
-    fs.rmSync(fileOf(ticket), { force: true });
+    if (hasTicket) fs.rmSync(fileOf(ticket), { force: true });
   });
   const leave = () => process.exit(130);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, leave);
   let late = "";
   try {
-    late = await takeTurn(ticket);
+    late = await takeTurn(ticket, () => {
+      hasTicket = true;
+    });
   } catch (error) {
     console.error(`No queue here, so the command starts at once: ${error.message}`);
   }

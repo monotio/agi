@@ -278,7 +278,10 @@ test("a killed command leaves the queue, and the next one runs", async () => {
     turns = join(process.execPath, "turns");
     const third = turn(...node("console.log(process.env.AGI_WORKERS); process.exit(4)"));
     assert.equal(await third.ended, 4);
-    assert.match(third.printed(), /^No queue here.*\nundefined$/m);
+    assert.match(
+      third.printed(),
+      /^No queue here, so the command starts at once: [^\n]+\nundefined\n$/,
+    );
 
     const misspelled = turn("--alnoe", ...node("console.log('ran')"));
     assert.equal(await misspelled.ended, 2);
