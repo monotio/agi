@@ -15,6 +15,7 @@ import {
 } from "../../../src/authoring/resourceAllocation.ts";
 import { readBindingsDocument } from "../../../src/authoring/projectBindings.ts";
 import { compileProjectLogic } from "../../../src/authoring/projectLogic.ts";
+import { projectLogicReader } from "../../../src/authoring/projectLogicText.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { RESOURCE_KINDS } from "../../../src/types.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
@@ -138,12 +139,13 @@ function apartFromCreator(
   const allBindings = { ...current.bindings, ...draftBindings };
   const draft = { flag: new Set<number>(), variable: new Set<number>() };
   const indirect = { flag: false, variable: false };
+  const words = pending.find(({ key }) => key === "words")?.content ?? now.read("words")?.content;
+  const dictionary = projectLogicReader(words ? { words } : {}, room.profile).dictionary();
   for (const { key, content } of pending) {
     if (typeof content !== "string") continue;
     if (key.startsWith("logic:")) {
       try {
-        const { profile, dictionary } = room;
-        compileProjectLogic(content, { profile, dictionary, bindings: allBindings });
+        compileProjectLogic(content, { profile: room.profile, dictionary, bindings: allBindings });
       } catch {
         // Nothing is provably free while a LOGIC is half typed, as in the ready-made forms.
         indirect.flag = indirect.variable = true;

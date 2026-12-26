@@ -81,10 +81,16 @@ export function occupiedIds(
     return used;
   }
   for (const [num, payload] of readableResources(context.container, "logic")) {
-    const decoded = inspectLogicResource(payload, {
-      profile: context.profile,
-      dictionary: context.dictionary,
-    });
+    const { profile, dictionary } = context;
+    let decoded;
+    try {
+      decoded = inspectLogicResource(payload, { profile, dictionary });
+    } catch (error) {
+      // What a truncated LOGIC uses stays unknown.
+      if (!unproven) throw error;
+      unproven();
+      continue;
+    }
     const calls = [
       ...decoded.instructions
         .filter((instruction) => instruction.kind === "action")
@@ -196,8 +202,7 @@ export function sourceStateUse(
   // %v/%o reads inside every message string (#message bodies and inline
   // "..." args alike) touch variables the operands never mention.
   for (const token of analysis.tokens) {
-    if (token.type !== "string") continue;
-    for (const match of token.text.matchAll(/%[vo](\d{1,3})/g)) vars.add(Number(match[1]));
+    if (token.type === "string") reserveFormattedVariables(token.text, vars, new Set());
   }
   return { vars, flags, indirectVar, indirectFlag };
 }
