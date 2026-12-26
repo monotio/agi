@@ -53,7 +53,14 @@ import type { BootedGame, Frame } from "../project/gameTypes.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import type { EngineState, TextHook } from "../engine/useEngineTypes.ts";
-import { emptyMapSidecar, readMapSidecar, writeMapSidecar } from "./roomMapStore.ts";
+import {
+  emptyMapSidecar,
+  mapArchiveData,
+  mapKey,
+  mergeMapSidecar,
+  readMapSidecar,
+  writeMapSidecar,
+} from "./roomMapStore.ts";
 
 import type { RoomTransitionNotice } from "../worker/workerProtocol.ts";
 
@@ -667,6 +674,19 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   let unsavedRetries = 0;
   let unsavedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The map snapshot this tab last read or wrote for `loadedKey`. */
+  let baseSidecar: RoomMapSidecar = emptyMapSidecar();
+  /** Serialized `baseSidecar` so unchanged maps write nothing. */
+  let baseRaw = mapArchiveData(baseSidecar);
+  /** Exact text at `mapKey(loadedKey)` when this tab last read or wrote (`undefined` on read failure). */
+  let storedRaw: string | null | undefined = null;
+
+  function clearUnsavedTimer(): void {
+    if (unsavedTimer !== undefined) {
+      clearTimeout(unsavedTimer);
+      unsavedTimer = undefined;
+    }
+  }
 
   /**
    * The physical map target a booted game resolves to: an installed instance
@@ -677,6 +697,103 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     return game ? resolveProgressTarget(game) : null;
   }
 
+  function applySidecar(sidecar: RoomMapSidecar, syncLayout = false): void {
+    journal.splice(
+      0,
+      journal.length,
+      ...sidecar.journal.map((entry) => ({
+        ...entry,
+        gained: [...entry.gained],
+        lost: [...entry.lost],
+        ...(entry.history ? { history: { ...entry.history } } : {}),
+      })),
+    );
+    discovered.rooms.clear();
+    for (const [num, count] of Object.entries(sidecar.discovered.rooms))
+      discovered.rooms.set(Number(num), count);
+    discovered.edges.clear();
+    for (const e of sidecar.discovered.edges)
+      discovered.edges.set(`${e.from}->${e.to}:${e.label ?? ""}`, {
+        from: e.from,
+        to: e.to,
+        ...(e.label !== undefined ? { label: e.label } : {}),
+        count: e.count,
+      });
+    for (const k of Object.keys(layout)) if (!Object.hasOwn(sidecar.layout, k)) delete layout[k];
+    for (const [k, pos] of Object.entries(sidecar.layout)) {
+      layout[k] = { ...pos };
+      autoPositions.delete(Number(k));
+    }
+    for (const k of Object.keys(notes)) if (!Object.hasOwn(sidecar.notes, k)) delete notes[k];
+    Object.assign(notes, sidecar.notes);
+    for (const k of Object.keys(edgeNotes))
+      if (!Object.hasOwn(sidecar.edgeNotes, k)) delete edgeNotes[k];
+    Object.assign(edgeNotes, sidecar.edgeNotes);
+    if (syncLayout) layoutVersion.value++;
+  }
+
+  function adoptSaved(
+    sidecar: RoomMapSidecar,
+    serialized: string,
+    rawInStorage: string | null,
+    merged: boolean,
+  ): void {
+    if (merged) {
+      applySidecar(sidecar, true);
+      const maxSession = sidecar.journal.reduce((max, e) => Math.max(max, e.session), 0);
+      if (maxSession >= session) session = maxSession + 1;
+    }
+    baseSidecar = sidecar;
+    baseRaw = serialized;
+    storedRaw = rawInStorage;
+    unsaved.value = false;
+    unsavedRetries = 0;
+    clearUnsavedTimer();
+  }
+
+  /**
+   * Store local map changes without replacing a record another tab wrote since
+   * this tab last read or wrote it. Unchanged maps write nothing; when storage
+   * moved, local deltas merge on top of the newer record.
+   */
+  function saveSidecar(): boolean {
+    if (!loadedKey || !storage || loadedGame?.removed) return true;
+    const local = exportSidecar();
+    const localRaw = mapArchiveData(local);
+    if (localRaw === baseRaw) {
+      unsaved.value = false;
+      unsavedRetries = 0;
+      clearUnsavedTimer();
+      return true;
+    }
+    let currentRaw: string | null;
+    try {
+      currentRaw = storage.getItem(mapKey(loadedKey));
+    } catch {
+      return false;
+    }
+    if (currentRaw !== storedRaw) {
+      let remote: RoomMapSidecar;
+      try {
+        remote = readMapSidecar(storage, loadedKey);
+      } catch {
+        return false;
+      }
+      const merged = mergeMapSidecar(baseSidecar, local, remote);
+      const nextRaw = mapArchiveData(merged);
+      if (nextRaw === mapArchiveData(remote)) {
+        adoptSaved(merged, nextRaw, currentRaw, true);
+        return true;
+      }
+      if (!writeMapSidecar(storage, loadedKey, merged)) return false;
+      adoptSaved(merged, nextRaw, nextRaw, true);
+      return true;
+    }
+    if (!writeMapSidecar(storage, loadedKey, local)) return false;
+    adoptSaved(local, localRaw, localRaw, false);
+    return true;
+  }
+
   function persist(): void {
     // A removed or unbound project stores nothing; its map lives on in memory only.
     if (!loadedKey || !storage || loadedGame?.removed) return;
@@ -684,11 +801,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     // the target this map was loaded for — after a swap the handoff flush owns
     // the old address and nothing follows the incoming game under it.
     if (mapTarget(deps.getBootedGame())?.locator !== loadedKey) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-      return;
-    }
+    if (saveSidecar()) return;
     unsaved.value = true;
     scheduleSaveRetry();
   }
@@ -700,19 +813,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   function flushLoaded(): void {
     if (!loadedKey || !storage || loadedGame?.removed) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-    }
+    saveSidecar();
   }
 
   function retrySave(): void {
     if (!loadedKey || !storage || loadedGame?.removed) return;
     if (mapTarget(deps.getBootedGame())?.locator !== loadedKey) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-    }
+    saveSidecar();
   }
 
   function scheduleSaveRetry(): void {
@@ -791,10 +898,10 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     planSaveError.value = "";
     unsaved.value = false;
     unsavedRetries = 0;
-    if (unsavedTimer !== undefined) {
-      clearTimeout(unsavedTimer);
-      unsavedTimer = undefined;
-    }
+    clearUnsavedTimer();
+    baseSidecar = emptyMapSidecar();
+    baseRaw = mapArchiveData(baseSidecar);
+    storedRaw = null;
     storageError.value = "";
   }
 
@@ -802,22 +909,15 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   function loadStoredSidecar(key: ProgressTarget): void {
     if (!storage) return;
     try {
+      const currentRaw = storage.getItem(mapKey(key.locator));
       const stored = readMapSidecar(storage, key);
-      journal.push(...stored.journal);
-      for (const [num, count] of Object.entries(stored.discovered.rooms))
-        discovered.rooms.set(Number(num), count);
-      for (const e of stored.discovered.edges)
-        discovered.edges.set(`${e.from}->${e.to}:${e.label ?? ""}`, {
-          from: e.from,
-          to: e.to,
-          ...(e.label !== undefined ? { label: e.label } : {}),
-          count: e.count,
-        });
-      Object.assign(layout, stored.layout);
-      Object.assign(notes, stored.notes);
-      Object.assign(edgeNotes, stored.edgeNotes);
+      applySidecar(stored);
+      baseSidecar = exportSidecar();
+      baseRaw = mapArchiveData(baseSidecar);
+      storedRaw = currentRaw;
     } catch (error) {
       storageError.value = error instanceof Error ? error.message : String(error);
+      storedRaw = undefined;
     }
   }
 
@@ -826,6 +926,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     flushLoaded();
     // Without its target the map stores nothing more, and loadFor reads the record anew.
     loadedKey = "";
+    clearUnsavedTimer();
   }
 
   /** The game left the slot: persist, then release the in-memory map. */

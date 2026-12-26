@@ -8,6 +8,12 @@ import { createAuthoringState } from "../../src/agent/authoringState.ts";
 import { commitWorldDraft, worldRevision, type WorldDraft } from "../../src/agent/worldPlan.ts";
 import { scanContainerExits } from "../../src/agent/roomMap.ts";
 import { useRoomMap } from "../src/world/useRoomMap.ts";
+import {
+  emptyMapSidecar,
+  mapKey,
+  readMapSidecar,
+  writeMapSidecar,
+} from "../src/world/roomMapStore.ts";
 import { installedProgressLocator } from "../src/project/progressTarget.ts";
 import { roomPictureUse } from "../../src/agent/roomPictures.ts";
 import { studioPictureSource } from "../src/world/studioSource.ts";
@@ -1268,4 +1274,237 @@ test("editing an exported map cannot change the live journal or layout", async (
   assert.equal(live.journal[1]!.history!.tick, 8);
   assert.equal(live.layout["2"]!.x, 100);
   assert.equal(live.discovered.edges[0]!.count, 1);
+});
+
+test("a late handOver or unload never overwrites notes written by another tab", async () => {
+  for (const leave of ["handOver", "unload"] as const) {
+    const stored = new Map<string, string>();
+    let writes = 0;
+    const storage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        writes++;
+        stored.set(key, value);
+      },
+    };
+    const [older, newer] = [makeHarness(storage), makeHarness(storage)];
+    await older.boot();
+    older.map.setNote(1, "Old gate");
+
+    // The older tab slept past the handoff wait; the newer tab opens and writes.
+    await newer.boot();
+    newer.map.setNote(1, "New locked gate");
+    newer.map.setNote(2, "Cellar stairs");
+    newer.map.setEdgeNote(1, 2, "east", "Watch for the guard");
+    newer.map.moveNode(2, 300, 400);
+    const writesBeforeWake = writes;
+
+    if (leave === "handOver") {
+      older.map.handOver();
+    } else {
+      older.state.phase = "idle";
+      await nextTick();
+    }
+
+    assert.equal(writes, writesBeforeWake, `${leave} with no local changes writes nothing`);
+    const fresh = makeHarness(storage);
+    await fresh.boot();
+    assert.equal(fresh.map.noteFor(1), "New locked gate", leave);
+    assert.equal(fresh.map.noteFor(2), "Cellar stairs", leave);
+    assert.equal(fresh.map.edgeNoteFor(1, 2, "east"), "Watch for the guard", leave);
+    assert.deepEqual(fresh.map.positionFor(2), { x: 300, y: 400 }, leave);
+  }
+});
+
+test("unsaved local map edits merge onto a newer record on retry and handOver, keeping newer values on conflict", async () => {
+  const stored = new Map<string, string>();
+  let olderCanWrite = true;
+  const olderStorage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (!olderCanWrite) throw new DOMException("quota", "QuotaExceededError");
+      stored.set(key, value);
+    },
+  };
+  const newerStorage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  };
+
+  const older = makeHarness(olderStorage);
+  const newer = makeHarness(newerStorage);
+  await older.boot();
+  await newer.boot();
+
+  // Storage refuses the older tab's edits, leaving them waiting for retry.
+  olderCanWrite = false;
+  older.map.setNote(1, "Older draft for room 1");
+  older.map.setNote(2, "Only added in older tab");
+  older.map.moveNode(3, 80, 90);
+  assert.equal(older.map.unsaved.value, true);
+
+  // The newer tab writes a newer note on room 1 and room 4.
+  newer.map.setNote(1, "Newer note for room 1");
+  newer.map.setNote(4, "Only added in newer tab");
+
+  // Storage recovers: retry merges non-conflicting local changes on top and keeps the newer room 1 note.
+  olderCanWrite = true;
+  older.map.retrySave();
+  assert.equal(older.map.unsaved.value, false);
+
+  const locator = installedProgressLocator("test-game", testRevision("rev-1"))!;
+  const merged = readMapSidecar(newerStorage, locator);
+  assert.equal(merged.notes["1"], "Newer note for room 1");
+  assert.equal(merged.notes["2"], "Only added in older tab");
+  assert.equal(merged.notes["4"], "Only added in newer tab");
+  assert.deepEqual(merged.layout["3"], { x: 80, y: 90 });
+
+  // Same guarantee during handOver when another unsaved edit was waiting.
+  olderCanWrite = false;
+  older.map.setNote(5, "Unsaved before handOver");
+  assert.equal(older.map.unsaved.value, true);
+  newer.map.setNote(6, "Written by newer before handOver");
+  olderCanWrite = true;
+  older.map.handOver();
+
+  const afterHandOver = readMapSidecar(newerStorage, locator);
+  assert.equal(afterHandOver.notes["5"], "Unsaved before handOver");
+  assert.equal(afterHandOver.notes["6"], "Written by newer before handOver");
+});
+
+test("two tabs writing in turn keep both tabs' notes, layout, edge notes, and room visits", async () => {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  };
+  const [first, second] = [makeHarness(storage), makeHarness(storage)];
+  await first.boot();
+  await second.boot();
+
+  first.map.setNote(1, "From first");
+  second.map.setNote(2, "From second");
+  first.map.setNote(1, "Revised by first");
+  first.map.moveNode(1, 120, 240);
+  second.map.setEdgeNote(1, 2, "east", "Guard patrols here");
+  // Both tabs observe a visit starting from the same session number.
+  first.notice({ to: 1, cause: "boot", cycle: 1 });
+  second.notice({ to: 2, from: 1, cause: "edge", edge: "right", cycle: 2 });
+  await nextTick();
+
+  // Clearing a note in one tab deletes it without dropping the other tab's note.
+  first.map.setNote(1, "");
+  first.map.handOver();
+  second.map.handOver();
+
+  const locator = installedProgressLocator("test-game", testRevision("rev-1"))!;
+  const saved = readMapSidecar(storage, locator);
+  assert.equal(saved.notes["1"], undefined);
+  assert.equal(saved.notes["2"], "From second");
+  assert.equal(saved.edgeNotes["1->2:east"], "Guard patrols here");
+  assert.deepEqual(saved.layout["1"], { x: 120, y: 240 });
+  assert.equal(saved.journal.length, 2);
+  assert.equal(saved.discovered.rooms["1"], 1);
+  assert.equal(saved.discovered.rooms["2"], 1);
+});
+
+test("map writes respect older-version records, removed games, close/reopen, and imported maps", async () => {
+  // 1. Legacy project key read without edits writes nothing; an edit writes under the current locator.
+  const stored = new Map<string, string>();
+  let writes = 0;
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      writes++;
+      stored.set(key, value);
+    },
+  };
+  const legacyRaw =
+    '{\n  "format": "monotio.agi.map",\n  "version": 1,\n  "notes": { "1": "Legacy note" }\n}';
+  stored.set(mapKey(testProjectId("proj-1")), legacyRaw);
+
+  const legacyTab = planHarness({ storage });
+  legacyTab.state.phase = "running";
+  await nextTick();
+  assert.equal(legacyTab.map.noteFor(1), "Legacy note");
+  legacyTab.map.handOver();
+  assert.equal(writes, 0, "closing an unchanged legacy map writes nothing");
+
+  // Reopen in the same tab, add a note, close, and reopen again.
+  legacyTab.state.phase = "idle";
+  await nextTick();
+  legacyTab.state.phase = "running";
+  await nextTick();
+  legacyTab.map.setNote(2, "Added later");
+  legacyTab.state.phase = "idle";
+  await nextTick();
+  legacyTab.state.phase = "running";
+  await nextTick();
+  assert.equal(legacyTab.map.noteFor(1), "Legacy note");
+  assert.equal(legacyTab.map.noteFor(2), "Added later");
+
+  // 2. Removed game never writes even when edited.
+  const writesBeforeRemove = writes;
+  legacyTab.game.removed = true;
+  legacyTab.map.setNote(3, "Should not save");
+  legacyTab.map.handOver();
+  assert.equal(writes, writesBeforeRemove, "removed game writes nothing");
+
+  // 3. A newly imported map written directly to storage is not overwritten by a dormant tab.
+  const importedStorage = new Map<string, string>();
+  const store = {
+    getItem: (key: string) => importedStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => void importedStorage.set(key, value),
+  };
+  const dormant = makeHarness(store);
+  await dormant.boot();
+  dormant.map.setNote(1, "Old run");
+  const locator = installedProgressLocator("test-game", testRevision("rev-1"))!;
+  writeMapSidecar(store, locator, { ...emptyMapSidecar(), notes: { "1": "Imported map note" } });
+  dormant.state.phase = "idle";
+  await nextTick();
+  assert.equal(readMapSidecar(store, locator).notes["1"], "Imported map note");
+
+  // 4. A future-version record stays untouched byte-for-byte even if the map is edited.
+  const futureRaw = '{ "format": "monotio.agi.map", "version": 2, "future": true }\n';
+  const futureStore = new Map([[mapKey(locator), futureRaw]]);
+  let futureWrites = 0;
+  const futureHarness = makeHarness({
+    getItem: (key) => futureStore.get(key) ?? null,
+    setItem: (key, value) => {
+      futureWrites++;
+      futureStore.set(key, value);
+    },
+  });
+  await futureHarness.boot();
+  assert.ok(futureHarness.map.storageError.value.length > 0);
+  futureHarness.map.setNote(1, "Should not overwrite future version");
+  assert.equal(futureHarness.map.unsaved.value, true);
+  assert.equal(futureWrites, 0);
+  assert.equal(futureStore.get(mapKey(locator)), futureRaw);
+  futureHarness.map.handOver();
+  assert.equal(futureWrites, 0);
+
+  // 5. A read failure during write refuses the write without losing the unsaved edit on retry.
+  const flakyStore = new Map<string, string>();
+  let failReads = false;
+  const flakyHarness = makeHarness({
+    getItem: (key) => {
+      if (failReads) throw new Error("Storage read failed");
+      return flakyStore.get(key) ?? null;
+    },
+    setItem: (key, value) => void flakyStore.set(key, value),
+  });
+  await flakyHarness.boot();
+  failReads = true;
+  flakyHarness.map.setNote(7, "Kept for retry");
+  assert.equal(flakyHarness.map.unsaved.value, true);
+  assert.equal(flakyStore.size, 0);
+  failReads = false;
+  flakyHarness.map.retrySave();
+  assert.equal(flakyHarness.map.unsaved.value, false);
+  assert.equal(
+    readMapSidecar({ getItem: (k) => flakyStore.get(k) ?? null }, locator).notes["7"],
+    "Kept for retry",
+  );
 });
