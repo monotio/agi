@@ -15,7 +15,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
-import { agyQuota, claudeQuota, codexQuota, quotaLine } from "../scripts/agent-lanes/quota.mjs";
+import {
+  agyQuota,
+  askCodex,
+  claudeQuota,
+  codexQuota,
+  quotaLine,
+} from "../scripts/agent-lanes/quota.mjs";
 import { activeChild, formatElapsed, laneStatus } from "../scripts/agent-lanes/status.mjs";
 import { DEADLINES } from "./deadlines.ts";
 
@@ -983,6 +989,7 @@ test("simultaneous launches of one lane name admit exactly one agent", async () 
 });
 
 test("the quota overview shows what each provider has used, and says when it cannot tell", () => {
+  const later = Date.now() / 1000 + 86_400;
   const home = mkdtempSync(join(tmpdir(), "agi-quota-"));
   try {
     assert.match(claudeQuota(home).map(quotaLine).join(), /Claude .*no reading/);
@@ -992,18 +999,21 @@ test("the quota overview shows what each provider has used, and says when it can
     mkdirSync(join(home, ".claude/quota"), { recursive: true });
     writeFileSync(
       join(home, ".claude/quota/claude.json"),
-      JSON.stringify({ readAt: "2030-01-01", seven_day: { used_percentage: 87, resets_at: 9 } }),
+      JSON.stringify({
+        readAt: "2030-01-01",
+        seven_day: { used_percentage: 87, resets_at: later },
+      }),
     );
     assert.match(claudeQuota(home).map(quotaLine).join(), /^Claude +week +87% used/);
 
     const day = join(home, ".codex/sessions/2030/01/01");
     mkdirSync(day, { recursive: true });
-    const limits = (used_percent: number) =>
+    const limits = (used_percent: number, resets_at = later) =>
       JSON.stringify({
         timestamp: "2030-01-01T09:00:00Z",
         payload: {
           rate_limits: {
-            primary: { used_percent, window_minutes: 10080, resets_at: 9 },
+            primary: { used_percent, window_minutes: 10080, resets_at },
             secondary: null,
             credits: { has_credits: true },
           },
@@ -1017,7 +1027,13 @@ test("the quota overview shows what each provider has used, and says when it can
     writeFileSync(join(day, "rollout-b.jsonl"), '{"type":"session"}\n');
     const codex = codexQuota(home).map(quotaLine);
     assert.equal(codex.length, 1);
-    assert.match(codex[0]!, /week +100% used .*spends paid credits/);
+    assert.match(codex[0]!, /week +100% used .*last session.*spends paid credits/);
+
+    // A week that is over by now says so; its old figure would hold back lanes for nothing.
+    writeFileSync(join(day, "rollout-c.jsonl"), `${limits(100, 9)}\n`);
+    const over = codexQuota(home).map(quotaLine).join();
+    assert.match(over, /renewed since the reading/);
+    assert.doesNotMatch(over, /100% used/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -1031,4 +1047,38 @@ test("the quota overview shows what each provider has used, and says when it can
       ["5 hours", 2.5],
     ],
   );
+});
+
+test("the quota overview takes Codex's own answer, also when a week was renewed early", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agi-quota-live-"));
+  const program = (name: string, answer: string) => {
+    const file = join(home, name);
+    writeFileSync(
+      file,
+      `#!${process.execPath}\nconst say = (m) => console.log(JSON.stringify(m));\nrequire("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {\n  const { id, method } = JSON.parse(line);\n  if (method === "initialize") say({ id, result: {} });\n  if (method === "account/rateLimits/read") ${answer};\n});\n`,
+      { mode: 0o755 },
+    );
+    return file;
+  };
+  try {
+    const answer = {
+      rateLimits: {
+        primary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: Date.now() / 1000 + 9_000 },
+        secondary: null,
+        credits: { hasCredits: true },
+      },
+    };
+    const live = await askCodex(program("codex", `say({ id, result: ${JSON.stringify(answer)} })`));
+    const lines = codexQuota(home, live).map(quotaLine);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /week +0% used/);
+    assert.doesNotMatch(lines[0]!, /last session/);
+
+    // Without an answer the overview falls back on the last session.
+    assert.equal(await askCodex(program("refuses", "say({ id, error: { message: 'no' } })")), null);
+    assert.equal(await askCodex(program("leaves", "process.exit(0)")), null);
+    assert.equal(await askCodex(join(home, "missing")), null);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
