@@ -10,11 +10,12 @@ import { mergePart } from "../src/project/projectPartMerge.ts";
 
 test("the Agent's tests and an unsaved edit of the tests merge by the same names", () => {
   const profile = PROFILES["2.936"];
+  const plain = { spawnX: null, spawnY: null, steps: [], expect: null, cycleBudget: null };
   const list = (...rooms: readonly number[]) =>
     new TextDecoder().decode(
       serializeGameTests(
         ["Door", "Lamp"].flatMap((name, at) =>
-          rooms[at] ? [{ name, room: rooms[at], steps: [] }] : [],
+          rooms[at] ? [{ ...plain, name, room: rooms[at] }] : [],
         ),
       ),
     );
