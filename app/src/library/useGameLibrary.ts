@@ -1439,7 +1439,7 @@ export function createGameLibrary(
       stored?.draft === "saved-for-recovery"
         ? "The draft belongs to a different project version. It stays in the Project download."
         : undefined;
-    const warnings = [game.mapWarning, game.backupWarning, draftWarning].filter(
+    const warnings = [game.savesWarning, game.mapWarning, game.backupWarning, draftWarning].filter(
       (warning): warning is string => warning !== undefined,
     );
     return { kept, refused, unconfirmed, warnings };

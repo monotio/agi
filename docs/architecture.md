@@ -694,12 +694,6 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   `reset(f60)` and have not pressed Update when the Agent's change starts to use flag 60. Only
   updated parts count, or every key would check the review again. Changing either number mends it.
   `app/src/agent/projectTurn.ts`, `agentStepOnto`.
-- **A Project file does not open when one of its saved positions no longer fits the game.** A creator
-  can meet it: they save in a slot, then delete a PICTURE, VIEW or SOUND of that room or change its
-  number, and open the file later. The message names the position, such as `SAVES/SG.1`. Saving in
-  that slot again before the download avoids it, and removing that entry from the ZIP opens the file.
-  It is to open without the position and say so, as with a map that cannot be read.
-  `app/src/saves/gameProgressImport.ts`, `readProgressEntries`.
 - **The copy of a remix in a local `games/` folder names the remix's parent as its own.** Nobody is
   known to have met it: only a development server has such a folder, a recorded test makes the copy,
   and it is downloaded before it opens again. Only the line about its origin is wrong.
