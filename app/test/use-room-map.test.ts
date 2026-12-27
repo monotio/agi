@@ -1189,6 +1189,39 @@ test("a room of the game keeps what is typed for it when Undo takes its entry ou
   assert.equal(plan()["1"]!.description, "A loud hall.");
 });
 
+test("a built room that the hero never saw keeps what is typed for it after a look at Play's map", async (t) => {
+  const { map, project, plan, elsewhere } = await planHarness(t, { 1: { title: "Hall" } });
+  await project.submit({
+    proposal: project.model.propose(project.model.capture(), "Vault", [
+      { key: "logic:2", content: "return;" },
+    ]),
+    label: "Vault",
+    origin: "logic",
+    author: "creator",
+  });
+  map.showTab(true);
+  await nextTick();
+  const edit = map.beginPlanEdit(2)!;
+  edit.title.draft = "Vault";
+  await map.commitPlanField(edit, "title");
+  edit.brief.draft = "Gold and dust.";
+  await elsewhere((rooms) => void (rooms["2"]!.description = "The Agent's."));
+  await map.commitPlanField(edit, "brief");
+  assert.equal(map.unsavedText.value, 2);
+  map.showTab(false);
+  map.openMap();
+  map.closeMap();
+  for (let step = 0; step < 2; step++) {
+    await project.undo();
+    await nextTick();
+  }
+  assert.equal(plan()["2"], undefined);
+  map.showTab(true);
+  await nextTick();
+  assert.equal(map.beginPlanEdit(2)!.brief.draft, "Gold and dust.");
+  assert.equal(map.unsavedText.value, 2);
+});
+
 test("a Playing note that is on its way is not added a second time", async (t) => {
   const { map, project, plan } = await planHarness(t, { 2: { title: "Vault" } });
   map.showTab(true);

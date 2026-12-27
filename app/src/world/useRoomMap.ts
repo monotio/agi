@@ -1289,8 +1289,12 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     return plan.value?.rooms[String(room)] ?? null;
   }
 
-  /** The game has the room or leads to it, whatever the plan says. */
+  /**
+   * The game has the room or leads to it, whatever the plan says. Play's map draws only the rooms
+   * that the player found, so the project is asked too.
+   */
   const inTheGame = (room: number) =>
+    !!deps.getProjectSession()?.model.capture().read(`logic:${room}`) ||
     graph.value.nodes.some(
       (node) => node.room === room && (node.authored || node.observed || node.staticTarget),
     );

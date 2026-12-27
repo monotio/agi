@@ -438,12 +438,17 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     if (gaveProjectUp?.()) return true;
     const project = options.getProjectSession?.();
     if (project) {
-      if (reason === "exit") {
-        // Leaving writes nothing over another tab's change, and is not refused for it.
-        if (project.closed || project.saveStatus().state === "conflict") return true;
-        await saveRoomChats(project, author);
+      // Leaving writes nothing over another tab's change, and is not refused for it.
+      const elsewhere = () =>
+        reason === "exit" && (project.closed || project.saveStatus().state === "conflict");
+      if (elsewhere()) return true;
+      try {
+        if (reason === "exit") await saveRoomChats(project, author);
+        await project.flush();
+      } catch (error) {
+        // This write can be the one that meets the other tab's change.
+        if (!elsewhere()) throw error;
       }
-      await project.flush();
       return true;
     }
     if (game.installed) {

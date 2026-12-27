@@ -2344,6 +2344,21 @@ test("a game that another tab changed can be left, and its newer chat stays", as
   assert.deepEqual(await loadAuthoredGame(open.projectId()), theirs);
 });
 
+test("a game can be left when the chat of a discarded room is what meets another tab's change", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "conflict-room-chat");
+  const { project, controller, author, ui } = open;
+  open.gameAnswers("silent");
+  const built = controller.buildRoomFromMap(2, 1);
+  await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
+  controller.stopRoomGeneration();
+  await built;
+  const theirs = await chatInAnotherTab(open.projectId());
+  assert.equal(project.saveStatus().state, "saved", "nobody told this tab");
+  await controller.saveConversationOnExit(open.game(), author);
+  assert.equal(project.saveStatus().state, "conflict");
+  assert.deepEqual(await loadAuthoredGame(open.projectId()), theirs);
+});
+
 test("AI settings changed in a tab that gave its game up leave the game to the other tab", async (t) => {
   const { controller, game, giveUp, projectId } = await gameWithRefusingStorage(t, "gave-up");
   giveUp();
