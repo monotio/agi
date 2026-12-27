@@ -2477,6 +2477,23 @@ for (const when of ["just before", "while the model writes"] as const)
     await clearCachedGame(open.projectId());
   });
 
+test("an Update at any moment of a starting map room is saved, and is no change elsewhere", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "any-moment");
+  for (let moment = 0; moment < 40; moment++) {
+    // A save that is still under way may refuse the room, before anything is asked.
+    const room = open.controller
+      .buildRoomFromMap(moment + 2, 1, [])
+      .catch((error: Error) => assert.match(error.message, /^Project save is pending/));
+    for (let step = 0; step < moment; step++) await 0;
+    await open.update(moment + 100);
+    await room;
+    assert.equal(open.project.closed, false, `the project closed, ${moment} steps in`);
+    await open.project.flush();
+    assert.ok(await open.stored(moment + 100), `the Update is lost, ${moment} steps in`);
+  }
+  assert.equal(open.toldToReload(), 0);
+});
+
 test("the World map builds a room while an Update needs a restart", async (t) => {
   const open = await openProjectWithRefusingStorage(t, "map-restart");
   open.gameAnswers("restartRequired");
