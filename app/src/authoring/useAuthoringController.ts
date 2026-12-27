@@ -61,6 +61,7 @@ import {
 } from "../references/referenceArt.ts";
 import type { CharacterSheetSpec, SheetFacing } from "../../../src/view/characterSheet.ts";
 import { createAuthoringState } from "../../../src/agent/authoringState.ts";
+import { readWorld } from "../../../src/authoring/world.ts";
 import { worldRevision, type WorldPlan } from "../../../src/agent/worldPlan.ts";
 import { StaleProposalError } from "../../../src/authoring/projectModel.ts";
 import { partBaseOf } from "../project/projectPartDraftRule.ts";
@@ -1801,7 +1802,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   function followPlan(): void {
     const project = options.getProjectSession?.();
     if (!session || !project || planSaves || session.task.snapshot().status !== "idle") return;
-    const world = JSON.parse(planOf(project.model.capture())) as WorldPlan;
+    const world = readWorld(planOf(project.model.capture()));
     const rev = worldRevision(world);
     if (rev === planRevisionOf(session)) return;
     session.state.authoring = { ...session.state.authoring, world };

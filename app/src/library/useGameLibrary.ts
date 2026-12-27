@@ -2037,7 +2037,8 @@ export function createGameLibrary(
           if (projectTarget?.kind === "project") {
             const proof = await loadAuthoredGameWithHistoryLifetime(projectTarget.project).catch(
               (error: unknown) => {
-                if (!storedMetadataUnavailable) throw error;
+                // The recovery ZIP goes out while storage fails, as long as nothing was read from it.
+                if (ownerTarget !== undefined && !storedMetadataUnavailable) throw error;
                 return undefined;
               },
             );

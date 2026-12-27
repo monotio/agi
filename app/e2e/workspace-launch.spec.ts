@@ -1,10 +1,22 @@
+import { createContainer } from "../../src/container/container.ts";
+import { assembleLogic } from "../../src/logic/assembler.ts";
 import { systemName } from "../../src/logic/systemNames.ts";
+import { buildWordsTok } from "../../src/logic/words.ts";
+import { buildZip } from "../src/archive/zip.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import type { WorkerQueryFn } from "../src/worker/workerProtocol.ts";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./test.ts";
 import { start, open } from "./pictureWorkspaceShared.ts";
-import { textHook, screenText, workspaceSaved } from "./engineProbe.ts";
+import {
+  enterCreateMode,
+  isolateStorage,
+  savedGameCard,
+  screenText,
+  textHook,
+  waitForRoom,
+  workspaceSaved,
+} from "./engineProbe.ts";
 import {
   findWorkspaceLogic,
   focusWorkspaceLogic,
@@ -831,4 +843,37 @@ test("Launch dropdowns share built-in names and numeric order @webkit-desktop", 
     path: test.info().outputPath("launch-numbered-labels.png"),
     animations: "disabled",
   });
+});
+
+test("an imported game without a plan opens again after you add a Launch", async ({ page }) => {
+  const game = createContainer();
+  const logic = (source: string) => assembleLogic(source, { dictionary: new Map() }).payload;
+  game.putResource("logic", 0, logic("if (v0 == 0) { new.room(1); } call.v(v0); return;"));
+  game.putResource("logic", 1, logic("if (isset(f5)) { accept.input(); } return;"));
+  const archive = buildZip(
+    [...game.files]
+      .map(([name, data]) => ({ name, data }))
+      .concat([{ name: "WORDS.TOK", data: buildWordsTok([]) }]),
+  );
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("game-zip-input").setInputFiles({
+    name: "older-game.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(archive),
+  });
+  await savedGameCard(page, "older-game").getByTestId("btn-resume-cached").click();
+  await waitForRoom(page, 1);
+  await enterCreateMode(page);
+  await page.getByTestId("part-room:1:logic").click();
+  await page.getByTestId("workspace-update-menu").click();
+  await page.getByRole("menuitem", { name: "New launch…" }).click();
+  await page.getByTestId("launch-name-input").fill("With the key");
+  await page.getByTestId("launch-name-input").press("Tab");
+  await workspaceSaved(page);
+
+  await page.reload();
+  await page.getByTestId("part-room:1:logic").click();
+  await page.getByTestId("workspace-update-menu").click();
+  await expect(page.getByRole("menuitem", { name: "With the key", exact: true })).toBeVisible();
 });

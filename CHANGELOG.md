@@ -43,6 +43,8 @@ when the browser cannot save it.
   that you changed in a newer tab.
 - World map notes and places stay with your own copy when your first change to a
   ready-made game makes one.
+- An imported game opens in Create again after you added a Launch to it. Its rooms and
+  LOGIC were missing from the list after a reload.
 - A game downloads again after you record a test in a ready-made game. It said that the
   game kept changing.
 - The cursor stays on its line in LOGIC and Notes when a change goes in above it, such as

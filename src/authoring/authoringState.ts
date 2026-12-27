@@ -199,7 +199,9 @@ export function validateAuthoringState(value: unknown): AuthoringState {
     };
   }
   const world = record(raw["world"], "world", 4);
-  for (const [num, entry] of Object.entries(record(world["rooms"], "rooms", 255))) {
+  // A game that came without a plan has only its Launches here. Version 1.3.5 could also save a
+  // World without its facts and quests, and then refused the game.
+  for (const [num, entry] of Object.entries(record(world["rooms"] ?? {}, "rooms", 255))) {
     if (!/^\d+$/.test(num) || Number(num) < 1 || Number(num) > 255)
       throw new Error(`Invalid room '${num}'.`);
     const item = record(entry, "room", 5);
@@ -216,7 +218,6 @@ export function validateAuthoringState(value: unknown): AuthoringState {
       exits,
     };
   }
-  // Version 1.3.5 could save a World without its facts and quests, and then refused the game.
   for (const [name, value] of Object.entries(record(world["facts"] ?? {}, "facts", 512)))
     result.world.facts[text(name, "fact name", 80)] = text(value, "fact");
   for (const [name, entry] of Object.entries(record(world["quests"] ?? {}, "quests", 256))) {
