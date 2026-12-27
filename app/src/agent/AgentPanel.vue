@@ -904,7 +904,8 @@ async function approve(chooseAfterwards = false) {
   if (!canManualApprove.value) return;
   const captured = currentReviewOwner();
   if (!captured?.writable || !captured.review) return;
-  const keys = selected.value.filter((key) => picks.value[versionsOf(key)] !== SIDE_NAMES[0]);
+  const own = review.value!.both.filter((key) => picks.value[versionsOf(key)] === SIDE_NAMES[0]);
+  const keys = selected.value.filter((key) => !own.includes(key));
   if (!keys.length) return reject();
   // Apply carries the Tests comparison on screen at the click. The chat banner
   // and a preview of another resource show none, so they carry none.

@@ -52,13 +52,17 @@ async function unsavedEdits(page: Page) {
 }
 
 /** A new starter project open in Create on LOGIC 1, with the test provider's Agent. */
-async function starter(page: Page, name: string, newUser = false): Promise<string> {
+async function starter(
+  page: Page,
+  name: string,
+  { asksFirst = true, scripted = false } = {},
+): Promise<string> {
   await isolateStorage(page);
-  if (!newUser) await agentAsksFirst(page);
+  if (asksFirst) await agentAsksFirst(page);
   await page.goto("/");
   await configureAi(
     page,
-    newUser ? { provider: "openai", key: "placeholder" } : { provider: "stub" },
+    scripted ? { provider: "openai", key: "placeholder" } : { provider: "stub" },
   );
   await page.goto("/#create-adventure");
   await page
@@ -437,12 +441,65 @@ const update = (page: Page, ...changes: Part[]) =>
     if (status !== "committed") throw new Error(`The Update went wrong: ${status}`);
   }, changes);
 
+/** Sends a message, which the Agent answers with these changes. Meanwhile I update the game. */
+async function scriptedAgent(page: Page) {
+  let next: { mine?: Part[]; agents: Part[] } | undefined;
+  let request = 0;
+  await page.route("**/api/openai/v1/responses", async (route) => {
+    const turn = next;
+    next = undefined;
+    if (turn?.mine) await update(page, ...turn.mine);
+    const id = `r${++request}`;
+    const said = { type: "output_text", text: "Done." };
+    const output = turn
+      ? {
+          type: "function_call",
+          call_id: id,
+          name: "propose_changes",
+          arguments: JSON.stringify({ label: "Agent", changes: turn.agents }),
+        }
+      : { type: "message", role: "assistant", content: [said] };
+    await route.fulfill(providerReply("openai", { id, output: [output] }));
+  });
+  return async (text: string, turn: NonNullable<typeof next>) => {
+    next = turn;
+    await page.getByTestId("agent-message").fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+  };
+}
+
+test("when I kept my line and then ask for the Agent's after all, Apply puts it in", async ({
+  page,
+}) => {
+  await page.setViewportSize(SIZES[0]!);
+  await starter(page, "After all", { scripted: true });
+  const logic = await runningWorkspaceDocument(page, "logic:1");
+  const line = (text: string): Part => ({ key: "logic:1", content: logic.replace(LOOK, text) });
+  const [mine, agents] = [line("My own clearing."), line("The Agent's clearing.")];
+  const ask = await scriptedAgent(page);
+  await openAgent(page);
+  await ask("Make it a dark clearing", { mine: [mine], agents: [agents] });
+  const review = page.getByTestId("agent-review");
+  const apply = page.getByTestId("agent-approve").filter({ visible: true });
+  await review.getByRole("radio", { name: "My version" }).click();
+  await apply.click();
+  await expect(review).toHaveCount(0);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(mine.content);
+  await ask("Use your line after all", { agents: [agents] });
+  await expect(review).toBeVisible();
+  await expect(review.getByRole("radiogroup")).toHaveCount(0);
+  await apply.click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByTestId("agent-review-outcome").last()).toHaveText("Applied");
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(agents.content);
+});
+
 for (const size of SIZES)
   test(`with the settings of a new user a step goes in beside my Update, and where we both changed a part I see both versions ${size.width}${size.tag || " @webkit-desktop"}`, async ({
     page,
   }) => {
     await page.setViewportSize(size);
-    await starter(page, "New user", true);
+    await starter(page, "New user", { asksFirst: false, scripted: true });
     const names = JSON.parse(await runningWorkspaceDocument(page, "bindings")) as object;
     const flag = (num: number): Part => ({
       key: "bindings",
@@ -455,30 +512,7 @@ for (const size of SIZES)
     const notes = (content: string | null): Part => ({ key: "notes", content });
     const logic = await runningWorkspaceDocument(page, "logic:1");
     const line = (text: string): Part => ({ key: "logic:1", content: logic.replace(LOOK, text) });
-    // While the Agent thinks about its step, I update the game.
-    let next: { mine: Part[]; agents: Part[] } | undefined;
-    let request = 0;
-    await page.route("**/api/openai/v1/responses", async (route) => {
-      const turn = next;
-      next = undefined;
-      if (turn) await update(page, ...turn.mine);
-      const id = `r${++request}`;
-      const said = { type: "output_text", text: "Done." };
-      const output = turn
-        ? {
-            type: "function_call",
-            call_id: id,
-            name: "propose_changes",
-            arguments: JSON.stringify({ label: "Agent", changes: turn.agents }),
-          }
-        : { type: "message", role: "assistant", content: [said] };
-      await route.fulfill(providerReply("openai", { id, output: [output] }));
-    });
-    const ask = async (text: string, turn: typeof next) => {
-      next = turn;
-      await page.getByTestId("agent-message").fill(text);
-      await page.getByRole("button", { name: "Send", exact: true }).click();
-    };
+    const ask = await scriptedAgent(page);
     await openAgent(page);
     await ask("Draw a second picture", {
       mine: [notes("My notes")],
