@@ -28,7 +28,7 @@ interface PendingResumeEntry {
   readonly promise: Promise<boolean>;
 }
 
-function createBrowserAudioContext(): AudioContext | null {
+export function createBrowserAudioContext(): AudioContext | null {
   const scope = globalThis as typeof globalThis & {
     AudioContext?: typeof AudioContext;
     webkitAudioContext?: typeof AudioContext;

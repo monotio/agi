@@ -49,7 +49,7 @@ import {
   type AudioContextMachineState,
   type ObservedAudioContextState,
 } from "./audioContextMachine.ts";
-import type { PrewarmedAudioContext } from "./audioGesture.ts";
+import { createBrowserAudioContext, type PrewarmedAudioContext } from "./audioGesture.ts";
 import { pageAudioSession, type AudioSessionCoordinator } from "./audioSession.ts";
 
 /** Timer hooks for scheduled tail release; tests inject a controlled clock. */
@@ -109,20 +109,6 @@ function validStreamId(stream: SoundStreamId): boolean {
     Number.isSafeInteger(stream.generation) &&
     stream.generation >= 0
   );
-}
-
-function createDefaultBrowserAudioContext(): AudioContext | null {
-  const scope = globalThis as typeof globalThis & {
-    AudioContext?: typeof AudioContext;
-    webkitAudioContext?: typeof AudioContext;
-  };
-  const AudioCtx = scope.AudioContext ?? scope.webkitAudioContext;
-  if (typeof AudioCtx !== "function") return null;
-  try {
-    return new AudioCtx();
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -388,7 +374,7 @@ export class AgiAudio {
     if (this.ctx) return this.ctx;
     let created: AudioContext | null;
     try {
-      created = this.contextFactory ? this.contextFactory() : createDefaultBrowserAudioContext();
+      created = this.contextFactory ? this.contextFactory() : createBrowserAudioContext();
     } catch {
       created = null;
     }
