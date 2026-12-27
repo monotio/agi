@@ -24,8 +24,9 @@ export function createMainProjectAdmission(input: {
   let identity = { ...input.identity };
   let runToken = input.runToken;
   let disposed = false;
-  /** What the game was asked to take last: it may have it although its reply was lost. */
-  let offered: { documentId: string; build: ProjectImage["identity"] } | undefined;
+  // A new proposal may include plan edits since the lost reply. Resolve the original
+  // transaction before asking the game to take anything else.
+  let unanswered: (() => Promise<PreviewUpdateOutcome>) | undefined;
   const current = () => !disposed && input.current();
   async function admit(
     image: ProjectDocumentsCompile | ProjectImage,
@@ -34,6 +35,7 @@ export function createMainProjectAdmission(input: {
     mode?: "restart" | "reenter",
     preparedRoom = false,
   ): Promise<PreviewUpdateOutcome> {
+    if (unanswered && current()) await unanswered();
     // A Launch validates a replacement without executing the abandoned stopped run.
     const continuation = launch ? undefined : input.waitForContinue?.();
     if (continuation) await continuation;
@@ -65,20 +67,17 @@ export function createMainProjectAdmission(input: {
       preparedRoom || input.acceptedImage ? await input.query("previewUpdateStatus") : undefined;
     if (status && input.acceptedImage) {
       // The opening grant can predate a room's publication. Follow only the
-      // exact image already owned by the editor, or the one of an earlier try
-      // whose reply was lost; unrelated worker drift refuses.
+      // exact image already owned by the editor.
       const image = input.acceptedImage();
       const landed = status.current;
       if (!current() || status.runToken !== expectedRun)
         throw new Error("The running game was replaced. Reopen the game, then try Update again.");
-      const holds = (documentId: string, { buildId, revision }: typeof build) =>
-        landed?.documentId === documentId &&
-        landed.buildId === buildId &&
-        landed.revision === (preparedRoom ? candidate.revision : revision);
       if (
+        image &&
         landed &&
-        ((image && holds(image.documentId, image.identity)) ||
-          (offered && holds(offered.documentId, offered.build)))
+        landed.documentId === image.documentId &&
+        landed.buildId === image.identity.buildId &&
+        landed.revision === (preparedRoom ? candidate.revision : image.identity.revision)
       ) {
         identity = { ...landed };
         expectedIdentity = identity;
@@ -105,8 +104,7 @@ export function createMainProjectAdmission(input: {
         );
       expectedIdentity = landed;
     }
-    offered = { documentId: candidate.documentId, build };
-    let outcome: PreviewUpdateOutcome;
+
     try {
       const reply = await input.query("previewUpdate", {
         runToken: expectedRun,
@@ -117,34 +115,41 @@ export function createMainProjectAdmission(input: {
       });
       if (reply.runToken !== expectedRun)
         throw new Error("Project acknowledgement belongs to another run.");
-      outcome = reply;
+      return accept(reply);
     } catch (error) {
       if (!(error instanceof WorkerQueryTimeoutError) || !current()) throw error;
-      const status = await input.query("previewUpdateStatus", { transactionId: error.id });
-      if (
-        typeof status.transaction !== "object" ||
-        status.transaction === null ||
-        status.transaction.id !== error.id
-      )
-        throw new Error("Project admission acknowledgement is unavailable.", { cause: error });
-      outcome = status.transaction.outcome;
-      if (status.runToken !== expectedRun && status.runToken !== outcome.replacementRunToken)
-        throw new Error("Project acknowledgement belongs to another run.", { cause: error });
+      unanswered = async () => {
+        const status = await input.query("previewUpdateStatus", { transactionId: error.id });
+        unanswered = undefined;
+        if (
+          typeof status.transaction !== "object" ||
+          status.transaction === null ||
+          status.transaction.id !== error.id
+        )
+          throw new Error("Project admission acknowledgement is unavailable.", { cause: error });
+        const { outcome } = status.transaction;
+        if (status.runToken !== expectedRun && status.runToken !== outcome.replacementRunToken)
+          throw new Error("Project acknowledgement belongs to another run.", { cause: error });
+        return accept(outcome);
+      };
+      return unanswered();
     }
-    if (!current()) throw new Error("Project run was replaced.");
-    if (outcome.status === "committed" || outcome.status === "unchanged") {
-      if (
-        outcome.current?.documentId !== candidate.documentId ||
-        outcome.current.buildId !== candidate.buildId ||
-        outcome.current.revision !== candidate.revision
-      )
-        throw new Error("Project acknowledgement names another image.");
-      if (mode === "restart" && !outcome.replacementRunToken)
-        throw new Error("Project restart acknowledgement carries no replacement token.");
-      identity = { ...outcome.current };
-      runToken = outcome.replacementRunToken ?? runToken;
+    function accept(outcome: PreviewUpdateOutcome) {
+      if (!current()) throw new Error("Project run was replaced.");
+      if (outcome.status === "committed" || outcome.status === "unchanged") {
+        if (
+          outcome.current?.documentId !== candidate.documentId ||
+          outcome.current.buildId !== candidate.buildId ||
+          outcome.current.revision !== candidate.revision
+        )
+          throw new Error("Project acknowledgement names another image.");
+        if (mode === "restart" && !outcome.replacementRunToken)
+          throw new Error("Project restart acknowledgement carries no replacement token.");
+        identity = { ...outcome.current };
+        runToken = outcome.replacementRunToken ?? runToken;
+      }
+      return outcome;
     }
-    return outcome;
   }
   return {
     get runToken() {
