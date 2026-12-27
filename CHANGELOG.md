@@ -43,6 +43,8 @@ when the browser cannot save it.
   that you changed in a newer tab.
 - World map notes and places stay with your own copy when your first change to a
   ready-made game makes one.
+- A game downloads again after you record a test in a ready-made game. It said that the
+  game kept changing.
 - The cursor stays on its line in LOGIC and Notes when a change goes in above it, such as
   one from the Agent.
 - Undo still goes back one step at a time when a VIEW, a SOUND, Words or Objects changed

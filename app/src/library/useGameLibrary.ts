@@ -51,7 +51,7 @@ import {
   type CachedGameMeta,
 } from "../project/gameStorage.ts";
 import { readFailure } from "../project/gameBodyStorage.ts";
-import { bindSavedProgressTarget } from "../project/progressBinding.ts";
+import { bindSavedProgressTarget, resolveProjectTarget } from "../project/progressBinding.ts";
 import { earlierProgressReceiptKey } from "../project/earlierProgressReceipt.ts";
 import { readEarlierProgress } from "../project/earlierProgress.ts";
 import { adoptEarlierProjectProgress } from "../project/earlierProgressAdoption.ts";
@@ -1846,11 +1846,15 @@ export function createGameLibrary(
       // The one physical owner every stored sidecar reads under: the live
       // binding captured at entry, or the stored body's epoch target. No
       // bare legacy spelling or derived key ever reaches storage here.
+      const liveLost = liveRemoved === true || liveBehindStorage === true || liveStale;
       const ownerTarget: ProgressTarget | undefined = live
-        ? liveRemoved === true || liveBehindStorage === true || liveStale
+        ? liveLost
           ? undefined
           : (storedTarget ?? liveTarget)
         : (storedTarget ?? undefined);
+      // Its map, drafts and generation belong to the project, also while the saves do not yet.
+      const projectTarget =
+        !liveLost && game?.retainedProgressTarget ? resolveProjectTarget(game) : ownerTarget;
       if (running && project) await engine.drainHistoryCommits();
       let recovery: Awaited<ReturnType<EngineApi["recoverHistory"]>> | null = null;
       const backupReader = project ? await import("../archive/historyBackup.ts") : null;
@@ -1903,7 +1907,9 @@ export function createGameLibrary(
             ? game?.historyLifetime === null
               ? "This ZIP leaves out the map of visited rooms and its notes."
               : "Saved play positions, the map and saved play history were removed with the project."
-            : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
+            : projectTarget
+              ? "Saved play positions and play history were removed with the original game."
+              : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
         );
       // The reply owns a current checkpoint independently of browser storage.
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
@@ -1974,27 +1980,27 @@ export function createGameLibrary(
       // live map that moved underneath the download. An unbound live game
       // has no stored authority and its running map answers under no proven
       // spelling, so the archive omits it and the backup report says so.
-      const mapSidecar = project
-        ? ownerTarget === undefined
-          ? undefined
-          : structuredClone(
-              engine.roomMap?.storedSidecar(ownerTarget.locator) ?? storedMap(ownerTarget.locator),
+      const mapSidecar =
+        project && projectTarget
+          ? structuredClone(
+              engine.roomMap?.storedSidecar(projectTarget.locator) ??
+                storedMap(projectTarget.locator),
             )
-        : undefined;
+          : undefined;
       let verifyDraftCapture: (() => Promise<string | undefined>) | undefined;
       let saveJournalWarning: (() => string | undefined) | undefined;
       const pendingRecovery = data.recoveryDraft;
       if (backup) {
-        if (ownerTarget?.kind === "project") {
+        if (projectTarget?.kind === "project") {
           const { captureDraftBackup, projectSaveBackupWarning } =
             await import("../project/projectDraftBackup.ts");
-          const pendingUpdate = projectSaveBackupWarning(ownerTarget.project);
+          const pendingUpdate = projectSaveBackupWarning(projectTarget.project);
           if (pendingUpdate === undefined)
-            saveJournalWarning = () => projectSaveBackupWarning(ownerTarget.project);
+            saveJournalWarning = () => projectSaveBackupWarning(projectTarget.project);
           else notes.push(pendingUpdate);
           const captured = await captureDraftBackup(
             data,
-            ownerTarget.bodyEpoch,
+            projectTarget.bodyEpoch,
             exportResult?.readDraftOwner,
           );
           if (captured.warning !== undefined) notes.push(captured.warning);
@@ -2028,8 +2034,8 @@ export function createGameLibrary(
         if (live) {
           const now = getBootedGame();
           if (now !== game || game?.progressTarget !== liveTarget) throw new DownloadMovedError();
-          if (ownerTarget?.kind === "project") {
-            const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
+          if (projectTarget?.kind === "project") {
+            const proof = await loadAuthoredGameWithHistoryLifetime(projectTarget.project).catch(
               (error: unknown) => {
                 if (!storedMetadataUnavailable) throw error;
                 return undefined;
@@ -2038,7 +2044,7 @@ export function createGameLibrary(
             if (
               proof !== undefined &&
               (!proof ||
-                proof.lifetime !== ownerTarget.bodyEpoch ||
+                proof.lifetime !== projectTarget.bodyEpoch ||
                 proof.data.generation !== data.generation)
             )
               throw new DownloadMovedError();

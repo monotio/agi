@@ -4,11 +4,17 @@ import { expect, test } from "./test.ts";
 import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import {
   downloadFromSettings,
+  enterCreateMode,
+  enterPlayMode,
   isolateStorage,
   openGameDownload,
   openGameOptions,
+  openWorkspaceAgent,
+  openWorldMap,
+  openWorldRoom,
   refuseDraftWrites,
   savedGameCard,
+  waitForRoom,
   workspaceSaved,
   workspaceUpdated,
 } from "./engineProbe.ts";
@@ -18,6 +24,7 @@ import {
   pasteWorkspaceLogic,
   runningWorkspaceDocument,
   workspaceDocument,
+  workspaceDocumentEnd,
 } from "./workspaceShared.ts";
 
 async function openDownloadedZip(download: Promise<Download>) {
@@ -176,4 +183,45 @@ test("Home warns when a second tab holds a newer draft than the recovery journal
     expect.objectContaining({ key, content: { type: "text", text: latest } }),
   ]);
   expect(await draftJournal()).toEqual([expect.stringContaining("Earlier draft")]);
+});
+
+test("a test recorded in a ready-made game leaves its Project file whole", async ({ page }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  await enterCreateMode(page);
+  await openWorkspaceAgent(page);
+  const panel = page.getByTestId("workspace-agent-panel");
+  if (!(await page.getByTestId("btn-record-test").isVisible()))
+    await panel.getByRole("button", { name: "Agent settings", exact: true }).click();
+  await page.getByTestId("btn-record-test").click();
+  await expect(page.getByTestId("recording-bar")).toBeVisible();
+  await page.getByTestId("record-stop").click();
+  await page.getByTestId("record-name").fill("Stand still");
+  await page.getByTestId("record-save").click();
+  await expect(page.getByTestId("record-result")).toContainText("8 game tests saved");
+  // The test made your own copy, and the game that runs is still the original.
+  await expect(page.getByTestId("copy-created-note")).toBeVisible();
+
+  await enterPlayMode(page);
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 1);
+  await page.getByTestId("map-note").fill("Ask about the elevator");
+  await page.getByTestId("map-note").press("Tab");
+  await map.getByTestId("map-close").click();
+  await enterCreateMode(page);
+  await openWorkspaceLogic(page);
+  await focusWorkspaceLogic(page);
+  await workspaceDocumentEnd(page);
+  await page.keyboard.type(" // Mine.");
+  await workspaceSaved(page);
+
+  const download = page.waitForEvent("download");
+  await downloadFromSettings(page, true);
+  const archive = await openDownloadedZip(download);
+  expect(archive.map?.notes["1"]).toBe("Ask about the elevator");
+  expect(JSON.stringify(archive.project?.recoveryDraft)).toContain("Mine.");
+  expect(archive.backupWarning).toBeUndefined();
 });

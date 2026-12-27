@@ -694,6 +694,21 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   `reset(f60)` and have not pressed Update when the Agent's change starts to use flag 60. Only
   updated parts count, or every key would check the review again. Changing either number mends it.
   `app/src/agent/projectTurn.ts`, `agentStepOnto`.
+- **A Project file does not open when one of its saved positions no longer fits the game.** A creator
+  can meet it: they save in a slot, then delete a PICTURE, VIEW or SOUND of that room or change its
+  number, and open the file later. The message names the position, such as `SAVES/SG.1`. Saving in
+  that slot again before the download avoids it, and removing that entry from the ZIP opens the file.
+  It is to open without the position and say so, as with a map that cannot be read.
+  `app/src/saves/gameProgressImport.ts`, `readProgressEntries`.
+- **The copy of a remix in a local `games/` folder names the remix's parent as its own.** Nobody is
+  known to have met it: only a development server has such a folder, a recorded test makes the copy,
+  and it is downloaded before it opens again. Only the line about its origin is wrong.
+  `app/src/library/useGameLibrary.ts`, `onExportAgiZip`.
+- **Picking My version does not settle a flag that both took by number.** Nobody is known to have met
+  it: the creator and the Agent change one line of a LOGIC, and both start to use the same free flag
+  or variable there by its number instead of a name. Apply stays off and says which flag it is, also
+  for the Agent's other changes. Nothing is lost: change the number, or ask the Agent to use another.
+  `app/src/agent/projectTurn.ts`, `agentStepOnto`.
 - **My version of the World can lose a Launch for a LOGIC that the Agent deletes.** Nobody is known to
   have met it: both changed the same room text, and the same Agent change deletes a LOGIC that the
   creator gave a Launch meanwhile. The review names the deleted LOGIC and not the Launch that goes
