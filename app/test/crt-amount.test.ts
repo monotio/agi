@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crtStage, crtFramePoint, crtScreenPoint } from "../src/three/crtAmount.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 test("CRT stages ease scanlines, light and glass in order", () => {
   for (const [amount, expected] of [
@@ -56,15 +57,8 @@ test("a mark over the CRT sits where the glass shows its frame pixel", () => {
 
 test("CRT defaults to Full while display fixtures can request a flat default", async () => {
   const { readCrtAmount } = await import("../src/settings/crtPreference.ts");
-  const storage = (legacy: string | null = null) => {
-    const values: Record<string, string> = legacy === null ? {} : { "monotio_agi.crt": legacy };
-    return {
-      getItem: (key: string) => values[key] ?? null,
-      setItem: (key: string, value: string) => {
-        values[key] = value;
-      },
-    };
-  };
+  const storage = (legacy: string | null = null) =>
+    memoryStorage(legacy === null ? {} : { "monotio_agi.crt": legacy });
   assert.equal(readCrtAmount(storage()), 1);
   assert.equal(readCrtAmount(storage(), 0), 0);
   assert.equal(readCrtAmount(storage("on"), 0), 1);
@@ -77,17 +71,11 @@ test("the old CRT switch migrates to an amount and stays stored", async () => {
     ["off", "0"],
     ["on", "1"],
   ] as const) {
-    const values: Record<string, string> = { "monotio_agi.crt": legacy };
-    const storage = {
-      getItem: (key: string) => values[key] ?? null,
-      setItem: (key: string, value: string) => {
-        values[key] = value;
-      },
-    };
+    const storage = memoryStorage({ "monotio_agi.crt": legacy });
     assert.equal(readCrtAmount(storage), Number(amount));
-    assert.equal(values["monotio_agi.crtAmount"], amount, `${legacy} writes its amount`);
-    assert.equal(values["monotio_agi.crt"], legacy, `${legacy} stays for older tabs`);
-    values["monotio_agi.crtAmount"] = "0.25";
+    assert.equal(storage.getItem("monotio_agi.crtAmount"), amount, `${legacy} writes its amount`);
+    assert.equal(storage.getItem("monotio_agi.crt"), legacy, `${legacy} stays for older tabs`);
+    storage.setItem("monotio_agi.crtAmount", "0.25");
     assert.equal(readCrtAmount(storage), 0.25, "a chosen amount wins over the old switch");
   }
 });

@@ -3,22 +3,15 @@ import { test } from "node:test";
 import * as storage from "../src/project/gameStorage.ts";
 import { emptyProject, followEmptyProjectRoute } from "../src/home/emptyProjectRoute.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
 
 const records = installIndexedDbFixture();
 
 test("a stale Create route resolution leaves the newer blank project in place", async (t) => {
-  const values = new Map<string, string>();
   const place = { hash: "" };
   for (const [name, value] of [
-    [
-      "localStorage",
-      {
-        getItem: (key: string) => values.get(key) ?? null,
-        setItem: (key: string, item: string) => values.set(key, item),
-        removeItem: (key: string) => values.delete(key),
-      },
-    ],
+    ["localStorage", memoryStorage()],
     ["location", place],
     [
       "history",

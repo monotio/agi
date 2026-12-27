@@ -20,6 +20,7 @@ import {
   saveAuthoredGame,
 } from "../src/project/gameStorage.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
@@ -39,14 +40,10 @@ installIndexedDbFixture();
 const REVISION = requireResourceRevision("c".repeat(64));
 const CONFIG: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
 
-const storageValues = new Map<string, string>();
+const storageValues = memoryStorage();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => storageValues.get(key) ?? null,
-    setItem: (key: string, value: string) => void storageValues.set(key, value),
-    removeItem: (key: string) => void storageValues.delete(key),
-  },
+  value: storageValues,
 });
 
 /** A clean storage slate per test; the mock itself lives for the file. */

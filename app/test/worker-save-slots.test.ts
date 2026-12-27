@@ -15,6 +15,7 @@ import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
 import { testProjectId, testRevision } from "./identity.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 await Promise.all(["amiga-2.202", "iigs-1.014"].map((profile) => loadAppearance(profile)));
 
@@ -36,12 +37,8 @@ for (const profile of ["2.936", "amiga-2.202", "iigs-1.014"] as const) {
   );
 
   test(`${profile}: durable save controller lists a visible native save and restores it`, async () => {
-    const values = new Map<string, string>();
     const controller = useSaveSlotController({
-      storage: {
-        getItem: (key) => values.get(key) ?? null,
-        setItem: (key, value) => void values.set(key, value),
-      },
+      storage: memoryStorage(),
       getBootedGame: () => ({
         installed: false,
         projectId: testProjectId("native-selector"),

@@ -12,6 +12,7 @@ import { scheduler as testScheduler } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
 import { gameContainer } from "./worker-ctx.ts";
 import {
@@ -48,15 +49,10 @@ import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 
 installIndexedDbFixture();
 
-const localValues = new Map<string, string>();
+const localValues = memoryStorage();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => localValues.get(key) ?? null,
-    setItem: (key: string, value: string) => void localValues.set(key, value),
-    removeItem: (key: string) => void localValues.delete(key),
-    clear: () => localValues.clear(),
-  },
+  value: localValues,
 });
 
 const STUB: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
@@ -323,7 +319,7 @@ async function savedNotInstalled(
   const after = (await loadAuthoredGame(r.projectId))!;
   assert.equal(after.generation, saved.generation, "no old-engine autosave was written");
   assert.deepEqual(after.files, saved.files);
-  const checkpoint = JSON.parse(localValues.get(autosaveKey(r.projectId)) ?? "null") as {
+  const checkpoint = JSON.parse(localValues.getItem(autosaveKey(r.projectId)) ?? "null") as {
     game: { identity: { revision: string } };
   } | null;
   assert.notEqual(

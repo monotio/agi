@@ -6,6 +6,7 @@ import { projectProgressTarget } from "../src/project/progressTarget.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { autosaveKey, writeAutosave, type AutosaveRecord } from "../src/saves/gameProgress.ts";
 import { readGameSaves, writeGameSave } from "../src/saves/gameSaves.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 for (const initialGeneration of [1, 3]) {
   test(`a copy retires the original claim and fences stale copy writes (generation ${initialGeneration})`, async () => {
@@ -15,13 +16,7 @@ for (const initialGeneration of [1, 3]) {
       "initial",
     )!;
     const copy = projectProgressTarget(testProjectId("copy"), testRevision("copy"), "initial")!;
-    const values = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    };
+    const storage = memoryStorage();
     const lock = async <T>(_key: string, action: () => T) => action();
     const notices: boolean[] = [];
     const first = createProgressOwnership({
@@ -69,13 +64,7 @@ for (const initialGeneration of [1, 3]) {
 
 test("the newest tab pauses the older owner, which can take the game back", async () => {
   const target = projectProgressTarget(testProjectId("tab-game"), testRevision("tabs"), "initial")!;
-  const values = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      values.set(key, value);
-    },
-  };
+  const storage = memoryStorage();
   const notices: boolean[] = [];
   const lock = async <T>(_key: string, action: () => T) => action();
   const first = createProgressOwnership({
@@ -97,16 +86,11 @@ test("the newest tab pauses the older owner, which can take the game back", asyn
 
 test("a tab that hands its game over while its own claim waits stays without it", async () => {
   const target = projectProgressTarget(testProjectId("both"), testRevision("both"), "initial")!;
-  const values = new Map<string, string>();
+  const storage = memoryStorage();
   const waiting: (() => void)[] = [];
   const notices: boolean[] = [];
   const owner = createProgressOwnership({
-    storage: {
-      getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => {
-        values.set(key, value);
-      },
-    },
+    storage,
     owner: "older",
     lock: <T>(_key: string, action: () => T): Promise<T> =>
       new Promise((resolve) => waiting.push(() => resolve(action()))),
@@ -118,7 +102,7 @@ test("a tab that hands its game over while its own claim waits stays without it"
   await claim;
   assert.deepEqual(notices, [true], "the game stays paused in the older tab");
   assert.equal(owner.generation(), undefined);
-  assert.equal(values.size, 0, "the newer tab's progress has no second writer");
+  assert.equal(storage.length, 0, "the newer tab's progress has no second writer");
 
   // Take back claims it again. News of the other tab's older claim does not call that off.
   const back = owner.takeBack();
@@ -135,19 +119,14 @@ test("closing while an ownership claim waits does not publish a writer", async (
     testRevision("close"),
     "initial",
   )!;
-  const values = new Map<string, string>();
+  const storage = memoryStorage();
   let release: (() => void) | undefined;
   const lock = <T>(_key: string, action: () => T): Promise<T> =>
     new Promise((resolve) => {
       release = () => resolve(action());
     });
   const owner = createProgressOwnership({
-    storage: {
-      getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => {
-        values.set(key, value);
-      },
-    },
+    storage,
     owner: "closing",
     lock,
     changed: () => assert.fail("closed owner published"),
@@ -156,5 +135,5 @@ test("closing while an ownership claim waits does not publish a writer", async (
   owner.close();
   release!();
   await pending;
-  assert.equal(values.size, 0);
+  assert.equal(storage.length, 0);
 });

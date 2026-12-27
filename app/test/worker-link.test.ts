@@ -18,6 +18,7 @@ import { testRevision } from "./identity.ts";
 import { loadAppearance } from "../src/render/appearance.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { gameContainer, workerHarness } from "./worker-ctx.ts";
+import { memoryStorage } from "./storageFixture.ts";
 // These synchronous state-machine tests begin after platform assets are ready.
 await loadAppearance("iigs-1.014");
 
@@ -1077,7 +1078,7 @@ test("drainPendingQueries cancels outstanding requests", async () => {
 });
 
 test("a worker's boot acknowledgement stores only the bound physical resume pointer", (t) => {
-  const store = new Map<string, string>();
+  const store = memoryStorage();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -1085,11 +1086,7 @@ test("a worker's boot acknowledgement stores only the bound physical resume poin
   });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => void store.set(key, value),
-      removeItem: (key: string) => void store.delete(key),
-    },
+    value: store,
   });
   const booted: BootedGame = {
     installed: true,
@@ -1107,13 +1104,13 @@ test("a worker's boot acknowledgement stores only the bound physical resume poin
   deliver(w, { type: "booted", profile: "2.917", kind: "binary" });
   assert.equal(state.phase, "running");
   assert.equal(
-    store.get("monotio_agi.resumeTarget"),
+    store.getItem("monotio_agi.resumeTarget"),
     installedProgressLocator("games/kq1", booted.revision),
     "the pointer names the served folder's physical address",
   );
   assert.equal(
-    store.get("monotio_agi.lastGame"),
-    undefined,
+    store.getItem("monotio_agi.lastGame"),
+    null,
     "the released key stays another release's value",
   );
 
@@ -1126,7 +1123,7 @@ test("a worker's boot acknowledgement stores only the bound physical resume poin
   const w2 = fakeWorker();
   unbound.link.wireWorker(w2 as unknown as Worker);
   deliver(w2, { type: "booted", profile: "2.917", kind: "binary" });
-  assert.equal(store.get("monotio_agi.resumeTarget"), undefined);
+  assert.equal(store.getItem("monotio_agi.resumeTarget"), null);
 });
 
 for (const completion of ["answer", "failure"] as const) {
