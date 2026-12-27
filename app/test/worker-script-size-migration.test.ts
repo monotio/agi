@@ -21,8 +21,7 @@ import {
   readProjectWorkspace,
   writeProjectWorkspace,
 } from "../../src/authoring/projectWorkspace.ts";
-import { sha256Hex } from "../../src/crypto.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64, sha256Hex } from "../../src/crypto.ts";
 import { RELEASED_LOGIC0 } from "../../src/authoring/releasedTemplateContract.ts";
 import { migrateScriptSize } from "../../src/authoring/scriptSizeMigration.ts";
 import { createContainer } from "../../src/container/container.ts";

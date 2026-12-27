@@ -84,7 +84,7 @@ import {
   readProjectWorkspace,
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
-import { sha256Hex } from "../../../src/crypto.ts";
+import { base64ToBytes, sha256Hex } from "../../../src/crypto.ts";
 import { prepareToolArguments } from "../../../src/agent/schemaValidate.ts";
 import { projectToolResult } from "../../../src/agent/toolTransport.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
@@ -400,9 +400,7 @@ function stubConversation(initial: unknown[]): UnifiedConversation {
           const key = String(r.details!["key"]);
           const bytes =
             r.details!["kind"] === "bytes"
-              ? Uint8Array.from(atob(/\): ([\w+/=]*)/.exec(r.message ?? "")![1]!), (char) =>
-                  char.charCodeAt(0),
-                )
+              ? base64ToBytes(/\): ([\w+/=]*)/.exec(r.message ?? "")![1]!)
               : undefined;
           const text =
             bytes && key.startsWith("logic:")

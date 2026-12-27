@@ -73,7 +73,7 @@ import type { ConversationAgent } from "../agent/installedConversation.ts";
 import type { borrowWorkspaceAgent, WorkspaceAgentRuntime } from "../agent/workspaceAgent.ts";
 import { WorkerQueryTimeoutError, type AwaitPatchedFn } from "../engine/workerQueries.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import { pendingReferences, removePendingReference } from "../references/referenceUploadState.ts";
 
 export interface RoomGenerationUiState {

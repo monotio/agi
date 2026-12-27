@@ -6,7 +6,7 @@ import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { loadAppearance } from "../src/render/appearance.ts";
-import { base64ToBytes, bytesToBase64 } from "../src/project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../src/crypto.ts";
 import { useSaveSlotController } from "../src/saves/useSaveSlotController.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { createDebugController } from "../src/worker/debugController.ts";

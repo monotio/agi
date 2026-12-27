@@ -46,7 +46,7 @@ import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts
 import { createContainer } from "../../src/container/container.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
-import { sha256Hex } from "../../src/crypto.ts";
+import { base64ToBytes, bytesToBase64, sha256Hex } from "../../src/crypto.ts";
 import { decodeTextRows } from "../src/project/gameTypes.ts";
 import { buildView } from "../../src/view/view.ts";
 import {
@@ -58,7 +58,6 @@ import {
 } from "../../src/runtime/persistence.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { testProjectId, testRevision } from "./identity.ts";
-import { base64ToBytes, bytesToBase64 } from "../src/project/bytes.ts";
 import {
   createWorkerContext,
   type WorkerContext,

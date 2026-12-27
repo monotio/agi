@@ -6,7 +6,7 @@ import { autosaveKey, writeAutosave } from "../src/saves/gameProgress.ts";
 import { writeGameSave, readGameSaves } from "../src/saves/gameSaves.ts";
 import { projectProgressTarget } from "../src/project/progressTarget.ts";
 import { testProjectId, testRevision } from "./identity.ts";
-import { bytesToBase64, base64ToBytes } from "../src/project/bytes.ts";
+import { bytesToBase64, base64ToBytes } from "../../src/crypto.ts";
 import { decodeSave } from "../../src/runtime/persistence.ts";
 import type { HistorySegment } from "../../src/agent/history.ts";
 

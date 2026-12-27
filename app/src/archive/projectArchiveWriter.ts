@@ -3,7 +3,7 @@ import { readConversationHistory } from "./projectConversation.ts";
 import { readAgentChats } from "../../../src/agent/chats.ts";
 import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
 import { MAX_GAME_ZIP_ENTRIES } from "./gameZipLimits.ts";
-import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
+import { base64ToBytes, sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
 import { adler32, crc32, pngChunk, zlibDeflate } from "../../../src/picture/png.ts";
 import {
   readProjectHistory,
@@ -26,7 +26,6 @@ import {
 } from "../../../src/authoring/projectRecoveryCodec.ts";
 import type { ZipFileInput } from "./zip.ts";
 import { sha256Hex } from "../project/crypto.ts";
-import { base64ToBytes } from "../project/bytes.ts";
 import { gameRevision } from "../project/gameMetadata.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { detectProfile } from "../../../src/runtime/profile.ts";

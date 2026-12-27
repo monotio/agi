@@ -17,10 +17,9 @@ import {
   writeProjectWorkspace,
 } from "../../src/authoring/projectWorkspace.ts";
 import { openContainer } from "../../src/container/container.ts";
-import { sha256Hex } from "../../src/crypto.ts";
+import { bytesToBase64, sha256Hex } from "../../src/crypto.ts";
 import { appendHistoryBatch, loadGameHistory } from "../src/history/historyStorage.ts";
 import { historyArchiveData, readHistoryArchive } from "../src/archive/historyArchive.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
 import { installedProgressTarget } from "../src/project/progressTarget.ts";
 import { openRecordedImage } from "../src/worker/recordedImage.ts";
 import { testRevision } from "./identity.ts";

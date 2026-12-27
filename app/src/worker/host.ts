@@ -5,7 +5,7 @@
 import { openContainer } from "../../../src/container/container.ts";
 import { HostWait, type EngineHost } from "../../../src/runtime/engine.ts";
 import { rngDraw, takeSequenceWord } from "../../../src/runtime/rng.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64 } from "../../../src/crypto.ts";
 import { WORKER_SOUND_STREAM_NAMESPACE } from "../audio/soundTiming.ts";
 import type { WorkerContext } from "./context.ts";
 

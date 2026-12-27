@@ -30,7 +30,7 @@ import {
   type AutosaveRecord,
 } from "../src/saves/gameProgress.ts";
 import { LEGACY_LAST_GAME_KEY, RESUME_POINTER_KEY } from "../src/saves/resumePointer.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import {
   useAutosaveController,
   type AutosaveControllerContext,

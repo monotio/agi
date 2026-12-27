@@ -23,7 +23,7 @@ import {
   type StoredReference,
 } from "../src/references/referenceArt.ts";
 import { referenceSource } from "../src/references/referenceHandles.ts";
-import { base64ToBytes } from "../src/project/bytes.ts";
+import { base64ToBytes } from "../../src/crypto.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 
 const IDENTITY = { project: testProjectId("refs"), revision: testRevision("rev-a") };

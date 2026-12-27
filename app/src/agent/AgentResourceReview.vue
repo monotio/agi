@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 import { projectLabelContext } from "../shell/projectLabelContext.ts";
+import { bytesToBase64 } from "../../../src/crypto.ts";
 import { launchRemovalMessages } from "../../../src/authoring/projectRemoval.ts";
 import { readWorldLaunches } from "../../../src/authoring/launches.ts";
 import { computed, defineAsyncComponent, ref, watchEffect } from "vue";
@@ -65,9 +66,7 @@ const sides = computed(() =>
   ].filter(({ index }) => index !== (props.inspection ? 0 : deleted.value)),
 );
 function dataUrl(bytes: Uint8Array, mime: string): string {
-  let data = "";
-  for (const byte of bytes) data += String.fromCharCode(byte);
-  return `data:${mime};base64,${btoa(data)}`;
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
 }
 const targets = computed(() =>
   props.documentKey === "images"

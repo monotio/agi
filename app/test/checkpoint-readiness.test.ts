@@ -4,7 +4,7 @@ import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer, openContainer } from "../../src/container/container.ts";
 import { Engine } from "../../src/runtime/engine.ts";
-import { bytesToBase64, base64ToBytes } from "../src/project/bytes.ts";
+import { bytesToBase64, base64ToBytes } from "../../src/crypto.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import {
   commitProject,

@@ -8,7 +8,7 @@ import {
   type HistoryBoot,
 } from "../../../src/agent/history.ts";
 import type { GameContainer } from "../../../src/types.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import {
   filesIdentical,
   replacesPart,

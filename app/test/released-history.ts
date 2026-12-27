@@ -11,7 +11,7 @@ import type {
   WorkerInbound,
   WorkerPresentation,
 } from "../src/worker/workerProtocol.ts";
-import { base64ToBytes } from "../src/project/bytes.ts";
+import { base64ToBytes } from "../../src/crypto.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 
 export function releasedRestartHarness(

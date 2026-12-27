@@ -16,7 +16,7 @@ import type { SheetFacing } from "../../../src/view/characterSheet.ts";
 import { viewFeedback } from "../../../src/agent/viewFeedback.ts";
 import { DEFAULT_V2_PROFILE, PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { useOptionalPresentation } from "../play/usePresentation.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShell } from "../shell/useShell.ts";
 import { useViewStudio } from "../world/useViewStudio.ts";

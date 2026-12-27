@@ -61,7 +61,7 @@ import {
   type StoredReference,
 } from "../app/src/references/referenceArt.ts";
 import { referenceSource } from "../app/src/references/referenceHandles.ts";
-import { base64ToBytes } from "../app/src/project/bytes.ts";
+import { base64ToBytes } from "../src/crypto.ts";
 import { buildTutorial, TUTORIAL_PICTURE_SOURCES } from "../games/adventure-department/game.ts";
 import { openContainer } from "../src/container/container.ts";
 import { requireProjectId, requireResourceRevision } from "../src/gameIdentity.ts";

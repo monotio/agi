@@ -1,9 +1,8 @@
 /** A journal carries edited versions; playable files and History are rebuilt from its durable base. */
-import { sha256Hex } from "../../../src/crypto.ts";
+import { base64ToBytes, bytesToBase64, sha256Hex } from "../../../src/crypto.ts";
 import type { ProjectCommitRequest } from "./gameStorage.ts";
 import type { CachedGameData } from "./gameTypes.ts";
 import type { ProjectJournalOperation } from "./projectJournalReplay.ts";
-import { bytesToBase64, base64ToBytes } from "./bytes.ts";
 
 function compareCodePoints(a: string, b: string): number {
   const left = [...a];
