@@ -119,36 +119,17 @@ export function mergeText(base: string, game: string, draft: string): string | u
   for (let line = at; line < original.length; line++) merged.push(original[line]!);
   return merged.join("");
 }
-
 /** Minimal non-overlapping edits turning `before` into `after`, using the line comparison. */
 export function textChanges(before: string, after: string): TextEdit[] {
-  if (before === after) return [];
   const from = splitLines(before);
   const hunks = changes(from, splitLines(after));
   if (!hunks) return [{ start: 0, end: before.length, text: after }];
-  let pos = 0;
-  const at = [0, ...from.map((line) => (pos += line.length))];
+  const at = from.reduce((o, line) => (o.push(o.at(-1)! + line.length), o), [0]);
   return hunks.map(({ start: a, end: b, lines }) => {
     const text = lines.join("");
-    let start = at[a]!;
-    let end = at[b]!;
-    let head = 0;
-    let tail = text.length;
+    let [start, end, head, tail] = [at[a]!, at[b]!, 0, text.length];
     for (; start < end && head < tail && before[start] === text[head]; start++, head++);
     for (; start < end && head < tail && before[end - 1] === text[tail - 1]; end--, tail--);
     return { start, end, text: text.slice(head, tail) };
   });
-}
-
-/** Where `offset` lands after `edits`; `after` pushes an insertion at `offset` to its end. */
-export function moveOffset(edits: readonly TextEdit[], offset: number, after = true): number {
-  let shift = 0;
-  for (const { start, end, text } of edits) {
-    if (offset < start || (offset === start && start === end && (!after || text.startsWith("\n"))))
-      break;
-    if (offset < end || (offset === end && (!after || start === end)))
-      return start + shift + (start === end ? text.length : 0);
-    shift += text.length - (end - start);
-  }
-  return offset + shift;
 }

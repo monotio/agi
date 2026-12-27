@@ -56,7 +56,7 @@ import { formatLogic } from "../../../../src/logic/format.ts";
 import { expandProjectLogic } from "../../../../src/authoring/projectLogic.ts";
 import { systemBindings } from "../../../../src/logic/systemNames.ts";
 import { logicKeySheet } from "../studioHelp.ts";
-import { moveOffset, textChanges } from "../../project/projectTextMerge.ts";
+import { textChanges } from "../../project/projectTextMerge.ts";
 const props = defineProps<{
   readOnly?: boolean;
   documentKey: string;
@@ -387,28 +387,25 @@ function navigate(line: number): void {
   editor?.revealLineInCenterIfOutsideViewport(line);
 }
 function syncSource(source: string): void {
-  const current = model?.getValue();
-  if (!model || current === source) {
-    decorate();
-    return;
-  }
-  const edits = textChanges(current!, source);
-  const pos = editor?.getPosition();
-  const at = pos ? editor!.getScrolledVisiblePosition(pos) : null;
+  const before = model?.getValue();
+  if (!model || before === source) return decorate();
+  const at = editor?.getPosition() && editor.getScrolledVisiblePosition(editor.getPosition()!);
   const keep = !!at && at.top + at.height > 0 && at.top < editor!.getLayoutInfo().height;
-  const from = keep ? pos : editor?.getVisibleRanges()[0]?.getStartPosition();
-  const offset = from ? model.getOffsetAt(from) : 0;
+  const from = keep ? undefined : editor?.getVisibleRanges()[0]?.getStartPosition();
   const topOf = (p: monaco.IPosition) => editor!.getTopForPosition(p.lineNumber, p.column);
-  const y = from ? topOf(from) - editor!.getScrollTop() : 0;
+  const y = keep ? at.top : from ? topOf(from) - editor!.getScrollTop() : 0;
+  const rangeOf = monaco.Range.fromPositions;
+  const pin = from && editor!.createDecorationsCollection([{ range: rangeOf(from), options: {} }]);
   syncing = true;
-  const ops = edits.map(({ start, end, text }) => ({
-    range: monaco.Range.fromPositions(model!.getPositionAt(start), model!.getPositionAt(end)),
+  const ops = textChanges(before!, source).map(({ start, end, text }) => ({
+    range: rangeOf(model!.getPositionAt(start), model!.getPositionAt(end)),
     text,
-    forceMoveMarkers: start === end && !text.startsWith("\n"),
+    forceMoveMarkers: start === end && (!start || before![start - 1] === "\n"),
   }));
   model.pushEditOperations([], ops, () => null);
   syncing = false;
-  const to = keep ? editor?.getPosition() : from && model.getPositionAt(moveOffset(edits, offset));
+  const to = keep ? editor?.getPosition() : pin?.getRange(0)?.getStartPosition();
+  pin?.clear();
   if (to) editor!.setScrollTop(topOf(to) - y);
   written = false;
   decorate();
@@ -640,7 +637,9 @@ onMounted(() => {
 watch(
   () => props.source,
   (source) => {
-    if (showRunning.value || !model || model.getValue() === source) return;
+    if (showRunning.value || !model) return;
+    if (model.getValue() === source)
+      return void monaco.editor.colorizeModelLine(model, editor?.getPosition()?.lineNumber ?? 1);
     syncSource(source);
     client.changeDocument(props.documentKey, model.getVersionId(), model.getValue());
   },

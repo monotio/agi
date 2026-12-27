@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
-import { changeEnd, mergeText, moveOffset, textChanges } from "../src/project/projectTextMerge.ts";
+import { changeEnd, mergeText, textChanges } from "../src/project/projectTextMerge.ts";
 import { spliceText } from "../../src/logic/textEdit.ts";
 
 // The rule: two edits of one text are combined when they change different lines with at least
@@ -188,68 +188,19 @@ test("a change ends where the caret stands after it", () => {
     assert.equal(changeEnd(before, after), caret, JSON.stringify(after));
 });
 
-// Rule: textChanges returns minimal non-overlapping edits that splice `before` into `after`,
-// and moveOffset keeps cursors and selections on the text they were in (or where removed text was).
-test("textChanges produces minimal edits and moveOffset keeps cursors and selections with their text", () => {
+// Rule: textChanges returns minimal non-overlapping edits that splice `before` into `after`.
+test("textChanges returns minimal edits for insertions, deletions, and same-line changes", () => {
   assert.deepEqual(textChanges(base, base), []);
-
-  // Lines inserted above: cursor and selection move down by the inserted length.
-  const addedAbove = `head 1\nhead 2\n${base}`;
-  const addEdits = textChanges(base, addedAbove);
-  assert.equal(spliceText(base, addEdits).text, addedAbove);
-  const fourStart = base.indexOf("four");
-  const fourEnd = fourStart + 4;
-  assert.equal(
-    addedAbove.slice(moveOffset(addEdits, fourStart), moveOffset(addEdits, fourEnd, false)),
-    "four",
-  );
-  // Selection starting right at an insertion stays on the original text, never grows into it.
-  const oneStart = 0;
-  const oneEnd = 3;
-  assert.equal(
-    addedAbove.slice(moveOffset(addEdits, oneStart), moveOffset(addEdits, oneEnd, false)),
-    "one",
-  );
-
-  // Lines removed above: selection stays on its text.
-  const removedAbove = text("three", "four", "five", "six");
-  const remEdits = textChanges(base, removedAbove);
-  assert.equal(spliceText(base, remEdits).text, removedAbove);
-  assert.equal(
-    removedAbove.slice(moveOffset(remEdits, fourStart), moveOffset(remEdits, fourEnd, false)),
-    "four",
-  );
-
-  // Lines changed below: cursor and selection stay put.
-  const changedBelow = `${base}seven\n`;
-  const belowEdits = textChanges(base, changedBelow);
-  assert.equal(moveOffset(belowEdits, fourStart), fourStart);
-  assert.equal(moveOffset(belowEdits, fourEnd, false), fourEnd);
-  // No trailing newline, line added below: cursor at end of last line stays on its line.
-  const noEol = "one\ntwo";
-  const noEolBelow = textChanges(noEol, "one\ntwo\nthree");
-  assert.equal(moveOffset(noEolBelow, noEol.length), noEol.length);
-
-  // Cursor's own line changed before and after a selection; removed text collapses where it was.
-  const ownBefore = "alpha old omega\n";
-  const ownAfter = "alpha much-longer omega\n";
-  const ownEdits = textChanges(ownBefore, ownAfter);
-  const omegaStart = ownBefore.indexOf("omega");
-  assert.equal(
-    ownAfter.slice(moveOffset(ownEdits, omegaStart), moveOffset(ownEdits, omegaStart + 5, false)),
-    "omega",
-  );
-  const oldStart = ownBefore.indexOf("old");
-  assert.equal(moveOffset(ownEdits, oldStart + 1), oldStart);
-  assert.equal(moveOffset(ownEdits, oldStart + 3, false), oldStart);
-  // Cursor right after the replaced word stays before " omega".
-  assert.equal(moveOffset(ownEdits, oldStart + 3, true), ownAfter.indexOf(" omega"));
-
-  // Deleted line: cursor and selection collapse right where it stood.
-  const withoutFour = text("one", "two", "three", "five", "six");
-  const delEdits = textChanges(base, withoutFour);
-  assert.equal(moveOffset(delEdits, fourStart + 2), fourStart);
-  assert.equal(moveOffset(delEdits, fourEnd, false), fourStart);
+  assert.deepEqual(textChanges(base, `head\n${base}`), [{ start: 0, end: 0, text: "head\n" }]);
+  assert.deepEqual(textChanges(base, text("three", "four", "five", "six")), [
+    { start: 0, end: base.indexOf("three"), text: "" },
+  ]);
+  assert.deepEqual(textChanges(base, `${base}seven\n`), [
+    { start: base.length, end: base.length, text: "seven\n" },
+  ]);
+  assert.deepEqual(textChanges("alpha old omega\n", "alpha much-longer omega\n"), [
+    { start: 6, end: 9, text: "much-longer" },
+  ]);
 });
 
 test("textChanges always splices before into after and stays fast on a 2,000-line LOGIC", async () => {
@@ -260,8 +211,7 @@ test("textChanges always splices before into after and stays fast on a 2,000-lin
     { numRuns: 500 },
   );
   const big = Array.from({ length: 2000 }, (_, i) => `assignn(v100, ${i % 200});\n`).join("");
-  const inserted = Array.from({ length: 15 }, (_, i) => `// added ${i}\n`).join("");
-  const bigAfter = inserted + big;
+  const bigAfter = `${Array.from({ length: 15 }, (_, i) => `// added ${i}\n`).join("")}${big}`;
   const started = performance.now();
   const edits = textChanges(big, bigAfter);
   assert.ok(performance.now() - started < 100);
