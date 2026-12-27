@@ -69,9 +69,8 @@ export function validateAgentState(
 /**
  * What a finished room changes in the project as it is now, beside what the creator changed since
  * the room was started. Documents without an editor of their own merge entry by entry, as unsaved
- * edits do, and the Launches one by one. Where both changed the same part the creator's version stays:
- * in the plan only that entry, elsewhere the room waits, because its LOGIC was written for its own
- * version.
+ * edits do. Where both changed the same part the creator's version stays: in the plan only that
+ * entry, elsewhere, and in one room's Launches, the room waits: it was written for its own version.
  */
 function besideCreator(
   base: ProjectSnapshot,
@@ -90,12 +89,12 @@ function besideCreator(
       draft: mine ?? null,
     });
     if (verdict === "remove") return [change];
-    if (key === "world" && typeof content === "string" && typeof mine === "string") {
-      const merged = mergeFinishedWorld(before, content, mine);
-      if (merged !== undefined) return [{ key, content: merged }];
-    } else if (verdict === "hidden" || verdict === "keep") return [];
-    else if (verdict === "merge" && typeof content === "string" && typeof mine === "string") {
-      const merged = mergeDocumentDraft(key, { content: before }, content, mine);
+    const world = key === "world";
+    if (!world && (verdict === "hidden" || verdict === "keep")) return [];
+    if (verdict !== "choose" && typeof content === "string" && typeof mine === "string") {
+      const merged = world
+        ? mergeFinishedWorld(before, content, mine)
+        : mergeDocumentDraft(key, { content: before }, content, mine);
       if (!merged.overlap) return [{ key, content: merged.content }];
     }
     throw new Error(

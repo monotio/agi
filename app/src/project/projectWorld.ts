@@ -1,10 +1,5 @@
 import { sameProjectContent, type ProjectContent } from "../../../src/authoring/projectContent.ts";
-import {
-  readWorldLaunches,
-  type Launch,
-  type WorldLaunches,
-} from "../../../src/authoring/launches.ts";
-import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
+import { mergeDocumentDraft, type MergedDocument } from "./projectDocumentMerge.ts";
 
 function world(content: ProjectContent | null | undefined): Record<string, unknown> {
   const value: unknown = JSON.parse(content == null ? "{}" : String(content));
@@ -53,53 +48,17 @@ export function copyWorldLaunches(
   return JSON.stringify(before);
 }
 
-/** Every Launch under its room and id, and what each room opens with, so that each merges alone. */
-function launchParts(content: ProjectContent | undefined): { readonly content: string } {
-  const parts = Object.entries(readWorldLaunches(world(content)["launches"] ?? {})).flatMap(
-    ([room, { selected, entries }]) => [
-      [room, selected],
-      ...entries.map((entry) => [`${room} ${entry.id}`, entry]),
-    ],
-  );
-  return { content: JSON.stringify(Object.fromEntries(parts)) };
-}
-
-/**
- * The World with a finished room, beside what the creator changed since `before`. The plan keeps the
- * creator's entry where both changed it. The merge of unsaved edits passes over Launches, which are
- * saved with the game, so they merge here one by one. `undefined` where the creator has to decide:
- * both changed the same Launch or what a room opens with, gave two different Launches the same id,
- * or one side removed the Launch that a room now opens with.
- */
+/** A finished room's World beside the creator's. `overlap`: both changed the Launches of one room. */
 export function mergeFinishedWorld(
   before: ProjectContent | undefined,
   finished: string,
   creator: string,
-): ProjectContent | null | undefined {
-  const launchesOf = (content: ProjectContent = "{}") => copyWorldLaunches("{}", content);
-  // Launches that the room left alone stay as the creator has them, also damaged ones.
-  let saved = creator;
-  if (launchesOf(finished) !== launchesOf(before)) {
-    const theirs = launchParts(finished).content;
-    const mine = launchParts(creator).content;
-    const merged = mergeDocumentDraft("launches", launchParts(before), theirs, mine);
-    if (merged.overlap) return undefined;
-    const launches: WorldLaunches = {};
-    const parts = JSON.parse(String(merged.content)) as Record<string, string | Launch>;
-    for (const [key, part] of Object.entries(parts)) {
-      const list = (launches[parseInt(key, 10)] ??= { entries: [] });
-      if (typeof part === "string") list.selected = part;
-      else list.entries.push(part);
-    }
-    try {
-      readWorldLaunches(launches);
-    } catch {
-      return undefined;
-    }
-    saved = JSON.stringify(Object.keys(launches).length ? { launches } : {});
-  }
-  const next = copyWorldLaunches(finished, saved);
-  return mergeDocumentDraft("world", { content: before }, next, creator).content;
+): MergedDocument {
+  const lists = (it?: ProjectContent) => JSON.stringify(world(it)["launches"] ?? {});
+  const [base, mine] = [{ content: lists(before) }, lists(creator)];
+  const { content, overlap } = mergeDocumentDraft("launches", base, lists(finished), mine);
+  const next = copyWorldLaunches(finished, content === "{}" ? "{}" : `{"launches":${content}}`);
+  return { ...mergeDocumentDraft("world", { content: before }, next, creator), overlap };
 }
 
 /**
