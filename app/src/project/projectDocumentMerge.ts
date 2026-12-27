@@ -172,8 +172,8 @@ export function mergeDocumentDraft(
       if (!sides.every(isRecord)) throw new Error("Expected world JSON.");
       const [b, n, l] = sides.map((side) => side["launches"] ?? {});
       const lists = merge(b, n, l, ["launches"]);
-      if (same(lists, {})) delete sides[1]!["launches"];
-      else sides[1]!["launches"] = lists;
+      delete sides[1]!["launches"];
+      if (!same(lists, {})) sides[1]!["launches"] = lists;
       sameList = overlap;
     }
     if (key === "world" && isRecord(local) && isRecord(next)) {
