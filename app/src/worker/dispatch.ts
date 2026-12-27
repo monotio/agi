@@ -6,11 +6,9 @@
  */
 import { appearanceForProfile, loadAppearance } from "../render/appearance.ts";
 import { detectProfile } from "../../../src/runtime/profile.ts";
-import { parseWordsTok } from "../../../src/logic/words.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { Engine } from "../../../src/runtime/engine.ts";
-import { resourceCacheHint } from "../../../src/agent/authoringState.ts";
-import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import { AUTOSAVE_INTERVAL_MS } from "./autosave.ts";
 import { createWorkerContext, type WorkerContext } from "./context.ts";
 import { createEngineHost } from "./host.ts";
@@ -648,96 +646,6 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
     }
     if (msg.type === "flush") {
       ctx.fns.onFlush(msg);
-      return;
-    }
-    if (msg.type === "patchMetadata") {
-      if (!ctx.run.engine) return;
-      const files = msg.files;
-      if (ctx.run.recording.recording && (files["WORDS.TOK"] || files["OBJECT"]))
-        ctx.run.recording.recording.tainted = "Game resources changed during recording.";
-      const words = files["WORDS.TOK"] ? new Uint8Array(files["WORDS.TOK"]) : undefined;
-      const objects = files["OBJECT"] ? new Uint8Array(files["OBJECT"]) : undefined;
-      const tests = files["TESTS.JSON"] ? new Uint8Array(files["TESTS.JSON"]) : undefined;
-      // A pinned debug stop or an armed parked pass has no patchable
-      // boundary: refuse rather than dropping the stop for a patch that
-      // cannot apply. Resume or detach first.
-      if (ctx.fns.debugCaptureBlocked())
-        throw new Error("Cannot patch metadata while execution is stopped or parked mid-cycle.");
-      // Validate the dictionary before changing either the container or parser.
-      const entries = words ? parseWordsTok(words) : undefined;
-      ctx.run.engine.patchAuxiliaryFiles({
-        ...(words ? { words } : {}),
-        ...(objects ? { objects } : {}),
-        ...(tests ? { tests } : {}),
-      });
-      if (entries && words) {
-        ctx.boot.liveDictionary.clear();
-        for (const { word, id } of entries) ctx.boot.liveDictionary.set(word, id);
-        ctx.boot.authoredWords = words;
-      }
-      ctx.fns.historyRecord({
-        kind: "patchMeta",
-        ...(words ? { words: bytesToBase64(words) } : {}),
-        ...(objects ? { object: bytesToBase64(objects) } : {}),
-        ...(tests ? { tests: bytesToBase64(tests) } : {}),
-      });
-      ctx.fns.debugSessionReplaced();
-      control({ type: "metadataPatched" });
-      return;
-    }
-    if (msg.type === "patch") {
-      const resources = msg.resources.map(({ kind, num, payload }) => ({
-        kind,
-        num,
-        payload: new Uint8Array(payload),
-      }));
-      const refused = (patchGen: number, error: string) =>
-        control({
-          type: "patched",
-          resources: resources.map(({ kind, num }) => ({ kind, num, hint: null })),
-          patchGen,
-          error,
-        });
-      if (!ctx.run.engine) {
-        refused(0, "No game is running.");
-        return;
-      }
-      if (ctx.run.recording.recording)
-        ctx.run.recording.recording.tainted = "Game resources changed during recording.";
-      // Same refusal: the pinned stop survives a patch that cannot apply.
-      if (ctx.fns.debugCaptureBlocked()) {
-        refused(
-          ctx.run.engine.patchGeneration,
-          "Cannot patch resources while execution is stopped or parked mid-cycle.",
-        );
-        return;
-      }
-      try {
-        // All or none: a refusal leaves every resource on its old bytes.
-        ctx.run.engine.patchResources(resources);
-      } catch (e) {
-        // The ack names the refusal for a caller awaiting it; the rethrow
-        // keeps the session error every patch sender has always raised.
-        refused(ctx.run.engine.patchGeneration, String(e));
-        throw e;
-      }
-      for (const { kind, num, payload } of resources)
-        ctx.fns.historyRecord({
-          kind: "patch",
-          resource: kind,
-          num,
-          data: bytesToBase64(payload),
-        });
-      ctx.fns.debugSessionReplaced();
-      control({
-        type: "patched",
-        resources: resources.map(({ kind, num, payload }) => ({
-          kind,
-          num,
-          hint: resourceCacheHint(payload),
-        })),
-        patchGen: ctx.run.engine.patchGeneration,
-      });
       return;
     }
     if (msg.type === "authoring") {

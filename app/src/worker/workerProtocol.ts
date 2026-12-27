@@ -31,8 +31,6 @@ import type { ResourceRevision } from "../../../src/gameIdentity.ts";
  *   hostAnswer          reply to a posted hostRequest
  *   reenter             re-enter the current room after a live patch
  *   playHere            jump the live game to a room and ego spot
- *   patch               replace container resources all or none; acknowledged by "patched"
- *   patchMetadata       replace WORDS.TOK / OBJECT / TESTS.JSON
  *   state / objects / frames / checkpoint / exportFiles
  *                       read-only queries, answered by id
  *   flush               take an autosave now (page is going away)
@@ -50,7 +48,7 @@ import type { ResourceRevision } from "../../../src/gameIdentity.ts";
  *   WorkerControl — hostRequest, interactionCancelled, replay, frames,
  *   engineState, objects, checkpoint, exportFiles, debugWritten, playedHere,
  *   debugEvents, debugTrace, recordingStarted, recordingStopped, flushed,
- *   restored, booted, metadataPatched, patched, paused, previewUpdateResult,
+ *   restored, booted, paused, previewUpdateResult,
  *   previewUpdateStatus, gameInspection, gameInspectionError, error.
  *   WorkerPresentation — frame, trace, print, status, shake, showObj,
  *   autosave, controls, inputEdit, cycle, soundEnabled, sound,
@@ -295,16 +293,6 @@ export interface BootMessage {
   projectHistory?: PortableProjectHistory;
 }
 
-/** A container resource the `patch` message replaces. */
-export type PatchKind = "logic" | "picture" | "view" | "sound";
-
-/** One resource of a `patch` message. */
-interface PatchResource {
-  kind: PatchKind;
-  num: number;
-  payload: Uint8Array;
-}
-
 export type WorkerInbound =
   | PreviewWorkerInbound
   | { type: "playOwner"; active: boolean; generation: number; epoch?: number }
@@ -363,20 +351,6 @@ export type WorkerInbound =
         debug?: boolean;
         fromMyGame?: boolean;
       };
-    }
-  /**
-   * Replace every listed resource, or none: the worker stages the whole set
-   * before the live container changes, so a refusal (a full volume, an
-   * oversized payload) leaves the running game on its old bytes for all of
-   * them. One `patched` answers the message.
-   */
-  | {
-      type: "patch";
-      resources: PatchResource[];
-    }
-  | {
-      type: "patchMetadata";
-      files: Partial<Record<"WORDS.TOK" | "OBJECT" | "TESTS.JSON", Uint8Array>>;
     }
   | { type: "state"; id: number }
   | {
@@ -758,21 +732,6 @@ export type WorkerControl =
       taken: boolean;
       cycle: number;
       temporary?: true;
-    }
-  | { type: "metadataPatched" }
-  /**
-   * The acknowledgement of one `patch`, posted after the engine installed
-   * the whole set (or refused it whole). Each resource's `hint` is
-   * `resourceCacheHint` of the bytes the engine now holds for it — every hint
-   * null with `error` when the install was refused — so a caller awaiting the
-   * ack verifies it installed exactly what it sent. `patchGen` is the
-   * engine's patch generation after the message.
-   */
-  | {
-      type: "patched";
-      resources: { kind: PatchKind; num: number; hint: string | null }[];
-      patchGen: number;
-      error?: string;
     }
   /**
    * The history-viewing session's position report: progress while a seek is
