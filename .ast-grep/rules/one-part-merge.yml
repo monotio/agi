@@ -1,0 +1,22 @@
+id: one-part-merge
+language: ts
+severity: error
+message: >-
+  Two changes to one part meet in mergePart (app/src/project/projectPartMerge.ts):
+  ask it, and decide here only what to do with its answer
+note: |
+  An unsaved edit, a finished AI room and the Agent's changes once had a rule
+  each, and the rules drifted apart.
+  BAD:  import { mergeText } from "./projectTextMerge.ts";
+  GOOD: import { mergePart } from "./projectPartMerge.ts";
+files:
+  - app/src/**
+ignores:
+  - app/src/project/projectPartMerge.ts
+rule:
+  any:
+    - kind: import_specifier
+    - kind: export_specifier
+  has:
+    field: name
+    regex: ^(mergeText|mergeDocumentDraft|judgePartDraft)$

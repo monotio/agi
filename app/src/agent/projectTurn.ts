@@ -22,9 +22,8 @@ import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import { StaleProposalError, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
-import { mergeDocumentDraft } from "../project/projectDocumentMerge.ts";
-import { judgePartDraft, partBaseOf } from "../project/projectPartDraftRule.ts";
-import { mergeFinishedWorld } from "../project/projectWorld.ts";
+import { partBaseOf, partHasEditor } from "../project/projectPartDraftRule.ts";
+import { mergePart } from "../project/projectPartMerge.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import { forkAgentState } from "./sessionState.ts";
@@ -82,21 +81,20 @@ function besideCreator(
     if (key === "tests") return [change];
     const before = base.read(key)?.content;
     const mine = current.read(key)?.content;
-    const verdict = judgePartDraft({
+    const merged = mergePart({
       key,
       base: partBaseOf(before),
-      game: content ?? undefined,
-      draft: mine ?? null,
+      // A LOGIC, PICTURE or Notes that both changed waits, even where the lines differ.
+      typed: partHasEditor(key) ? undefined : before,
+      theirs: content,
+      mine,
+      saved: true,
     });
+    const { verdict, overlap } = merged;
     if (verdict === "remove") return [change];
-    const world = key === "world";
-    if (!world && (verdict === "hidden" || verdict === "keep")) return [];
-    if (verdict !== "choose" && typeof content === "string" && typeof mine === "string") {
-      const merged = world
-        ? mergeFinishedWorld(before, content, mine)
-        : mergeDocumentDraft(key, { content: before }, content, mine);
-      if (!merged.overlap) return [{ key, content: merged.content }];
-    }
+    if (key !== "world" && (verdict === "hidden" || verdict === "keep")) return [];
+    if (content !== null && verdict !== "choose" && !overlap)
+      return [{ key, content: merged.content }];
     throw new Error(
       `You and the room both changed ${documentLabel(key)}. Your version stays. Undo it and Retry, or discard.`,
     );
