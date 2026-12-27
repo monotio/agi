@@ -136,10 +136,11 @@ your changes in it.
 One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
 edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat
 pauses, and **Continue** resumes it in the new tab. The first tab still shows its text and
-cannot change it. **Take back** opens the game in that tab again, as it was last saved. If the first
-tab cannot save an edit, it keeps showing it. **Take back** then offers **Download unsaved edits**
-and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
-other tab has it open.
+cannot change it. **Take back** opens the game in that tab again, as it was last saved.
+
+If the first tab cannot save an edit, the game stays open there. You can keep editing and the
+Agent keeps working. Once the edit is saved, try opening the game in the other tab again.
+Home can rename a game, or change its computer profile or room setting, once no other tab has it open.
 
 A game stays open in its tab while AI makes a room there, also when the room waits for
 **Continue** or **Retry**. The arrow in the bar, the browser's Back and **Start over** say what to

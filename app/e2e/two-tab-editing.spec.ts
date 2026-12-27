@@ -10,6 +10,7 @@ import {
   openWorldMap,
   openWorldRoom,
   openWorkspaceAgent,
+  refuseDraftWrites,
   savedGameCard,
   textHook,
   waitForGameInput,
@@ -73,6 +74,49 @@ async function editAndUpdate(page: Page, projectId: string, text: string): Promi
   await expect(notes).toHaveJSProperty("readOnly", false);
   expect(await storedDocument(page, projectId, "notes")).toBe(text);
 }
+
+test("a tab that cannot save keeps editing until Try again brings the latest text across", async ({
+  page,
+  context,
+}) => {
+  const { notes, projectId } = await starter(page);
+  await editAndUpdate(page, projectId, "A locked door.");
+  const second = await context.newPage();
+  const other = await openTab(second, page.url());
+  await expect(other).toHaveValue("A locked door.");
+  await expect(notice(page)).toBeVisible();
+  const put = await second.evaluateHandle(() => IDBObjectStore.prototype.put);
+  await refuseDraftWrites(second, "Storage is full");
+  await other.fill("A hidden key.");
+  const save = second.getByTestId("workspace-saved");
+  await expect(save).toBeVisible();
+  await expect(save).toHaveText("Could not save. Retry");
+
+  await takeBack(page);
+  await expect(notice(page)).toContainText(
+    "This game is open in another tab. Close that tab, then try again.",
+  );
+  await expect(notes).toHaveJSProperty("readOnly", true);
+  await expect(notice(second)).toHaveCount(0);
+  await expect(other).toBeEditable();
+  await expect(other).toHaveValue("A hidden key.");
+  await second.screenshot({ path: test.info().outputPath("kept-unsaved-note.png") });
+
+  await second.evaluate((original) => {
+    IDBObjectStore.prototype.put = original;
+  }, put);
+  await save.click();
+  await workspaceSaved(second);
+  await second.getByTestId("workspace-undo").click();
+  await expect(other).toHaveValue("A locked door.");
+  await other.fill("The key is under the mat.");
+  await workspaceSaved(second);
+  await notice(page).getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(notice(page)).toBeHidden();
+  await expect(notes).toHaveValue("The key is under the mat.");
+  await expect(other).toHaveJSProperty("readOnly", true);
+  await editAndUpdate(page, projectId, "The key opens the door.");
+});
 
 test("the older tab's Agent cannot stop the tab in use from updating the game @webkit-desktop", async ({
   page,

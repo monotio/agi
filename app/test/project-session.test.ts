@@ -1906,6 +1906,29 @@ test("a game that another tab opens closes once storage holds every unsaved edit
   next.dispose();
 });
 
+test("the other tab gets edits made before and during the Agent's final save", async (t) => {
+  const projectId = requireProjectId("typing-while-saving");
+  const { openSession, storage } = notesSessions(t, projectId);
+  const session = openSession("first");
+  t.after(() => session.dispose());
+  const drafts = session.drafts();
+  await drafts.ready;
+  // There is no recovery copy to fill a gap in the handover.
+  t.mock.method(storage, "setItem", () => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  drafts.stage([{ key: "notes", content: "Before" }]);
+  const stored = () =>
+    (records.get(`part-drafts/${projectId}/notes`) as { content: string } | undefined)?.content;
+  session.beforeHandOver(async () => {
+    assert.equal(stored(), "Before");
+    drafts.stage([{ key: "notes", content: "During" }]);
+    return true;
+  });
+  assert.equal(await session.handOver(), true);
+  assert.equal(stored(), "During");
+});
+
 test("Update, Undo and Update pressed together run in that order, and none is lost", async (t) => {
   const { openSession } = notesSessions(t, requireProjectId("pressed-together"));
   const session = openSession("page");

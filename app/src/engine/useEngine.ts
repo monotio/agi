@@ -452,15 +452,22 @@ export function useEngine(
       // The other tab goes on from here. A game that does not answer must not hold it up.
       await autosaveController.flushAutosave();
       if (authoringLoader.peek()?.unsavedRoom()) return "kept";
-      // A field stores what was typed as it loses focus.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      roomMap.value?.handOver();
-      progressOwnership.giveUp();
-      authoringLoader.peek()?.resetSession();
       const opening = currentSessionState();
       if (opening.phase === "opening") await opening.task;
+      if (lifecycle.getBootedGame()?.projectId !== projectId) return;
+      // A field stores what was typed as it loses focus.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const session = activeProjectSession(sessionMode);
-      if (session && !(await session.handOver(flushProject))) return;
+      if (session && !(await session.handOver(flushProject))) return "kept";
+      if (lifecycle.getBootedGame()?.projectId !== projectId) return;
+      // The session has closed. A cleanup error must not keep the lock on a closed game.
+      try {
+        roomMap.value?.handOver();
+        progressOwnership.giveUp();
+        authoringLoader.peek()?.resetSession();
+      } catch (error) {
+        console.error("Game cleanup after handover failed:", error);
+      }
     }
     openElsewhere = projectId;
   });

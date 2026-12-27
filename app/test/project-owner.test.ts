@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, test, type TestContext } from "node:test";
+import { effectScope } from "vue";
 import { requireProjectId } from "../../src/gameIdentity.ts";
+import { emptyProject } from "../src/home/emptyProjectRoute.ts";
+import { closeEmptyStageSession, emptyStageSession } from "../src/home/emptyStageSession.ts";
+import { loadAuthoredGame } from "../src/project/gameStorage.ts";
+import { prepareLocalProject } from "../src/project/localProject.ts";
 import type * as ProjectOwner from "../src/project/projectOwner.ts";
+import type { WorkerInbound, WorkerOutbound } from "../src/worker/workerProtocol.ts";
+import { readMapSidecar } from "../src/world/roomMapStore.ts";
+import { installBrowser } from "./agentTaskFixture.ts";
 import { waitUntil } from "./async.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
@@ -164,6 +172,161 @@ test("a page that kept its project and closed leaves it to the next page that as
   assert.deepEqual(first.events, ["saving"]);
   assert.deepEqual(second.events, []);
 });
+
+test("closing while a save is refused leaves no lock behind", async () => {
+  const [first, second] = [await page(), await page()];
+  await first.take(PROJECT);
+  first.keep(true);
+  const finish = first.holdSave();
+  const opening = second.take(PROJECT);
+  await asked(first);
+  first.keepOnly();
+  finish();
+  await opening;
+  assert.deepEqual(second.events, []);
+});
+
+async function blankStage(t: TestContext) {
+  const browser = installBrowser();
+  const game = prepareLocalProject({ title: "Blank stage", kind: "blank" });
+  await game.save();
+  const project = (await loadAuthoredGame(game.projectId))!;
+  emptyProject.value = project;
+  t.after(() => {
+    closeEmptyStageSession();
+    emptyProject.value = null;
+  });
+  return { browser, project };
+}
+
+test("a blank stage that gave up the game while loading cannot open a second editor", async (t) => {
+  const { project } = await blankStage(t);
+  const second = await page();
+  const [first] = await Promise.all([emptyStageSession(project), second.take(project.projectId)]);
+  assert.ok(!first || first.closed);
+});
+
+test("the blank stage keeps an unsaved edit and hands over the newest text once it can save", async (t) => {
+  const { browser, project } = await blankStage(t);
+  const session = (await emptyStageSession(project))!;
+  const drafts = session.drafts();
+  await drafts.ready;
+  const second = await page();
+  const refusal = t.mock.method(drafts, "flush", async () => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  drafts.stage([{ key: "notes", content: "Typed here" }]);
+  await assert.rejects(second.take(project.projectId), /open in another tab/);
+  assert.equal(await emptyStageSession(project), session);
+  assert.equal(session.closed, false);
+  assert.deepEqual(drafts.changes(), [{ key: "notes", content: "Typed here" }]);
+  refusal.mock.restore();
+  drafts.stage([{ key: "notes", content: "Typed later" }]);
+  await second.take(project.projectId);
+  assert.equal(session.closed, true);
+  const next = await browser.openTab(project.projectId);
+  t.after(() => next.dispose());
+  await next.drafts().ready;
+  assert.deepEqual(next.drafts().changes(), [{ key: "notes", content: "Typed later" }]);
+});
+
+/** Grant an editing session, but refuse to save play progress. */
+class GameWorker {
+  onmessage?: (event: MessageEvent) => void;
+  postMessage(message: WorkerInbound) {
+    const send = (data: WorkerOutbound) =>
+      queueMicrotask(() => this.onmessage?.(new MessageEvent("message", { data })));
+    if (message.type === "boot")
+      send({
+        type: "booted",
+        profile: "2.936",
+        kind: "default",
+        projectAdmission: {
+          runToken: "first-tab",
+          identity: {
+            epoch: 1,
+            updateSerial: 0,
+            buildId: "build",
+            revision: "start",
+            documentId: "start",
+          },
+        },
+      });
+    if (message.type === "flush") send({ type: "flushed", id: message.id, taken: false, cycle: 1 });
+  }
+  terminate() {}
+}
+
+for (const failure of ["a refused edit", "an exception"])
+  test(`${failure} leaves the game, map and Agent usable until another tab retries`, async (t) => {
+    const browser = installBrowser();
+    const projectId = await browser.addGame();
+    const location = { href: "http://localhost/", search: "" };
+    const window = Object.assign(new EventTarget(), { location, localStorage });
+    Object.assign(globalThis, {
+      location,
+      window,
+      addEventListener: window.addEventListener.bind(window),
+      removeEventListener: window.removeEventListener.bind(window),
+      document: new EventTarget(),
+      HTMLElement: class {},
+      Worker: GameWorker,
+    });
+    const { useEngine } = await import("../src/engine/useEngine.ts");
+    const scope = effectScope();
+    const engine = scope.run(() => useEngine(() => {}))!;
+    t.after(() => scope.stop());
+    await engine.setRoomGeneration(projectId, true);
+    await engine.bootAuthoredGame(
+      "",
+      { provider: "stub", apiKey: "", model: "offline-stub" },
+      {
+        projectId,
+        title: "Garden",
+        useCached: true,
+      },
+    );
+    await waitUntil(() => engine.getProjectSession() !== null, "the project never opened");
+    const session = engine.getProjectSession()!;
+    const agent = engine.getAuthoringSession();
+    assert.ok(agent);
+    const drafts = session.drafts();
+    await drafts.ready;
+    const error = new DOMException("Full", "QuotaExceededError");
+    const log = t.mock.method(console, "error", (..._args: unknown[]) => {});
+    const fail = async () => {
+      throw error;
+    };
+    const refusal =
+      failure === "a refused edit"
+        ? t.mock.method(drafts, "flush", fail)
+        : t.mock.method(session, "handOver", fail);
+    drafts.stage([{ key: "notes", content: "Typed here" }]);
+    const second = await page();
+    await assert.rejects(second.take(projectId), /open in another tab/);
+    if (failure === "an exception")
+      assert.ok(log.mock.calls.some(({ arguments: args }) => args.includes(error)));
+    assert.equal(engine.state.otherTab, false);
+    assert.equal(engine.state.paused, false);
+    assert.equal(session.closed, false);
+    assert.equal(engine.getAuthoringSession(), agent);
+    engine.roomMap.setNote(1, "The key is here");
+    assert.equal(
+      readMapSidecar(localStorage, engine.getBootedGame()!.progressTarget!).notes["1"],
+      "The key is here",
+    );
+    assert.deepEqual(drafts.changes(), [{ key: "notes", content: "Typed here" }]);
+    refusal.mock.restore();
+    drafts.stage([{ key: "notes", content: "More text" }]);
+    await second.take(projectId);
+    assert.equal(engine.state.otherTab, true);
+    assert.equal(engine.getAuthoringSession(), null);
+    assert.equal(session.closed, true);
+    const next = await browser.openTab(projectId);
+    t.after(() => next.dispose());
+    await next.drafts().ready;
+    assert.deepEqual(next.drafts().changes(), [{ key: "notes", content: "More text" }]);
+  });
 
 test("a page that opened a project without an answer keeps it when the answer comes late", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

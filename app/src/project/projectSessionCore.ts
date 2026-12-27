@@ -417,10 +417,7 @@ function createSession(
       const status = partDrafts.store.status();
       return !(status.conflict || status.error || status.pending);
     },
-    /**
-     * Runs first when another page opens this project: end what still writes, store its work and
-     * answer whether storage took it.
-     */
+    /** Once the creator's edits are safe, end what still writes and report whether it was stored. */
     beforeHandOver(stop: () => Promise<boolean> | undefined): void {
       stops.push(stop);
     },
@@ -429,16 +426,20 @@ function createSession(
      * storage refuses any of it the project stays open and the answer is false.
      */
     async handOver(save: () => Promise<void> = () => session.flush()): Promise<boolean> {
-      const stored = await Promise.all(stops.map((stop) => stop()));
       try {
         do await save();
         while (session.saveStatus().state === "pending");
-      } catch {
+      } catch (error) {
+        console.error("Project save failed during handover:", error);
         return false;
       }
+      if (stops.length) {
+        if (!(await session.storeDrafts()) || session.saveStatus().state !== "saved") return false;
+        const stored = await Promise.all(stops.map((stop) => stop()));
+        if (stored.includes(false)) return false;
+      }
+      // The Agent can save a final message, and the creator can still type while it stops.
       if (!(await session.storeDrafts()) || session.saveStatus().state !== "saved") return false;
-      // Asked last: whatever stays here, the other page opens with the text.
-      if (stored.includes(false)) return false;
       session.dispose();
       return true;
     },
