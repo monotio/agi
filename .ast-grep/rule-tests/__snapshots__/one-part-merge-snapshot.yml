@@ -1,5 +1,47 @@
 id: one-part-merge
 snapshots:
+  "const { mergeText } = await import(\"../project/projectTextMerge.ts\");":
+    labels:
+    - source: import("../project/projectTextMerge.ts")
+      style: primary
+      start: 28
+      end: 68
+    - source: import
+      style: secondary
+      start: 28
+      end: 34
+    - source: "\"../project/projectTextMerge.ts\""
+      style: secondary
+      start: 35
+      end: 67
+  export * as rule from "./projectPartDraftRule.ts";:
+    labels:
+    - source: export * as rule from "./projectPartDraftRule.ts";
+      style: primary
+      start: 0
+      end: 50
+    - source: "* as rule"
+      style: secondary
+      start: 7
+      end: 16
+    - source: "\"./projectPartDraftRule.ts\""
+      style: secondary
+      start: 22
+      end: 49
+  export * from "../project/projectDocumentMerge.ts";:
+    labels:
+    - source: export * from "../project/projectDocumentMerge.ts";
+      style: primary
+      start: 0
+      end: 51
+    - source: "*"
+      style: secondary
+      start: 7
+      end: 8
+    - source: "\"../project/projectDocumentMerge.ts\""
+      style: secondary
+      start: 14
+      end: 50
   "export { judgePartDraft } from \"./projectPartDraftRule.ts\";":
     labels:
     - source: judgePartDraft
@@ -10,6 +52,20 @@ snapshots:
       style: secondary
       start: 9
       end: 23
+  import * as merge from "./projectTextMerge.ts";:
+    labels:
+    - source: import * as merge from "./projectTextMerge.ts";
+      style: primary
+      start: 0
+      end: 47
+    - source: "* as merge"
+      style: secondary
+      start: 7
+      end: 17
+    - source: "\"./projectTextMerge.ts\""
+      style: secondary
+      start: 23
+      end: 46
   "import { changeEnd, mergeText } from \"./projectTextMerge.ts\";":
     labels:
     - source: mergeText

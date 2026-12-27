@@ -102,18 +102,22 @@ export function mergeDocumentDraft(
     base = undefined;
   const itemName = ITEM_NAME[key];
   let overlap = false;
+  // Between two saved Worlds only one list of Launches is a clash. The plan keeps the creator's entry.
+  const clash = (path: readonly string[]) => {
+    overlap ||= key !== "world" || !saved || path.length === 0 || path[0] === "launches";
+  };
   const absent = Symbol("absent");
   function merge(b: unknown, n: unknown, l: unknown, path: readonly string[]): unknown {
     if (l === absent) {
       // The creator has no such entry. One the game added, or changed since, stays in the game.
       if (b === absent || base === undefined) return n;
-      if (n !== absent && !same(b, n)) overlap = true;
+      if (n !== absent && !same(b, n)) clash(path);
       return absent;
     }
     if (n === absent) {
       // Only the creator has it, unless the game removed an entry the creator left alone.
       if (b === absent || base === undefined) return l;
-      if (!same(b, l)) overlap = true;
+      if (!same(b, l)) clash(path);
       // Over a game without the document, its own fields stay: a World without facts is refused.
       else if (game !== undefined || path.length > 1 || travelsWhole(key, path)) return absent;
       return l;
@@ -124,7 +128,7 @@ export function mergeDocumentDraft(
       if (same(b, n)) return l;
     }
     if (travelsWhole(key, path)) {
-      overlap = true;
+      clash(path);
       return l;
     }
     // Lists of named items merge as records by name and come back as lists.
@@ -153,7 +157,7 @@ export function mergeDocumentDraft(
       }
       return listed[0] && listed[1] ? Object.values(merged) : merged;
     }
-    overlap = true;
+    clash(path);
     return l;
   }
   try {
@@ -166,27 +170,13 @@ export function mergeDocumentDraft(
         : base.content === undefined
           ? empty
           : JSON.parse(base.content as string);
-    let sameList: boolean | undefined;
-    if (key === "world" && saved) {
-      const sides = [before, next, local];
-      if (!sides.every(isRecord)) throw new Error("Expected world JSON.");
-      const [b, n, l] = sides.map((side) => side["launches"] ?? {});
-      const lists = merge(b, n, l, ["launches"]);
-      delete sides[1]!["launches"];
-      if (!same(lists, {})) sides[1]!["launches"] = lists;
-      sameList = overlap;
-    }
-    if (key === "world" && isRecord(local) && isRecord(next)) {
-      // Launches are saved with the game and are never part of an edit.
-      delete local["launches"];
-      if (isRecord(before)) delete before["launches"];
-    }
-    const launches = isRecord(next) && key === "world" ? next["launches"] : undefined;
-    if (launches !== undefined) delete (next as Json)["launches"];
+    // Launches are saved with the game and are never part of an edit.
+    if (key === "world" && isRecord(local) && isRecord(next))
+      for (const side of [before, next, local])
+        if (isRecord(side) && saved) side["launches"] ??= {};
+        else if (isRecord(side) && side !== next) delete side["launches"];
     const merged = merge(before, next, local, []);
-    if (key === "world" && isRecord(merged) && launches !== undefined)
-      merged["launches"] = launches;
-    if (launches !== undefined) (next as Json)["launches"] = launches;
+    if (saved && isRecord(merged) && same(merged["launches"], {})) delete merged["launches"];
     // Text the game or the creator already has stays byte for byte.
     const content =
       game !== undefined && same(merged, JSON.parse(game))
@@ -194,7 +184,7 @@ export function mergeDocumentDraft(
         : same(merged, JSON.parse(draft))
           ? draft
           : JSON.stringify(merged);
-    return { content, overlap: sameList ?? overlap };
+    return { content, overlap };
   } catch {
     // With no such document in the game, nothing of the game's is at stake.
     return { content: draft, overlap: game !== undefined };

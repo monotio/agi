@@ -40,11 +40,10 @@ export function mergePart(part: PartVersions): PartMerge {
   const { key, base, typed, compiles, saved } = part;
   const [theirs, mine] = [part.theirs ?? undefined, part.mine ?? null];
   const verdict = judgePartDraft({ key, base, game: theirs, draft: mine });
-  const from = verdict === "keep" ? theirs : typed;
-  const known = () => base !== undefined && base === partBaseOf(from);
+  const known = () => base !== undefined && base === partBaseOf(typed);
   // A World's Launches follow the game even where the rest of it needs no merge.
-  if (verdict === "merge" || key === "world") {
-    const start = known() ? { content: from ?? undefined } : undefined;
+  if (verdict === "merge" || (key === "world" && verdict !== "remove")) {
+    const start = known() ? { content: typed ?? undefined } : undefined;
     return { verdict, ...mergeDocumentDraft(key, start, theirs, mine, saved) };
   }
   if (verdict === "choose" && TEXT_PART.test(key) && known())

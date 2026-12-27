@@ -2306,15 +2306,14 @@ export function openProjectDrafts(input: {
       const kept = carried.slice(from).filter((step) => step !== undefined);
       follows.splice(0, follows.length, ...kept);
     };
-    const follow = (draft: PartDraft, base: PartBase | undefined, merge = typedOver(draft)) => {
+    const follow = (draft: PartDraft, base: PartBase | undefined) => {
+      const { key, content } = draft;
+      const rebased = key === "world" && typedOver(draft);
       changes.push({
-        key: draft.key,
-        content:
-          draft.key === "world" && merge
-            ? rebaseWorldDraft(before.world, after.world, draft.content)
-            : draft.content,
+        key,
+        content: rebased ? rebaseWorldDraft(before.world, after.world, content) : content,
       });
-      bases.set(draft.key, base);
+      bases.set(key, base);
     };
     for (const draft of all) {
       const { key } = draft;
