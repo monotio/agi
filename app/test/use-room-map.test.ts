@@ -889,6 +889,36 @@ test("a build that pauses hands the bubble's place to its card, also when the ma
   assert.match(state.powerUp.error, /could not load the room/);
 });
 
+test("a built room that waits to be saved is no failed build, also when the map closed meanwhile", async () => {
+  const session = fakeSession({
+    "1": { title: "Hall", description: "", exits: {} },
+    "2": { title: "Vault", description: "", exits: {} },
+  });
+  const save = Promise.withResolvers<void>();
+  const { map, state, game } = planHarness({ session, buildRoomFromMap: () => save.promise });
+  state.phase = "running";
+  map.openMap({ experience: "create" });
+  const building = map.buildPlannedRoom(2);
+  map.closeMap();
+  assert.equal(state.powerUp.open, true);
+  const container = createContainer();
+  container.putResource("logic", 2, assembleLogic("return;", { dictionary: new Map() }).payload);
+  Object.assign(game, { files: Object.fromEntries(container.files), revision: "with-room-2" });
+  save.reject(new Error("Could not save. Retry"));
+  await building;
+  // The game's own bar says it, with Retry.
+  assert.equal(state.powerUp.open, false);
+  assert.equal(state.powerUp.error, "");
+
+  // Over the open map the room says it, until the map opens again.
+  map.openMap({ experience: "create" });
+  await map.buildPlannedRoom(2);
+  assert.match(map.planError.value, /Could not save/);
+  map.closeMap();
+  map.openMap({ experience: "create" });
+  assert.equal(map.planError.value, "");
+});
+
 test("live edits commit through the session's revision check", async () => {
   const session = fakeSession({
     "1": { title: "Hall", description: "", exits: {} },

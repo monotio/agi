@@ -1,6 +1,13 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
-import { openWorldRoom, savedGameCard, textHook, waitForRoom } from "./engineProbe.ts";
+import {
+  enterCreateMode,
+  openWorldRoom,
+  savedGameCard,
+  textHook,
+  waitForRoom,
+  workspaceSaved,
+} from "./engineProbe.ts";
 import { openGame, refuseSaves, roomReply, walkEast } from "./roomGenerationShared.ts";
 import { expect, test } from "./test.ts";
 
@@ -163,7 +170,7 @@ test("a room built from the World map keeps the game in its tab too, also while 
   page,
   context,
 }) => {
-  await openGame(page, "Play");
+  await openGame(page, "Create");
   const rooms = await answerRooms(context);
   const storage = await refuseSaves(page);
   await page.getByTestId("btn-world-map").click();
@@ -177,16 +184,19 @@ test("a room built from the World map keeps the game in its tab too, also while 
 
   const second = await openAgain(page);
   await expectKept(second);
-  // The finished room waits for Retry here, and the game stays with it.
+  // The finished room is in the game and waits to be saved, so the game stays with it.
   rooms.finish();
-  await expect(map.getByTestId("room-generation-retry")).toBeVisible();
+  await expect(map.getByTestId("map-plan-error")).toHaveText("Error: Could not save. Retry");
   await expectKept(await openAgain(page));
   await expect(page.getByTestId("other-tab-notice")).toHaveCount(0);
+  await page.getByTestId("map-close").click();
   await storage.makeSpace();
-  await map.getByTestId("room-generation-retry").click();
-  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
-  expect(rooms.requests.length).toBe(2);
+  await page.getByTestId("workspace-saved").click();
+  await workspaceSaved(page);
 
   await tryAgain(second);
   await waitForRoom(second, 1);
+  await enterCreateMode(second);
+  await expect(second.getByTestId("part-room:2:logic")).toBeVisible();
+  expect(rooms.requests.length).toBe(2);
 });

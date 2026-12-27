@@ -371,6 +371,7 @@ test("a running authored game extends from a planned map node", async ({ page })
   await expect(page.getByTestId("input-line")).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => agentActivity(page), { timeout: 30_000 }).toContain("assembled room 1");
   await waitForRoom(page, 1, { coldBoot: true });
+  await enterCreateMode(page);
 
   await openMap(page);
 
@@ -417,6 +418,7 @@ test("a planned exit the source room lacks becomes a real route when built", asy
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
 
   // Building the planned node rewrites room 2's logic in the same commit.
+  await enterCreateMode(page);
   await openMap(page);
   await openWorldRoom(page.getByTestId("world-map"), 3);
   await expect(page.getByTestId("map-detail")).toContainText("planned");

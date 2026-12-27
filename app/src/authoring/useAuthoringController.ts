@@ -20,9 +20,8 @@ import type { LlmConfig } from "../agent/llmClient.ts";
 import type { AgentFrame, FrameRequest } from "../../../src/agent/frames.ts";
 import { continuationTranscript } from "../archive/projectConversation.ts";
 import { gameRevision, updateBootedResources } from "../project/gameMetadata.ts";
-import { buildWordsTok, parseWordsTok } from "../../../src/logic/words.ts";
+import { parseWordsTok } from "../../../src/logic/words.ts";
 import { ProviderRequestError, type ProviderFailureKind } from "../agent/providerFailure.ts";
-import { openContainer } from "../../../src/container/container.ts";
 import {
   getCachedGameMeta,
   loadAuthoredGame,
@@ -42,7 +41,6 @@ import {
   advanceConversation,
   confirmSaved,
   hydrateAuthoring,
-  installSaved,
   markBehindStorage,
   needsReload,
   requireSaved,
@@ -1350,7 +1348,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     projectOwner?: RoomProjectOwner,
   ): Promise<string> {
     if (req.signal?.aborted) return "";
-    if (roomActive.value || state.powerUp.busy)
+    if (roomActive.value || mapBuildActive.value || state.powerUp.busy)
       throw new Error("Wait for the current agent task to finish.");
     roomActive.value = true;
     const roomTurn = {};
@@ -1655,9 +1653,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
 
   /**
    * Extend the running game from the world map: author one planned room
-   * through the same room turn just-in-time authoring uses, then apply the
-   * response the way the worker's room path would — validate against the
-   * live container, patch the running game, persist the project snapshot.
+   * through the same room turn just-in-time authoring uses, and submit it to
+   * the open project, whose admission and save it shares with every change.
    * The build holds its own pause: closing the map mid-build must not let
    * play resume into a room whose authoring turn is still in flight.
    */
@@ -1682,16 +1679,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         configForGame && getLlmConfig ? configForGame(game.projectId, getLlmConfig()) : null;
       if (!config || (config.provider !== "stub" && !config.apiKey.trim()))
         throw new Error("Connect your AI provider to build a room from the map.");
+      const project = options.getProjectSession?.();
+      if (!project) throw new Error("Open Create to build a room from the map.");
       const author = await getOrCreateSession(game, config);
       attachSessionRuntime(author, game);
-      const project = options.getProjectSession?.();
-      const base = project ? await refreshProjectTask(project, author) : undefined;
-      // The same stored-project gate a remix turn commits through: refuse
-      // before the turn spends, and again before its staged room lands.
+      const base = await refreshProjectTask(project, author);
+      // Another tab may have saved the project unheard: refuse before the turn spends.
       // The first save of a built-in game makes a copy, which goes on as another game.
-      const turnBase = turnBaseGuard(base && !discarded() ? getBootedGame() : game, base);
-      await turnBase();
-      const { adoptTurnState, forkAgentState } = await import("../agent/sessionState.ts");
+      await turnBaseGuard(discarded() ? game : getBootedGame(), base)();
+      const { forkAgentState } = await import("../agent/sessionState.ts");
       if (discarded()) return;
       let previous: AgentSession["state"] | undefined;
       logAgent("request", `[Map build] room ${room} from room ${from}`, { room, from, notes });
@@ -1711,94 +1707,30 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           },
         },
         async () => {
-          // An open project takes the room beside newer changes, and saved its own at the start.
-          if (!base) await turnBase();
           previous = forkAgentState(author.state);
         },
       );
       if (!response) throw new Error(`Room ${room} could not be created.`);
-      // The finished room lives only here until it is saved, or is in the open project.
+      // The finished room lives only here until it is in the project.
       const staged = { ...author.state };
       if (previous) Object.assign(author.state, previous);
-      const priorWorld = worldRevision(author.state.authoring.world);
-      const files = base
-        ? Object.fromEntries(base.lastAdmissibleBuild!.files())
-        : await untilRoomLands(
-            progress,
-            () => !discarded(),
-            async () => {
-              const read = await query("exportFiles").catch(() => null);
-              if (!read && getBootedGame() === game) throw new Error(GAME_SILENT);
-              return read;
-            },
-          );
-      if (!files || (!base && getBootedGame() !== game))
-        throw new Error("The game changed while the room was being authored.");
-      const container = openContainer(new Map(Object.entries(files)), {
-        profile: author.state.profile,
-      });
-      const dictionary = new Map(
-        parseWordsTok(files["WORDS.TOK"] ?? new Uint8Array()).map(
-          (entry) => [entry.word, entry.id] as [string, number],
-        ),
+      const { validateAgentState } = await import("../agent/projectTurn.ts");
+      const changes = validateAgentState(
+        base,
+        staged,
+        staged.profile.id,
+        project.allowMissingRooms,
       );
-      // The same gate the worker's suspended path applies: the whole staged
-      // set is validated before anything lands — dictionary may only grow,
-      // rewrites of other rooms' resources commit or fail as one transaction,
-      // and the room needs logic plus picture.
-      const { prepareRoomPatch } = await loadAuthoring();
-      const compiled = prepareRoomPatch(
-        container,
-        room,
-        response,
-        dictionary,
-        author.state.profile,
-      );
-      if (project && base) {
-        const { validateAgentState } = await import("../agent/projectTurn.ts");
-        const { profile } = staged;
-        const changes = validateAgentState(base, staged, profile.id, project.allowMissingRooms);
-        const finished = { project, base, state: staged, changes };
-        // The project's own admission brings the running game along.
-        const finish = await untilRoomLands(
-          progress,
-          () => !discarded(),
-          () => submitRoom(game, author, finished, { atDoor: false }),
-        );
-        if (!finish) return;
-        await finish();
-        postSessionSnapshot(author);
-        return;
-      }
-      const words =
-        compiled.words && buildWordsTok(compiled.words.map(([word, id]) => ({ word, id })));
-      const metadataFiles = {
-        ...(words ? { "WORDS.TOK": words } : {}),
-        ...(compiled.objects ? { OBJECT: compiled.objects } : {}),
-      };
-      // Storage is the source of truth: the committed file set is computed
-      // with the same container code the worker's patch handler runs, so the
-      // durable write runs first — a refused save installs nothing.
-      if (words) container.putFile("WORDS.TOK", words);
-      if (compiled.objects) container.putFile("OBJECT", compiled.objects);
-      if (compiled.tests) container.putFile("TESTS.JSON", compiled.tests);
-      for (const res of compiled.resources) container.putResource(res.kind, res.num, res.payload);
-      const saved: SavedFiles = { files: Object.fromEntries(container.files) };
-      const owner = await untilRoomLands(
+      // The project's own admission brings the running game along.
+      const finish = await untilRoomLands(
         progress,
         () => !discarded(),
-        () => saveTurn(game, author, saved.files, staged),
+        () =>
+          submitRoom(game, author, { project, base, state: staged, changes }, { atDoor: false }),
       );
-      if (!owner) return;
-      adoptTurnState(author.state, staged, priorWorld);
-      await installSaved(
-        runningGame(owner, author),
-        saved,
-        { resources: compiled.resources, metadata: metadataFiles },
-        `Room ${room}`,
-      );
-      bindProgressTarget(owner);
-      postSessionSnapshot(author);
+      if (!finish) return;
+      // The room is in the game also when storage refuses it.
+      await finish().finally(() => postSessionSnapshot(author));
     } catch (cause) {
       if (!discarded()) throw cause;
     } finally {

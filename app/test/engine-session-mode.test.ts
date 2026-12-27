@@ -742,61 +742,48 @@ for (const project of ["live", "idle"] as const) {
   });
 }
 
-for (const first of ["room", "project"] as const)
-  test(`a World map room and the opening of its project wait for each other (${first} first)`, async () => {
-    resetHooks();
-    const data = makeAuthoredData(`map-room-before-${first}`);
-    await saveAuthoredGame(data.projectId, data);
-    const modules = Promise.withResolvers<void>();
-    hooks.projectSessionGate = modules;
-    const scope = effectScope();
-    try {
-      const engine = scope.run(() => useEngine(() => {}))!;
-      onWorkerMessage = (worker, msg) => {
-        if (msg.type === "boot") worker.emit({ type: "booted", profile: "2.936", kind: "default" });
-        else if (msg.type === "projectCreate")
-          worker.emit({
-            type: "projectCreated",
-            id: msg.id,
-            grant: { runToken: "map-room", identity: makeIdentity() },
-          });
-      };
-      await bootCached(engine, data);
-      const finished = Promise.withResolvers<void>();
-      const steps: string[] = [];
-      hooks.mapBuildImpl = async () => {
-        steps.push(engine.getProjectSession() ? "room starts in the project" : "room starts");
-        await finished.promise;
-        steps.push(engine.getProjectSession() ? "room ends in the project" : "room ends");
-      };
-      const settle = async () => {
-        for (let turn = 0; turn < 50; turn++) await scheduler.yield();
-      };
-      const build = () => hooks.buildRoomFromMap!(2, 1, []);
-      const built = first === "room" ? build() : undefined;
-      await settle();
-      const entering = engine.setProjectMode("create");
-      await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
-      const later = built ?? build();
-      await settle();
-      if (first === "project") assert.deepEqual(steps, []);
-      modules.resolve();
-      await settle();
-      finished.resolve();
-      await later;
-      assert.equal(await entering, true);
-      assert.ok(engine.getProjectSession());
-      assert.deepEqual(
-        steps,
-        first === "room"
-          ? ["room starts", "room ends"]
-          : ["room starts in the project", "room ends in the project"],
-      );
-    } finally {
-      modules.resolve();
-      scope.stop();
-    }
-  });
+test("a World map room waits for the project that Create opens, and Create does not wait for it", async () => {
+  resetHooks();
+  const data = makeAuthoredData("map-room-after-project");
+  await saveAuthoredGame(data.projectId, data);
+  const modules = Promise.withResolvers<void>();
+  hooks.projectSessionGate = modules;
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") worker.emit({ type: "booted", profile: "2.936", kind: "default" });
+      else if (msg.type === "projectCreate")
+        worker.emit({
+          type: "projectCreated",
+          id: msg.id,
+          grant: { runToken: "map-room", identity: makeIdentity() },
+        });
+    };
+    await bootCached(engine, data);
+    const finished = Promise.withResolvers<void>();
+    const buildsIn: unknown[] = [];
+    hooks.mapBuildImpl = async () => {
+      buildsIn.push(engine.getProjectSession());
+      await finished.promise;
+    };
+    const entering = engine.setProjectMode("create");
+    await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
+    const built = hooks.buildRoomFromMap!(2, 1, []);
+    for (let turn = 0; turn < 50; turn++) await scheduler.yield();
+    assert.deepEqual(buildsIn, []);
+    modules.resolve();
+    await waitUntil(() => buildsIn.length > 0, "the room never started");
+    assert.equal(await entering, true);
+    assert.ok(engine.getProjectSession());
+    assert.deepEqual(buildsIn, [engine.getProjectSession()]);
+    finished.resolve();
+    await built;
+  } finally {
+    modules.resolve();
+    scope.stop();
+  }
+});
 
 test("disposing the engine during project opening leaves no project session", async () => {
   resetHooks();

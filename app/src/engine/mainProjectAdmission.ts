@@ -24,6 +24,8 @@ export function createMainProjectAdmission(input: {
   let identity = { ...input.identity };
   let runToken = input.runToken;
   let disposed = false;
+  /** What the game was asked to take last: it may have it although its reply was lost. */
+  let offered: { documentId: string; build: ProjectImage["identity"] } | undefined;
   const current = () => !disposed && input.current();
   async function admit(
     image: ProjectDocumentsCompile | ProjectImage,
@@ -63,8 +65,8 @@ export function createMainProjectAdmission(input: {
       preparedRoom || input.acceptedImage ? await input.query("previewUpdateStatus") : undefined;
     if (status && input.acceptedImage) {
       // The opening grant can predate a room's publication. Follow only the
-      // exact image already owned by the editor, or this candidate, installed by
-      // an earlier try whose reply was lost; unrelated worker drift refuses.
+      // exact image already owned by the editor, or the one of an earlier try
+      // whose reply was lost; unrelated worker drift refuses.
       const image = input.acceptedImage();
       const landed = status.current;
       if (!current() || status.runToken !== expectedRun)
@@ -75,7 +77,8 @@ export function createMainProjectAdmission(input: {
         landed.revision === (preparedRoom ? candidate.revision : revision);
       if (
         landed &&
-        ((image && holds(image.documentId, image.identity)) || holds(candidate.documentId, build))
+        ((image && holds(image.documentId, image.identity)) ||
+          (offered && holds(offered.documentId, offered.build)))
       ) {
         identity = { ...landed };
         expectedIdentity = identity;
@@ -102,6 +105,7 @@ export function createMainProjectAdmission(input: {
         );
       expectedIdentity = landed;
     }
+    offered = { documentId: candidate.documentId, build };
     let outcome: PreviewUpdateOutcome;
     try {
       const reply = await input.query("previewUpdate", {

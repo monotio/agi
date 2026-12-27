@@ -1225,6 +1225,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     walkthroughPauseOwned = state.walkthrough.status === "playing";
     if (walkthroughPauseOwned) deps.pauseWalkthrough();
     void loadCoverage();
+    planError.value = "";
     open.value = true;
   }
 
@@ -1311,9 +1312,11 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     try {
       await deps.buildRoomFromMap(room, from, noteIntentFor(room), exitName);
     } catch (error) {
-      planError.value = String(error);
+      // Over a closed map the game's own bar says that a finished room waits to be saved.
+      if (open.value || !scanResources().logic.has(room)) planError.value = String(error);
       // The card is gone with the build, and the closed map cannot say why.
-      if (!open.value && !buildBubble && buildingRoom.value === room) showBubble(room);
+      if (!open.value && planError.value && !buildBubble && buildingRoom.value === room)
+        showBubble(room);
     } finally {
       settleBubble(room);
       buildingRoom.value = undefined;

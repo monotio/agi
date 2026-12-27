@@ -3,7 +3,7 @@ import type { Page, Request } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
   configureAi,
-  enterCreateMode,
+  enterPlayMode,
   openAiSettings,
   openGameOptions,
   openWorldMap,
@@ -201,7 +201,7 @@ for (const [width, height, tag] of [
 test("Back over the World map says that its room is still being built, and leaves the map open @webkit-desktop", async ({
   page,
 }) => {
-  await openGame(page, "Play");
+  await openGame(page, "Create");
   const release = Promise.withResolvers<void>();
   await page.route("**/api/openai/v1/responses", (route) =>
     release.promise.then(() => route.fulfill(roomReply("built"))),
@@ -211,6 +211,9 @@ test("Back over the World map says that its room is still being built, and leave
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
   await expect(map.getByTestId("map-build-room")).toHaveText("Building…");
+  // The first step back is from Create to Play, in the same game.
+  await page.goBack();
+  await expect(page).toHaveURL(/#play\//);
   await page.goBack();
   const stays = page.getByTestId("room-stays");
   await expect(stays).toHaveText("The Agent is still working. Try again when it finishes.");
@@ -220,6 +223,8 @@ test("Back over the World map says that its room is still being built, and leave
   await page.screenshot({ path: test.info().outputPath("room-stays-map.png") });
   release.resolve();
   await expect(map.getByTestId("map-build-room")).toHaveCount(0);
+  // The room is in the game before its save is through.
+  await expect.poll(() => page.evaluate(() => window.__AGI_STATE__?.roomGeneration)).toBeNull();
   await page.goBack();
   await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
   await expect(map).toBeHidden();
@@ -260,7 +265,7 @@ test("a World map room that reaches the budget waits over the map and over the g
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await openGame(page, "Play");
+  await openGame(page, "Create");
   const { map, bodies, spend } = await buildFromMap(page);
   await expect(map.getByTestId("room-generation")).toHaveCount(0);
   spend();
@@ -293,7 +298,7 @@ test("a World map room that is still built when the map closes can be stopped ov
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await openGame(page, "Play");
+  await openGame(page, "Create");
   const { map, bodies } = await buildFromMap(page);
   await map.getByTestId("map-close").click();
   await expect(page.getByTestId("agent-drawer")).toBeVisible();
@@ -338,10 +343,10 @@ test("a World map room that waits behind an editor shows its card there, and Dis
   expect(bodies).toHaveLength(1);
 });
 
-/** A game in Play whose rooms AI finishes, while the browser has no space left to save them. */
-async function openWithoutSpace(page: Page) {
+/** A game whose rooms AI finishes, while the browser has no space left to save them. */
+async function openWithoutSpace(page: Page, mode: "Play" | "Create") {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await openGame(page, "Play");
+  await openGame(page, mode);
   return finishRoomsWithoutSpace(page);
 }
 
@@ -356,38 +361,41 @@ async function finishRoomsWithoutSpace(page: Page) {
 
 /** Finish room 2 from the World map while the browser has no space left to save it. */
 async function finishUnsavedFromMap(page: Page) {
-  const { storage, requests } = await openWithoutSpace(page);
+  const { storage, requests } = await openWithoutSpace(page, "Create");
   await openWorldMap(page, "create");
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
-  await expect(map.getByTestId("room-generation-error")).toHaveText(
-    "Browser storage could not save the room. Retry or discard.",
-  );
+  await expect(map.getByTestId("map-plan-error")).toHaveText("Error: Could not save. Retry");
+  // The room is in the game like any other change, so it has no card.
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
   return { map, storage, requests };
 }
 
-test("a finished World map room that cannot be saved waits over the map, and Retry saves it without asking the model again", async ({
+test("a finished World map room that cannot be saved is in the game, and Retry saves it without asking the model again", async ({
   page,
 }) => {
   const { map, storage, requests } = await finishUnsavedFromMap(page);
-  await expect(map.getByTestId("room-generation-discard")).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("map-room-not-saved.png") });
-
-  const refused = await storage.refused();
-  await map.getByTestId("room-generation-retry").click();
-  await expect.poll(storage.refused).toBeGreaterThan(refused);
-  await expect(map.getByTestId("room-generation-retry")).toBeVisible();
-
-  await storage.makeSpace();
-  await map.getByTestId("room-generation-retry").click();
-  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
-  await expect(page.getByTestId("room-generation")).toHaveCount(0);
-  await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
-  await page.screenshot({ path: test.info().outputPath("map-room-saved.png") });
   await map.getByTestId("map-close").click();
+  const saved = page.getByTestId("workspace-saved");
+  await expect(saved).toHaveText("Could not save. Retry");
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("map-room-not-saved-closed.png") });
   await walkEast(page);
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
+
+  const refused = await storage.refused();
+  await saved.click();
+  await expect.poll(storage.refused).toBeGreaterThan(refused);
+  await expect(saved).toHaveText("Could not save. Retry");
+  await storage.makeSpace();
+  await saved.click();
+  await workspaceSaved(page);
+
+  await page.reload();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
   expect(requests()).toBe(1);
 });
 
@@ -663,79 +671,86 @@ test("the next room asks the model nothing while the browser cannot save the one
   expect(requests).toBe(2);
 });
 
-test("a World map room that waits for Retry keeps the game open after the map closes, and Create opens with it", async ({
+test("a World map room that could not be saved is not left without a question", async ({
   page,
 }) => {
   const { map, storage, requests } = await finishUnsavedFromMap(page);
   await map.getByTestId("map-close").click();
-  await expect(map).toBeHidden();
-  await expect(page.getByTestId("agent-drawer")).toBeHidden();
-  const retry = page.getByTestId("room-generation-retry");
-  await expect(retry).toBeVisible();
-  await page.getByTestId("btn-exit").click();
-  await expect(page.getByTestId("room-stays")).toHaveText(
-    "The next room is waiting for you. Finish or discard it, then leave.",
-  );
-  await page.screenshot({ path: test.info().outputPath("map-room-not-saved-closed.png") });
   const question = page.waitForEvent("dialog");
   await page.close({ runBeforeUnload: true });
   expect((await question).type()).toBe("beforeunload");
   await (await question).dismiss();
-
-  // Create takes the game with the room, so it waits for the room.
-  await enterCreateMode(page);
-  await expect(retry).toBeVisible();
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("eject-refusal")).toContainText("Could not save.");
+  await page.screenshot({ path: test.info().outputPath("map-room-not-saved-exit.png") });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await storage.makeSpace();
-  await retry.click();
-  await expect(page.getByTestId("room-generation")).toHaveCount(0);
-  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
-  await workspaceSaved(page);
+  await page.getByTestId("btn-exit").click();
+  await expect(page.getByTestId("saved-game-gallery")).toBeVisible();
   expect(requests()).toBe(1);
 });
 
-test("Discard ends a World map room that could not be saved, and the map can build it again", async ({
+test("Undo takes out a World map room that could not be saved, and the map can build it again", async ({
   page,
 }) => {
   const { map, storage, requests } = await finishUnsavedFromMap(page);
-  await map.getByTestId("room-generation-discard").click();
-  await expect(page.getByTestId("room-generation")).toHaveCount(0);
-  await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await page.getByTestId("workspace-undo").click();
+  await expect(page.getByTestId("part-room:2:logic")).toHaveCount(0);
   await storage.makeSpace();
+  await page.getByTestId("workspace-saved").click();
+  await workspaceSaved(page);
   expect(requests()).toBe(1);
+  await openWorldMap(page, "create");
+  await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
   await expect(map.getByTestId("map-build-room")).toHaveCount(0);
   await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
   expect(requests()).toBe(2);
 });
 
-for (const kind of ["walked", "World map"] as const)
-  test(`Start over keeps a finished ${kind} room that waits for Retry, and says why`, async ({
-    page,
-  }) => {
-    const { storage, requests } =
-      kind === "walked" ? await openWithoutSpace(page) : await finishUnsavedFromMap(page);
-    if (kind === "walked") await walkEast(page);
-    else await page.getByTestId("map-close").click();
-    const retry = page.getByTestId("room-generation-retry");
-    await expect(retry).toBeVisible();
-    // With space again, nothing else would hold Start over back.
-    await storage.makeSpace();
-    await startOver(page);
-    await expect(page.getByTestId("room-stays")).toHaveText(
-      "The next room is waiting for you. Finish or discard it, then leave.",
-    );
-    await expect(retry).toBeVisible();
-    await page.screenshot({ path: test.info().outputPath("start-over-room-stays.png") });
-    await retry.click();
-    await expect(page.getByTestId("room-generation")).toHaveCount(0);
-    if (kind === "World map") await walkEast(page);
-    await expect.poll(async () => (await textHook(page)).room).toBe(2);
-    expect(requests()).toBe(1);
-    // The room is saved, so Start over does what it says.
-    await expect.poll(async () => (await textHook(page)).modal).toBe("print");
-    await startOver(page);
-    await expect.poll(async () => (await textHook(page)).room).toBe(1);
-  });
+test("Start over keeps a World map room that waited to be saved", async ({ page }) => {
+  const { map, storage, requests } = await finishUnsavedFromMap(page);
+  await map.getByTestId("map-close").click();
+  await walkEast(page);
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  await storage.makeSpace();
+  await enterPlayMode(page);
+  await startOver(page);
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
+  await page.getByTestId("input-line").press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBe(null);
+  await walkEast(page);
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(requests()).toBe(1);
+});
+
+test("Start over keeps a finished walked room that waits for Retry, and says why", async ({
+  page,
+}) => {
+  const { storage, requests } = await openWithoutSpace(page, "Play");
+  await walkEast(page);
+  const retry = page.getByTestId("room-generation-retry");
+  await expect(retry).toBeVisible();
+  // With space again, nothing else would hold Start over back.
+  await storage.makeSpace();
+  await startOver(page);
+  await expect(page.getByTestId("room-stays")).toHaveText(
+    "The next room is waiting for you. Finish or discard it, then leave.",
+  );
+  await expect(retry).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("start-over-room-stays.png") });
+  await retry.click();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  expect(requests()).toBe(1);
+  // The room is saved, so Start over does what it says.
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
+  await startOver(page);
+  await expect.poll(async () => (await textHook(page)).room).toBe(1);
+});
 
 test("Undo start over keeps a finished room that waits for Retry, and says why", async ({
   page,
