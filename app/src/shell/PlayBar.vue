@@ -45,7 +45,7 @@ const emit = defineEmits<{
 }>();
 const labels = useProjectLabels();
 
-const { state, currentGame, getBootedGame, roomMap, retryProjectSave } = useEngineApi();
+const { state, currentGame, getBootedGame, roomMap } = useEngineApi();
 const { identityTitle } = useGameLibrary();
 const shell = useShell();
 const commands = useOptionalCommands();
@@ -119,9 +119,6 @@ const saveText = computed(() => {
   if (state.staleTab || said("Changed in another tab")) return "Changed in another tab";
   return editor.readOnly.value ? "Read-only" : editor.save.value;
 });
-const saveFailed = computed(
-  () => blank === undefined && saveText.value === "Could not save. Retry",
-);
 
 /** A phone says it over the game, which an update shows: a row over the editor would move the work. */
 const updateShown = computed(() => !editor.phoneFrame.value || editor.phonePlaytest.value);
@@ -164,7 +161,7 @@ const shortcutsBlocked = computed(
         </div>
       </div>
       <UiButton
-        v-if="mode === 'create' || saveFailed"
+        v-if="mode === 'create'"
         size="sm"
         variant="ghost"
         data-testid="workspace-saved"
@@ -179,8 +176,8 @@ const shortcutsBlocked = computed(
         @click="
           blank !== undefined
             ? undefined
-            : saveFailed
-              ? retryProjectSave().catch(() => {})
+            : editor.save.value === 'Could not save. Retry'
+              ? editor.retry.value?.().catch(() => {})
               : (editor.history.value = !editor.history.value)
         "
         ><UiChip :tone="saveOk ? 'ok' : 'warn'" dot>{{ saveText }}</UiChip></UiButton
@@ -432,15 +429,7 @@ const shortcutsBlocked = computed(
     flex-wrap: wrap;
     gap: var(--space-1);
   }
-  .play-bar:not(.play-bar--create) [data-testid="workspace-saved"].is-trouble {
-    order: 1;
-    flex-basis: 100%;
-    justify-content: flex-start;
-    min-height: var(--control-h-touch);
-    padding-inline: var(--space-2);
-  }
   .play-bar:not(.play-bar--create) .play-bar__actions {
-    order: 2;
     flex-basis: 100%;
     gap: 0;
   }
@@ -466,18 +455,8 @@ const shortcutsBlocked = computed(
     grid-area: 2 / 2;
     align-self: start;
   }
-  .play-bar:not(.play-bar--create)
-    .play-bar__nav:has(.play-bar__pending)
-    [data-testid="workspace-saved"].is-trouble {
-    grid-area: 3 / 1 / 4 / -1;
-  }
   .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) .play-bar__actions {
     grid-area: 3 / 1 / 4 / -1;
-  }
-  .play-bar:not(.play-bar--create)
-    .play-bar__nav:has(.play-bar__pending):has(.is-trouble)
-    .play-bar__actions {
-    grid-area: 4 / 1 / 5 / -1;
   }
   .play-bar:not(.play-bar--create) .play-bar__nav:has(.play-bar__pending) :deep(.ui-seg__item) {
     padding-inline: var(--space-3);

@@ -19,7 +19,6 @@ import {
   markRaw,
   onScopeDispose,
   reactive,
-  ref,
   watch,
   shallowReactive,
   shallowRef,
@@ -57,7 +56,7 @@ import {
   setStoredRoomGeneration,
 } from "../project/gameStorage.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
-import { createProjectPublication } from "./projectPublication.ts";
+import { createProjectPublication, watchUnsavedBeforeUnload } from "./projectPublication.ts";
 import {
   adoptStoredProject,
   advanceAuthoring,
@@ -146,7 +145,6 @@ export function useEngine(
   engineOptions?: {
     onPromptType?: (text: string) => void;
     flushWorkspace?: () => Promise<void>;
-    retryWorkspace?: () => Promise<void> | undefined;
     discardWorkspace?: () => Promise<void> | undefined;
     /** A new engine replaced the game, or the game was left: drop its picture. */
     onScreenReset?: () => void;
@@ -158,13 +156,11 @@ export function useEngine(
   },
 ) {
   let sessionMode: SessionModeState<ProjectSession, BootedGame, Worker> = createSessionModeState();
-  const SAVED_PROJECT = { state: "saved", message: "", pending: false } as const;
-  const projectSave = shallowRef<{
-    readonly state: "saved" | "pending" | "saving" | "failed" | "conflict";
-    readonly message: string;
-    readonly pending: boolean;
-  }>(SAVED_PROJECT);
-  const workspacePending = ref(false);
+  const projectSave = shallowRef({
+    state: "saved" as ReturnType<ProjectSession["saveStatus"]>["state"],
+    pending: false,
+  });
+  const workspacePending = shallowRef(false);
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
@@ -264,19 +260,13 @@ export function useEngine(
 
   const CONVERSATION_TRANSFER_STATUS = "Finishing the current conversation before opening Create…";
 
-  function syncProjectSave(): void {
+  const syncProjectSave = () => {
     const active = activeProjectSession(sessionMode);
-    if (!active) {
-      projectSave.value = SAVED_PROJECT;
-      return;
-    }
-    const status = active.saveStatus();
     projectSave.value = {
-      state: status.state,
-      message: status.message,
-      pending: active.pendingChanges,
+      state: active?.saveStatus().state ?? "saved",
+      pending: active?.pendingChanges ?? false,
     };
-  }
+  };
 
   function applySessionMode(step: SessionModeStep<ProjectSession, BootedGame, Worker>): void {
     sessionMode = step.state;
@@ -503,23 +493,11 @@ export function useEngine(
   }
   const gaveProjectUp = () =>
     openElsewhere !== undefined && lifecycle.getBootedGame()?.projectId === openElsewhere;
-  function warnBeforeUnload(event: BeforeUnloadEvent): void {
-    event.preventDefault();
-    event.returnValue = "";
-  }
   const unsavedProject = computed(() => workspacePending.value || projectSave.value.pending);
   const observeOwner = (event: StorageEvent) => progressOwnership.observe(event.key);
   window.addEventListener("storage", observeOwner);
   if (getCurrentScope()) {
-    watch(
-      unsavedProject,
-      (unsaved) => {
-        if (typeof window === "undefined") return;
-        if (unsaved) window.addEventListener("beforeunload", warnBeforeUnload);
-        else window.removeEventListener("beforeunload", warnBeforeUnload);
-      },
-      { immediate: true, flush: "sync" },
-    );
+    watchUnsavedBeforeUnload(() => unsavedProject.value);
     onScopeDispose(() => {
       engineDisposed = true;
       audioLoader.reset();
@@ -540,7 +518,6 @@ export function useEngine(
       }
       state.soundLocked = false;
       window.removeEventListener("storage", observeOwner);
-      window.removeEventListener("beforeunload", warnBeforeUnload);
       progressOwnership.close();
     });
   }
@@ -642,7 +619,6 @@ export function useEngine(
     if (gaveProjectUp()) return;
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites();
-    syncProjectSave();
     autosaveController.handleRecoveryError(STALE_SAVE_MESSAGE);
     logAgent("error", STALE_SAVE_MESSAGE);
     state.powerUp.error = STALE_SAVE_MESSAGE;
@@ -661,7 +637,6 @@ export function useEngine(
     const message = (state.projectRemoved ||= PROJECT_REMOVED_MESSAGE);
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites("removed");
-    syncProjectSave();
     autosaveController.handleRecoveryError(message);
     logAgent("error", message);
     state.powerUp.error = message;
@@ -680,25 +655,12 @@ export function useEngine(
     await session.flush();
     if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
   }
-  async function retryProjectSave(): Promise<void> {
-    const workspace = engineOptions?.retryWorkspace?.();
-    if (workspace) {
-      await workspace;
-      return;
-    }
-    await flushProject(false);
-  }
   async function discardProject(): Promise<void> {
     const workspace = engineOptions?.discardWorkspace?.();
-    if (workspace) {
-      await workspace;
-      syncProjectSave();
-      return;
-    }
-    const session = activeProjectSession(sessionMode);
-    if (!session || session.saveStatus().state === "conflict") return;
-    session.discard();
-    projectSave.value = SAVED_PROJECT;
+    if (workspace) await workspace;
+    else if (activeProjectSession(sessionMode)?.saveStatus().state !== "conflict")
+      activeProjectSession(sessionMode)?.discard();
+    syncProjectSave();
   }
 
   const autosaveController = useAutosaveController({
@@ -2430,7 +2392,6 @@ export function useEngine(
     projectSave,
     workspacePending,
     flushProject,
-    retryProjectSave,
     discardProject,
     async setRoomGeneration(
       projectId: ProjectId,

@@ -1,5 +1,5 @@
 /** The Create workspace of one stored game in one page of `browserPages.ts`. */
-import { computed, effectScope, onScopeDispose, reactive, watch, type EffectScope } from "vue";
+import { computed, effectScope, reactive, type EffectScope } from "vue";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
@@ -169,23 +169,9 @@ export async function createWorkspacePage(
     const editor = modules.editors.createWorkspaceEditor(engine);
     const scope: EffectScope = effectScope();
     const project = scope.run(() => {
-      const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-        event.preventDefault();
-        event.returnValue = "";
-      };
-      watch(
-        () => editor.pendingChanges.value,
-        (unsaved) => {
-          if (typeof window === "undefined") return;
-          if (unsaved) window.addEventListener("beforeunload", warnBeforeUnload);
-          else window.removeEventListener("beforeunload", warnBeforeUnload);
-        },
-        { immediate: true, flush: "sync" },
+      modules.publication.watchUnsavedBeforeUnload(
+        () => editor.pendingChanges.value || session.pendingChanges,
       );
-      onScopeDispose(() => {
-        if (typeof window !== "undefined")
-          window.removeEventListener("beforeunload", warnBeforeUnload);
-      });
       return modules.workspaces.useWorkspaceSession({
         engine,
         editor,

@@ -1840,8 +1840,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     publishAnsweredRoom = null;
     if (publish)
       void publish().catch((error) => {
-        if (options.getProjectSession?.()?.saveStatus().state === "failed") return;
-        logAgent("error", error instanceof Error ? error.message : String(error));
+        if (options.getProjectSession?.()?.saveStatus().state !== "failed")
+          logAgent("error", error instanceof Error ? error.message : String(error));
       });
     roomDelivery?.resolve();
     roomDelivery = null;

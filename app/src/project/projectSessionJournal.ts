@@ -607,7 +607,6 @@ export function createProjectSessionJournal(input: {
         // Apply only receipt-owned identity and storage fields; keep newer
         // mutable session settings such as roomGeneration, chats and references.
         data.projectId = receipt.saved.projectId;
-        data.generation = receipt.saved.generation;
         data.title = capture.request!.data.title;
         data.imported = capture.request!.data.imported;
         data.roomGeneration = data.roomGeneration === true;
@@ -616,6 +615,7 @@ export function createProjectSessionJournal(input: {
         sourceClaimBase = capture.snapshot.lastAdmissibleBuild!.documents();
         input.setOwner(data.projectId);
       }
+      data.generation = receipt.saved.generation;
       data.library = capture.request!.data.library;
       expected = { ...receipt.saved };
       journalExpected = { ...receipt.saved };

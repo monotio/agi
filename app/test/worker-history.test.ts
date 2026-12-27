@@ -1524,6 +1524,42 @@ test("a failed commit's batch resends on its own schedule and on retry", () => {
   assert.equal(h.timers.length, 0, "nothing left to resend");
 });
 
+test("retry drains refused batches in order before posting queued newer batches", () => {
+  const h = historyHarness(historyGame(), { rngSeed: 3 }, { autoAck: false });
+  const { ctx, send, tick } = h;
+  tick(4);
+  const epoch = ctx.history.epoch;
+
+  // Fill the in-flight window and queue one newer batch behind it.
+  for (let i = 0; i < 6; i++) {
+    send({ type: "key", code: 65 + i });
+    tick(1);
+    send({ type: "flush", id: 60 + i });
+  }
+  assert.equal(ctx.history.sent.length, 4);
+  assert.ok(ctx.history.queue.length >= 1, "at least one newer batch waits in the queue");
+  const queuedBatch = ctx.history.queue[0]!.batch.batch;
+
+  // Retry resends the oldest refused batch; its ack must not post queued batches ahead of older sent ones.
+  send({ type: "historyRetry" });
+  const oldest = ctx.history.sent[0]!.batch;
+  const beforeAck = h.control.filter((m) => m.type === "historyBatch").length;
+  send({ type: "historyAck", epoch, batch: oldest });
+  const postedOnAck = h.control
+    .filter((m) => m.type === "historyBatch")
+    .slice(beforeAck)
+    .map((m) => m.batch.batch);
+  assert.deepEqual(postedOnAck, [], "queued batch waits until older refused batches are acked");
+
+  // Once the remaining refused batches ack, the queued batch drains in order.
+  while (ctx.history.sent.length > 0 && ctx.history.sent[0]!.batch < queuedBatch)
+    send({ type: "historyAck", epoch, batch: ctx.history.sent[0]!.batch });
+  assert.ok(
+    ctx.history.sent.some((b) => b.batch === queuedBatch),
+    "queued batch posts once older refused batches finish",
+  );
+});
+
 test("a zero-state draw records its clock word; replay drains the lane back", () => {
   // rngSeed 0 enters the first draw at zero state — the original reads the
   // BIOS clock there, so the worker records the injected seed word as a

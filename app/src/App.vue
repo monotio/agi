@@ -137,7 +137,6 @@ const engine = useEngine(
     flushWorkspace: async () => {
       await workspaceEditor.flush.value?.();
     },
-    retryWorkspace: () => workspaceEditor.retry.value?.(),
     discardWorkspace: () => workspaceEditor.discard.value?.(),
     onPromptType: (text) => {
       playArea.value?.handlePromptType(text);
@@ -225,6 +224,9 @@ const { exportBusy, exportRefusal } = lib;
 /** A phone held upright: Create is one view-only sheet instead of two docks. */
 const phone = computed(() => touchControls.value && viewport.value.height >= viewport.value.width);
 const workspaceEditor = createWorkspaceEditor(engine);
+watch(workspaceEditor.pendingChanges, (v) => (engine.workspacePending.value = v), {
+  flush: "sync",
+});
 provideWorkspaceEditor(workspaceEditor);
 /** The Create docks' tabs and folds (shell/useCreateWorkspace.ts). */
 const workspace = createCreateWorkspace({

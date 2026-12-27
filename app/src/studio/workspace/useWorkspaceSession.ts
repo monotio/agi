@@ -1464,8 +1464,6 @@ export function useWorkspaceSession(input: {
     editor.changeCount.value = 0;
     if (editor.unsavedEdits.value === unsavedEditsCallback) editor.unsavedEdits.value = undefined;
     editor.pendingChanges.value = false;
-    editor.save.value = "Saved";
-    editor.readOnly.value = false;
     if (editor.flush.value === flushWorkspace) editor.flush.value = undefined;
     if (editor.discard.value === discardCallback) editor.discard.value = undefined;
     if (editor.retry.value === retryCallback) editor.retry.value = undefined;

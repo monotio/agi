@@ -1899,7 +1899,6 @@ test("Play exposes refused project save state, Retry, Discard and beforeunload w
   const scope = effectScope();
   try {
     const engine = scope.run(() => useEngine(() => {}))!;
-    const editor = createWorkspaceEditor(engine);
     let identity = makeIdentity();
     onWorkerMessage = (worker, msg) => {
       if (msg.type === "boot")
@@ -1950,7 +1949,6 @@ test("Play exposes refused project save state, Retry, Discard and beforeunload w
     };
 
     assert.equal(engine.projectSave.value.state, "saved");
-    assert.equal(editor.save.value, "Saved");
     assert.equal(asksBeforeLeaving(), false);
 
     // Refuse IndexedDB project writes so the next project commit fails to store.
@@ -1975,14 +1973,12 @@ test("Play exposes refused project save state, Retry, Discard and beforeunload w
     await assert.rejects(engine.flushProject(), /Could not save\. Retry/);
 
     assert.equal(engine.projectSave.value.state, "failed");
-    assert.equal(editor.save.value, "Could not save. Retry");
     assert.equal(asksBeforeLeaving(), true);
 
     storageRefuses(false);
-    await engine.retryProjectSave();
+    await engine.flushProject();
 
     assert.equal(engine.projectSave.value.state, "saved");
-    assert.equal(editor.save.value, "Saved");
     assert.equal(asksBeforeLeaving(), false);
 
     const stored = await loadAuthoredGameWithHistoryLifetime(data.projectId);
@@ -2009,7 +2005,8 @@ test("Play exposes refused project save state, Retry, Discard and beforeunload w
     assert.ok(localStorage.getItem(journalKey), "recovery journal exists before discard");
     await engine.discardProject();
     assert.equal(localStorage.getItem(journalKey), null, "discard removes the recovery journal");
-    assert.equal(engine.projectSave.value.state, "saved");
+    assert.equal(engine.projectSave.value.pending, false);
+    assert.notEqual(engine.projectSave.value.state, "failed");
     assert.equal(asksBeforeLeaving(), false);
   } finally {
     scope.stop();
