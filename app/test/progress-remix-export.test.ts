@@ -45,7 +45,6 @@ import { buildWordsTok } from "../../src/logic/words.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { DownloadMovedError, type BootedGame } from "../src/project/gameTypes.ts";
-import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 
 const records = installIndexedDbFixture();
@@ -68,7 +67,6 @@ const compile = (source: string) =>
   compilePictureSource(source, { profile: DEFAULT_V2_PROFILE }).bytes;
 
 /** The worker's install ack, answered at once for the bytes sent. */
-const ackPatch: AwaitPatchedFn = async (resources) => ({ resources, patchGen: 1 });
 
 function powerUpUi(): PowerUpUiState {
   return {
@@ -159,7 +157,6 @@ function controllerRig(
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: (key: string) => clearedAutosaves.push(key),
-    awaitPatched: ackPatch,
     onRemixCreated: (id) => void remixes.push(id),
     loadAuthoring: async () => authoringStack,
   });

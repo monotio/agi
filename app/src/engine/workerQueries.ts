@@ -108,7 +108,7 @@ interface PatchAck {
  * Settle when the worker acks a `patch` of exactly these resources, each
  * holding the bytes its hint names.
  */
-export type AwaitPatchedFn = (
+type AwaitPatchedFn = (
   resources: readonly PatchExpectation[],
   timeoutMs?: number,
 ) => Promise<PatchAck>;

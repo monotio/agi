@@ -1379,7 +1379,6 @@ export function useEngine(
       getConversationMode: () => sessionMode.mode,
       getWorker: link.getWorker,
       query: link.query,
-      awaitPatched: link.awaitPatched,
       logAgent,
       readFrames: async (req) => (await loadEngineDebug()).readFrames(req),
       pauseEngine,

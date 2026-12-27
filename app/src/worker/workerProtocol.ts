@@ -299,7 +299,7 @@ export interface BootMessage {
 export type PatchKind = "logic" | "picture" | "view" | "sound";
 
 /** One resource of a `patch` message. */
-export interface PatchResource {
+interface PatchResource {
   kind: PatchKind;
   num: number;
   payload: Uint8Array;

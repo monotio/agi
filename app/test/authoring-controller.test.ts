@@ -47,7 +47,7 @@ import { bytesToBase64 } from "../../src/crypto.ts";
 import { resourceSetHint } from "../../src/agent/authoringState.ts";
 import type { HistoryBoot } from "../../src/agent/history.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
-import { WorkerQueryTimeoutError, type AwaitPatchedFn } from "../src/engine/workerQueries.ts";
+import { WorkerQueryTimeoutError } from "../src/engine/workerQueries.ts";
 
 installWebLocksFixture();
 
@@ -68,7 +68,6 @@ function createMockPowerUp(): PowerUpUiState {
 }
 
 /** The worker's install ack, answered at once for the bytes sent. */
-const ackPatch: AwaitPatchedFn = async (resources) => ({ resources, patchGen: 1 });
 
 const mockConfig: LlmConfig = {
   provider: "stub",
@@ -104,7 +103,6 @@ test("closePowerUp closes the bubble and resumes the engine", () => {
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
 
   controller.closePowerUp();
@@ -143,7 +141,6 @@ test("a request runtime refuses an engine replaced during its query", async () =
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   const runtime = controller.getAgentRuntime();
   const result = runtime.engine!.state();
@@ -252,7 +249,6 @@ for (const admission of ["committed", "restartRequired", "deferred", "deferred-r
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
     });
     const results: {
       toolCallId: string;
@@ -414,7 +410,6 @@ for (const reopened of [false, true]) {
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
     });
     const opening = controller.openPowerUp(mockConfig);
     assert.equal(powerUp.busy, true);
@@ -485,7 +480,6 @@ test("opening the Agent pauses the game and names its room", async () => {
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
 
   await controller.openPowerUp(mockConfig);
@@ -546,7 +540,6 @@ for (const outcome of [
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
     });
     const author = AgentSession.fromAuthoredData(mockConfig, () => {}, createTestFiles(), []);
     if (outcome !== "no-game") controller.setSession(author);
@@ -644,7 +637,6 @@ test("resetSession cancels the session's waiting task", async () => {
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
 
   const author = AgentSession.fromAuthoredData(mockConfig, () => {}, createTestFiles(), []);
@@ -737,7 +729,6 @@ test("handleRoomAuthoring establishes on-demand session for imported authorable 
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     configForGame: (_p, config) => config,
     getLlmConfig: () => activeConfig,
   });
@@ -812,7 +803,6 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
   });
@@ -948,7 +938,6 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       getProjectSession: () => project,
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       configForGame: (_p, config) => config,
       getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
     });
@@ -1094,7 +1083,6 @@ for (const outcome of [
       getProjectSession: () => mounted,
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       configForGame: (_p, config) => config,
       getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
     });
@@ -1231,7 +1219,6 @@ test("handleRoomAuthoring shows recovery and sets needsConfig when credentials a
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     configForGame: (_p, config) => config,
     getLlmConfig: () => activeConfig,
   });
@@ -1296,7 +1283,6 @@ test("a room lives in this page only from its first request until it is saved, d
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
   });
@@ -1373,7 +1359,6 @@ test("handleRoomAuthoring stops without authoring when roomGeneration is false",
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
   });
@@ -1433,7 +1418,6 @@ test("reference capacity refuses room and character attachments without discardi
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   const decoded = {
     width: 1,
@@ -1529,7 +1513,6 @@ async function openReferenceProject(
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   return { projectId, project, controller, powerUp };
 }
@@ -1676,7 +1659,6 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     configForGame: (_p, config) => config,
     getLlmConfig: () => mockConfig,
   });
@@ -1770,7 +1752,6 @@ for (const kind of ["walked", "World map"] as const)
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
     });
@@ -1882,7 +1863,6 @@ for (const end of ["the second try", "Retry", "Discard"] as const)
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
     });
@@ -2078,7 +2058,6 @@ async function openProjectWithRefusingStorage(
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     onBehindStorage: () => told++,
     configForGame: (_p, config) => config,
     getLlmConfig: () => mockConfig,
@@ -2559,7 +2538,6 @@ for (const when of ["before the turn", "mid-turn"] as const) {
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       configForGame: (_p, config) => config,
       getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
     });
@@ -2656,7 +2634,6 @@ for (const stopped of [false, true]) {
         flushAutosave: async () => {},
         getAutosaveWrite: async () => true,
         clearAutosave: () => {},
-        awaitPatched: ackPatch,
         configForGame: (_p, config) => config,
         getLlmConfig: () => mockConfig,
         loadAuthoring,
@@ -2743,7 +2720,6 @@ test("an Agent that did not download says so plainly, and opens on the next try"
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
 
   await controller.openPowerUp(mockConfig);
@@ -2802,7 +2778,6 @@ test("a request left behind with its game changes nothing in the next game", asy
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   const asked = controller.submitPowerUp("Where next?");
   await reached.promise;
@@ -2855,7 +2830,6 @@ test("Agent opens on Connect AI at once when no model is connected, before the e
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     loadAuthoring: async () => assert.fail("an unconnected Agent loads no session"),
   });
 
@@ -2940,7 +2914,6 @@ async function staleTab(t: { after: (fn: () => void) => void }, name: string) {
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   const session = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
   controller.setSession(session);
@@ -3026,7 +2999,6 @@ test("the plan's boolean save contract reports a refused project flush and Retry
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
   const before = structuredClone(author.state.authoring.world);
@@ -3113,7 +3085,6 @@ test("a map edit keeps what the Agent and the Launch editor changed in the proje
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   controller.setSession(author);
   type World = typeof author.state.authoring.world;
@@ -3273,7 +3244,6 @@ for (const outcome of ["ready", "disposed", "retired"] as const) {
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       loadAuthoring: async () => {
         await loading;
         return authoringStack;
@@ -3378,7 +3348,6 @@ for (const fork of ["before the opening ends", "during the Save"] as const) {
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       loadAuthoring: async () => authoringStack,
     });
     const opening = controller.openPowerUp(mockConfig);
@@ -3474,7 +3443,6 @@ test("a history adoption with no session stores the adopted files over the recor
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
   });
   // Resume from a moment before logic 2 was added.
   const boot = {
@@ -3534,7 +3502,6 @@ for (const action of ["retry", "stop"] as const) {
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
     });
@@ -3613,7 +3580,6 @@ for (const outcome of [
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       onBehindStorage: () => {
         reload = true;
       },
@@ -3741,7 +3707,6 @@ test("installed Play transfer waits for the active read-only turn and carries it
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     getLlmConfig: () => mockConfig,
     getConversationMode: () => "play",
   });
@@ -3816,7 +3781,6 @@ for (const source of ["catalog", "zip"] as const) {
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       getLlmConfig: () => mockConfig,
       getConversationMode: () => "play",
       getProjectSession: () => project,
@@ -3927,7 +3891,6 @@ for (const turn of ["room", "map"] as const) {
       flushAutosave: async () => {},
       getAutosaveWrite: async () => true,
       clearAutosave: () => {},
-      awaitPatched: ackPatch,
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
       loadAuthoring: () => {
@@ -4033,7 +3996,6 @@ test("a walked-in room whose save is refused after admission stays on the projec
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: ackPatch,
     configForGame: (_p, config) => config,
     getLlmConfig: () => mockConfig,
   });

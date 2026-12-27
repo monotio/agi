@@ -73,7 +73,7 @@ import type { LogAgentFn } from "../play/useInputController.ts";
 import type { WorkerInbound, WorkerQueryFn } from "../worker/workerProtocol.ts";
 import type { ConversationAgent } from "../agent/installedConversation.ts";
 import type { borrowWorkspaceAgent, WorkspaceAgentRuntime } from "../agent/workspaceAgent.ts";
-import { WorkerQueryTimeoutError, type AwaitPatchedFn } from "../engine/workerQueries.ts";
+import { WorkerQueryTimeoutError } from "../engine/workerQueries.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
 import { base64ToBytes } from "../../../src/crypto.ts";
 import { pendingReferences, removePendingReference } from "../references/referenceUploadState.ts";
@@ -180,8 +180,6 @@ export interface AuthoringControllerOptions {
   };
   readonly getWorker: () => Worker | null;
   readonly query: WorkerQueryFn;
-  /** Settles when the worker acks a patch holding the named bytes. */
-  readonly awaitPatched: AwaitPatchedFn;
   readonly logAgent: LogAgentFn;
   readonly readFrames: (req: FrameRequest) => Promise<AgentFrame[]>;
   readonly pauseEngine: (owner: string) => void;
@@ -993,14 +991,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * changed catalog entry. Returns the booted game that owns the record now:
    * this one, or its remix, still at the revision the running game
    * confirmed. The caller moves it on once the running game holds `files`.
-   * `finishedRoom` is the state of a room that the live session adopts only
-   * once this save landed.
    */
   async function saveTurn(
     game: BootedGame,
     author: AgentSession,
     files: Record<string, Uint8Array>,
-    finishedRoom?: AgentSession["state"],
   ): Promise<BootedGame> {
     await getAutosaveWrite();
     if (getBootedGame() !== game) throw new Error("The game changed while saving the remix.");
@@ -1008,8 +1003,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const words = files["WORDS.TOK"]
       ? parseWordsTok(files["WORDS.TOK"]).map(({ word, id }) => [word, id] as [string, number])
       : game.words;
-    const authoringState = author.getAuthoringState(finishedRoom);
-    const writtenRev = worldRevision((finishedRoom ?? author.state).authoring.world);
+    const authoringState = author.getAuthoringState();
+    const writtenRev = worldRevision(author.state.authoring.world);
     const base: SavedBase = { authoring: true, conversation: true, message: STALE_TURN_MESSAGE };
     // A write landing since boot (a commit whose install never arrived,
     // another tab) is newer than these files: refuse rather than overwrite
@@ -1018,9 +1013,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const original = saved?.data ?? null;
     const revision = await gameRevision(files);
     const unavailable = new Error(
-      finishedRoom
-        ? ROOM_NOT_SAVED
-        : "Browser storage could not save this remix. Use Settings → This game → Download… to keep it.",
+      "Browser storage could not save this remix. Use Settings → This game → Download… to keep it.",
     );
     const catalogChanged =
       original?.library?.source === "catalog" && original.library.revision !== revision;
@@ -1216,7 +1209,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return {
       game: owner,
       worker,
-      awaitPatched: options.awaitPatched,
       query,
       current: () => getBootedGame() === owner && getWorker() === worker && continues(author),
     };

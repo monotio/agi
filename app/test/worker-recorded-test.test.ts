@@ -188,7 +188,6 @@ async function rig(t: TestContext, name: string) {
     },
     getWorker: link.getWorker,
     query: link.query,
-    awaitPatched: link.awaitPatched,
     logAgent: () => {},
     readFrames: async () => [],
     pauseEngine: () => {},

@@ -34,7 +34,6 @@ import {
   saveAuthoredGame,
 } from "../src/project/gameStorage.ts";
 import type { BootedGame, CachedGameData, ProjectId } from "../src/project/gameTypes.ts";
-import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
@@ -47,7 +46,6 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 
 const STUB: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
-const ackPatch: AwaitPatchedFn = async (resources) => ({ resources, patchGen: 1 });
 
 /** Room 1's picture: one labelled sky. The label and the lock are annotations only. */
 const sky = (label: string, locked = false) =>
@@ -135,7 +133,6 @@ async function openTab(projectId: ProjectId, files: Record<string, Uint8Array>, 
         : type === "state"
           ? { room: 1, profile: "2.936" }
           : null) as T,
-    awaitPatched: ackPatch,
     logAgent: () => {},
     readFrames: async () => [],
     pauseEngine: () => {},

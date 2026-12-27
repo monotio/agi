@@ -188,7 +188,6 @@ async function rig(
     state: ui,
     getWorker: link.getWorker,
     query: link.query,
-    awaitPatched: link.awaitPatched,
     logAgent: () => {},
     readFrames: async () => [],
     pauseEngine: () => {},

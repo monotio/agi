@@ -179,7 +179,6 @@ async function rig(
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: async () => ({ resources: [], patchGen: 1 }),
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", model: "offline-stub", apiKey: "" }),
     loadAuthoring: async () => {

@@ -1,10 +1,10 @@
 import type { PortableProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts";
 /**
  * The project transaction boundary for AI turns and for what a running game
- * saves without an open ProjectSession: a remix, a room built from the map or
- * written mid-play, a conversation, settings or a history adoption. (A session's
- * commits and an autosave check their base in gameStorage.ts.) They depend on
- * four answers, and this module owns them:
+ * saves without an open ProjectSession: a remix, a room written mid-play, a
+ * conversation, settings or a history adoption. (A session's commits and an
+ * autosave check their base in gameStorage.ts.) They depend on four answers,
+ * and this module owns them:
  *
  * 1. What base was the edit made from? The resource revision the running
  *    game confirmed (`BootedGame.revision`), and the authoring fingerprint
@@ -13,11 +13,11 @@ import type { PortableProjectWorkspace } from "../../../src/authoring/projectWor
  * 2. What was saved? `readSaved`: the stored record with its resource
  *    revision, authoring fingerprint, storage generation and history
  *    lifetime, read in one snapshot.
- * 3. What did the running game confirm it installed? Only an acknowledged
- *    install (`installPatch`, `installSaved`, `confirmSaved`) moves the
- *    booted game to a saved revision. One that is refused, never
- *    acknowledged or overtaken by a replaced worker leaves the game behind
- *    storage instead, so nothing writes its older files over the save.
+ * 3. What did the running game confirm it installed? Only a confirmed
+ *    install (`confirmSaved`) moves the booted game to a saved revision. One
+ *    that is refused, never confirmed or overtaken by a replaced worker
+ *    leaves the game behind storage instead, so nothing writes its older
+ *    files over the save.
  * 4. What may still write? `requireSaved` (and `writeOverSaved` around a
  *    write) refuses as `stale` unless storage still holds the edit's base in
  *    the game's lifetime; `needsReload` says the game may write nothing more
@@ -37,7 +37,6 @@ import type { PortableProjectWorkspace } from "../../../src/authoring/projectWor
  * holds one authoring state per game at a time, and every session a game gets
  * hydrates from the same record.
  */
-import { resourceCacheHint } from "../../../src/agent/authoringState.ts";
 import type { ProjectId, ResourceRevision } from "../../../src/gameIdentity.ts";
 import { gameRevision, updateBootedResources } from "./gameMetadata.ts";
 import {
@@ -53,8 +52,7 @@ import {
 } from "./gameStorage.ts";
 import type { BootedGame } from "./gameTypes.ts";
 import { listenForProjectWrites, type NoticeChannel } from "./projectBroadcast.ts";
-import type { PatchResource, WorkerInbound, WorkerQueryFn } from "../worker/workerProtocol.ts";
-import type { AwaitPatchedFn } from "../engine/workerQueries.ts";
+import type { WorkerQueryFn } from "../worker/workerProtocol.ts";
 
 /** A stale conversation is kept in this tab until the saved project reloads. */
 export const STALE_SAVE_MESSAGE =
@@ -214,43 +212,14 @@ async function readSaved(projectId: ProjectId): Promise<SavedProject | null> {
 // ---------- 3. what the running game confirmed ----------
 
 /**
- * How long a transaction waits for the running game to acknowledge
- * installed bytes. The edit is already saved by then; a missing ack becomes
- * an `install` failure and its reload, never an endless wait.
+ * How long a transaction waits for the running game to hand back installed
+ * bytes. The edit is already saved by then; a missing answer becomes an
+ * `install` failure and its reload, never an endless wait.
  */
-const PATCH_ACK_TIMEOUT_MS = 10_000;
+const CONFIRM_TIMEOUT_MS = 10_000;
 
 /** Installs of saved bytes still waiting for the running game; a gate waits them out. */
 const installing = new WeakMap<BootedGame, Promise<unknown>>();
-
-/**
- * Install `resources` in `worker` as one all-or-nothing patch and wait for
- * the acknowledgement naming each resource's bytes; the waiter is armed
- * before the post. Rejects when the worker refuses the set, holds other
- * bytes, is replaced (the link drains its waiters) or stays silent past
- * `timeoutMs` — a silent install may still land later.
- */
-async function installPatch(
-  worker: Worker,
-  awaitPatched: AwaitPatchedFn,
-  resources: readonly PatchResource[],
-  timeoutMs = PATCH_ACK_TIMEOUT_MS,
-): Promise<void> {
-  const acked = awaitPatched(
-    resources.map(({ kind, num, payload }) => ({ kind, num, hint: resourceCacheHint(payload) })),
-    timeoutMs,
-  );
-  const copies = resources.map(({ kind, num, payload }) => ({
-    kind,
-    num,
-    payload: new Uint8Array(payload),
-  }));
-  worker.postMessage(
-    { type: "patch", resources: copies } satisfies WorkerInbound,
-    copies.map(({ payload }) => payload.buffer),
-  );
-  await acked;
-}
 
 /** The running game a transaction installs into, as it stood when the transaction began. */
 export interface RunningGame {
@@ -258,7 +227,6 @@ export interface RunningGame {
   readonly game: BootedGame;
   /** The worker running it; null when none is left to install into. */
   readonly worker: Worker | null;
-  readonly awaitPatched: AwaitPatchedFn;
   readonly query: WorkerQueryFn;
   /** False once the game, its worker or its session was replaced. */
   readonly current: () => boolean;
@@ -270,37 +238,12 @@ export interface SavedFiles {
 }
 
 /**
- * Bring the running game to saved files: the auxiliary files first, then
- * the changed resources under one acknowledgement, then the running game's
- * files are read back and must be exactly the saved revision. Only then does
- * the booted game follow; anything else throws `install` and leaves the game
- * behind storage.
- */
-export function installSaved(
-  running: RunningGame,
-  saved: SavedFiles,
-  change: {
-    resources: readonly PatchResource[];
-    metadata?: Partial<Record<"WORDS.TOK" | "OBJECT" | "TESTS.JSON", Uint8Array>> | undefined;
-  },
-  what: string,
-): Promise<void> {
-  return settleInstall(running, what, async () => {
-    const { worker } = running;
-    if (!worker) throw new Error(NO_WORKER);
-    if (change.metadata)
-      worker.postMessage({ type: "patchMetadata", files: change.metadata } satisfies WorkerInbound);
-    if (change.resources.length > 0)
-      await installPatch(worker, running.awaitPatched, change.resources);
-    await confirmFiles(running, saved);
-  });
-}
-
-/**
- * The same confirmation when the running game installs saved files itself —
- * a room written mid-play arrives as the worker's answer to its own request.
- * `delivered` resolves once that answer is posted (and rejects when the game
- * is left first); the running game's files are read back after it.
+ * Follow the running game as it installs saved files itself: a room written
+ * mid-play arrives as the worker's answer to its own request. `delivered`
+ * resolves once that answer is posted (and rejects when the game is left
+ * first); the running game's files are read back after it and must be
+ * exactly the saved revision. Only then does the booted game follow;
+ * anything else throws `install` and leaves the game behind storage.
  */
 export function confirmSaved(
   running: RunningGame,
@@ -319,7 +262,7 @@ const NO_WORKER = "no running game is left to load them";
 async function confirmFiles(running: RunningGame, saved: SavedFiles): Promise<void> {
   if (!running.worker) throw new Error(NO_WORKER);
   const [held, expected] = await Promise.all([
-    running.query("exportFiles", {}, PATCH_ACK_TIMEOUT_MS),
+    running.query("exportFiles", {}, CONFIRM_TIMEOUT_MS),
     gameRevision(saved.files),
   ]);
   if (!running.current()) throw new Error("the game changed before it could load them");

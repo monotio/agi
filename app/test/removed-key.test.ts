@@ -80,7 +80,6 @@ function settingsFor(session: AgentSession) {
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: async () => {},
   } as unknown as Parameters<typeof useAuthoringController>[0]);
   controller.setSession(session);
   return createAiConfigUpdater({

@@ -3081,7 +3081,6 @@ test("settings, recordings and successive plan edits retain the owned writer and
     flushAutosave: async () => {},
     getAutosaveWrite: async () => true,
     clearAutosave: () => {},
-    awaitPatched: async () => assert.fail("Settings install no resources"),
   });
   controller.setSession(AgentSession.fromAuthoredData(config, () => {}, files, game.words));
   const proposal = session.model.propose(session.model.capture(), "Typing", [
