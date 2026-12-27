@@ -116,7 +116,7 @@ export function enterCreateRun(ctx: WorkerContext): void {
       paused: ctx.run.cycle.paused,
     });
   }
-  if (stuck) progress.stuck = true;
+  if (stuck || ctx.run.cycle.stopped || engine.readLeanState().terminated) progress.stuck = true;
   ctx.run.progress = progress;
   ctx.run.scratchSlots = {};
   ctx.previewVisitSerial++;

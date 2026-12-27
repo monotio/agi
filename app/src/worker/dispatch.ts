@@ -12,13 +12,57 @@ import { Engine } from "../../../src/runtime/engine.ts";
 import { resourceCacheHint } from "../../../src/agent/authoringState.ts";
 import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
 import { AUTOSAVE_INTERVAL_MS } from "./autosave.ts";
-import type { WorkerContext } from "./context.ts";
+import { createWorkerContext, type WorkerContext } from "./context.ts";
+import { createEngineHost } from "./host.ts";
+import { detachedEngine } from "./roomLaunch.ts";
 import { replaceRun, detachedHost, type PreparedRun } from "./runSession.ts";
 import { readHostRngState } from "../../../src/runtime/rng.ts";
 import { controllerDemand, ensureDebugController } from "./debugLoader.ts";
 import type { BootMessage, WorkerControl, WorkerInbound } from "./workerProtocol.ts";
-import { prepareCreateProgress, returnToPlay } from "./resumePoint.ts";
+import { gameStuck, prepareCreateProgress, returnToPlay } from "./resumePoint.ts";
 import { interpreterFailed, UnbuiltRoomError } from "./gameStop.ts";
+
+/** Return to Play on the committed files without replacing or stopping the visit. */
+function projectCheckpoint(ctx: WorkerContext) {
+  const { engine, progress } = ctx.run;
+  if (!engine) return null;
+  let play = ctx;
+  try {
+    if (progress.mode === "create") {
+      if (progress.stuck) return null;
+      if (progress.returnPoint.image !== undefined) {
+        play = createWorkerContext({ control() {}, presentation() {}, now: ctx.ports.now });
+        play.host = createEngineHost(play);
+        play.boot = { ...ctx.boot };
+        play.run.progress = structuredClone(progress);
+        play.run.engine = detachedEngine(engine, engine.containerFiles, engine.profile, play.host);
+        play.fns.historyResume = () => {};
+        play.fns.autosave = () => false;
+        play.livePause = true;
+        returnToPlay(play);
+      }
+    }
+    const { cycle, autosave } = play.run;
+    if (
+      cycle.stopped ||
+      cycle.cycleCount === autosave.heldCycle ||
+      gameStuck(play) ||
+      play.run.engine!.readLeanState().terminated
+    )
+      return null;
+    const boot = play.fns.historySnapshot();
+    if (!boot) return null;
+    return {
+      boot,
+      cycle: cycle.cycleCount,
+      room: play.run.engine!.vars[0]!,
+      temporary: play.run.progress.mode === "create",
+    };
+  } catch {
+    // The stored position and every outstanding history batch can still travel.
+    return null;
+  }
+}
 
 /**
  * Replay the messages the gate held while the controller module loaded —
@@ -259,9 +303,8 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
         type: "historyRecovery",
         id: msg.id,
         batches: [...ctx.history.sent, ...ctx.history.queue.map((entry) => entry.batch)],
-        boot: ctx.fns.historySnapshot(),
-        cycle: ctx.run.cycle.cycleCount,
-        room: ctx.run.engine?.vars[0] ?? 0,
+        profile: ctx.run.engine?.profile.id,
+        ...(projectCheckpoint(ctx) ?? { boot: null, cycle: 0, room: 0 }),
       });
       return;
     }

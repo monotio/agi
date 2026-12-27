@@ -758,3 +758,36 @@ test("after a look in Create progress is saved once the tune has ended, and the 
     f.dispose();
   }
 });
+
+test("Project file waits for a successful Play cycle after a stuck game, visit and repair", async () => {
+  const f = await opened("endless-download", LATE, {
+    "logic:2": MENDED,
+    "picture:2": "vis 2\nfill 1,1\nend\n",
+  });
+  try {
+    Object.assign(f.ctx.fns, createPlayHere(f.ctx));
+    f.play(6);
+    assert.deepEqual(f.named(), [1]);
+    const captured = () => {
+      const reply = f.ask("historyRecover");
+      assert.ok(reply.type === "historyRecovery");
+      return !!reply.boot?.image;
+    };
+    const stuck = captured();
+    openCreate(f);
+    visitRoom2(f);
+    const visit = captured();
+    assert.equal((await f.update("logic:1", MENDED)).status, "committed");
+    const repaired = captured();
+    const played = f.ask("projectPlay");
+    assert.ok(played.type === "projectPlayed" && played.ok);
+    const held = captured();
+    f.play(0.5);
+    assert.deepEqual(
+      [stuck, visit, repaired, held, captured()],
+      [false, false, false, false, true],
+    );
+  } finally {
+    f.dispose();
+  }
+});

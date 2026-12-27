@@ -833,6 +833,8 @@ export type WorkerControl =
   | {
       type: "historyRecovery";
       id: number;
+      profile?: ProfileId | undefined;
+      temporary?: boolean;
       batches: HistoryBatch[];
       boot: HistoryBoot | null;
       cycle: number;

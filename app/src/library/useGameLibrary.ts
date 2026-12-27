@@ -1909,10 +1909,14 @@ export function createGameLibrary(
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
       // The runtime's actual interpreter choice is the override the archive
       // declares for reimport — independent of whether a checkpoint shipped.
-      const bootProfile = running && project ? snapshot?.boot?.profile : undefined;
+      const bootProfile = snapshot?.profile ?? snapshot?.boot?.profile;
       if (data.library && bootProfile !== undefined && data.library.profile !== bootProfile)
         data = { ...data, library: { ...data.library, profile: bootProfile } };
-      if (running && project && progress && snapshot?.boot?.image) {
+      const effectiveProfile = data.library?.profile ?? bootProfile;
+      const storedPosition = progress?.autosave;
+      // Only a new game whose first save failed needs the temporary Create run.
+      const temporary = snapshot?.temporary && !(liveRemoved && game?.historyLifetime === null);
+      if (progress && !temporary && snapshot?.boot?.image) {
         const boot = snapshot.boot;
         // The checkpoint embeds the physical target's own identity — the
         // logical project and the full native revision — never a locator
@@ -1925,6 +1929,7 @@ export function createGameLibrary(
           format: "monotio.agi.autosave",
           version: 1,
           image: snapshot.boot.image,
+          rng: { word: boot.rng, policy: boot.rngPolicy ?? { kind: "external" } },
           ...(boot.menus ? { menus: boot.menus } : {}),
           cycle: snapshot.cycle,
           room: snapshot.room,
@@ -1933,22 +1938,34 @@ export function createGameLibrary(
         };
         // The checkpoint must restore under the interpreter the archive
         // ships with, against the offered bytes — vocabulary included.
-        const effectiveProfile: ProfileId | undefined =
-          data.library?.profile ?? bootProfile ?? liveProfileToProfileId(liveProfile);
         if (
           checkpointBasisMatches(boot, data.files) &&
           (await autosaveRecordRestores(record, data.files, effectiveProfile))
         ) {
           progress.autosave = record;
-        } else {
+        }
+      }
+      if (progress && progress.autosave === storedPosition) {
+        if (
+          storedPosition &&
+          !(await autosaveRecordRestores(storedPosition, data.files, effectiveProfile))
+        )
+          progress.autosave = null;
+        if (running && !temporary && !snapshot?.boot?.image) {
+          notes.push(
+            (progress.autosave
+              ? "The ZIP has your last saved play position. "
+              : "This play position could not be matched to the game. ") +
+              "Keep this tab open and download again to include the newest one.",
+          );
+        } else if (
+          (storedPosition && !progress.autosave) ||
+          (!temporary && snapshot?.boot?.image)
+        ) {
           notes.push(
             "This play position could not be matched to the game. Keep this tab open and try downloading again.",
           );
         }
-      } else if (running && project) {
-        notes.push(
-          "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.",
-        );
       }
       // The map sidecar is read and detached before the remaining awaited
       // work — the archive ships the record the captured owner held, not a

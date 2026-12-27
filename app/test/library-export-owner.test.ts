@@ -4,7 +4,12 @@ import {
   takeReleasedRestart,
   restoreReleasedRestart,
 } from "./released-history.ts";
-import { collectSegments } from "./worker-ctx.ts";
+import { buildObjectFile } from "../../src/authoring/inventory.ts";
+import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import { enterCreateRun, followRooms, returnToPlay } from "../src/worker/resumePoint.ts";
+import { detachedEngine } from "../src/worker/roomLaunch.ts";
+import { installProjectRestart } from "../src/worker/projectRestart.ts";
+import { collectSegments, workerHarness, type WorkerHarness } from "./worker-ctx.ts";
 import { decodeSave } from "../../src/runtime/persistence.ts";
 /**
  * Project download ownership: a card's private archive must come from one
@@ -21,7 +26,7 @@ import { decodeSave } from "../../src/runtime/persistence.ts";
  */
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { watch } from "vue";
 import { createContainer, openContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
@@ -2282,6 +2287,240 @@ for (const route of ["Resume here", "Undo rewind"] as const) {
       assert.equal(status(run), 1, "the status line survives restart under 1.2.6");
       assert.equal(run.ctx.run.engine!.replayBehavior, "1.2.6");
       assert.equal(collectSegments(run.control).at(-1)!.boot.replayBehavior, "1.2.6");
+    }
+  });
+}
+
+async function downloadWorker(t: TestContext, live: WorkerHarness, name: string, stored?: string) {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const files = Object.fromEntries(live.ctx.run.engine!.containerFiles);
+  const id = testProjectId(name);
+  const emergency = name === "first-save";
+  if (!emergency) assert.ok(await saveAuthoredGame(id, { title: name, files, words: [] }));
+  const target = emergency ? undefined : (await bindSavedProgressTarget(id))!;
+  if (target) {
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    if (stored) assert.ok(writeAutosave(localStorage, target, autosaveFor(target, 0, stored)));
+  }
+  const { engine, game } = liveEngine({
+    files,
+    target,
+    projectId: id,
+    image: "",
+    generation: (await loadAuthoredGameWithHistoryLifetime(id))?.data.generation ?? 0,
+  });
+  if (name === "rejected-write" && target) {
+    const save = live.presentation.findLast((m) => m.type === "autosave");
+    assert.ok(save);
+    const denied = {
+      getItem: localStorage.getItem,
+      setItem() {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+    };
+    assert.equal(writeAutosave(denied, target, autosaveFor(target, 0, save.image)), null);
+  }
+  if (emergency) markRemoved(game.booted as BootedGame);
+  else
+    for (const message of live.control)
+      if (message.type === "historyBatch")
+        onWorkerMessage(live.ctx, {
+          type: "historyAck",
+          epoch: message.epoch,
+          batch: message.batch.batch,
+        });
+  engine.recoverHistory = async () => {
+    onWorkerMessage(live.ctx, { type: "historyRecover", id: 20 });
+    const recovery = live.control.findLast((m) => m.type === "historyRecovery");
+    assert.ok(recovery);
+    return recovery;
+  };
+  const lib = library(engine);
+  await lib.onExportAgiZip(true, "project");
+  assert.equal(downloads.length, 1, lib.exportRefusal.value);
+  return {
+    opened: await readGameZip(await downloads[0]!.bytes()),
+    notice: lib.exportRefusal.value,
+  };
+}
+
+for (const name of ["cold-create", "first-save", "undrawn"]) {
+  test(`Project file from Create with ${name}`, async (t) => {
+    const { container, files } = gameContainer(name === "undrawn" ? "return;" : undefined);
+    const live = workerHarness(container);
+    const { ctx } = live;
+    onWorkerMessage(ctx, {
+      type: "boot",
+      files,
+      words: [],
+      progressMode: name === "undrawn" ? "play" : "create",
+    });
+    ctx.fns.stopTimers();
+    ctx.fns.tickEngine();
+    if (name === "undrawn") enterCreateRun(ctx);
+    ctx.run.engine!.vars[80] = 75;
+    const { opened, notice } = await downloadWorker(t, live, name);
+    if (name === "first-save") {
+      const checkpoint = opened.progress?.autosave;
+      assert.ok(checkpoint);
+      const restored = new Engine(openContainer(new Map(Object.entries(opened.files))), HOST);
+      restored.restoreImage(Buffer.from(checkpoint.image, "base64"));
+      assert.equal(restored.vars[80], 75);
+      assert.match(notice, /leaves out the map/);
+    } else {
+      assert.equal(opened.progress?.autosave?.room, undefined, notice);
+      if (name === "undrawn") {
+        assert.match(notice, /play position could not be matched/);
+        assert.match(notice, /download again to include the newest one/);
+      } else assert.equal(notice, "");
+    }
+  });
+}
+
+for (const change of ["arrival", "renumber"]) {
+  test(`Project file restores paused Play after a room restart for ${change}`, async (t) => {
+    const profile = "2.917";
+    const make = (room: number, arrival: number) => {
+      const { container } = gameContainer(
+        `if(v0==0){set.menu("Game");set.menu.item("Go",c1);submit.menu();set.key(0,59,1);get(0);new.room(${room});}call.v(v0);return;`,
+      );
+      container.putFile("OBJECT", buildObjectFile([{ name: "key", startingRoom: 1 }]));
+      container.putResource("picture", room, Uint8Array.of(255));
+      container.putResource(
+        "logic",
+        room,
+        assembleLogic(
+          `if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();accept.input();v80=${arrival};random(1,99,v81);}if(controller(c1)){random(1,99,v82);}return;`,
+          { dictionary: new Map() },
+        ).payload,
+      );
+      container.putResource(
+        "logic",
+        2,
+        assembleLogic("load.pic(v0);draw.pic(v0);show.pic();return;", { dictionary: new Map() })
+          .payload,
+      );
+      container.putResource("picture", 2, Uint8Array.of(255));
+      return container;
+    };
+    const first = make(1, 1);
+    const live = workerHarness(first);
+    const { ctx } = live;
+    onWorkerMessage(ctx, {
+      type: "boot",
+      files: Object.fromEntries(first.files),
+      words: [],
+      profile,
+      rngSeed: 123,
+    });
+    ctx.fns.stopTimers();
+    ctx.fns.poll(true);
+    onWorkerMessage(ctx, { type: "pause", paused: true });
+    enterCreateRun(ctx);
+    const room = change === "renumber" ? 3 : 1;
+    if (room === 3) followRooms(ctx.run.progress, new Map([[1, 3]]), first);
+    const next = make(room, 2);
+    installProjectRestart(
+      ctx,
+      detachedEngine(ctx.run.engine!, next.files, PROFILES[profile], ctx.host),
+    );
+    ctx.fns.onPlayHere({ type: "playHere", id: 2, room: 2, x: 0, y: 0, launch: {} });
+    assert.equal(ctx.run.engine!.vars[0], 2);
+    const { opened } = await downloadWorker(t, live, change);
+    assert.equal(ctx.run.engine!.vars[0], 2);
+    assert.equal(returnToPlay(ctx).restartedRoom, room);
+    const saved = opened.progress?.autosave;
+    assert.ok(saved);
+    assert.deepEqual(
+      [opened.profile, saved.room, saved.cycle],
+      [profile, room, ctx.run.cycle.cycleCount],
+    );
+    const again = workerHarness(next);
+    onWorkerMessage(again.ctx, {
+      type: "boot",
+      files: opened.files,
+      words: [],
+      profile: opened.profile,
+      restoreImage: saved.image,
+      restoreMenus: saved.menus!,
+      restoreRng: saved.rng!,
+    });
+    again.ctx.fns.stopTimers();
+    assert.ok(again.control.some((m) => m.type === "restored" && m.ok));
+    const state = (run: typeof ctx) => {
+      const engine = run.run.engine!;
+      return [
+        engine.vars[0],
+        engine.vars[80],
+        engine.itemLocation(0),
+        engine.readMenuState(),
+        run.run.rng,
+        engine.vars[81],
+        engine.vars[82],
+      ];
+    };
+    assert.deepEqual(state(ctx).slice(0, 3), [room, 2, 255]);
+    assert.deepEqual(state(again.ctx), state(ctx));
+    for (const run of [ctx, again.ctx]) {
+      onWorkerMessage(run, { type: "pause", paused: false });
+      onWorkerMessage(run, { type: "key", code: 0x3b00 });
+      run.fns.poll(true);
+    }
+    assert.ok(ctx.run.engine!.vars[82]! > 0);
+    assert.deepEqual(state(again.ctx), state(ctx));
+  });
+}
+
+for (const name of ["cold-stored", "incompatible", "changed-profile", "rejected-write"]) {
+  test(`Project file chooses a restorable Play position with ${name}`, async (t) => {
+    const { container, files } = gameContainer();
+    const live = workerHarness(container);
+    const { ctx } = live;
+    const cold = name === "cold-stored" || name === "incompatible";
+    onWorkerMessage(ctx, {
+      type: "boot",
+      files,
+      words: [],
+      progressMode: cold ? "create" : "play",
+    });
+    ctx.fns.stopTimers();
+    ctx.fns.poll(true);
+    const previous = checkpointImage(files);
+    if (!cold) {
+      ctx.run.engine!.vars[80] = 72;
+      enterCreateRun(ctx);
+      if (name === "changed-profile") {
+        installProjectRestart(
+          ctx,
+          detachedEngine(ctx.run.engine!, container.files, PROFILES["2.917"], ctx.host),
+        );
+        ctx.fns.tickEngine();
+      }
+    }
+    ctx.run.engine!.vars[80] = 99;
+    const { opened, notice } = await downloadWorker(
+      t,
+      live,
+      name,
+      name === "incompatible" ? "YmFk" : previous,
+    );
+    const checkpoint = opened.progress?.autosave;
+    if (name === "incompatible") {
+      assert.equal(checkpoint, undefined);
+      assert.match(notice, /play position could not be matched/);
+    } else if (name === "rejected-write") {
+      assert.ok(checkpoint);
+      const restored = new Engine(openContainer(new Map(Object.entries(opened.files))), HOST);
+      restored.restoreImage(Buffer.from(checkpoint.image, "base64"));
+      assert.equal(restored.vars[80], 72);
+    } else {
+      if (name === "changed-profile") {
+        assert.equal(opened.profile, "2.917");
+        assert.match(notice, /last saved play position/);
+      } else assert.equal(notice, "");
+      assert.ok(checkpoint?.image === previous);
     }
   });
 }
