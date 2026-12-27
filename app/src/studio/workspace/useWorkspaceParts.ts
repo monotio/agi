@@ -927,6 +927,15 @@ export function useWorkspaceParts(input: {
           .filter((key) => key.startsWith(`${kind}:`))
           .map((key) => Number(key.split(":")[1])),
       );
+      const stored = project.container.value;
+      if (stored)
+        for (let num = 1; num < 256; num++) {
+          try {
+            stored.getResource(kind, num);
+          } catch {
+            used.add(num);
+          }
+        }
       let num = 1;
       while (used.has(num) && num < 256) num++;
       if (num > 255) {
