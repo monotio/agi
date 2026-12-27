@@ -1894,21 +1894,29 @@ export function finishAfterFailures(failed: readonly string[]): string | undefin
 /**
  * Whether this change must connect a planned exit. A new game connects them all. A later change
  * connects the exits it added or turned, those of a room whose LOGIC it wrote, and those into a
- * room it built; what the creator only planned elsewhere on the map waits. So does a creator's
- * exit to a room without LOGIC when the game may not lead to one.
+ * room it built, and it keeps the ones that worked; what the creator only planned elsewhere on the
+ * map waits. So does a creator's exit to a room without LOGIC when the game may not lead to one.
  */
 function exitIsDue(
-  { handoverBase }: AgentSessionState,
+  { handoverBase, profile }: AgentSessionState,
   logics: ReadonlyMap<number, Uint8Array>,
 ): (exit: PlanConnection) => boolean {
   const base = handoverBase?.();
   if (!base) return () => true;
+  const worked = new Set(
+    verifyPlanConnections(base.logics, base.rooms, profile).verified.map(
+      ({ from, name }) => `${from}:${name}`,
+    ),
+  );
   return ({ from, name, to }) => {
     if (base.rooms[from]?.exits[name] !== to) return true;
     if (!logics.has(to) && !base.allowMissingRooms) return false;
     const before = base.logics.get(from);
     return (
-      !before || !sameBytes(before, logics.get(from)!) || (logics.has(to) && !base.logics.has(to))
+      worked.has(`${from}:${name}`) ||
+      !before ||
+      !sameBytes(before, logics.get(from)!) ||
+      (logics.has(to) && !base.logics.has(to))
     );
   };
 }

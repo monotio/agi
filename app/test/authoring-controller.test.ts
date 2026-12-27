@@ -2045,13 +2045,17 @@ async function openProjectWithRefusingStorage(
   t.after(() => project.dispose());
   assert.equal(await project.ready, true);
   let told = 0;
+  let gameAsked: () => Promise<void> = async () => {};
   const holds = new Set<string>();
   const logged: string[] = [];
   const controller = useAuthoringController({
     state: ui,
     getProjectSession: () => project,
     getWorker: () => null,
-    query: async <T>(type: string) => (type === "state" ? { room: 1 } : []) as T,
+    query: async <T>(type: string) => {
+      await gameAsked();
+      return (type === "state" ? { room: 1 } : []) as T;
+    },
     logAgent: (_kind, text) => void logged.push(text),
     readFrames: async () => [],
     pauseEngine: (owner) => holds.add(owner),
@@ -2094,6 +2098,8 @@ async function openProjectWithRefusingStorage(
         "the build never waited",
       ),
     gameHolds: (until: Promise<void>) => (held = until),
+    /** Runs while the game answers a question. */
+    whenGameAsked: (run: typeof gameAsked) => (gameAsked = run),
     plan: () => projectPlan(project.model.capture()).rooms,
     editPlan: (edit: (rooms: ReturnType<typeof projectPlan>["rooms"]) => void) =>
       project.editPlan("Updated plan", (current) => {
@@ -2519,6 +2525,21 @@ test("a map room is built from the built room that leads to it, and never paid f
   await controller.buildRoomFromMap(5, 3);
   assert.deepEqual([request()["from"], request()["plannedExit"]], [3, undefined]);
 });
+
+for (const [what, says] of [
+  ["built", "Room 2 is already built."],
+  ["taken out of the plan", "Room 2 is not in the plan."],
+] as const)
+  test(`a room that is ${what} while the game answers costs nothing`, async (t) => {
+    const open = await openProjectWithRefusingStorage(t, `map-late-${what.length}`);
+    open.whenGameAsked(async () => {
+      open.whenGameAsked(async () => {});
+      if (what === "built") await open.update(2);
+      else await open.editPlan((rooms) => void delete rooms["2"]);
+    });
+    await assert.rejects(open.controller.buildRoomFromMap(2, 1), { message: says });
+    assert.equal(open.asked(), 0);
+  });
 
 test("a plan edit while a room is made goes in beside it, and no record of the Agent has an older plan", async (t) => {
   const open = await openProjectWithRefusingStorage(t, "map-beside-turn");
