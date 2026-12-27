@@ -56,6 +56,7 @@ import { formatLogic } from "../../../../src/logic/format.ts";
 import { expandProjectLogic } from "../../../../src/authoring/projectLogic.ts";
 import { systemBindings } from "../../../../src/logic/systemNames.ts";
 import { logicKeySheet } from "../studioHelp.ts";
+import { moveOffset, textChanges } from "../../project/projectTextMerge.ts";
 const props = defineProps<{
   readOnly?: boolean;
   documentKey: string;
@@ -386,13 +387,29 @@ function navigate(line: number): void {
   editor?.revealLineInCenterIfOutsideViewport(line);
 }
 function syncSource(source: string): void {
-  if (!model || model.getValue() === source) {
+  const current = model?.getValue();
+  if (!model || current === source) {
     decorate();
     return;
   }
+  const edits = textChanges(current!, source);
+  const pos = editor?.getPosition();
+  const at = pos ? editor!.getScrolledVisiblePosition(pos) : null;
+  const keep = !!at && at.top + at.height > 0 && at.top < editor!.getLayoutInfo().height;
+  const from = keep ? pos : editor?.getVisibleRanges()[0]?.getStartPosition();
+  const offset = from ? model.getOffsetAt(from) : 0;
+  const topOf = (p: monaco.IPosition) => editor!.getTopForPosition(p.lineNumber, p.column);
+  const y = from ? topOf(from) - editor!.getScrollTop() : 0;
   syncing = true;
-  model.pushEditOperations([], [{ range: model.getFullModelRange(), text: source }], () => null);
+  const ops = edits.map(({ start, end, text }) => ({
+    range: monaco.Range.fromPositions(model!.getPositionAt(start), model!.getPositionAt(end)),
+    text,
+    forceMoveMarkers: start === end && !text.startsWith("\n"),
+  }));
+  model.pushEditOperations([], ops, () => null);
   syncing = false;
+  const to = keep ? editor?.getPosition() : from && model.getPositionAt(moveOffset(edits, offset));
+  if (to) editor!.setScrollTop(topOf(to) - y);
   written = false;
   decorate();
 }
@@ -623,11 +640,9 @@ onMounted(() => {
 watch(
   () => props.source,
   (source) => {
-    if (showRunning.value) return;
-    const state = editor?.saveViewState();
+    if (showRunning.value || !model || model.getValue() === source) return;
     syncSource(source);
-    if (state) editor?.restoreViewState(state);
-    if (model) client.changeDocument(props.documentKey, model.getVersionId(), model.getValue());
+    client.changeDocument(props.documentKey, model.getVersionId(), model.getValue());
   },
 );
 watch(
