@@ -118,27 +118,6 @@ describe("applyWorkspaceEdit", () => {
     assert.equal(staged.length, 0);
   });
 
-  test("refuses when the open editor buffer disagrees with the staged snapshot", async () => {
-    const docs = {
-      bindings: '{"old": {"kind": "flag", "num": 40}}',
-      "logic:1": "set(old);\nreset(old);\n",
-    };
-    const { session, staged } = makeSession(3, docs);
-    await assert.rejects(
-      () =>
-        applyWorkspaceEdit({
-          session,
-          revision: 3,
-          edit: EDIT,
-          expectedSource: (key) => (key === "bindings" ? docs.bindings : docs["logic:1"]),
-          currentSource: (key) => key !== "logic:1",
-          messages: { ...MESSAGES, sourceChanged: "The source changed. Retry the edit." },
-        }),
-      /The source changed\. Retry the edit\./,
-    );
-    assert.equal(staged.length, 0);
-  });
-
   test("refuses when the session cannot stage at a waiting boundary", async () => {
     const docs = {
       bindings: '{"old": {"kind": "flag", "num": 40}}',

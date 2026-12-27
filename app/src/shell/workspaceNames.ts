@@ -209,9 +209,9 @@ export async function applyWorkspaceEdit(input: {
     | undefined;
   readonly revision: number;
   readonly edit: WorkspaceEdit;
+  /** The text the edit was made for; `undefined` when that is no longer what the creator sees. */
   readonly expectedSource: (key: string, uri: string) => string | undefined;
   readonly uriOf?: (key: string) => string;
-  readonly currentSource?: (key: string, source: string) => boolean;
   readonly messages: {
     readonly projectChanged: string;
     readonly sourceChanged: string;
@@ -229,12 +229,7 @@ export async function applyWorkspaceEdit(input: {
         ? "bindings"
         : base.keys.find((candidate) => candidate.startsWith("logic:") && uriOf(candidate) === uri);
     const source = key ? base.read(key)?.content : undefined;
-    if (
-      !key ||
-      typeof source !== "string" ||
-      source !== input.expectedSource(key, uri) ||
-      (input.currentSource && !input.currentSource(key, source))
-    )
+    if (!key || typeof source !== "string" || source !== input.expectedSource(key, uri))
       throw new Error(input.messages.sourceChanged);
     const content = spliceText(
       source,

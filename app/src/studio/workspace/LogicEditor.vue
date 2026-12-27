@@ -505,9 +505,11 @@ async function applyProjectEdit(edit: WorkspaceEdit, _label: string): Promise<vo
     session: engine.getProjectSession(),
     revision,
     edit,
-    expectedSource: (_key, uri) => expected.get(uri),
+    expectedSource: (key, uri) => {
+      const source = expected.get(uri);
+      return key === props.documentKey && source !== model?.getValue() ? undefined : source;
+    },
     uriOf: (key) => client.uri(key),
-    currentSource: (key, source) => key !== props.documentKey || source === model?.getValue(),
     messages: {
       projectChanged: "The project changed. Retry the edit.",
       sourceChanged: "The source changed. Retry the edit.",
