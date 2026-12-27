@@ -305,7 +305,7 @@ test("the tab that opens a game gets what is still being typed in a field of the
 
   // In Create, choosing a room opens its PICTURE.
   await enterPlayMode(second);
-  await openWorldMap(second, "create");
+  await openWorldMap(second);
   await openWorldRoom(second.getByTestId("world-map"), 1);
   await second.getByTestId("map-note").fill("The gardener hides the key here.");
   await expect(second.getByTestId("map-note")).toBeFocused();
@@ -313,7 +313,7 @@ test("the tab that opens a game gets what is still being typed in a field of the
   await expect(notice(page)).toBeHidden();
   await workspaceSaved(page);
   await enterPlayMode(page);
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   await openWorldRoom(page.getByTestId("world-map"), 1);
   await expect(page.getByTestId("map-note")).toHaveValue("The gardener hides the key here.");
 });

@@ -1007,11 +1007,11 @@ tests" when a stored `TESTS.JSON` test names it; an edge is "tested" only when a
 stored run exercised that pair. There is no "dead end" or "unreachable" label:
 in-degree is not reachability.
 
-| Test                            | Covers                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test/room-map.test.ts`         | The merge model: call-context, branch and variable-write conservatism, discovery surviving journal eviction                                                                     |
-| `app/test/use-room-map.test.ts` | The composable: pause ownership, current-room tracking, stored-test coverage                                                                                                    |
-| `app/e2e/world-map.spec.ts`     | The browser contract: pause ownership, imported static graphs, Watch from here, no provider request, phone layout, and measured open/select timings on a 256-room synthetic map |
+| Test                            | Covers                                                                                                                                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test/room-map.test.ts`         | The merge model: call-context, branch and variable-write conservatism, discovery surviving journal eviction                                                                              |
+| `app/test/use-room-map.test.ts` | The composable: pause ownership, current-room tracking, stored-test coverage, plan edits in the project                                                                                  |
+| `app/e2e/world-map.spec.ts`     | The browser contract: pause ownership, found rooms only in Play, imported static graphs, no provider request, phone layout, and measured open/select timings on a 256-room synthetic map |
 
 The sidecar (`MAP.JSON` in project archives, `monotio_agi.map.<key>` in storage)
 is validated by `app/src/world/roomMapStore.ts`; unsupported versions are retained and refused on read and replacement.

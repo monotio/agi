@@ -51,29 +51,18 @@ import {
   readSoundDocumentSource,
 } from "../../../src/sound/source.ts";
 import { resourceSetHint, validateAuthoringState } from "../../../src/agent/authoringState.ts";
-import {
-  adoptTurnState,
-  forkAgentState,
-  changedResources,
-  validateRoomCandidate,
-} from "./sessionState.ts";
+import { forkAgentState, changedResources, validateRoomCandidate } from "./sessionState.ts";
 import { readInventoryObjects } from "../../../src/agent/inventory.ts";
 import { prepareRoomPatch } from "../../../src/agent/roomPatch.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import { installBoilerplateSeed } from "../../../src/agent/baseTemplate.ts";
 import { buildWordsTok } from "../../../src/logic/words.ts";
-import { openContainer } from "../../../src/container/container.ts";
+import { openContainer, readableResources } from "../../../src/container/container.ts";
 import {
   createGenesisPrompt,
   createRuntimeRoomPrompt,
   gameNotesBlock,
 } from "../../../src/agent/prompt.ts";
-import {
-  commitWorldDraft,
-  worldRevision,
-  type WorldCommit,
-  type WorldDraft,
-} from "../../../src/agent/worldPlan.ts";
 import {
   createLlmConversation,
   LlmLengthError,
@@ -82,10 +71,10 @@ import {
   type UnifiedConversation,
   type LlmTurnResult,
 } from "./llmClient.ts";
-import { GAME_DICTIONARY, StubAgent } from "./stubAgent.ts";
+import { adoptStubRoom, GAME_DICTIONARY, StubAgent } from "./stubAgent.ts";
 import type { GenesisShowreelEvent } from "../authoring/genesisShowreel.ts";
 import { projectToolResult } from "../../../src/agent/toolTransport.ts";
-import type { AgentEventSink, AgentHandler, LlmRequest } from "./hostRequests.ts";
+import type { AgentEventSink, AgentHandler } from "./hostRequests.ts";
 import { continuationTranscript } from "../archive/projectArchive.ts";
 
 export interface BootResources {
@@ -515,7 +504,10 @@ export class AgentSession implements AgentHandler {
   getAuthoringState(state: AgentSessionState = this.state): Record<string, unknown> {
     return structuredClone({
       chat: this.messages,
-      authoring: state.authoring,
+      authoring: {
+        ...state.authoring,
+        world: this.runtime.project?.()?.plan ?? state.authoring.world,
+      },
       sources: {
         logics: [...state.sources.logics],
         pictures: [...state.sources.pictures],
@@ -693,21 +685,6 @@ export class AgentSession implements AgentHandler {
       this.finishedBatches = 0;
       return this.buildTurn(templateMarkdown, onGenesisEvent);
     });
-  }
-
-  /**
-   * Commit a player draft against the current world revision; a "conflict"
-   * means the world moved since the draft forked — the caller offers a
-   * refresh rather than overwriting. A running turn refuses instead: its
-   * staged fork adopts back wholesale at completion, so a map edit
-   * committed mid-turn would be silently overwritten.
-   */
-  commitPlanDraft(draft: WorldDraft): WorldCommit {
-    if (this.adoptionHold !== null) return { status: "invalid", error: this.adoptionHold };
-    if (this.task.snapshot().status !== "idle") return { status: "busy" };
-    const result = commitWorldDraft(this.state.authoring, draft);
-    if (result.status === "committed") this.state.authoring = result.authoring;
-    return result;
   }
 
   private emitGenesisToolArtifacts(
@@ -965,7 +942,7 @@ export class AgentSession implements AgentHandler {
     return { files, words, transcript, sessionId };
   }
 
-  handle(req: LlmRequest, beforeAdopt?: () => Promise<void>): Promise<string> {
+  handle(...[req, ...gates]: Parameters<AgentHandler["handle"]>): Promise<string> {
     return this.task.run(async () => {
       this.finishedBatches = 0;
       this.outerConversation = this.conversation;
@@ -978,7 +955,7 @@ export class AgentSession implements AgentHandler {
           run: this.task,
         });
       try {
-        return await this.prepareRoom(req, beforeAdopt);
+        return await this.prepareRoom(req, ...gates);
       } finally {
         const id = `room-task-${crypto.randomUUID()}`;
         this.backgroundChats.push({
@@ -998,7 +975,9 @@ export class AgentSession implements AgentHandler {
       }
     });
   }
-  private async prepareRoom(req: LlmRequest, beforeAdopt?: () => Promise<void>): Promise<string> {
+  private async prepareRoom(
+    ...[req, beforeAdopt, check]: Parameters<AgentHandler["handle"]>
+  ): Promise<string> {
     this.task.assertActive();
     this.assertAdoptable();
     if (!this.conversation && !this.stubFallback)
@@ -1018,8 +997,7 @@ export class AgentSession implements AgentHandler {
           this.state.sources.words,
           this.state.profile,
         );
-        for (const resource of patch.resources)
-          this.state.container.putResource(resource.kind, resource.num, resource.payload);
+        adoptStubRoom(this.state, patch);
       }
       return response;
     }
@@ -1034,7 +1012,11 @@ export class AgentSession implements AgentHandler {
     let staged = forkAgentState(this.state);
     if (staged.finishTestsBase === undefined)
       staged.finishTestsBase = this.state.testsPayload ?? null;
-    const forkRevision = worldRevision(this.state.authoring.world);
+    staged.handoverBase = () => ({
+      rooms: this.state.authoring.world.rooms,
+      logics: readableResources(this.state.container, "logic"),
+      allowMissingRooms: this.runtime.project?.()?.allowMissingRooms ?? true,
+    });
     staged.genesisComplete = true;
     const inventory = readInventoryObjects(staged.getFiles().get("OBJECT"), staged.profile);
     // Art aimed at the room being written counts as attached to the request.
@@ -1156,6 +1138,7 @@ export class AgentSession implements AgentHandler {
                 // validation (stored game tests) against the staged changes.
                 result = await this.executeTool(candidate, "finish", tc.input, snapshot);
                 if (result.success) {
+                  check?.(candidate);
                   staged = candidate;
                   completed = true;
                 }
@@ -1188,7 +1171,10 @@ export class AgentSession implements AgentHandler {
             }
           } catch (error) {
             if (error instanceof AgentCancelledError) throw error;
-            result = { success: false, error: String(error) };
+            result = {
+              success: false,
+              error: error instanceof Error ? error.message : String(error),
+            };
           }
           if (!result.success && !result.details?.["gameTestsFailed"]) failed.push(tc.name);
           this.onEvent(
@@ -1251,11 +1237,7 @@ export class AgentSession implements AgentHandler {
         this.state.sources.words,
         this.state.profile,
       );
-      if (adoptTurnState(this.state, staged, forkRevision))
-        this.onEvent(
-          "response",
-          `[Room] A map edit landed mid-build; the turn's plan change was superseded.`,
-        );
+      Object.assign(this.state, staged);
       this.onEvent("response", `Authored room ${room}: logic, picture and dependencies ready`);
       return response;
     } catch (error) {

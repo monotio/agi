@@ -66,8 +66,6 @@ function settingsFor(session: AgentSession) {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>() => ({}) as T,

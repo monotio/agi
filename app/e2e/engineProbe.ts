@@ -601,14 +601,10 @@ export async function openGameControls(page: Page): Promise<void> {
   await expect(page.getByTestId("game-controls")).toBeVisible();
 }
 
-/** Open the world map from the top bar; pass "create" to land on the plan view. */
-export async function openWorldMap(
-  page: Page,
-  experience: "play" | "create" = "play",
-): Promise<void> {
+/** Open the world map from the top bar: in Create with the plan, in Play with the found rooms. */
+export async function openWorldMap(page: Page): Promise<void> {
   await page.getByTestId("btn-world-map").click();
   await expect(page.getByTestId("world-map")).toBeVisible();
-  if (experience === "create") await page.getByTestId("btn-world-plan").click();
 }
 
 /**

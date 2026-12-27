@@ -181,8 +181,6 @@ async function rig(
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   const controller = useAuthoringController({
     state: ui,

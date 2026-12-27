@@ -1,5 +1,4 @@
 import { endAtPause } from "./async.ts";
-import { scheduler as testScheduler } from "node:timers/promises";
 import { providerSse } from "../../test/provider-stream.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -378,63 +377,6 @@ test("a genesis finish waits until the model has read a failure from its own bat
   assert.equal(bodies.length, 2, "the failure reached the model before genesis ended");
   assert.match(bodies[1]!, /Not finished: write_logic failed earlier in this batch/);
   assert.equal(session.state.genesisComplete, false);
-});
-
-test("a map edit is refused while a room is being written, and kept afterwards", async (t) => {
-  // Hold the room's first request open; a plan committed now would be
-  // overwritten when the finished room is adopted.
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  t.mock.method(globalThis, "fetch", async () => {
-    await gate;
-    return new Response("{}", { status: 400 });
-  });
-  const state = createAgentSessionState();
-  state.authoring.world.rooms["1"] = { title: "Hall", description: "", exits: {} };
-  const session = new AgentSession(
-    { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" },
-    () => {},
-    state,
-  );
-  const { createWorldDraft, draftRenameRoom } = await import("../../src/agent/worldPlan.ts");
-  const build = session.handle({ op: "room", context: { room: 2, from: 1 } });
-  try {
-    // The request is in flight: the map's edit is refused.
-    await testScheduler.yield();
-    const draft = createWorldDraft(state.authoring.world);
-    assert.equal(draftRenameRoom(draft, 1, "Parlor"), null);
-    assert.equal(session.commitPlanDraft(draft).status, "busy");
-  } finally {
-    release();
-  }
-  await assert.rejects(build);
-  // The map is editable again once the build has ended.
-  const second = createWorldDraft(state.authoring.world);
-  assert.equal(draftRenameRoom(second, 1, "Parlor"), null);
-  assert.equal(session.commitPlanDraft(second).status, "committed");
-  assert.equal(state.authoring.world.rooms["1"]?.title, "Parlor");
-});
-
-test("a finished turn's adopt keeps a live map edit the turn never touched", async () => {
-  const { adoptTurnState, forkAgentState } = await import("../src/agent/sessionState.ts");
-  const { worldRevision } = await import("../../src/agent/worldPlan.ts");
-  const live = createAgentSessionState();
-  live.authoring.world.rooms["1"] = { title: "Hall", description: "", exits: {} };
-  const staged = forkAgentState(live);
-  const fork = worldRevision(live.authoring.world);
-  // The player edits while the turn runs; the turn's tools never touch world.
-  live.authoring.world.rooms["2"] = { title: "Vault", description: "", exits: {} };
-  assert.equal(adoptTurnState(live, staged, fork), false);
-  assert.equal(live.authoring.world.rooms["2"]?.title, "Vault");
-  // Both writing world is a conflict — the player's visible world wins and
-  // the caller is told.
-  const again = forkAgentState(live);
-  const fork2 = worldRevision(live.authoring.world);
-  live.authoring.world.rooms["3"] = { title: "Crypt", description: "", exits: {} };
-  again.authoring.world.rooms["4"] = { title: "Tower", description: "", exits: {} };
-  assert.equal(adoptTurnState(live, again, fork2), true);
-  assert.equal(live.authoring.world.rooms["3"]?.title, "Crypt");
-  assert.equal(live.authoring.world.rooms["4"], undefined);
 });
 
 test("a turn cannot commit a LOGIC it made unreadable, and one the game never had stays as it is", async () => {

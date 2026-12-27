@@ -759,7 +759,6 @@ function projectPublicationCallbacks(ports: {
   state: {
     copyCreated?: { projectId: string; originalTitle: string } | null;
     patchTick: number;
-    worldTick: number;
   };
   lifecycle: { setBootedGame(game: BootedGame): void };
   progressOwnership: Pick<ReturnType<typeof createProgressOwnership>, "acquire"> &
@@ -826,7 +825,7 @@ for (const originalKind of ["installed", "project"] as const) {
     let runtime = game;
     let resets = 0;
     let flushes = 0;
-    const state = { copyCreated: null, patchTick: 0, worldTick: 0 };
+    const state = { copyCreated: null, patchTick: 0 };
     const callbacks = projectPublicationCallbacks({
       game,
       state,
@@ -990,7 +989,7 @@ test("Tests are documents: a test-only copy preserves an unbound game's progress
   let runtime = game;
   const callbacks = projectPublicationCallbacks({
     game,
-    state: { patchTick: 0, worldTick: 0 },
+    state: { patchTick: 0 },
     current: () => true,
     lifecycle: {
       setBootedGame(next: BootedGame) {
@@ -1138,7 +1137,7 @@ for (const source of ["catalog", "installed"] as const) {
           game = next;
         },
         current: () => true,
-        state: { patchTick: 0, worldTick: 0, status: "", profile: null },
+        state: { patchTick: 0, status: "", profile: null },
         progressOwnership: ownership,
         autosaveController: {
           reset() {},

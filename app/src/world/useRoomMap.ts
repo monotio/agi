@@ -25,18 +25,18 @@ import {
 } from "../../../src/agent/roomGraph.ts";
 import type { RoomAnalysisStarter } from "./roomAnalysisRunner.ts";
 import {
-  createWorldDraft,
-  draftAddExit,
-  draftEdit,
-  draftRemoveExit,
-  draftRemoveRoom,
-  draftRenameRoom,
-  draftSetBrief,
-  lowestFreeRoom,
-  worldRevision,
-  type WorldDraft,
+  addExit,
+  addRoom,
+  removeExit,
+  removeRoom,
+  describeRoom,
+  renameRoom,
+  worldDocument,
   type WorldPlan,
 } from "../../../src/agent/worldPlan.ts";
+import { projectPlan } from "../../../src/authoring/world.ts";
+import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
+import type { ProjectSession } from "../project/projectSession.ts";
 import { parseGameTests } from "../../../src/agent/gameTestFormat.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { renderPicture } from "../../../src/picture/renderer.ts";
@@ -48,7 +48,6 @@ import {
   resolveWalkthrough,
 } from "../walkthrough/walkthrough.ts";
 import type { AgentSession } from "../agent/agentSession.ts";
-import type { AuthoringState } from "../../../src/agent/authoringState.ts";
 import type { BootedGame, Frame } from "../project/gameTypes.ts";
 import { resolveProjectTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
@@ -85,10 +84,9 @@ const CELL_W = 220;
 const CELL_H = 190;
 
 /**
- * One displayed plan field: `draft` is the user's text, `base` the plan value
- * the draft last agreed with — the per-field compare-and-set expectation.
- * When the plan moved under a dirty draft, `conflict` holds the plan's
- * current text; the draft stays untouched for explicit reconciliation.
+ * One displayed plan field: `draft` is the user's text, `base` the plan's text
+ * that it started from. When another change took the field, `conflict` holds
+ * the plan's text; the draft stays untouched for the creator to choose.
  */
 interface PlanFieldEdit {
   draft: string;
@@ -167,14 +165,14 @@ export interface RoomMapDeps {
   readonly resumeWalkthrough: () => void;
   /** Injectable for tests; defaults to browser storage. */
   readonly storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
-  /** A map edit committed to the live session world — the owner persists it
-   *  and reports whether the write became durable (void counts as written).
-   *  `before` is the plan that the edit changed; Retry has none. */
-  readonly onWorldEdited?:
-    ((before?: WorldPlan) => boolean | void | Promise<boolean | void>) | undefined;
-  /** "Build this room": author one planned room against the named inbound edge. */
+  /** The open project. The map shows its plan and edits it. */
+  readonly getProjectSession: () => ProjectSession | null;
+  /**
+   * "Build this room": author one planned room. `here` is the room to come from when no planned
+   * exit leads there.
+   */
   readonly buildRoomFromMap?:
-    ((room: number, from: number, notes: string[], exitName?: string) => Promise<void>) | undefined;
+    ((room: number, here: number, notes: string[]) => Promise<void>) | undefined;
 }
 
 export interface RoomMap {
@@ -234,52 +232,43 @@ export interface RoomMap {
   // ---- the map as the plan surface ----------------------------------------
   /** The last plan edit's refusal, or "". */
   readonly planError: Ref<string>;
-  /** The session world's revision is newer than the last durable write. */
-  readonly planDirty: ComputedRef<boolean>;
-  /** Why the last plan write failed, or "". */
-  readonly planSaveError: Ref<string>;
-  /** Persist the in-memory plan again after a refused write. */
-  retryPlanSave(): Promise<void>;
   /** Room a map-triggered build is authoring, if any. */
   readonly buildingRoom: Ref<number | undefined>;
   /** That build waits for the player: its card says why, over the map or the workspace. */
   readonly buildWaits: ComputedRef<boolean>;
-  setBuilding(room: number | undefined): void;
   /** Author one planned room's resources just-in-time from the map. */
   buildPlannedRoom(room: number): Promise<void>;
-  /** The session carries an editable world plan, whatever the map's experience. */
-  readonly planAvailable: ComputedRef<boolean>;
-  /** The live session's world plan exists to edit — and this is a creator map. */
+  /** The plan names a room already. */
+  readonly hasPlan: ComputedRef<boolean>;
+  /** An open project's plan can be edited, on the map in Create. */
   readonly canPlan: ComputedRef<boolean>;
-  /** The plan entry for a room in the session world, or null. */
+  /** The plan's entry for a room, or null. */
   plannedEntry(room: number): WorldPlan["rooms"][string] | null;
-  /** Open a field-edit session for a room's plan entry — null when not planned. */
+  /** Start to edit the texts of a room in the plan — null when not planned. */
   beginPlanEdit(room: number): PlanRoomEdit | null;
-  /** Follow a plan update under an open session: clean fields refresh, dirty ones flag. */
+  /** Follow a change of the plan: clean fields refresh, dirty ones flag. */
   syncPlanEdit(edit: PlanRoomEdit): void;
   /**
-   * Commit a displayed field with per-field compare-and-set. Returns null on
-   * commit, "conflict" when the plan moved under a dirty draft (the field's
-   * `conflict` then holds the plan's text), or a refusal message.
+   * Put a typed field into the plan. When another change took the field meanwhile, nothing is
+   * written: `conflict` then holds the plan's text, and the typed text stays.
    */
-  commitPlanField(edit: PlanRoomEdit | null, field: "title" | "brief"): string | null;
-  /** Reconcile a flagged field — keep the user's text or take the plan's. */
+  commitPlanField(edit: PlanRoomEdit | null, field: "title" | "brief"): Promise<void>;
+  /** Settle a flagged field — keep the user's text or take the plan's. */
   resolvePlanField(
     edit: PlanRoomEdit | null,
     field: "title" | "brief",
     keep: "mine" | "plan",
-  ): string | null;
-  renamePlannedRoom(room: number, title: string): string | null;
-  setPlannedBrief(room: number, brief: string): string | null;
+  ): Promise<void>;
+  /** The number of the new room, once it is in the plan. */
   addPlannedRoom(
     fromRoom: number | null,
     title: string,
     brief: string,
     exitName: string,
-  ): { room?: number; error?: string };
-  removePlannedRoom(room: number): string | null;
-  addPlannedExit(from: number, name: string, to: number): string | null;
-  removePlannedExit(from: number, name: string): string | null;
+  ): Promise<number | undefined>;
+  removePlannedRoom(room: number): Promise<boolean>;
+  addPlannedExit(from: number, name: string, to: number): Promise<boolean>;
+  removePlannedExit(from: number, name: string): Promise<boolean>;
 }
 
 export function useRoomMap(deps: RoomMapDeps): RoomMap {
@@ -303,97 +292,28 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       buildingRoom.value !== undefined &&
       (state.agentTask?.status === "paused" || !!state.roomGeneration?.error),
   );
-  /** Bumped when a map edit changes the plan — the graph re-merges intent. */
-  const planVersion = ref(0);
   /**
-   * Plan-save ordering: each persist takes a ticket; only the newest write's
-   * outcome updates the flag, so a late ack for an older write can never
-   * label newer content saved — or hide a newer failure. Successful writes
-   * report their revision into state.planDurableRev (every authoring-state
-   * save does); this path only fills that in when the channel did not.
+   * The open project's plan, as it is after every change, Undo and Redo. Without an open project,
+   * as in Play, the Agent has the plan that names the rooms it made.
    */
-  let planWriteTicket = 0;
-  const planSaveError = ref("");
-  /**
-   * The revision storage last handed this session to the map. Captured when
-   * the session object first appears — before any edit — so a world whose
-   * durable rev is unreported still starts clean instead of seeding itself.
-   */
-  let planBaselineSession: AgentSession | null = null;
-  let planBaselineRev = "";
-
-  function planRevisionNow(): string | null {
-    const session = deps.getSession();
-    const rooms = session?.state.authoring.world;
-    if (!rooms) {
-      planBaselineSession = null;
-      planBaselineRev = "";
-      return null;
-    }
-    if (session !== planBaselineSession) {
-      planBaselineSession = session;
-      planBaselineRev = worldRevision(rooms);
-    }
-    return worldRevision(rooms);
-  }
-
-  // The baseline is captured eagerly — session attach bumps worldTick — so a
-  // first call arriving mid-edit never seeds the baseline to edited content.
-  watch(
-    () => state.worldTick,
-    () => {
-      void planRevisionNow();
-    },
-    { immediate: true },
-  );
-
-  /**
-   * The edited-vs-durable comparison: the durable channel wins while it has
-   * a report; before the first one, the session's opening revision stands
-   * in — it is what storage handed us.
-   */
-  const planDirty = computed<boolean>(() => {
-    void planVersion.value;
-    void state.worldTick;
-    void state.planDurableRev;
-    const rev = planRevisionNow();
-    if (rev === null) return false;
-    const durable = state.planDurableRev || planBaselineRev;
-    return rev !== durable;
-  });
-
-  /** Persist the plan the map just edited; durable only tracks acked writes. */
-  async function persistPlan(before?: WorldPlan): Promise<void> {
-    const rev = planRevisionNow();
-    const durableAtIssue = state.planDurableRev;
-    const ticket = ++planWriteTicket;
-    let ok: boolean;
+  const plan = computed<WorldPlan | undefined>(() => {
+    // Every change to the project counts here. Nothing changes the Agent's plan while the map is open.
+    void state.patchTick;
+    void state.phase;
+    void open.value;
+    const project = deps.getProjectSession();
     try {
-      ok = (await deps.onWorldEdited?.(before)) ?? true;
-    } catch (error) {
-      // A newer save elsewhere: retrying cannot help, reloading the game can.
-      if (ticket === planWriteTicket)
-        planSaveError.value = error instanceof Error ? error.message : String(error);
-      return;
+      return project
+        ? projectPlan(project.model.capture())
+        : deps.getSession()?.state.authoring.world;
+    } catch {
+      return undefined; // an unreadable plan: the map shows the rest
     }
-    if (ticket !== planWriteTicket) return; // a newer write owns the verdict
-    if (!ok) {
-      planSaveError.value =
-        "The plan could not be saved. Edits are kept in memory; Retry writes them again.";
-      return;
-    }
-    planSaveError.value = "";
-    // persistSessionState reports this write itself; fill in only when the
-    // channel stayed silent and no newer durable report landed mid-flight.
-    if (rev !== null && state.planDurableRev === durableAtIssue) state.planDurableRev = rev;
-  }
-
-  async function retryPlanSave(): Promise<void> {
-    await persistPlan();
-  }
-  /** The live session carries an editable world plan (authored games only). */
-  const planAvailable = computed(() => plannedRooms() !== undefined);
-  const canPlan = computed(() => experience.value === "create" && planAvailable.value);
+  });
+  const hasPlan = computed(() => Object.keys(plan.value?.rooms ?? {}).length > 0);
+  const canPlan = computed(
+    () => experience.value === "create" && !!plan.value && !!deps.getProjectSession(),
+  );
 
   /** The durable journal — survives reboots and reloads of the same game. */
   const journal = reactive<RoomObservation[]>([]);
@@ -580,20 +500,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     return scanned;
   }
 
-  /**
-   * world.rooms intent the graph shows: the live authoring session's world —
-   * absent for imports, which have no plan to show.
-   */
-  function plannedRooms(): AuthoringState["world"]["rooms"] | undefined {
-    void planVersion.value;
-    // Agent-side commits (turn adoptions, session installs) signal through
-    // worldTick — a plan-only change produces no patchTick.
-    void state.worldTick;
-    const snapshot = deps.getSession()?.getAuthoringState() as
-      { authoring?: AuthoringState } | undefined;
-    return snapshot?.authoring?.world?.rooms;
-  }
-
   /** Convert a worker notice into a durable journal entry. */
   function toObservation(notice: RoomTransitionNotice): RoomObservation {
     // The booted revision moves with every patch; stamp the entry with the
@@ -775,7 +681,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     }
     drainJournal();
     if (loadedKey) flushLoaded();
-    if (loadedGame !== null) planWriteTicket++;
     loadedKey = key;
     loadedGame = game;
     resetMapMemory();
@@ -806,7 +711,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     logicPayloadsForScan = null;
     selected.value = undefined;
     planError.value = "";
-    planSaveError.value = "";
+    planEdits.clear();
     unsaved.value = false;
     unsavedRetries = 0;
     if (unsavedTimer !== undefined) {
@@ -865,7 +770,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   function unload(): void {
     drainJournal();
     if (loadedKey) flushLoaded();
-    if (loadedGame !== null) planWriteTicket++;
     loadedKey = "";
     loadedGame = null;
     state.roomJournal.splice(0, state.roomJournal.length);
@@ -918,12 +822,10 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   });
 
   const graph = computed<RoomGraph>(() => {
-    // Subscribe to the journal's length, the patch tick (a patch changes both
-    // the booted files and the authoring world), and the scan key.
+    // Subscribe to the journal's length, the patch tick and the scan key.
     void journal.length;
     void state.patchTick;
     const scan = scanResources();
-    const plan = plannedRooms();
     const wt = walkthroughCoverage.value;
     return mergeRoomGraph({
       journal,
@@ -935,7 +837,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
         playtested: wt?.playtested ?? new Set<number>(),
         referenced: scan.testCoverage.referenced,
       },
-      ...(plan !== undefined ? { plan } : {}),
+      ...(plan.value ? { plan: plan.value.rooms } : {}),
       scans: scan.scans,
       shared: scan.shared,
       resources: { logic: scan.logic, picture: scan.picture },
@@ -1271,48 +1173,24 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
 
   // ---- the map as the plan surface -----------------------------------------
   //
-  // The live world map is also the planning surface: edits fork the session's
-  // world at its current revision and commit through the revision check — a
-  // conflict refuses rather than overwriting a concurrent agent turn.
-
-  function setBuilding(room: number | undefined): void {
-    buildingRoom.value = room;
-  }
+  // In Create the map also edits the plan. Each edit is a function that runs on the plan as the
+  // project has it when the edit's turn comes, so there is nothing to join.
 
   /**
    * Extend the running game from a map node: author one planned room's
-   * resources through the same room turn just-in-time authoring uses, against
-   * the planned inbound edge when the plan names one. The map stays open —
-   * the patch lands on the paused live game.
+   * resources through the same room turn just-in-time authoring uses. The
+   * map stays open — the patch lands on the paused live game.
    */
   async function buildPlannedRoom(room: number): Promise<void> {
-    if (experience.value !== "create" || buildingRoom.value !== undefined || !deps.buildRoomFromMap)
-      return;
-    const entry = plannedEntry(room);
-    if (!entry) {
-      planError.value = `${numberedLabel("room", room)} is not in the plan.`;
-      return;
-    }
-    let from: number | null = null;
-    let exitName: string | undefined;
-    const rooms = deps.getSession()?.state.authoring.world.rooms ?? {};
-    for (const [num, candidate] of Object.entries(rooms)) {
-      const named = Object.entries(candidate.exits).find(([, to]) => to === room);
-      if (named) {
-        from = Number(num);
-        exitName = named[0];
-        break;
-      }
-    }
-    from ??= currentRoom.value ?? 1;
+    if (!canPlan.value || buildingRoom.value !== undefined || !deps.buildRoomFromMap) return;
     buildingRoom.value = room;
     buildFeedStart = state.agentLog.length;
     planError.value = "";
     try {
-      await deps.buildRoomFromMap(room, from, noteIntentFor(room), exitName);
+      await deps.buildRoomFromMap(room, currentRoom.value ?? 1, noteIntentFor(room));
     } catch (error) {
       // Over a closed map the game's own bar says that a finished room waits to be saved.
-      if (open.value || !scanResources().logic.has(room)) planError.value = String(error);
+      if (open.value || !scanResources().logic.has(room)) planError.value = messageOf(error);
       // The card is gone with the build, and the closed map cannot say why.
       if (!open.value && planError.value && !buildBubble && buildingRoom.value === room)
         showBubble(room);
@@ -1336,143 +1214,123 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   }
   watch(buildWaits, (waits) => waits && settleBubble(state.powerUp.room));
 
-  /**
-   * Apply a draft mutation through the shared validator. Edits fork the
-   * session world and commit only while its revision is still the draft's
-   * base — a moved world is a conflict, not a silent overwrite. A rejected
-   * mutation leaves the target untouched.
-   */
-  function editWorld(mutate: (draft: WorldDraft) => string | null): string | null {
-    if (experience.value !== "create") return "Edit the plan from the map in Create.";
-    const session = deps.getSession();
-    if (!session) return "This game has no authoring plan to edit.";
-    const before = session.state.authoring.world;
-    const draft = createWorldDraft(before);
-    const error = mutate(draft);
-    if (error) return error;
-    const result = session.commitPlanDraft(draft);
-    if (result.status === "busy")
-      return "The agent is mid-turn. The map accepts edits again when it finishes.";
-    if (result.status === "conflict")
-      return "The plan changed while you were editing. Close and reopen the map.";
-    if (result.status === "invalid") return result.error;
-    planVersion.value++;
-    void persistPlan(before);
-    return null;
-  }
+  const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-  /** Run an edit and publish its refusal for the detail pane. */
-  function planOp(run: () => string | null): string | null {
-    const error = run();
-    planError.value = error ?? "";
-    return error;
+  /**
+   * Run `edit` on the project's plan. What it throws changes nothing and says why beside the room;
+   * a refused save is the project's own "Could not save. Retry".
+   */
+  async function editPlan(
+    edit: (plan: WorldPlan, now: ProjectSnapshot, project: ProjectSession) => void,
+  ): Promise<boolean> {
+    planError.value = "";
+    const project = deps.getProjectSession();
+    try {
+      if (!canPlan.value || !project) throw new Error("Edit the plan from the map in Create.");
+      const { status } = await project.editPlan("Updated plan", (now) => {
+        const plan = projectPlan(now);
+        const before = JSON.stringify(plan);
+        edit(plan, now, project);
+        return JSON.stringify(plan) === before
+          ? String(now.read("world")?.content ?? "{}")
+          : worldDocument(plan);
+      });
+      if (status === "refused") throw new Error("The plan could not be changed. Try again.");
+      return true;
+    } catch (error) {
+      // Another game can be open by now.
+      if (project === deps.getProjectSession()) planError.value = messageOf(error);
+      return false;
+    }
   }
 
   function plannedEntry(room: number): WorldPlan["rooms"][string] | null {
     if (experience.value !== "create") return null;
-    return plannedRooms()?.[String(room)] ?? null;
+    return plan.value?.rooms[String(room)] ?? null;
   }
 
-  function renamePlannedRoom(room: number, title: string): string | null {
-    return planOp(() => editWorld((draft) => draftRenameRoom(draft, room, title)));
-  }
-
-  function setPlannedBrief(room: number, brief: string): string | null {
-    return planOp(() => editWorld((draft) => draftSetBrief(draft, room, brief)));
-  }
+  /** Whether the player was in the room: the map keeps such rooms. */
+  const visited = (room: number) =>
+    discovered.rooms.has(room) || journal.some((entry) => entry.to === room || entry.from === room);
 
   /**
    * A new planned node plus — when the source is in the plan — the named exit
-   * that reaches it, as one validated edit. The number is the lowest free one
-   * that no built resource, observation or plan entry already claims.
+   * that reaches it, as one edit. The number is the lowest free one that no
+   * resource, unfinished part, visit or plan entry has at that moment.
    */
-  function addPlannedRoom(
+  async function addPlannedRoom(
     fromRoom: number | null,
     title: string,
     brief: string,
     exitName: string,
-  ): { room?: number; error?: string } {
-    if (!title.trim()) {
-      planError.value = "A room needs a title";
-      return { error: planError.value };
-    }
+  ): Promise<number | undefined> {
     let created: number | undefined;
-    const error = planOp(() =>
-      editWorld((draft) => {
-        const scan = scanResources();
-        const taken = new Set<number>([...scan.logic, ...discovered.rooms.keys()]);
-        for (const entry of journal) taken.add(entry.to);
-        const num = lowestFreeRoom(draft.world.rooms, (n) => taken.has(n));
-        if (num === undefined) return "No free room numbers remain.";
-        const name = exitName.trim() || "passage";
-        const editError = draftEdit(draft, (world) => {
-          world.rooms[String(num)] = {
-            title: title.trim(),
-            description: brief.trim(),
-            exits: {},
-          };
-          const from = fromRoom === null ? undefined : world.rooms[String(fromRoom)];
-          if (from) from.exits[name] = num;
-        });
-        if (!editError) created = num;
-        return editError;
-      }),
-    );
-    return created !== undefined
-      ? { room: created }
-      : { error: error ?? "The room could not be added." };
+    const added = await editPlan((plan, now, project) => {
+      const keys = [...now.keys, ...project.pendingDrafts().map(({ key }) => key)];
+      const taken = new Set([
+        ...keys.flatMap((key) => /^(?:logic|picture):(\d+)$/.exec(key)?.[1] ?? []).map(Number),
+        ...discovered.rooms.keys(),
+        ...journal.map(({ to }) => to),
+      ]);
+      created = addRoom(plan, { title, description: brief }, taken);
+      const from = fromRoom !== null && plan.rooms[String(fromRoom)];
+      if (!from) return;
+      let name = exitName.trim() || "passage";
+      for (let n = 2; !exitName.trim() && from.exits[name] !== undefined; n++)
+        name = `passage ${n}`;
+      addExit(plan, fromRoom, name, created);
+    });
+    return added ? created : undefined;
   }
 
   /**
-   * Drop a planned room. Built rooms and rooms the journal has visited are
-   * refused: deleting either would claim a fact off the record. The draft op
-   * prunes the exits that pointed at the room.
+   * Drop a planned room and the exits that lead to it. Built rooms and rooms
+   * the journal has visited are refused: deleting either would claim a fact
+   * off the record.
    */
-  function removePlannedRoom(room: number): string | null {
-    return planOp(() => {
-      const scan = scanResources();
-      if (scan.logic.has(room) || scan.picture.has(room))
-        return `${numberedLabel("room", room)} is already built. Change it with the agent.`;
-      if (
-        discovered.rooms.has(room) ||
-        journal.some((entry) => entry.to === room || entry.from === room)
-      )
-        return `${numberedLabel("room", room)} is on the record: the map keeps visited rooms.`;
-      return editWorld((draft) => draftRemoveRoom(draft, room));
+  function removePlannedRoom(room: number): Promise<boolean> {
+    return editPlan((plan, now) => {
+      if (now.read(`logic:${room}`) || now.read(`picture:${room}`))
+        throw new Error(
+          `${numberedLabel("room", room)} is already built. Change it with the Agent.`,
+        );
+      if (visited(room))
+        throw new Error(
+          `${numberedLabel("room", room)} is on the record: the map keeps visited rooms.`,
+        );
+      removeRoom(plan, room);
     });
   }
 
-  function addPlannedExit(from: number, name: string, to: number): string | null {
-    return planOp(() => editWorld((draft) => draftAddExit(draft, from, name, to)));
+  function addPlannedExit(from: number, name: string, to: number): Promise<boolean> {
+    return editPlan((plan) => addExit(plan, from, name, to));
   }
 
-  function removePlannedExit(from: number, name: string): string | null {
-    return planOp(() => editWorld((draft) => draftRemoveExit(draft, from, name)));
+  function removePlannedExit(from: number, name: string): Promise<boolean> {
+    return editPlan((plan) => removeExit(plan, from, name));
   }
 
   // ---- displayed field edits ---------------------------------------------
   //
-  // A form's base is captured when the edit session opens (room selected),
-  // not when a field saves. Each commit compares the field's live plan value
-  // against that base — a plan update under an open form flags a conflict
-  // and keeps the user's text for an explicit keep/revert choice, never a
-  // silent overwrite. Clean fields simply follow the plan. A busy turn still
-  // refuses through commitPlanDraft; these bases catch the turn that
-  // completed while the form stayed open.
+  // A field remembers the plan's text that it started from. When it is saved,
+  // the edit compares that text with the plan's: a field that another change
+  // took keeps what was typed and shows both, for an explicit choice. Fields
+  // that nobody typed in follow the plan.
 
-  function planFieldValue(room: number, field: "title" | "brief"): string | null {
-    const entry = plannedEntry(room);
-    return entry ? (field === "title" ? entry.title : entry.description) : null;
-  }
+  /** The last edit of each room. What was typed and is not in the plan is there again. */
+  const planEdits = new Map<number, PlanRoomEdit>();
 
   function beginPlanEdit(room: number): PlanRoomEdit | null {
     const entry = plannedEntry(room);
     if (!entry) return null;
-    return {
-      room,
-      title: { draft: entry.title, base: entry.title, conflict: null },
-      brief: { draft: entry.description, base: entry.description, conflict: null },
-    };
+    let edit = planEdits.get(room);
+    if (edit) syncPlanEdit(edit);
+    else {
+      const field = (text: string) => ({ draft: text, base: text, conflict: null });
+      edit = { room, title: field(entry.title), brief: field(entry.description) };
+      planEdits.set(room, edit);
+    }
+    return edit;
   }
 
   function syncPlanEdit(edit: PlanRoomEdit): void {
@@ -1481,88 +1339,56 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     for (const field of ["title", "brief"] as const) {
       const f = edit[field];
       const current = field === "title" ? entry.title : entry.description;
-      if (current === f.base) {
-        // Back at the CAS anchor — any earlier flag is stale.
-        f.conflict = null;
-        continue;
-      }
-      if (f.draft === f.base || f.draft === current) {
-        // Clean — or the plan converged to the user's text: follow it.
-        f.draft = current;
-        f.base = current;
-        f.conflict = null;
-      } else {
-        // Dirty under a moved plan: flag with the plan's current text and
-        // keep the base anchored so the commit CAS still refuses.
-        f.conflict = current;
-      }
+      if (f.draft === f.base || f.draft === current) f.draft = f.base = current;
+      f.conflict = current === f.base ? null : current;
     }
   }
 
-  /**
-   * The shared write for a field: the live value must still be `expect` —
-   * the base for a plain commit, the flagged value for an explicit
-   * overwrite. A mismatch flags `conflict` and writes nothing.
-   */
-  function writePlanField(
+  /** Put the typed text into the plan, if the plan still has the text that `expect` says. */
+  async function writePlanField(
     edit: PlanRoomEdit,
     field: "title" | "brief",
     expect: string,
-  ): string | null {
-    const current = planFieldValue(edit.room, field);
-    if (current === null)
-      return planOp(() => `${numberedLabel("room", edit.room)} was removed from the plan.`);
-    if (current !== expect) {
-      edit[field].conflict = current;
-      return "conflict";
-    }
-    const error = planOp(() =>
-      editWorld((draft) =>
-        field === "title"
-          ? draftRenameRoom(draft, edit.room, edit[field].draft)
-          : draftSetBrief(draft, edit.room, edit[field].draft),
-      ),
-    );
-    if (error === null) {
-      edit[field].base = edit[field].draft;
-      edit[field].conflict = null;
-    }
-    return error;
-  }
-
-  function commitPlanField(edit: PlanRoomEdit | null, field: "title" | "brief"): string | null {
-    if (!edit) return null;
+  ): Promise<void> {
     const f = edit[field];
-    const current = planFieldValue(edit.room, field);
-    if (f.draft === current) {
-      // Nothing to write — including the plan converging to the draft.
-      if (current !== null) {
-        f.base = current;
-        f.conflict = null;
-      }
-      return null;
-    }
-    if (field === "title" && !f.draft.trim()) return null; // an emptied blur is not an edit
-    return writePlanField(edit, field, f.base);
+    const typed = f.draft.trim();
+    let taken: string | null = null;
+    const landed = await editPlan((plan) => {
+      const entry = plan.rooms[String(edit.room)];
+      const now = field === "title" ? entry?.title : entry?.description;
+      if (now !== undefined && now !== expect && now !== typed) taken = now;
+      else if (field === "title") renameRoom(plan, edit.room, typed);
+      else describeRoom(plan, edit.room, typed);
+    });
+    if (!landed) return;
+    f.conflict = taken;
+    if (taken !== null) return;
+    f.base = typed;
+    // Text typed meanwhile stays.
+    if (f.draft.trim() === typed) f.draft = typed;
   }
 
-  function resolvePlanField(
+  async function commitPlanField(
+    edit: PlanRoomEdit | null,
+    field: "title" | "brief",
+  ): Promise<void> {
+    if (!edit || edit[field].draft === edit[field].base) return;
+    if (field === "title" && !edit.title.draft.trim()) return; // an emptied blur is not an edit
+    await writePlanField(edit, field, edit[field].base);
+  }
+
+  async function resolvePlanField(
     edit: PlanRoomEdit | null,
     field: "title" | "brief",
     keep: "mine" | "plan",
-  ): string | null {
-    if (!edit) return null;
+  ): Promise<void> {
+    if (!edit) return;
     const f = edit[field];
-    if (f.conflict === null) return null;
-    if (keep === "plan") {
-      const current = planFieldValue(edit.room, field);
-      f.draft = current ?? f.conflict;
-      f.base = f.draft;
-      f.conflict = null;
-      return null;
-    }
-    // Explicit overwrite — still CAS against the value the user saw flagged.
-    return writePlanField(edit, field, f.conflict);
+    if (f.conflict === null) return;
+    // The plan can have moved on again since the creator saw its text.
+    if (keep === "mine") return writePlanField(edit, field, f.conflict);
+    f.draft = f.base = f.conflict;
+    f.conflict = null;
   }
 
   return {
@@ -1606,22 +1432,16 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     retrySave,
     storedSidecar,
     planError,
-    planDirty,
-    planSaveError,
-    retryPlanSave,
     buildingRoom,
     buildWaits,
-    planAvailable,
+    hasPlan,
     canPlan,
-    setBuilding,
     buildPlannedRoom,
     plannedEntry,
     beginPlanEdit,
     syncPlanEdit,
     commitPlanField,
     resolvePlanField,
-    renamePlannedRoom,
-    setPlannedBrief,
     addPlannedRoom,
     removePlannedRoom,
     addPlannedExit,

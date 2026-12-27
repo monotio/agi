@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { testProjectId, testRevision } from "./identity.ts";
 import { computed, nextTick, reactive } from "vue";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { createAuthoringState } from "../../src/agent/authoringState.ts";
-import { commitWorldDraft, worldRevision, type WorldDraft } from "../../src/agent/worldPlan.ts";
+import { AgentCandidateError } from "../../src/authoring/projectAgentCandidate.ts";
+import {
+  readProjectWorkspace,
+  writeProjectWorkspace,
+} from "../../src/authoring/projectWorkspace.ts";
+import { saveAuthoredGame } from "../src/project/gameStorage.ts";
+import { projectPlan } from "../../src/authoring/world.ts";
 import { scanContainerExits } from "../../src/agent/roomMap.ts";
-import { useRoomMap } from "../src/world/useRoomMap.ts";
+import { useRoomMap, type RoomMapDeps } from "../src/world/useRoomMap.ts";
+import { openProjectSession } from "../src/project/projectSession.ts";
+import type { ProjectId } from "../../src/gameIdentity.ts";
+import { installSavedGameStorage, newSavedGame, storedGame } from "./savedGameSession.ts";
 import { installedProgressLocator } from "../src/project/progressTarget.ts";
 import { resolveProgressTarget } from "../src/project/progressBinding.ts";
 import { roomPictureUse } from "../../src/agent/roomPictures.ts";
@@ -17,13 +25,30 @@ import type { EngineState, TextHook } from "../src/engine/useEngineTypes.ts";
 import type { BootedGame, Frame } from "../src/project/gameTypes.ts";
 import type { RoomTransitionNotice } from "../src/worker/workerProtocol.ts";
 
+const records = installSavedGameStorage();
+
+/** A step into a room, as the running game tells it. */
+const visit = (to: number): RoomTransitionNotice => ({
+  type: "roomTransition",
+  seq: 1,
+  from: 1,
+  to,
+  cause: "edge",
+  edge: "right",
+  cycle: 4,
+  patchGeneration: 0,
+  scoreDelta: 0,
+  gained: [],
+  lost: [],
+});
+
 /**
  * The composable's durable state, pause ownership and thumbnail binding —
  * everything but the pixels. `state` must be reactive for the phase and
  * journal watchers; the tests only touch the fields the map reads.
  */
 function makeHarness(
-  storage?: Pick<Storage, "getItem" | "setItem">,
+  storage: Pick<Storage, "getItem" | "setItem"> = { getItem: () => null, setItem: () => {} },
   /** Rooms are read off the page: the answer comes when this runs it. */
   whenRead: (answer: (failed?: true) => void) => void = (answer) => answer(),
 ): {
@@ -56,7 +81,6 @@ function makeHarness(
     roomJournal: [] as RoomTransitionNotice[],
     walkthrough: { active: false, status: "idle", tick: 0 },
     patchTick: 0,
-    worldTick: 0,
     agentLog: [],
   }) as unknown as EngineState;
   const hook = reactive({ room: -1 }) as unknown as TextHook;
@@ -84,6 +108,7 @@ function makeHarness(
     hook,
     getBootedGame: () => game,
     getSession: () => null,
+    getProjectSession: () => null,
     pauseEngine: (owner = "generic") => {
       pauses++;
       owners.add(owner);
@@ -621,38 +646,32 @@ test("a game whose container cannot be read keeps the profile it was detected wi
 
 // ---- the map as the plan surface --------------------------------------------
 
-/**
- * A session stand-in that commits drafts through the real revision check —
- * the same shape the map reads (state.authoring + commitPlanDraft).
- */
-function fakeSession(
-  rooms: Record<string, { title: string; description: string; exits: Record<string, number> }>,
-): AgentSession {
-  const state = { authoring: createAuthoringState() };
-  state.authoring.world.rooms = rooms;
-  return {
-    state,
-    getAuthoringState: () => ({ authoring: state.authoring }),
-    getMessages: () => [],
-    commitPlanDraft: (draft: WorldDraft) => {
-      const result = commitWorldDraft(state.authoring, draft);
-      if (result.status === "committed") state.authoring = result.authoring;
-      return result;
-    },
-  } as unknown as AgentSession;
-}
+type Rooms = Record<
+  string,
+  { title: string; description?: string; exits?: Record<string, number> }
+>;
 
-function planHarness(opts: {
-  session?: AgentSession | null;
-  storage?: Pick<Storage, "getItem" | "setItem">;
-  onWorldEdited?: () => boolean | void | Promise<boolean | void>;
-  buildRoomFromMap?: (
-    room: number,
-    from: number,
-    notes: string[],
-    exitName?: string,
-  ) => Promise<void>;
-}) {
+const COMMITTED = {
+  status: "committed" as const,
+  expected: null,
+  current: null,
+  patchGeneration: 1,
+};
+
+/** The map of a saved game that is open in Create, with a plan of `rooms`. */
+async function planHarness(
+  t: TestContext,
+  rooms: Rooms,
+  opts: {
+    projectId?: ProjectId;
+    buildRoomFromMap?: RoomMapDeps["buildRoomFromMap"];
+    /** What the running game does with a change to its resources. */
+    admit?: () => Promise<typeof COMMITTED>;
+  } = {},
+) {
+  const projectId = opts.projectId ?? (await newSavedGame("Plan"));
+  const { data, lifetime } = await storedGame(projectId);
+  // Only the fields the map reads; the rest of EngineState is irrelevant here.
   const state = reactive({
     phase: "idle",
     paused: false,
@@ -660,17 +679,22 @@ function planHarness(opts: {
     roomJournal: [] as RoomTransitionNotice[],
     walkthrough: { active: false, status: "idle", tick: 0 },
     patchTick: 0,
-    worldTick: 0,
-    planDurableRev: "",
     agentLog: [],
   }) as unknown as EngineState;
-  const hook = reactive({ room: -1 }) as unknown as TextHook;
+  const project = openProjectSession({
+    data,
+    lifetime,
+    admission: { runToken: crypto.randomUUID(), admit: opts.admit ?? (async () => COMMITTED) },
+    publish: () => void state.patchTick++,
+  });
+  t.after(() => project.dispose());
+  await project.drafts().ready;
+  let closed = false;
   const game: BootedGame = {
     installed: false,
-    projectId: testProjectId("proj-1"),
-    // The boot-captured body epoch a saved game binds its progress target to.
-    historyLifetime: "initial",
-    title: "Authored",
+    projectId,
+    historyLifetime: lifetime,
+    title: "Plan",
     revision: testRevision("rev-1"),
     files: {},
     words: [],
@@ -681,9 +705,10 @@ function planHarness(opts: {
       return () => {};
     },
     state,
-    hook,
+    hook: reactive({ room: -1 }) as unknown as TextHook,
     getBootedGame: () => game,
-    getSession: () => opts.session ?? null,
+    getSession: () => ({ getMessages: () => [] }) as unknown as AgentSession,
+    getProjectSession: () => (closed ? null : project),
     pauseEngine: () => {
       state.paused = true;
     },
@@ -692,157 +717,384 @@ function planHarness(opts: {
     },
     pauseWalkthrough: () => {},
     resumeWalkthrough: () => {},
-    storage: opts.storage,
-    onWorldEdited: opts.onWorldEdited,
     buildRoomFromMap: opts.buildRoomFromMap,
   });
-  return { map, state, game };
+  const plan = (snapshot = project.model.capture()) => projectPlan(snapshot).rooms;
+  /** A plan edit that comes from somewhere else: the Agent, a form or another map. */
+  const elsewhere = (edit: (rooms: ReturnType<typeof plan>) => void) =>
+    project.editPlan("Elsewhere", (current) => {
+      const world = projectPlan(current);
+      edit(world.rooms);
+      return JSON.stringify(world);
+    });
+  if (!opts.projectId)
+    await elsewhere((planned) => {
+      for (const room of Object.keys(planned)) delete planned[room];
+      for (const [room, { title, description = "", exits = {} }] of Object.entries(rooms))
+        planned[room] = { title, description, exits };
+    });
+  state.phase = "running";
+  await nextTick();
+  return {
+    map,
+    state,
+    game,
+    project,
+    plan,
+    elsewhere,
+    close() {
+      closed = true;
+      project.dispose();
+    },
+    async stored() {
+      await project.flush();
+      return JSON.parse(
+        String(readProjectWorkspace((await storedGame(projectId)).data.workspace!)["world"]),
+      ).rooms as ReturnType<typeof plan>;
+    },
+  };
 }
 
-test("the map defaults to the play experience — no plan, no plan actions", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: { east: 2 } },
-    "2": { title: "Vault", description: "", exits: {} },
+/** Browser storage has no space until the returned function runs. */
+function fillStorage(t: TestContext): () => void {
+  records.set = () => {
+    throw new DOMException("Full storage", "QuotaExceededError");
+  };
+  const free = () => void Reflect.deleteProperty(records, "set");
+  t.after(free);
+  return free;
+}
+
+test("Play shows no plan and changes none", async (t) => {
+  const { map, plan } = await planHarness(t, {
+    1: { title: "Hall", exits: { east: 200 } },
+    200: { title: "Vault" },
   });
-  const { map, state } = planHarness({ session });
-  state.phase = "running";
   map.openMap();
   assert.equal(map.experience.value, "play");
-  assert.equal(map.planAvailable.value, true, "a plan exists — the entry point may offer it");
   assert.equal(map.canPlan.value, false);
-  // The graph shows only what the player knows: visited rooms, no planned nodes.
   assert.equal(
-    map.graph.value.nodes.find((n) => n.room === 2),
+    map.graph.value.nodes.find((n) => n.room === 200),
     undefined,
   );
-  assert.equal(
-    map.graph.value.edges.some((e) => e.provenance === "planned"),
-    false,
-  );
-  // Plan reads and writes refuse on the play surface.
-  assert.equal(map.plannedEntry(2), null);
-  assert.match(map.renamePlannedRoom(1, "Meadow") ?? "", /Edit the plan from the map in Create/);
-  assert.equal(session.state.authoring.world.rooms["1"]?.title, "Hall");
-  await map.buildPlannedRoom(2); // a no-op refusal — never a thrown plan write
+  assert.ok(!map.graph.value.edges.some((e) => e.provenance === "planned"));
+  assert.equal(map.plannedEntry(200), null);
+  assert.equal(await map.addPlannedExit(200, "west", 1), false);
+  assert.match(map.planError.value, /Edit the plan from the map in Create/);
+  assert.deepEqual(plan()["200"]!.exits, {});
+  await map.buildPlannedRoom(200);
   assert.equal(map.buildingRoom.value, undefined);
 });
 
-test("the create experience exposes the plan and its edit affordances", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: { east: 2 } },
-    "2": { title: "Vault", description: "", exits: {} },
+test("Create shows the plan, and Play none again", async (t) => {
+  const { map } = await planHarness(t, {
+    1: { title: "Hall", exits: { east: 200 } },
+    200: { title: "Vault" },
   });
-  const { map, state } = planHarness({ session });
-  state.phase = "running";
   map.openMap({ experience: "create" });
-  assert.equal(map.experience.value, "create");
   assert.equal(map.canPlan.value, true);
-  assert.equal(map.plannedEntry(2)?.title, "Vault");
+  assert.equal(map.plannedEntry(200)?.title, "Vault");
+  assert.ok(map.graph.value.nodes.find((n) => n.room === 200)?.planned);
   assert.ok(
-    map.graph.value.edges.some((e) => e.provenance === "planned" && e.from === 1 && e.to === 2),
+    map.graph.value.edges.some((e) => e.provenance === "planned" && e.from === 1 && e.to === 200),
   );
-  // Closing and reopening without an experience returns to the play default.
   map.closeMap();
   map.openMap();
-  assert.equal(map.experience.value, "play");
   assert.equal(map.canPlan.value, false);
 });
 
-test("an imported game offers no plan surface even asked as creator", async () => {
-  // No session: imports carry no editable world plan, so "create" degrades
-  // to the discovered view rather than showing plan affordances.
-  const { map, state } = planHarness({ session: null });
-  state.phase = "running";
+test("a game without an open project offers no plan edits, even asked as creator", async () => {
+  const { map, boot } = makeHarness();
+  await boot();
   map.openMap({ experience: "create" });
-  assert.equal(map.planAvailable.value, false);
   assert.equal(map.canPlan.value, false, "nothing to edit");
   assert.equal(map.plannedEntry(1), null);
 });
 
-test("live edits land on the session world and the map drives the planned layer", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: { east: 2 } },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  let edited = 0;
-  const { map, state } = planHarness({
-    session,
-    onWorldEdited: () => {
-      edited++;
-    },
-  });
-  state.phase = "running";
+test("the open map shows every change to the project's plan, Undo and Redo too", async (t) => {
+  const { map, project, elsewhere } = await planHarness(t, { 1: { title: "Hall" } });
   map.openMap({ experience: "create" });
-  assert.equal(map.plannedEntry(2)?.title, "Vault");
-  assert.ok(map.graph.value.nodes.find((n) => n.room === 2)?.planned);
-
-  assert.equal(map.renamePlannedRoom(1, "Meadow"), null);
-  assert.equal(session.state.authoring.world.rooms["1"]?.title, "Meadow");
-  assert.equal(edited, 1);
-  // A refused edit leaves the world untouched and says why.
-  assert.match(map.renamePlannedRoom(9, "Nope") ?? "", /not in the plan/);
-  assert.equal(map.planError.value !== "", true);
-  assert.equal(session.state.authoring.world.rooms["9"], undefined);
-  // Add a room off room 1 — node and exit in one validated edit.
-  const added = map.addPlannedRoom(1, "Tower", "A tall tower.", "up");
-  assert.equal(added.room, 3);
-  assert.equal(session.state.authoring.world.rooms["3"]?.title, "Tower");
-  assert.equal(session.state.authoring.world.rooms["1"]?.exits["up"], 3);
+  const title = computed(() => map.plannedEntry(1)?.title);
+  const planned = computed(() => map.graph.value.nodes.some((n) => n.room === 200 && n.planned));
+  assert.deepEqual([title.value, planned.value], ["Hall", false]);
+  await elsewhere((rooms) => {
+    rooms["1"]!.title = "Parlor";
+    rooms["200"] = { title: "Vault", description: "", exits: {} };
+  });
+  assert.deepEqual([title.value, planned.value], ["Parlor", true]);
+  await project.undo();
+  assert.deepEqual([title.value, planned.value], ["Hall", false]);
+  await project.redo();
+  assert.deepEqual([title.value, planned.value], ["Parlor", true]);
 });
 
-test("Build this room authors against the planned inbound edge, notes as intent", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Landing", description: "", exits: { north: 3 } },
-    "3": { title: "Vault", description: "The loot.", exits: {} },
-  });
-  const roomBuilds: { room: number; from: number; notes: string[]; exitName?: string }[] = [];
-  const { map, state } = planHarness({
-    session,
-    buildRoomFromMap: async (room, from, notes, exitName) => {
-      roomBuilds.push({ room, from, notes, ...(exitName ? { exitName } : {}) });
-    },
-  });
-  state.phase = "running";
+test("a map edit is one step in the project, saved with it, and Undo takes it back", async (t) => {
+  const { map, project, plan, stored } = await planHarness(t, { 1: { title: "Hall" } });
   map.openMap({ experience: "create" });
-  map.setNote(3, "the vault door should feel trapped");
-  map.setEdgeNote(2, 3, "north", "the guard watches this way");
-  await map.buildPlannedRoom(3);
-  assert.equal(roomBuilds.length, 1);
-  assert.equal(roomBuilds[0]?.room, 3);
-  assert.equal(roomBuilds[0]?.from, 2); // the plan's north exit targets it
-  assert.equal(roomBuilds[0]?.exitName, "north", "the planned exit name reaches the build");
-  assert.deepEqual(roomBuilds[0]?.notes, [
-    "the vault door should feel trapped",
-    'exit from room 2 "north": the guard watches this way',
+  const steps = () => project.history.capture().commits.length;
+  const before = steps();
+  const edit = map.beginPlanEdit(1)!;
+  edit.title.draft = " Parlor ";
+  await map.commitPlanField(edit, "title");
+  assert.equal((await stored())["1"]!.title, "Parlor");
+  assert.equal(edit.title.draft, "Parlor");
+  await map.commitPlanField(edit, "title");
+  assert.equal(await map.removePlannedExit(1, "none"), true);
+  assert.equal(steps(), before + 1, "what changes nothing is no step");
+  await project.undo();
+  assert.equal(plan()["1"]!.title, "Hall");
+});
+
+test("Add a room takes a number that is free when its turn comes, and tells it once it is in", async (t) => {
+  const { map, state, project, plan, elsewhere } = await planHarness(t, { 1: { title: "Hall" } });
+  const built = [...project.model.capture().keys]
+    .flatMap((key) => /^(?:logic|picture):(\d+)$/.exec(key)?.[1] ?? [])
+    .map(Number);
+  const free = [...Array(256).keys()].filter((room) => room > 1 && !built.includes(room));
+  // The player was in the first free room, an unsaved LOGIC has the second and the Agent takes the third.
+  const [visited, typed, agents, first, second] = free as [number, number, number, number, number];
+  state.roomJournal.push(visit(visited));
+  await nextTick();
+  project.drafts().stage([{ key: `logic:${typed}`, content: "return;\n" }]);
+  map.openMap({ experience: "create" });
+  const added = await Promise.all([
+    elsewhere((rooms) => {
+      rooms[agents] = { title: "The Agent's", description: "", exits: {} };
+    }),
+    map.addPlannedRoom(1, "Tower", "A tall tower.", "up").then((room) => {
+      assert.equal(plan()[room!]?.title, "Tower", "the number is told when the room is there");
+      return room;
+    }),
+    map.addPlannedRoom(1, "Cellar", "", ""),
+    map.addPlannedRoom(1, "Shed", "", ""),
   ]);
-  assert.equal(map.buildingRoom.value, undefined);
-  // A room that is not in the plan refuses instead of building.
-  await map.buildPlannedRoom(9);
-  assert.equal(roomBuilds.length, 1);
-  assert.match(map.planError.value, /not in the plan/);
+  assert.deepEqual(added.slice(1, 3), [first, second]);
+  const { exits } = plan()["1"]!;
+  assert.deepEqual(exits, { up: first, passage: second, "passage 2": added[3] });
+  assert.equal(plan()[agents]!.title, "The Agent's");
 });
 
-test("the map may close while a room build is in flight; the bubble takes over its progress", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
+test("a text that another change took stays as typed until the creator chooses", async (t) => {
+  const { map, plan, elsewhere } = await planHarness(t, {
+    1: { title: "Hall" },
+    2: { title: "Vault", description: "The loot." },
   });
+  map.openMap({ experience: "create" });
+  const edit = map.beginPlanEdit(2)!;
+  edit.brief.draft = "Guarded by a troll.";
+  // The Agent's change goes in first, while the map still shows the text as it was.
+  const theirs = elsewhere((rooms) => {
+    rooms["2"] = { title: "Treasury", description: "Agent rewrite.", exits: {} };
+  });
+  const mine = map.commitPlanField(edit, "brief");
+  await Promise.all([theirs, mine]);
+  assert.equal(plan()["2"]!.description, "Agent rewrite.", "nothing is overwritten");
+  assert.equal(edit.brief.draft, "Guarded by a troll.", "nothing typed is lost");
+  assert.equal(edit.brief.conflict, "Agent rewrite.");
+  map.syncPlanEdit(edit);
+  assert.equal(edit.title.draft, "Treasury", "a text that nobody typed in follows the plan");
+
+  // The typed text waits also when another room was picked meanwhile.
+  map.beginPlanEdit(1);
+  const again = map.beginPlanEdit(2)!;
+  assert.equal(again.brief.draft, "Guarded by a troll.");
+  assert.equal(again.brief.conflict, "Agent rewrite.");
+  await map.resolvePlanField(again, "brief", "mine");
+  assert.equal(plan()["2"]!.description, "Guarded by a troll.");
+  assert.equal(again.brief.conflict, null);
+
+  again.brief.draft = "A quiet cellar.";
+  await elsewhere((rooms) => void (rooms["2"]!.description = "Agent twice."));
+  map.syncPlanEdit(again);
+  assert.equal(again.brief.conflict, "Agent twice.");
+  await map.resolvePlanField(again, "brief", "plan");
+  assert.equal(again.brief.draft, "Agent twice.");
+  assert.equal(plan()["2"]!.description, "Agent twice.");
+});
+
+test("a change to another text of the room is no clash", async (t) => {
+  const { map, plan, elsewhere } = await planHarness(t, { 2: { title: "Vault" } });
+  map.openMap({ experience: "create" });
+  const edit = map.beginPlanEdit(2)!;
+  edit.title.draft = "Crypt";
+  await elsewhere((rooms) => void (rooms["2"]!.description = "Agent rewrite."));
+  await map.commitPlanField(edit, "title");
+  assert.equal(edit.title.conflict, null);
+  assert.deepEqual(plan()["2"], { title: "Crypt", description: "Agent rewrite.", exits: {} });
+});
+
+test("text typed while the one before is on its way stays, and goes in after it", async (t) => {
+  const { map, plan } = await planHarness(t, { 2: { title: "Vault" } });
+  map.openMap({ experience: "create" });
+  const edit = map.beginPlanEdit(2)!;
+  edit.brief.draft = "A troll";
+  const first = map.commitPlanField(edit, "brief");
+  edit.brief.draft = "A troll sleeps here.";
+  await first;
+  map.syncPlanEdit(edit);
+  assert.equal(edit.brief.draft, "A troll sleeps here.");
+  assert.equal(edit.brief.conflict, null);
+  await map.commitPlanField(edit, "brief");
+  assert.equal(plan()["2"]!.description, "A troll sleeps here.");
+});
+
+test("a plan edit goes in while the game stands still, and after an Update that waits for the game", async (t) => {
+  const game = Promise.withResolvers<typeof COMMITTED>();
+  let asked = 0;
+  const { map, project, plan } = await planHarness(
+    t,
+    { 1: { title: "Hall" } },
+    {
+      admit: () => {
+        asked++;
+        return game.promise;
+      },
+    },
+  );
+  map.openMap({ experience: "create" });
+  // At a breakpoint or on a message the game answers nothing.
+  const tower = await map.addPlannedRoom(1, "Tower", "", "up");
+  assert.equal(asked, 0, "the plan is no part of the running game");
+  const update = project.submit({
+    proposal: project.model.propose(project.model.capture(), "Mine", [
+      { key: "logic:240", content: "return;\n" },
+    ]),
+    label: "Mine",
+    origin: "logic",
+    author: "creator",
+  });
+  const cellar = map.addPlannedRoom(1, "Cellar", "", "down");
+  game.resolve(COMMITTED);
+  await update;
+  const down = await cellar;
+  assert.deepEqual(plan()["1"]!.exits, { up: tower, down });
+  assert.equal(project.model.capture().read("logic:240")?.content, "return;\n");
+});
+
+test("a map edit that storage refuses stays in the project, which says so and tries again", async (t) => {
+  const { map, project, stored } = await planHarness(t, { 1: { title: "Hall" } });
+  await project.flush();
+  map.openMap({ experience: "create" });
+  const free = fillStorage(t);
+  const room = await map.addPlannedRoom(1, "Tower", "", "up");
+  await assert.rejects(project.flush(), /Could not save\. Retry/);
+  assert.equal(project.saveStatus().state, "failed");
+  assert.equal(project.saveStatus().message, "Could not save. Retry");
+  assert.equal(map.plannedEntry(room!)?.title, "Tower", "the map shows what the project has");
+  assert.equal(map.planError.value, "", "the map has no second notice");
+  free();
+  await project.retry();
+  assert.equal((await stored())[room!]!.title, "Tower");
+});
+
+test("a page that closes before its map edit is saved finds the edit again", async (t) => {
+  const first = await planHarness(t, { 1: { title: "Hall" } });
+  await first.project.flush();
+  first.map.openMap({ experience: "create" });
+  const free = fillStorage(t);
+  const room = await first.map.addPlannedRoom(1, "Tower", "", "up");
+  assert.equal(first.project.saveStatus().state, "pending");
+  first.project.dispose();
+  free();
+  const again = await planHarness(t, {}, { projectId: first.game.projectId! });
+  again.map.openMap({ experience: "create" });
+  assert.equal(again.map.plannedEntry(room!)?.title, "Tower");
+  assert.equal((await again.stored())["1"]!.exits["up"], room);
+});
+
+test("a map edit never writes over the plan that another tab saved", async (t) => {
+  const { map, project, game } = await planHarness(t, { 1: { title: "Hall" } });
+  await project.flush();
+  const { data } = await storedGame(game.projectId!);
+  const theirs = writeProjectWorkspace({
+    ...readProjectWorkspace(data.workspace!),
+    world: JSON.stringify({ rooms: { 1: { title: "Theirs", description: "", exits: {} } } }),
+  });
+  assert.equal(
+    await saveAuthoredGame(game.projectId!, {
+      ...data,
+      projectHistory: undefined,
+      workspace: theirs,
+    }),
+    true,
+  );
+  map.openMap({ experience: "create" });
+  await map.addPlannedRoom(1, "Cellar", "", "down");
+  await assert.rejects(project.flush(), /Changed in another tab/);
+  assert.equal(project.saveStatus().state, "conflict");
+  assert.deepEqual((await storedGame(game.projectId!)).data.workspace, theirs);
+  // This tab is behind now, and the next edit says why beside the room.
+  assert.equal(await map.addPlannedExit(1, "back", 1), false);
+  assert.match(map.planError.value, /Changed in another tab/);
+});
+
+test("a built room and a visited room cannot be removed from the plan", async (t) => {
+  const { map, state, project, plan } = await planHarness(t, {
+    1: { title: "Hall", exits: { up: 200, down: 201 } },
+    200: { title: "Vault" },
+    201: { title: "Cellar" },
+  });
+  assert.ok(project.model.capture().read("logic:1"));
+  state.roomJournal.push(visit(200));
+  await nextTick();
+  map.openMap({ experience: "create" });
+  assert.equal(await map.removePlannedRoom(1), false);
+  assert.match(map.planError.value, /already built/);
+  assert.equal(await map.removePlannedRoom(200), false);
+  assert.match(map.planError.value, /keeps visited rooms/);
+  assert.equal(await map.removePlannedRoom(201), true);
+  assert.equal(map.planError.value, "");
+  assert.deepEqual(plan()["1"]!.exits, { up: 200 });
+});
+
+test("Build this room takes the notes along, and says only the sentence when it fails", async (t) => {
+  const builds: unknown[] = [];
+  const { map } = await planHarness(
+    t,
+    { 2: { title: "Landing", exits: { north: 200 } }, 200: { title: "Vault" } },
+    {
+      buildRoomFromMap: async (...build) => {
+        builds.push(build);
+        if (builds.length === 2) throw new AgentCandidateError("The room does not fit.", []);
+      },
+    },
+  );
+  map.openMap({ experience: "create" });
+  map.setNote(200, "the vault door should feel trapped");
+  map.setEdgeNote(2, 200, "north", "the guard watches this way");
+  await map.buildPlannedRoom(200);
+  assert.deepEqual(builds, [
+    [
+      200,
+      -1,
+      [
+        "the vault door should feel trapped",
+        'exit from room 2 "north": the guard watches this way',
+      ],
+    ],
+  ]);
+  assert.equal(map.planError.value, "");
+  await map.buildPlannedRoom(200);
+  assert.equal(map.planError.value, "The room does not fit.");
+  assert.equal(map.buildingRoom.value, undefined);
+});
+
+const VAULT: Rooms = { 1: { title: "Hall" }, 200: { title: "Vault" } };
+
+test("the map may close while a room build is in flight; the bubble takes over its progress", async (t) => {
   let release: (() => void) | null = null;
-  const { map, state } = planHarness({
-    session,
+  const { map, state } = await planHarness(t, VAULT, {
     buildRoomFromMap: () => new Promise<void>((resolve) => (release = resolve)),
   });
-  state.phase = "running";
   map.openMap({ experience: "create" });
-  const building = map.buildPlannedRoom(2);
+  const building = map.buildPlannedRoom(200);
   await nextTick();
-  assert.equal(map.buildingRoom.value, 2);
+  assert.equal(map.buildingRoom.value, 200);
 
   map.closeMap();
   assert.equal(map.open.value, false, "closing mid-build is allowed");
   assert.equal(state.powerUp.mode, "room", "the build's progress moved to the bubble");
-  assert.equal(state.powerUp.room, 2);
+  assert.equal(state.powerUp.room, 200);
   assert.equal(state.powerUp.busy, true);
 
   release!();
@@ -851,16 +1103,11 @@ test("the map may close while a room build is in flight; the bubble takes over i
   assert.equal(state.powerUp.open, false);
 });
 
-test("a build that pauses hands the bubble's place to its card, also when the map closes later", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
+test("a build that pauses hands the bubble's place to its card, also when the map closes later", async (t) => {
   const build = Promise.withResolvers<void>();
-  const { map, state } = planHarness({ session, buildRoomFromMap: () => build.promise });
-  state.phase = "running";
+  const { map, state } = await planHarness(t, VAULT, { buildRoomFromMap: () => build.promise });
   map.openMap({ experience: "create" });
-  const building = map.buildPlannedRoom(2);
+  const building = map.buildPlannedRoom(200);
   map.closeMap();
   assert.equal(state.powerUp.open, true);
   assert.equal(map.buildWaits.value, false);
@@ -877,7 +1124,7 @@ test("a build that pauses hands the bubble's place to its card, also when the ma
   // Continue, and the finished room cannot be saved: it waits on the same card for Retry.
   state.agentTask = { status: "idle" } as EngineState["agentTask"];
   assert.equal(map.buildWaits.value, false);
-  state.roomGeneration = { room: 2, busy: false, error: "Not saved." };
+  state.roomGeneration = { room: 200, busy: false, error: "Not saved." };
   assert.equal(map.buildWaits.value, true);
 
   // A build that ends with an error has no card: the closed map leaves it to the bubble to say so.
@@ -889,20 +1136,17 @@ test("a build that pauses hands the bubble's place to its card, also when the ma
   assert.match(state.powerUp.error, /could not load the room/);
 });
 
-test("a built room that waits to be saved is no failed build, also when the map closed meanwhile", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
+test("a built room that waits to be saved is no failed build, also when the map closed meanwhile", async (t) => {
   const save = Promise.withResolvers<void>();
-  const { map, state, game } = planHarness({ session, buildRoomFromMap: () => save.promise });
-  state.phase = "running";
+  const { map, state, game } = await planHarness(t, VAULT, {
+    buildRoomFromMap: () => save.promise,
+  });
   map.openMap({ experience: "create" });
-  const building = map.buildPlannedRoom(2);
+  const building = map.buildPlannedRoom(200);
   map.closeMap();
   assert.equal(state.powerUp.open, true);
   const container = createContainer();
-  container.putResource("logic", 2, assembleLogic("return;", { dictionary: new Map() }).payload);
+  container.putResource("logic", 200, assembleLogic("return;", { dictionary: new Map() }).payload);
   Object.assign(game, { files: Object.fromEntries(container.files), revision: "with-room-2" });
   save.reject(new Error("Could not save. Retry"));
   await building;
@@ -912,75 +1156,11 @@ test("a built room that waits to be saved is no failed build, also when the map 
 
   // Over the open map the room says it, until the map opens again.
   map.openMap({ experience: "create" });
-  await map.buildPlannedRoom(2);
+  await map.buildPlannedRoom(200);
   assert.match(map.planError.value, /Could not save/);
   map.closeMap();
   map.openMap({ experience: "create" });
   assert.equal(map.planError.value, "");
-});
-
-test("live edits commit through the session's revision check", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  let edited = 0;
-  const { map, state } = planHarness({
-    session,
-    onWorldEdited: () => {
-      edited++;
-    },
-  });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  assert.equal(map.plannedEntry(2)?.title, "Vault");
-  assert.equal(map.renamePlannedRoom(1, "Parlor"), null);
-  assert.equal(edited, 1);
-  assert.equal(
-    (
-      session.getAuthoringState() as {
-        authoring: { world: { rooms: Record<string, { title: string }> } };
-      }
-    ).authoring.world.rooms["1"]?.title,
-    "Parlor",
-  );
-  // A move under the edit's fork is a conflict, not a silent overwrite —
-  // commitWorldDraft refuses because the draft's base is stale. The map
-  // reports the refusal and the world keeps the concurrent change.
-  session.state.authoring.world.facts["elsewhere"] = "moved";
-  // Each live edit forks fresh from the current world, so a second edit
-  // still commits — conflicts only surface inside one edit's fork+commit.
-  assert.equal(map.renamePlannedRoom(2, "Crypt"), null);
-  assert.equal(session.state.authoring.world.facts["elsewhere"], "moved");
-  map.closeMap();
-});
-
-test("a visited room cannot be removed from the plan", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  const { map, state } = planHarness({ session });
-  state.phase = "running";
-  await nextTick(); // loadFor drains and resets first; the visit lands after
-  state.roomJournal.push({
-    type: "roomTransition",
-    seq: 1,
-    from: 1,
-    to: 2,
-    cause: "edge",
-    edge: "right",
-    cycle: 4,
-    patchGeneration: 0,
-    scoreDelta: 0,
-    gained: [],
-    lost: [],
-  });
-  await nextTick();
-  map.openMap({ experience: "create" });
-  assert.match(map.removePlannedRoom(2) ?? "", /record|visited|built/i);
-  assert.ok(map.plannedEntry(2), "the plan keeps the visited room");
-  map.closeMap();
 });
 
 test("edge notes persist through the sidecar and join the room's intent", async () => {
@@ -989,10 +1169,8 @@ test("edge notes persist through the sidecar and join the room's intent", async 
     getItem: (k: string) => values.get(k) ?? null,
     setItem: (k: string, v: string) => values.set(k, v),
   };
-  const first = planHarness({ storage });
-  // Boot the authored game so the sidecar loads under its project key.
-  first.state.phase = "running";
-  await nextTick();
+  const first = makeHarness(storage);
+  await first.boot();
   first.map.setEdgeNote(1, 2, "east", "the bridge is out at night");
   first.map.setNote(2, "moody vault");
   // Edge notes carry their provenance — the room prompt can tell a pinned
@@ -1002,272 +1180,9 @@ test("edge notes persist through the sidecar and join the room's intent", async 
     ['exit from room 1 "east": the bridge is out at night', "moody vault"].sort(),
   );
 
-  const second = planHarness({ storage });
-  second.state.phase = "running";
-  await nextTick();
+  const second = makeHarness(storage);
+  await second.boot();
   assert.equal(second.map.edgeNoteFor(1, 2, "east"), "the bridge is out at night");
-});
-
-test("a plan update under an open edit refreshes clean fields and flags dirty ones", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "The entry.", exits: {} },
-    "2": { title: "Vault", description: "The loot.", exits: {} },
-  });
-  const { map, state } = planHarness({ session });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  const edit = map.beginPlanEdit(2)!;
-  assert.equal(edit.title.draft, "Vault");
-  assert.equal(edit.brief.draft, "The loot.");
-  // The user is mid-edit on the brief; the title is untouched.
-  edit.brief.draft = "Guarded by a troll.";
-  // An agent turn lands: room 2's title and brief both changed underneath.
-  session.state.authoring.world.rooms["2"] = {
-    title: "Treasury",
-    description: "Agent rewrite.",
-    exits: {},
-  };
-  map.syncPlanEdit(edit);
-  // The clean title followed the plan; the dirty brief is a flagged
-  // conflict whose draft keeps the user's text.
-  assert.equal(edit.title.draft, "Treasury");
-  assert.equal(edit.title.conflict, null);
-  assert.equal(edit.brief.draft, "Guarded by a troll.");
-  assert.equal(edit.brief.conflict, "Agent rewrite.");
-  // Submitting the stale field is a conflict, not an overwrite.
-  assert.equal(map.commitPlanField(edit, "brief"), "conflict");
-  assert.equal(session.state.authoring.world.rooms["2"]?.description, "Agent rewrite.");
-  // Explicit reconciliation: keep mine writes the user's text…
-  assert.equal(map.resolvePlanField(edit, "brief", "mine"), null);
-  assert.equal(session.state.authoring.world.rooms["2"]?.description, "Guarded by a troll.");
-  assert.equal(edit.brief.conflict, null);
-  // A committed field is clean — the next agent update simply follows it.
-  session.state.authoring.world.rooms["2"]!.description = "Agent again.";
-  map.syncPlanEdit(edit);
-  assert.equal(edit.brief.draft, "Agent again.");
-  assert.equal(edit.brief.conflict, null);
-  // Re-dirty and re-flag, then reconcile with the plan's text.
-  edit.brief.draft = "A quiet cellar.";
-  session.state.authoring.world.rooms["2"]!.description = "Agent twice.";
-  map.syncPlanEdit(edit);
-  assert.equal(edit.brief.conflict, "Agent twice.");
-  assert.equal(map.resolvePlanField(edit, "brief", "plan"), null);
-  assert.equal(edit.brief.draft, "Agent twice.");
-});
-
-test("a clean field's commit survives an unrelated field's update", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "The loot.", exits: {} },
-  });
-  const { map, state } = planHarness({ session });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  const edit = map.beginPlanEdit(2)!;
-  edit.title.draft = "Crypt";
-  // The agent touched another field of the same room — not the title. The
-  // clean brief simply follows; the dirty title's base still matches.
-  session.state.authoring.world.rooms["2"]!.description = "Agent rewrite.";
-  map.syncPlanEdit(edit);
-  assert.equal(edit.title.conflict, null);
-  assert.equal(edit.title.draft, "Crypt");
-  assert.equal(edit.brief.draft, "Agent rewrite.");
-  assert.equal(edit.brief.conflict, null);
-  assert.equal(map.commitPlanField(edit, "title"), null);
-  assert.equal(session.state.authoring.world.rooms["2"]?.title, "Crypt");
-  assert.equal(session.state.authoring.world.rooms["2"]?.description, "Agent rewrite.");
-});
-
-test("plan reads re-derive on worldTick — a plan-only turn invalidates the map", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  const { map, state } = planHarness({ session });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  const title = computed(() => map.plannedEntry(2)?.title);
-  assert.equal(title.value, "Vault");
-  // A plan-only update_plan lands no resource patch — only worldTick moves.
-  session.state.authoring.world.rooms["2"]!.title = "Treasury";
-  await nextTick();
-  assert.equal(title.value, "Vault", "no signal yet — the read is stale");
-  state.worldTick++;
-  await nextTick();
-  assert.equal(title.value, "Treasury");
-});
-
-test("a refused plan write keeps edits in memory; Retry lands the same revision", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  let fail = true;
-  let calls = 0;
-  const { map, state } = planHarness({
-    session,
-    onWorldEdited: () => {
-      calls++;
-      return Promise.resolve(!fail);
-    },
-  });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  // The opening revision is what storage handed us — clean before any edit.
-  assert.equal(map.planDirty.value, false);
-
-  assert.equal(map.renamePlannedRoom(2, "Crypt"), null);
-  await nextTick();
-  await nextTick(); // the persist's ack is a microtask behind the commit
-  assert.equal(calls, 1);
-  // Refused: the newer revision was never written, so it must not read saved.
-  assert.equal(map.planDirty.value, true);
-  assert.match(map.planSaveError.value, /could not be saved/);
-
-  // Closing and reopening retains the in-memory edit and the flag.
-  map.closeMap();
-  map.openMap({ experience: "create" });
-  assert.equal(map.plannedEntry(2)?.title, "Crypt");
-  assert.equal(map.planDirty.value, true);
-  assert.equal(calls, 1);
-
-  // Retry writes the exact in-memory revision; the map labels it durable.
-  fail = false;
-  await map.retryPlanSave();
-  const durable = worldRevision(session.state.authoring.world);
-  assert.equal(state.planDurableRev, durable);
-  assert.equal(map.planDirty.value, false);
-  assert.equal(map.planSaveError.value, "");
-  assert.equal(calls, 2);
-});
-
-test("a late ack for an older write cannot label newer content saved", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  // Mimic the real channel: the persist captures the revision it writes and
-  // reports it into planDurableRev only when the write resolves.
-  const written: string[] = [];
-  const release: ((v: boolean) => void)[] = [];
-  const { map, state } = planHarness({
-    session,
-    onWorldEdited: () => {
-      const rev = worldRevision(session.state.authoring.world);
-      written.push(rev);
-      return new Promise<boolean>((resolve) =>
-        release.push((v) => {
-          if (v) state.planDurableRev = rev;
-          resolve(v);
-        }),
-      );
-    },
-  });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-
-  assert.equal(map.renamePlannedRoom(1, "Parlor"), null); // write 1: rev A
-  assert.equal(map.renamePlannedRoom(2, "Crypt"), null); // write 2: rev B
-  await nextTick();
-  assert.equal(written.length, 2);
-  assert.notEqual(written[0], written[1]);
-
-  // The older write's ack lands while the newer one is still out: it reports
-  // rev A, which is not the current rev B — the flag must stay dirty.
-  release[0]!(true);
-  await nextTick();
-  await nextTick();
-  assert.equal(state.planDurableRev, written[0]);
-  assert.equal(map.planDirty.value, true, "rev B is newer than the acked rev A");
-
-  // The newer write's ack reports rev B — now edited and durable agree.
-  release[1]!(true);
-  await nextTick();
-  await nextTick();
-  assert.equal(map.planDirty.value, false);
-});
-
-test("a newer durable report mid-flight is never overwritten by a stale ack", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  const release: ((v: boolean) => void)[] = [];
-  const { map, state } = planHarness({
-    session,
-    // This channel acknowledges without reporting — the controller's own
-    // report is what must survive the late ack, not the map's fill-in.
-    onWorldEdited: () => new Promise<boolean>((r) => release.push(r)),
-  });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  assert.equal(map.renamePlannedRoom(2, "Crypt"), null);
-  await nextTick();
-  assert.equal(release.length, 1);
-
-  // A different save (an agent turn's persist) reported a newer revision
-  // while the map's write was still in flight.
-  state.planDurableRev = "rev-from-agent-turn";
-  release[0]!(true);
-  await nextTick();
-  await nextTick();
-  // The map's fill-in must not roll durable back to the rev it wrote.
-  assert.equal(state.planDurableRev, "rev-from-agent-turn");
-  assert.equal(map.planSaveError.value, "");
-  assert.equal(map.planDirty.value, true, "current rev differs from the reported one");
-});
-
-test("an older write's late refusal cannot surface over a newer write's success", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  const release: ((v: boolean) => void)[] = [];
-  const { map, state } = planHarness({
-    session,
-    onWorldEdited: () => new Promise<boolean>((r) => release.push(r)),
-  });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  assert.equal(map.renamePlannedRoom(1, "Parlor"), null); // write 1 in flight
-  assert.equal(map.renamePlannedRoom(2, "Crypt"), null); // write 2 in flight
-  await nextTick();
-  // The newer write — carrying both edits — lands first.
-  release[1]!(true);
-  await nextTick();
-  await nextTick();
-  assert.equal(map.planSaveError.value, "");
-  assert.equal(map.planDirty.value, false);
-  // The superseded write's refusal arrives late: both edits are already
-  // durable through write 2, so nothing is a current failure.
-  release[0]!(false);
-  await nextTick();
-  await nextTick();
-  assert.equal(map.planSaveError.value, "");
-  assert.equal(map.planDirty.value, false);
-});
-
-test("the in-memory revision stays exportable while the write is refused", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  const { map, state } = planHarness({
-    session,
-    onWorldEdited: () => Promise.resolve(false),
-  });
-  state.phase = "running";
-  map.openMap({ experience: "create" });
-  assert.equal(map.renamePlannedRoom(2, "Crypt"), null);
-  await nextTick();
-  await nextTick();
-  assert.equal(map.planDirty.value, true);
-  // The export path serializes getAuthoringState() — the refused write's
-  // content is still exactly what an export carries.
-  const snapshot = session.getAuthoringState() as {
-    authoring: { world: { rooms: Record<string, { title: string }> } };
-  };
-  assert.equal(snapshot.authoring.world.rooms["2"]?.title, "Crypt");
 });
 
 test("a live map export is detached and structured-cloneable", async () => {
@@ -1449,26 +1364,25 @@ test("handOver skips writing when reading storage fails", async () => {
   assert.equal(writes, writesBefore);
 });
 
-test("a late plan save refusal from a closed game does not mark the next game unsaved", async () => {
-  const session = fakeSession({
-    "1": { title: "Hall", description: "", exits: {} },
-    "2": { title: "Vault", description: "", exits: {} },
-  });
-  const pending = Promise.withResolvers<boolean>();
-  const { map, state } = planHarness({
-    session,
-    onWorldEdited: () => pending.promise,
-  });
-  state.phase = "running";
-  await nextTick();
+test("a map edit refused after its game closed says nothing in the next game", async (t) => {
+  const game = Promise.withResolvers<typeof COMMITTED>();
+  const { map, state, project, close } = await planHarness(t, VAULT, { admit: () => game.promise });
   map.openMap({ experience: "create" });
-  assert.equal(map.renamePlannedRoom(2, "Crypt"), null);
+  void project.submit({
+    proposal: project.model.propose(project.model.capture(), "Mine", [
+      { key: "logic:240", content: "return;\n" },
+    ]),
+    label: "Mine",
+    origin: "logic",
+    author: "creator",
+  });
+  const edit = map.addPlannedRoom(1, "Tower", "", "up");
+  close();
   state.phase = "idle";
   await nextTick();
   state.phase = "running";
   await nextTick();
-  pending.resolve(false);
-  await nextTick();
-  await nextTick();
-  assert.equal(map.planSaveError.value, "");
+  game.resolve(COMMITTED);
+  assert.equal(await edit, undefined);
+  assert.equal(map.planError.value, "");
 });

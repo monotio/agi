@@ -7,7 +7,10 @@
 import { TEMPLATE_COMMAND_WORDS } from "../../../src/authoring/boilerplateParts.ts";
 import { assembleLogic } from "../../../src/logic/assembler.ts";
 import { buildView } from "../../../src/view/view.ts";
-import { compilePictureSource } from "../../../src/picture/source.ts";
+import { compilePictureSource, disassemblePicture } from "../../../src/picture/source.ts";
+import { disassembleLogic } from "../../../src/logic/disassembler.ts";
+import { buildWordsTok } from "../../../src/logic/words.ts";
+import type { RoomPatch } from "../../../src/agent/roomPatch.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import { executeAgentTool } from "../../../src/agent/tools.ts";
 import type { LlmRequest, AgentHandler, AgentEventSink } from "./hostRequests.ts";
@@ -93,6 +96,25 @@ function roomPictureSource(n: number): string {
     "pri off",
     "end",
   ].join("\n");
+}
+
+/**
+ * Put a stub room's bytes into the game. A part that the project holds as text gets its new text
+ * too, as the Agent's own tools write it: bytes alone would no longer match the part's text.
+ */
+export function adoptStubRoom(state: AgentSessionState, patch: RoomPatch): void {
+  const { container, sources, profile } = state;
+  if (patch.words) {
+    for (const [word, id] of patch.words) sources.words.set(word, id);
+    state.wordsPayload = buildWordsTok(patch.words.map(([word, id]) => ({ word, id })));
+  }
+  for (const { kind, num, payload } of patch.resources) {
+    container.putResource(kind, num, payload);
+    if (kind === "logic" && sources.logics.has(num))
+      sources.logics.set(num, disassembleLogic(payload, { dictionary: sources.words, profile }));
+    if (kind === "picture" && sources.pictures.has(num))
+      sources.pictures.set(num, disassemblePicture(payload, { profile }));
+  }
 }
 
 /** The compiled picture bytes for room n. */

@@ -245,8 +245,6 @@ export function useEngine(
     debugTraceDropped: 0,
     roomJournal: [],
     patchTick: 0,
-    worldTick: 0,
-    planDurableRev: "",
     showObjView: null,
     debugChannels: { ownership: false, objects: false, trace: false, picture: false },
     debugConsumers: {
@@ -1920,22 +1918,19 @@ export function useEngine(
           hook,
           getBootedGame: () => lifecycle.getBootedGame(),
           getSession: () => authoringLoader.peek()?.getSession() ?? null,
+          getProjectSession: () => mountedProjectSession(sessionMode),
           pauseEngine,
           resumeEngine,
           pauseWalkthrough: walkthrough.pauseWalkthrough,
           resumeWalkthrough: walkthrough.resumeWalkthrough,
-          onWorldEdited: async (before) => {
-            const controller = await loadAuthoringForGame();
-            return controller ? controller.persistSessionState(before) : false;
-          },
-          buildRoomFromMap: async (room, from, notes, exitName) => {
+          buildRoomFromMap: async (room, here, notes) => {
             const game = lifecycle.getBootedGame();
             const worker = link.getWorker();
             // The room goes into the project, so one that is opening comes first.
             const opening = currentSessionState();
             if (opening.phase === "opening") await opening.task;
             if (lifecycle.getBootedGame() !== game && link.getWorker() !== worker) return;
-            await (await loadAuthoringForGame())?.buildRoomFromMap(room, from, notes, exitName);
+            await (await loadAuthoringForGame())?.buildRoomFromMap(room, here, notes);
           },
         }),
       );

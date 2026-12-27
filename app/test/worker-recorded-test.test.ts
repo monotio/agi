@@ -183,8 +183,6 @@ async function rig(t: TestContext, name: string) {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: link.getWorker,
     query: link.query,

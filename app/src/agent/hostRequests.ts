@@ -1,3 +1,5 @@
+import type { AgentSessionState } from "../../../src/agent/agentState.ts";
+
 /**
  * The worker's host-service protocol. A host request travels as an ordinary
  * worker message — the worker posts { type: "hostRequest" } and resumes the
@@ -17,8 +19,15 @@ export interface LlmRequest {
 }
 
 export interface AgentHandler {
-  /** `beforeAdopt` is the host's commit gate, awaited before a staged room lands. */
-  handle(req: LlmRequest, beforeAdopt?: () => Promise<void>): Promise<string>;
+  /**
+   * `beforeAdopt` is the host's commit gate, awaited before a staged room lands. `check` throws
+   * what the project would refuse in the room, while the model can still correct it.
+   */
+  handle(
+    req: LlmRequest,
+    beforeAdopt?: () => Promise<void>,
+    check?: (staged: AgentSessionState) => void,
+  ): Promise<string>;
 }
 
 export type AgentEventSink = (

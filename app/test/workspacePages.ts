@@ -99,7 +99,6 @@ export async function createWorkspacePage(
       phase: "running",
       status: "",
       patchTick: 0,
-      worldTick: 0,
       copyCreated: null,
       profile: "2.936",
       otherTab: false,
