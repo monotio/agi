@@ -513,7 +513,7 @@ export interface GameTestSetup {
   readonly replay?: string;
 }
 
-/** Strict RFC 4648 decoding without Node or browser globals; rejects all else. */
+/** Strict RFC 4648 decoding; rejects all else. */
 export function decodeBase64(text: string, label: string): Uint8Array {
   if (text.length === 0 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text))
     fail(`${label} must be standard padded base64.`);
