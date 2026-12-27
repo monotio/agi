@@ -476,9 +476,8 @@ test("Build this room goes on while the game asks the player something, and the 
   await card.getByTestId("map-build-room").click();
   await expect(card.getByTestId("map-open-logic")).toBeVisible();
   await expect(page.getByTestId("room-generation")).toHaveCount(0);
-  const asking = await textHook(page);
-  expect(asking.rows.join(" ")).toContain("How many?");
-  expect(asking.paused).toBe(false);
+  await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+  expect((await textHook(page)).rows.join(" ")).toContain("How many?");
   const held = page.getByText("Updates when the game continues", { exact: true });
   await expect(held).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("built-while-asking.png") });
