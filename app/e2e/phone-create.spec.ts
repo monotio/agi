@@ -1,6 +1,13 @@
 import type { Locator, Page } from "@playwright/test";
 import { DEADLINES } from "./deadlines.ts";
-import { enterCreateMode, isolateStorage, waitForRoom, workspaceSaved } from "./engineProbe.ts";
+import {
+  editFromCard,
+  enterCreateMode,
+  isolateStorage,
+  savedGameCard,
+  waitForRoom,
+  workspaceSaved,
+} from "./engineProbe.ts";
 import { expect, test } from "./test.ts";
 
 /**
@@ -184,6 +191,46 @@ for (const size of [UPRIGHT[0], SIDEWAYS])
       await expect(parts).toBeHidden();
       await expect(page.locator(".game-surface:visible").first()).toBeInViewport();
     });
+
+    if (size === UPRIGHT[0])
+      test("Parts stays open when tapped before the editor loads", async ({ page }) => {
+        await openStarter(page);
+        await page.getByTestId("part-notes").tap();
+        await expect(page.getByLabel("Game notes", { exact: true })).toBeVisible();
+        await page.goto("/");
+
+        const requested = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        await page.route("**/CreateWorkspace.vue*", async (route) => {
+          requested.resolve();
+          await release.promise;
+          await route.continue();
+        });
+
+        try {
+          await editFromCard(page, savedGameCard(page, "My adventure"));
+          await waitForRoom(page, 1, { coldBoot: true });
+          await requested.promise;
+          const toggle = page.getByTestId("workspace-parts");
+          await expect(toggle).toBeVisible();
+          await expect(toggle).toHaveAttribute("aria-pressed", "false");
+          await toggle.tap();
+          await expect(toggle).toHaveAttribute("aria-pressed", "true");
+        } finally {
+          release.resolve();
+        }
+
+        const parts = page.getByTestId("parts-list");
+        await expect(parts).toBeVisible({ timeout: DEADLINES.editor });
+        await expect(page.getByTestId("workspace-parts")).toHaveAttribute("aria-pressed", "true");
+        await page.screenshot({ path: test.info().outputPath("phone-parts-stays-open.png") });
+        // Choosing a part still closes the list and shows the editor.
+        await page.getByTestId("part-room:1:logic").tap();
+        await expect(parts).toBeHidden();
+        await expect(
+          page.getByTestId("workspace-editor").locator(".monaco-editor").filter({ visible: true }),
+        ).toBeVisible({ timeout: DEADLINES.editor });
+      });
 
     test("a door is drawn from the picture's bottom edge, with Done and Cancel under it", async ({
       page,
