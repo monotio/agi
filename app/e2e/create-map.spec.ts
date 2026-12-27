@@ -177,8 +177,8 @@ test("a Playing note from Play is there in Create, and stays out of What happens
   await enterPlayMode(page);
   const found = await openWorldMap(page);
   await openWorldRoom(found, 1);
-  await expect(found.getByRole("button", { name: "Add to What happens here" })).toHaveCount(0);
   await found.getByRole("textbox", { name: "Playing notes" }).fill("Look behind the tree");
+  await expect(found.getByRole("button", { name: "Add to What happens here" })).toHaveCount(0);
   await found.getByTestId("map-close").click();
   await enterCreateMode(page);
   const card = await openWorldRoom(await openWorldMap(page), 1);

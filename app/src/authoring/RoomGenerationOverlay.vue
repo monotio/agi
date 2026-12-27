@@ -17,7 +17,6 @@ const generation = computed(() => state.roomGeneration);
 const visible = computed(
   () =>
     generation.value &&
-    !generation.value.waitsForGame &&
     (generation.value.busy ||
       generation.value.error ||
       engine.roomMap.currentRoom.value !== generation.value.room),

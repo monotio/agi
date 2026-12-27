@@ -100,7 +100,6 @@ const bridge = useShellBridge();
 const agentBlocksGame = computed(
   () =>
     (state.roomGeneration !== null &&
-      !state.roomGeneration.waitsForGame &&
       (state.roomGeneration.busy ||
         !!state.roomGeneration.error ||
         engine.roomMap.currentRoom.value !== state.roomGeneration.room)) ||

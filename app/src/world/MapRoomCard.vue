@@ -24,9 +24,7 @@ import { stopRoomBuild } from "../authoring/stopRoomBuild.ts";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { openReferenceUpload } from "../references/referenceUploadState.ts";
 import { useProjectLabels } from "../shell/useProjectLabels.ts";
-import { useWorkspaceEditor } from "../shell/workspaceEditor.ts";
 import { numberedLabel, numberedSlot } from "../../../src/logic/numberedLabels.ts";
-import { VOCABULARY } from "../../../src/vocabulary.ts";
 import type { RoomGraphNode } from "../../../src/agent/roomMap.ts";
 import { useNodeThumbs } from "./nodeThumbs.ts";
 import { roomExits } from "./roomExits.ts";
@@ -50,7 +48,6 @@ const {
 const emit = defineEmits<{ open: [kind: "picture" | "logic"]; go: [room: number] }>();
 const engine = useEngineApi();
 const map = engine.roomMap;
-const editor = useWorkspaceEditor();
 const labels = useProjectLabels();
 const { room } = node;
 const nameOf = (num: number): string =>
@@ -146,11 +143,6 @@ const buildReason = computed(() => {
   if (other !== undefined && !building.value) return `${nameOf(other)} is being built.`;
   return readOnly ? "Editing is paused." : undefined;
 });
-/** The build starts when the game has taken an earlier change. */
-const buildWaits = computed(
-  () =>
-    building.value && !!engine.state.roomGeneration?.waitsForGame && editor.pendingAdmission.value,
-);
 
 const card = useTemplateRef("card");
 const nameField = useTemplateRef("nameField");
@@ -288,9 +280,6 @@ defineExpose({
             >
           </template>
         </div>
-        <p v-if="buildWaits" class="room-card__quiet" role="status" data-testid="map-build-waits">
-          {{ VOCABULARY.waitingUpdate.label }}
-        </p>
       </template>
     </div>
 

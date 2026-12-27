@@ -455,7 +455,7 @@ test("a room from the World map goes in beside a part changed in Create meanwhil
   expect(room.requests()).toBe(1);
 });
 
-test("Build this room waits while the game asks the player something, and goes on after the answer @webkit-desktop", async ({
+test("Build this room goes on while the game asks the player something, and the question stays @webkit-desktop", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -463,7 +463,7 @@ test("Build this room waits while the game asks the player something, and goes o
   let requests = 0;
   await page.route("**/api/openai/v1/responses", (route) => {
     requests++;
-    return route.fulfill(roomReply("after-answer"));
+    return route.fulfill(roomReply("during-question"));
   });
   const update = page.getByTestId("workspace-update");
   await addLine(page, 1, 'if (v201 == 0) { v201 = 1; get.num("How many?", v202); }');
@@ -474,18 +474,20 @@ test("Build this room waits while the game asks the player something, and goes o
   await expect(page.getByTestId("workspace-updated")).toContainText("when the game resumes");
   const card = await openWorldRoom(await openWorldMap(page), 2);
   await card.getByTestId("map-build-room").click();
-  await expect(card.getByTestId("map-build-waits")).toHaveText("Updates when the game continues");
-  // Nothing covers the question, and nothing is spent.
+  await expect(card.getByTestId("map-open-logic")).toBeVisible();
   await expect(page.getByTestId("room-generation")).toHaveCount(0);
-  await page.screenshot({ path: test.info().outputPath("map-build-waits.png") });
-  expect(requests).toBe(0);
+  const asking = await textHook(page);
+  expect(asking.rows.join(" ")).toContain("How many?");
+  expect(asking.paused).toBe(false);
+  const held = page.getByText("Updates when the game continues", { exact: true });
+  await expect(held).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("built-while-asking.png") });
   const input = page.getByTestId("input-line");
   await input.fill("3");
   await input.press("Enter");
-  await expect(card.getByTestId("map-open-logic")).toBeVisible();
-  await expect(page.getByTestId("room-generation")).toHaveCount(0);
-  await expect.poll(async () => (await textHook(page)).paused).toBe(false);
+  await expect(held).toHaveCount(0);
   expect(await partText(page, "logic:1")).toContain("assignn(v203, 7);");
+  expect(await partText(page, "logic:2")).not.toBe("");
   expect(requests).toBe(1);
 });
 

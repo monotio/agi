@@ -2550,7 +2550,6 @@ test("Build this room waits for the changes before it, and reads the room again 
   await open.buildWaits();
   assert.equal(asked(), 0);
   assert.equal(holds.has("mapBuild"), false, "the player can close the message that holds it up");
-  assert.equal(open.ui.roomGeneration?.waitsForGame, true, "and nothing covers the message");
   game.resolve();
   await assert.rejects(built, { message: "Room 2 is not in the plan." });
   await Promise.all([update, removed]);

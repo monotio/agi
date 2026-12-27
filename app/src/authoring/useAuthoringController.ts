@@ -80,11 +80,6 @@ export interface RoomGenerationUiState {
   /** What kind of request failure `error` is about; it picks the buttons beside Retry. */
   failure?: ProviderFailureKind | undefined;
   feedStartSeq?: number;
-  /**
-   * The build starts once a change is in that the game has not taken yet. The player may have to
-   * close a message first, so nothing covers the game meanwhile.
-   */
-  waitsForGame?: boolean;
 }
 
 /** Remix bubble state; the transcript slice is the live tool-call feed. */
@@ -1498,7 +1493,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       throw new Error("Wait for the current agent task to finish.");
     mapBuildActive.value = true;
     const progress = showRoomGeneration(room);
-    progress.waitsForGame = true;
     const discarded = () => state.roomGeneration !== progress;
     try {
       const config =
@@ -1513,8 +1507,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         import("../agent/sessionState.ts"),
         import("../agent/projectTurn.ts"),
       ]);
-      // A change can wait for the player to close a message, so the game runs on until all are in,
-      // and Stop ends the wait too.
+      // Starting the room again can wait for the player's answer, so the game runs on until every
+      // change is in, and Stop ends the wait too.
       logAgent("request", "[Map build] waits for the project's changes", { tool: "project" });
       const base = await Promise.race([
         refreshProjectTask(project, author, false),
@@ -1523,7 +1517,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         }),
       ]);
       if (!base || discarded()) return;
-      progress.waitsForGame = false;
       recoverRoom = null;
       pauseEngine("mapBuild");
       const label = numberedLabel("room", room);
