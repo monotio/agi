@@ -4,7 +4,11 @@ import {
 } from "../../../src/authoring/projectConventions.ts";
 /** One editable model and immutable History for an opened project's lifetime. */
 import { migrateAgentChats, readAgentChats, type AgentChats } from "../../../src/agent/chats.ts";
-import { ProjectModel, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
+import {
+  ProjectModel,
+  type ProjectImage,
+  type ProjectSnapshot,
+} from "../../../src/authoring/projectModel.ts";
 import { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
 import { readProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import { migrateScriptSize } from "../../../src/authoring/scriptSizeMigration.ts";
@@ -698,9 +702,10 @@ function createSession(
     stopWrites(reason: "stale" | "removed" = "stale") {
       journal.stopWrites(reason);
     },
-    async replay(operation: ProjectJournalOperation) {
+    async replay(operation: ProjectJournalOperation, image?: ProjectImage) {
       if (operation.kind === "capture") {
-        journal.captureSave(model.capture());
+        const snapshot = model.capture();
+        journal.captureSave(image ? { ...snapshot, lastAdmissibleBuild: image } : snapshot);
         return;
       }
       if (operation.kind === "roomGeneration") return session.setRoomGeneration(operation.enabled);
@@ -821,22 +826,34 @@ export async function rebuildProjectJournal(
     storage,
   );
   try {
-    for (const operation of capture.operations) await session.replay(operation);
-    if (rebuilt === undefined) await session.replay({ kind: "capture" });
-    if (
-      capture.editorIntent !== true &&
-      (session.model.capture().lastAdmissibleBuild?.identity.buildId !== capture.identity.buildId ||
-        session.model.capture().lastAdmissibleBuild?.documentId !== capture.image)
-    )
+    // A draft can block a removal from the playable image while the project accepts it.
+    // Replay has no drafts, so keep the exact image wherever it occurs, including the base.
+    function acceptedImage() {
+      const image = session.model.capture().lastAdmissibleBuild;
+      if (
+        capture.editorIntent === true ||
+        (image?.identity.buildId === capture.identity.buildId && image.documentId === capture.image)
+      )
+        return image;
+      return undefined;
+    }
+    let image = acceptedImage();
+    for (const operation of capture.operations) {
+      await session.replay(operation);
+      image = acceptedImage() ?? image;
+    }
+    if (image === undefined)
       throw Object.assign(
         new Error("Project journal could not rebuild its exact accepted image."),
         { name: "ProjectJournalRefusalError" },
       );
+    const snapshot = session.model.capture();
+    if (rebuilt === undefined || image !== snapshot.lastAdmissibleBuild)
+      await session.replay({ kind: "capture" }, image);
     if (rebuilt === undefined)
       throw Object.assign(new Error("Project journal has no accepted capture."), {
         name: "ProjectJournalRefusalError",
       });
-    const snapshot = session.model.capture();
     return journalCandidate(
       capture,
       rebuilt,

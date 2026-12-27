@@ -7,7 +7,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContainer } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
-import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import {
+  readProjectWorkspace,
+  writeProjectWorkspace,
+} from "../../src/authoring/projectWorkspace.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import {
   clearCachedGame,
@@ -275,6 +278,44 @@ test("the plan recovers before its save commits with the exact image kept by 1.3
   assert.deepEqual(request.data.authoringState?.["authoring"], { version: 1, bindings: {}, world });
   assert.equal(admissions, 0);
 });
+for (const { changes, saved, withPlan } of [
+  { changes: "deletion", saved: true, withPlan: false },
+  { changes: "deletion and plan edit", saved: true, withPlan: true },
+  { changes: "addition, deletion and plan edit", saved: false, withPlan: true },
+])
+  test(`closing before a write commits recovers the ${changes} while a draft still uses the part`, async () => {
+    const owner = await session(`compact-removal-${saved}-${withPlan}`);
+    await owner.ready;
+    await owner.drafts().ready;
+    await edit(owner, "return;", "logic:20");
+    if (saved) await owner.flush();
+    const playable = published.files;
+    owner.drafts().stage([{ key: "logic:8", content: "call(20); return;" }]);
+    const removal = await owner.submit({
+      proposal: owner.model.propose(owner.model.capture(), "Remove", [
+        { key: "logic:20", content: null },
+      ]),
+      label: "Remove",
+      origin: "agent",
+      author: "agent",
+    });
+    assert.equal(removal.status, "diagnostics");
+    const plan = JSON.stringify({ rooms: {}, facts: { mine: "typed" }, quests: {} });
+    if (withPlan) await edit(owner, plan, "world");
+    const cursor = owner.history.capture().cursor;
+    paint();
+    assert.equal(journals().length, 1);
+    owner.dispose();
+
+    const reopened = (await loadAuthoredGame(baseData.projectId))!;
+    const documents = readProjectWorkspace(reopened.workspace);
+    assert.equal(documents["logic:20"], undefined);
+    if (withPlan) assert.equal(documents["world"], plan);
+    assert.equal(reopened.projectHistory!.cursor, cursor);
+    assert.deepEqual(reopened.files, playable);
+    assert.deepEqual(journals(), []);
+    assert.deepEqual(readProjectSaveRecoveries(storage, baseData.projectId), []);
+  });
 test("closing before an Undo that removes a room commits recovers the accepted Undo", async () => {
   const owner = await session("compact-undone-room");
   await edit(owner, 'get.num("Room",v20);new.room.v(v20);return;', "logic:99");
