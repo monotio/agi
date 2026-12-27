@@ -36,6 +36,7 @@ const props = defineProps<{
 defineEmits<{ choose: [version: "edit" | "game"] }>();
 
 const SIDES = ["The game's version", "My edit"] as const;
+const LINES = "Lines marked − are the game's version. Lines marked + are your edit.";
 const CodeDiff = defineAsyncComponent(() => import("../logic/AgentCodeDiff.vue"));
 const ResourceReview = defineAsyncComponent(() => import("../../agent/AgentResourceReview.vue"));
 
@@ -64,6 +65,13 @@ const previewed = computed(
     props.documentKey === "words" ||
     props.documentKey === "inventory" ||
     (gameText.value === undefined && editText.value === undefined),
+);
+/** Words and Objects show their changed entries as lines. */
+const listed = computed(
+  () =>
+    (props.documentKey === "words" || props.documentKey === "inventory") &&
+    props.game !== undefined &&
+    props.edit !== null,
 );
 const happened = computed(() => {
   const together = props.editedWith.length
@@ -124,6 +132,7 @@ onBeforeUnmount(() => observer?.disconnect());
     </header>
     <div ref="versions" class="waiting-choice__versions">
       <template v-if="previewed">
+        <p v-if="listed" class="waiting-choice__legend">{{ LINES }}</p>
         <Suspense>
           <ResourceReview
             :document-key="documentKey"
@@ -135,6 +144,7 @@ onBeforeUnmount(() => observer?.disconnect());
             :after-image="editImage"
             :profile="profile"
             :side-names="SIDES"
+            captioned
           />
         </Suspense>
       </template>
@@ -142,9 +152,7 @@ onBeforeUnmount(() => observer?.disconnect());
         <div v-if="columns" class="waiting-choice__sides" aria-hidden="true">
           <span>{{ SIDES[0] }}</span><span>{{ SIDES[1] }}</span>
         </div>
-        <p v-else class="waiting-choice__legend">
-          Lines marked − are the game's version. Lines marked + are your edit.
-        </p>
+        <p v-else class="waiting-choice__legend">{{ LINES }}</p>
         <CodeDiff
           class="waiting-choice__diff"
           :before="gameText"

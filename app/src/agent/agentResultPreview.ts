@@ -48,8 +48,12 @@ export function capturedResourceDocuments(
 /** Parts that are one line of JSON: a review shows each entry on a line of its own. */
 const ONE_LINE = ["bindings", "world", "words", "inventory"];
 function entryLines(content: string): string {
-  const lines = JSON.stringify(JSON.parse(content), null, 2);
-  return lines.replace(/[{[][^{}[\]]*[}\]]/g, (entry) => entry.replace(/\n\s*/g, " "));
+  try {
+    const lines = JSON.stringify(JSON.parse(content), null, 2);
+    return lines.replace(/[{[][^{}[\]]*[}\]]/g, (entry) => entry.replace(/\n\s*/g, " "));
+  } catch {
+    return content; // Unfinished text shows as it is.
+  }
 }
 
 /**

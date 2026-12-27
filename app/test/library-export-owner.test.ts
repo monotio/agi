@@ -1929,6 +1929,53 @@ test("a live download survives a storage wall with its worker progress entry and
   );
 });
 
+test("a Project file holds the map notes of your own copy while its saves stay with the original", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const { container, files } = gameContainer();
+  const { slot, autosaveImage } = playOnce(container);
+  const revision = computeResourceRevision(files);
+  const original = installedProgressTarget({ folder: "games/original" }, revision);
+  assert.ok(original !== null);
+  const copyId = testProjectId("copy-of-original");
+  assert.equal(
+    await saveAuthoredGame(copyId, {
+      title: "Your copy",
+      provider: "stub",
+      model: "offline-stub",
+      files,
+      words: [],
+    }),
+    true,
+  );
+  const copy = await bindSavedProgressTarget(copyId);
+  assert.ok(copy !== null);
+  cleanup.later(() => removeProjectWithProgress(copy, []));
+  assert.equal(writeGameSave(localStorage, original.locator, 2, slot), true);
+  assert.equal(writeMapSidecar(localStorage, original.locator, mapWith("before the copy")), true);
+  assert.equal(writeMapSidecar(localStorage, copy.locator, mapWith("on the copy")), true);
+
+  const { engine, game } = liveEngine({
+    files,
+    image: autosaveImage,
+    target: original,
+    projectId: copyId,
+    title: "Your copy",
+  });
+  // A chat made the copy: the game that runs is still the original.
+  Object.assign(game.booted!, {
+    historyLifetime: copy.bodyEpoch,
+    retainedProgressTarget: { target: original, lifetime: null },
+  });
+  const lib = library(engine);
+  await lib.onExportAgiZip(true, "project");
+  assert.equal(lib.exportRefusal.value, "");
+  const opened = await readGameZip(await downloads[0]!.bytes());
+  assert.equal(opened.map?.notes["7"], "on the copy");
+  assert.ok(opened.progress?.saves["2"], "the saves of the game that runs");
+});
+
 test("an unbound live export ships the in-memory game and says what it could not carry", async (t) => {
   installLocalStorage(t);
   const { downloads } = installDownloads(t);

@@ -51,7 +51,7 @@ import {
   type CachedGameMeta,
 } from "../project/gameStorage.ts";
 import { readFailure } from "../project/gameBodyStorage.ts";
-import { bindSavedProgressTarget } from "../project/progressBinding.ts";
+import { bindSavedProgressTarget, resolveMapTarget } from "../project/progressBinding.ts";
 import { earlierProgressReceiptKey } from "../project/earlierProgressReceipt.ts";
 import { readEarlierProgress } from "../project/earlierProgress.ts";
 import { adoptEarlierProjectProgress } from "../project/earlierProgressAdoption.ts";
@@ -1974,13 +1974,14 @@ export function createGameLibrary(
       // live map that moved underneath the download. An unbound live game
       // has no stored authority and its running map answers under no proven
       // spelling, so the archive omits it and the backup report says so.
-      const mapSidecar = project
-        ? ownerTarget === undefined
-          ? undefined
-          : structuredClone(
-              engine.roomMap?.storedSidecar(ownerTarget.locator) ?? storedMap(ownerTarget.locator),
+      const mapOwner =
+        (ownerTarget && game?.retainedProgressTarget && resolveMapTarget(game)) || ownerTarget;
+      const mapSidecar =
+        project && mapOwner
+          ? structuredClone(
+              engine.roomMap?.storedSidecar(mapOwner.locator) ?? storedMap(mapOwner.locator),
             )
-        : undefined;
+          : undefined;
       let verifyDraftCapture: (() => Promise<string | undefined>) | undefined;
       let saveJournalWarning: (() => string | undefined) | undefined;
       const pendingRecovery = data.recoveryDraft;

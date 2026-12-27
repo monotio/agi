@@ -20,6 +20,13 @@ test("a malformed captured dependency does not hide valid sibling native bytes",
   assert.deepEqual(picture, Uint8Array.of(0xff));
 });
 
+test("a review shows unfinished text of a one-line part as it is", () => {
+  for (const key of ["bindings", "world", "words", "inventory"]) {
+    const text = '{ "lamp_lit": { "kind": "flag"';
+    assert.equal(reviewText(key, text, {}, PROFILES["2.936"]), text);
+  }
+});
+
 test("captured image references retain their trace targets and immutable attachments", async () => {
   const { resourceRenderingDependencies } = await import("../src/agent/agentResults.ts");
   const { traceImageChanges } = await import("../../src/creative/imageOperations.ts");

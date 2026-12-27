@@ -38,6 +38,8 @@ const props = defineProps<{
   inspection?: boolean;
   /** What the two sides are called; "Before" and "After" when omitted. */
   sideNames?: readonly [before: string, after: string];
+  /** The page around the review already says whose the two sides are. */
+  captioned?: boolean;
 }>();
 defineEmits<{ open: [target: { resource: string; loop: number; cel: number }] }>();
 const engine = useEngineApi();
@@ -230,10 +232,12 @@ const removed = computed(() =>
   <p v-for="message in launchChanges" :key="message" data-testid="launch-removal-change">
     {{ message }}
   </p>
-  <p v-if="deleted !== undefined">{{ deleted ? "The Agent" : "You" }} deleted this.</p>
-  <p v-else-if="sideNames && !images.length && !views.length && !sounds.length">
-    Lines marked − are your version. Lines marked + are the Agent's.
-  </p>
+  <template v-if="!captioned">
+    <p v-if="deleted !== undefined">{{ deleted ? "The Agent" : "You" }} deleted this.</p>
+    <p v-else-if="sideNames && !images.length && !views.length && !sounds.length">
+      Lines marked − are your version. Lines marked + are the Agent's.
+    </p>
+  </template>
   <template v-if="images.length || views.length">
     <div v-if="images.length" class="agent-art-review" data-testid="agent-art-review">
       <figure v-for="image in images" :key="image.label">

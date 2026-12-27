@@ -50,7 +50,7 @@ import {
 import type { AgentSession } from "../agent/agentSession.ts";
 import type { AuthoringState } from "../../../src/agent/authoringState.ts";
 import type { BootedGame, Frame } from "../project/gameTypes.ts";
-import { resolveProgressTarget } from "../project/progressBinding.ts";
+import { resolveMapTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import type { EngineState, TextHook } from "../engine/useEngineTypes.ts";
 import {
@@ -686,8 +686,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    * Null names no durable record — an unbound game has no write authority.
    */
   function mapTarget(game: BootedGame | null): ProgressTarget | null {
-    // A copy has its own map at once, while its saves stay with the original until it runs.
-    return game && resolveProgressTarget({ ...game, retainedProgressTarget: undefined });
+    return game && resolveMapTarget(game);
   }
 
   function writeLoaded(): boolean {
