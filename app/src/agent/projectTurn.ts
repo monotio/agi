@@ -15,6 +15,7 @@ import {
 } from "../../../src/authoring/resourceAllocation.ts";
 import { readBindingsDocument } from "../../../src/authoring/projectBindings.ts";
 import { compileProjectLogic } from "../../../src/authoring/projectLogic.ts";
+import { projectLogicReader } from "../../../src/authoring/projectLogicText.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { RESOURCE_KINDS } from "../../../src/types.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
@@ -23,7 +24,7 @@ import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import { StaleProposalError, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { mergeDocumentDraft } from "../project/projectDocumentMerge.ts";
 import { judgePartDraft, partBaseOf } from "../project/projectPartDraftRule.ts";
-import { copyWorldLaunches } from "../project/projectWorld.ts";
+import { mergeFinishedWorld } from "../project/projectWorld.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import { forkAgentState } from "./sessionState.ts";
@@ -69,7 +70,7 @@ export function validateAgentState(
  * What a finished room changes in the project as it is now, beside what the creator changed since
  * the room was started. Documents without an editor of their own merge entry by entry, as unsaved
  * edits do. Where both changed the same part the creator's version stays: in the plan only that
- * entry, elsewhere the room waits, because its LOGIC was written for its own version.
+ * entry, elsewhere, and in one room's Launches, the room waits: it was written for its own version.
  */
 function besideCreator(
   base: ProjectSnapshot,
@@ -88,11 +89,13 @@ function besideCreator(
       draft: mine ?? null,
     });
     if (verdict === "remove") return [change];
-    if (verdict === "hidden" || verdict === "keep") return [];
-    if (verdict === "merge" && typeof content === "string" && typeof mine === "string") {
-      const theirs = key === "world" ? copyWorldLaunches(content, mine) : content;
-      const merged = mergeDocumentDraft(key, { content: before }, theirs, mine);
-      if (key === "world" || !merged.overlap) return [{ key, content: merged.content }];
+    const world = key === "world";
+    if (!world && (verdict === "hidden" || verdict === "keep")) return [];
+    if (verdict !== "choose" && typeof content === "string" && typeof mine === "string") {
+      const merged = world
+        ? mergeFinishedWorld(before, content, mine)
+        : mergeDocumentDraft(key, { content: before }, content, mine);
+      if (!merged.overlap) return [{ key, content: merged.content }];
     }
     throw new Error(
       `You and the room both changed ${documentLabel(key)}. Your version stays. Undo it and Retry, or discard.`,
@@ -138,12 +141,13 @@ function apartFromCreator(
   const allBindings = { ...current.bindings, ...draftBindings };
   const draft = { flag: new Set<number>(), variable: new Set<number>() };
   const indirect = { flag: false, variable: false };
+  const words = pending.find(({ key }) => key === "words")?.content ?? now.read("words")?.content;
+  const dictionary = projectLogicReader(words ? { words } : {}, room.profile).dictionary();
   for (const { key, content } of pending) {
     if (typeof content !== "string") continue;
     if (key.startsWith("logic:")) {
       try {
-        const { profile, dictionary } = room;
-        compileProjectLogic(content, { profile, dictionary, bindings: allBindings });
+        compileProjectLogic(content, { profile: room.profile, dictionary, bindings: allBindings });
       } catch {
         // Nothing is provably free while a LOGIC is half typed, as in the ready-made forms.
         indirect.flag = indirect.variable = true;

@@ -1,5 +1,5 @@
 import { sameProjectContent, type ProjectContent } from "../../../src/authoring/projectContent.ts";
-import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
+import { mergeDocumentDraft, type MergedDocument } from "./projectDocumentMerge.ts";
 
 function world(content: ProjectContent | null | undefined): Record<string, unknown> {
   const value: unknown = JSON.parse(content == null ? "{}" : String(content));
@@ -46,6 +46,19 @@ export function copyWorldLaunches(
   if (after["launches"] === undefined) delete before["launches"];
   else before["launches"] = after["launches"];
   return JSON.stringify(before);
+}
+
+/** A finished room's World beside the creator's. `overlap`: both changed the Launches of one room. */
+export function mergeFinishedWorld(
+  before: ProjectContent | undefined,
+  finished: string,
+  creator: string,
+): MergedDocument {
+  const lists = (it?: ProjectContent) => JSON.stringify(world(it)["launches"] ?? {});
+  const [base, mine] = [{ content: lists(before) }, lists(creator)];
+  const { content, overlap } = mergeDocumentDraft("launches", base, lists(finished), mine);
+  const next = copyWorldLaunches(finished, content === "{}" ? "{}" : `{"launches":${content}}`);
+  return { ...mergeDocumentDraft("world", { content: before }, next, creator), overlap };
 }
 
 /**
