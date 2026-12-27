@@ -23,6 +23,7 @@ import {
   type WorkspaceSessionHooks,
 } from "../src/studio/workspace/useWorkspaceSession.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { createSoundDocument } from "../../src/sound/document.ts";
@@ -1485,19 +1486,10 @@ for (const laterEdit of [false, true])
 
 for (const fork of [false, true])
   test(`the stored ${fork ? "remix" : "project"} reopens a journaled edit at the committed resource number`, async (t) => {
-    const entries = new Map<string, string>();
     const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: {
-        get length() {
-          return entries.size;
-        },
-        key: (index: number) => [...entries.keys()][index] ?? null,
-        getItem: (key: string) => entries.get(key) ?? null,
-        setItem: (key: string, value: string) => entries.set(key, value),
-        removeItem: (key: string) => entries.delete(key),
-      },
+      value: memoryStorage(),
     });
     t.after(() => {
       if (previous) Object.defineProperty(globalThis, "localStorage", previous);

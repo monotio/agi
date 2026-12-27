@@ -5,33 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage as journal } from "./storageFixture.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { partBaseOf } from "../src/project/projectPartDraftRule.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer } from "../../src/container/container.ts";
 
 const records = installIndexedDbFixture();
-
-function journal() {
-  const entries = new Map<string, string>();
-  return {
-    get length() {
-      return entries.size;
-    },
-    key(index: number) {
-      return [...entries.keys()][index] ?? null;
-    },
-    getItem(key: string) {
-      return entries.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      entries.set(key, value);
-    },
-    removeItem(key: string) {
-      entries.delete(key);
-    },
-  };
-}
 
 /** A game whose parts and whole-game identity change together, as the saved project does. */
 function game(parts: Record<string, ProjectContent>) {

@@ -13,15 +13,7 @@ import {
 import { LESSON_RELEASES, lessonCatalogId, lessonSetFor } from "../src/lessons/registry.ts";
 import type { LessonVerifyInput, StudioLesson } from "../src/lessons/types.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
-
-function memoryStorage(seed: Record<string, string> = {}) {
-  const data = new Map(Object.entries(seed));
-  return {
-    data,
-    getItem: (key: string) => data.get(key) ?? null,
-    setItem: (key: string, value: string) => void data.set(key, value),
-  };
-}
+import { memoryStorage } from "./storageFixture.ts";
 
 const PROFILE = PROFILES["2.936"]!;
 
@@ -119,7 +111,7 @@ test("a badge is stored as { version: 1, completed } and read back", () => {
   assert.deepEqual([...badges.completed.value], []);
   badges.award("ad-gallery-recipe");
   badges.award("ad-gallery-recipe");
-  assert.deepEqual(JSON.parse(storage.data.get(LESSONS_STORAGE_KEY)!), {
+  assert.deepEqual(JSON.parse(storage.getItem(LESSONS_STORAGE_KEY)!), {
     version: 1,
     completed: ["ad-gallery-recipe"],
   });
@@ -127,7 +119,7 @@ test("a badge is stored as { version: 1, completed } and read back", () => {
   // The next page load sees it.
   assert.deepEqual([...readCompletedLessons(storage)], ["ad-gallery-recipe"]);
   badges.award("ad-robot-flipbook");
-  assert.deepEqual(JSON.parse(storage.data.get(LESSONS_STORAGE_KEY)!).completed, [
+  assert.deepEqual(JSON.parse(storage.getItem(LESSONS_STORAGE_KEY)!).completed, [
     "ad-gallery-recipe",
     "ad-robot-flipbook",
   ]);
@@ -139,7 +131,7 @@ test("an unknown badge record version is ignored and never rewritten", () => {
   assert.deepEqual([...readCompletedLessons(storage)], []);
   const badges = createLessonBadges(storage);
   badges.award("ad-gallery-recipe");
-  assert.equal(storage.data.get(LESSONS_STORAGE_KEY), future);
+  assert.equal(storage.getItem(LESSONS_STORAGE_KEY), future);
   // This page still shows the badge it just earned.
   assert.deepEqual([...badges.completed.value], ["ad-gallery-recipe"]);
 
@@ -147,7 +139,7 @@ test("an unknown badge record version is ignored and never rewritten", () => {
     const other = memoryStorage({ [LESSONS_STORAGE_KEY]: raw });
     assert.deepEqual([...readCompletedLessons(other)], []);
     createLessonBadges(other).award("x");
-    assert.equal(other.data.get(LESSONS_STORAGE_KEY), raw, raw);
+    assert.equal(other.getItem(LESSONS_STORAGE_KEY), raw, raw);
   }
   // Non-string entries of a version-1 record are dropped on read.
   const mixed = memoryStorage({
@@ -162,7 +154,7 @@ test("a folded card is stored as { version: 1, folded }; another record is never
   setCardFolded("ad-gallery-recipe", true, storage);
   setCardFolded("ad-robot-flipbook", true, storage);
   setCardFolded("ad-gallery-recipe", false, storage);
-  assert.deepEqual(JSON.parse(storage.data.get(CARDS)!), {
+  assert.deepEqual(JSON.parse(storage.getItem(CARDS)!), {
     version: 1,
     folded: ["ad-robot-flipbook"],
   });
@@ -171,7 +163,7 @@ test("a folded card is stored as { version: 1, folded }; another record is never
     const other = memoryStorage({ [CARDS]: raw });
     assert.deepEqual([...readFoldedCards(other)], [], raw);
     setCardFolded("x", true, other);
-    assert.equal(other.data.get(CARDS), raw, raw);
+    assert.equal(other.getItem(CARDS), raw, raw);
   }
 });
 

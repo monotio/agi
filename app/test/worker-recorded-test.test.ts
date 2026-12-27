@@ -10,6 +10,7 @@ import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
 import { gameContainer } from "./worker-ctx.ts";
 import {
@@ -42,15 +43,9 @@ import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 installIndexedDbFixture();
 installWebLocksFixture();
 
-const localValues = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => localValues.get(key) ?? null,
-    setItem: (key: string, value: string) => void localValues.set(key, value),
-    removeItem: (key: string) => void localValues.delete(key),
-    clear: () => localValues.clear(),
-  },
+  value: memoryStorage(),
 });
 
 const STUB: LlmConfig = { provider: "stub", model: "offline-stub", apiKey: "" };

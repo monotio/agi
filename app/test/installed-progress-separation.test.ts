@@ -13,33 +13,14 @@ import { clearCachedGame, readHistoryLifetime } from "../src/project/gameStorage
 import { useSaveSlotController } from "../src/saves/useSaveSlotController.ts";
 import { appendHistoryBatch, loadGameHistory } from "../src/history/historyStorage.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 installIndexedDbFixture();
 
 const importedProjects = new WeakMap<TestContext, ProjectId[]>();
 
 function storageFixture(t: TestContext): Storage {
-  const values = new Map<string, string>();
-  const storage: Storage = {
-    get length() {
-      return values.size;
-    },
-    clear() {
-      values.clear();
-    },
-    getItem(key) {
-      return values.get(key) ?? null;
-    },
-    key(index) {
-      return [...values.keys()][index] ?? null;
-    },
-    removeItem(key) {
-      values.delete(key);
-    },
-    setItem(key, value) {
-      values.set(key, value);
-    },
-  };
+  const storage = memoryStorage();
   const projects: ProjectId[] = [];
   importedProjects.set(t, projects);
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
