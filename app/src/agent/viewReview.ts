@@ -2,7 +2,7 @@ import { encodePngRgba } from "../../../src/creative/composite.ts";
 import type { ColourTable } from "../../../src/runtime/colourTables.ts";
 import type { AgiProfile } from "../../../src/runtime/profile.ts";
 import { parseView, type AgiView, type ViewCel } from "../../../src/view/view.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64 } from "../../../src/crypto.ts";
 import { celRgba } from "../render/palette.ts";
 
 export interface ViewReviewSide {

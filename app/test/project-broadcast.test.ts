@@ -15,6 +15,7 @@ import {
 } from "../src/project/gameStorage.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 
 installIndexedDbFixture();
@@ -138,15 +139,10 @@ test("another tab's removal of the lifetime a game runs stops everything it stor
 });
 
 test("removing a project tells other tabs the lifetime it ended, once", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: memoryStorage(),
   });
   const id = testProjectId("removed-announced");
   const otherTab = new BroadcastChannel(PROJECT_CHANNEL);
@@ -198,15 +194,11 @@ test("without BroadcastChannel nothing is announced or watched, and nothing thro
 });
 
 test("every committed project write tells other tabs its project, revision and generation", async (t) => {
-  const values = new Map<string, string>();
+  const values = memoryStorage();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const id = testProjectId("announced");
   // Another tab's channel: a separate object on the same name hears the writes.
@@ -234,7 +226,7 @@ test("every committed project write tells other tabs its project, revision and g
   assert.equal(await renameAuthoredGame(id, "Stale", 1), false);
   await drainProjectNotices(otherTab);
 
-  const stored = JSON.parse(values.get(`monotio_agi.authored.${id}`)!) as {
+  const stored = JSON.parse(values.getItem(`monotio_agi.authored.${id}`)!) as {
     library: { revision: string };
   };
   assert.deepEqual(heard, [

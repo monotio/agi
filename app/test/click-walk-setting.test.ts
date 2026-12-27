@@ -7,6 +7,7 @@ import {
   type ClickWalkMoment,
 } from "../src/settings/clickWalk.ts";
 import { createSwitchSetting, readSwitch } from "../src/settings/switchSetting.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 // Player-visible rule (README, "Click to walk"): Settings → Advanced… → Click
 // to walk is on for players, so during play a click or tap on the picture of a
@@ -41,14 +42,6 @@ test("windows, title screens, erased-ego accept.input screens, prompts, text scr
     assert.equal(pcClickWalks(moment, true), false, JSON.stringify(moment));
   }
 });
-
-function memoryStorage(initial: Record<string, string> = {}) {
-  const items = new Map(Object.entries(initial));
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-  };
-}
 
 test("Click to walk survives a reload when turned off and reaches a second tab", () => {
   assert.equal(readSwitch(memoryStorage(), CLICK_WALK_KEY, true), true);

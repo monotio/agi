@@ -2837,3 +2837,79 @@ for (const interrupt of ["commit", "abort", "replacement after acknowledgment"])
       expected,
     );
   });
+
+test("rebase arriving while snapshotForTransfer awaits is drained and applied to transferred drafts", async (t) => {
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+  installWebLocksFixture();
+  t.after(() => Object.defineProperty(globalThis, "navigator", navigatorDescriptor));
+  const storage = journal();
+  type Transfer = ReturnType<typeof openProjectDrafts>["snapshotForTransfer"];
+  const { promise: transferPromise, resolve: resolveTransfer } =
+    Promise.withResolvers<Awaited<ReturnType<Transfer>>>();
+
+  const transferredWorld = JSON.stringify({
+    rooms: { "1": { title: "Hall", description: "Old", exits: [] } },
+    facts: { hero: "Draft fact" },
+    quests: {},
+  });
+  const baseWorld = JSON.stringify({
+    rooms: { "1": { title: "Hall", description: "Base", exits: [] } },
+    facts: {},
+    quests: {},
+  });
+  const currentWorld = JSON.stringify({
+    rooms: { "1": { title: "Hall", description: "Updated in base", exits: [] } },
+    facts: { gate: "New base fact" },
+    quests: {},
+  });
+
+  const drafts = openProjectDrafts({
+    projectId: "transfer-rebase",
+    lifetime: "life-1",
+    journal: storage,
+    currentImage: () => "img-2",
+    read: (key) => (key === "world" ? currentWorld : undefined),
+    transferFrom: {
+      opened: undefined,
+      left: new Map(),
+      isReady: () => false,
+      isBlocked: () => false,
+      changes: () => [],
+      synchronousTransferSnapshot: () => undefined,
+      snapshotForTransfer: () => transferPromise,
+      retire: async () => {},
+      dispose: () => {},
+    },
+  });
+
+  // Queue a rebase BEFORE snapshotForTransfer resolves.
+  drafts.rebase(gameStep("img-1", baseWorld), gameStep("img-2", currentWorld));
+
+  resolveTransfer({
+    blocked: false,
+    editVersion: 0,
+    entries: [
+      {
+        key: "world",
+        draftReceipt: "rcpt-1",
+        storedReceipt: null,
+        content: transferredWorld,
+        baseImage: "img-1",
+        renumber: undefined,
+        editVersion: 0,
+      },
+    ],
+    past: [],
+    future: [],
+  });
+
+  await drafts.ready;
+  const merged = JSON.parse(String(drafts.changes().find((c) => c.key === "world")?.content));
+  assert.equal(merged.facts.hero, "Draft fact", "transferred user edit is preserved");
+  assert.equal(
+    merged.facts.gate,
+    "New base fact",
+    "in-flight rebase arriving during snapshotForTransfer is applied to transferred world draft",
+  );
+  drafts.dispose();
+});

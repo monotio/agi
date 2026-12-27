@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { historySyncDigest, type HistoryBatch } from "../../src/agent/history.ts";
 import type { WorkerControl } from "../src/worker/workerProtocol.ts";
-import { base64ToBytes, bytesToBase64 } from "../src/project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../src/crypto.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 import { collectSegments, replayHistorySegment } from "./worker-ctx.ts";
 

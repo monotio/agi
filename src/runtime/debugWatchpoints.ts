@@ -158,7 +158,7 @@ function fail(message: string): never {
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function requireInt(value: unknown, name: string, min: number, max: number): number {
@@ -170,7 +170,7 @@ function requireInt(value: unknown, name: string, min: number, max: number): num
 
 /** Read only detached own data, without invoking an accessor or prototype lookup. */
 function ownValue(record: unknown, key: string, what: string): unknown {
-  if (!isObject(record)) {
+  if (typeof record !== "object" || record === null) {
     fail(`${what} is missing from the snapshot`);
   }
   const property = Object.getOwnPropertyDescriptor(record, key);

@@ -6,16 +6,12 @@ import { isPlayableProject } from "../../src/authoring/starterProject.ts";
 import { prepareLocalProject } from "../src/project/localProject.ts";
 import { loadAuthoredGame, clearCachedGame } from "../src/project/gameStorage.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 const records = installIndexedDbFixture();
-const cache = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => cache.get(key) ?? null,
-    setItem: (key: string, value: string) => cache.set(key, value),
-    removeItem: (key: string) => cache.delete(key),
-  },
+  value: memoryStorage(),
 });
 
 for (const kind of ["starter", "boilerplate", "blank"] as const) {

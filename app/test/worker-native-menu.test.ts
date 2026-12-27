@@ -13,7 +13,7 @@ await loadAppearance("amiga-2.202");
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OperationRecorder } from "../../src/agent/recordedReplay.ts";
-import { collectSegments, gameContainer, replayHistorySegment } from "./worker-ctx.ts";
+import { collectSegments, gameContainer, hostTicker, replayHistorySegment } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -54,11 +54,11 @@ function session() {
   );
   const control: WorkerControl[] = [];
   const presentation: WorkerPresentation[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => control.push(message),
     presentation: (message) => presentation.push(message),
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const send = (msg: WorkerInbound): void => onWorkerMessage(ctx, msg);
@@ -69,12 +69,7 @@ function session() {
     words: [],
   });
   ctx.fns.stopTimers();
-  const tick = (n = 1): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   tick(8);
   const engine = () => ctx.run.engine!;
   const frame = () => {

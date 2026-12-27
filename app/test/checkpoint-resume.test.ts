@@ -14,12 +14,9 @@ import { scheduler as testScheduler } from "node:timers/promises";
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Engine } from "../../src/runtime/engine.ts";
 import { openContainer } from "../../src/container/container.ts";
-import { createStarterProject } from "../../src/authoring/starterProject.ts";
-import type { ProfileId } from "../../src/runtime/profile.ts";
-import type { ResourceRevision } from "../../src/gameIdentity.ts";
 import { requireProjectId } from "../../src/gameIdentity.ts";
+import { starterCheckpoint, starterRig } from "./starterRig.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import { installedProgressTarget, projectProgressTarget } from "../src/project/progressTarget.ts";
 import { readEarlierProgress, type EarlierLocalSource } from "../src/project/earlierProgress.ts";
@@ -33,7 +30,7 @@ import {
   type AutosaveRecord,
 } from "../src/saves/gameProgress.ts";
 import { LEGACY_LAST_GAME_KEY, RESUME_POINTER_KEY } from "../src/saves/resumePointer.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import {
   useAutosaveController,
   type AutosaveControllerContext,
@@ -71,51 +68,11 @@ Object.defineProperty(globalThis, "localStorage", {
 
 const STUB: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
 const noop = () => {};
-const HOST = {
-  print() {},
-  displayAt() {},
-  statusLine() {},
-  takeInputLine: () => null,
-  takeKeys: () => [],
-};
 
 const tick = (): Promise<void> => testScheduler.yield();
 
 async function until(pred: () => boolean, label: string): Promise<void> {
   await waitUntil(pred, `timed out waiting for ${label}`);
-}
-
-interface Rig {
-  readonly files: Record<string, Uint8Array>;
-  readonly words: Map<string, number>;
-  readonly profileId: ProfileId;
-  readonly revision: ResourceRevision;
-}
-
-/** A detached native Starter build plus the revision its bytes hash to. */
-async function starterRig(): Promise<Rig> {
-  const starter = createStarterProject("starter");
-  const files = Object.fromEntries(starter.files());
-  return {
-    files,
-    words: new Map(starter.sources.words),
-    profileId: starter.profileId,
-    revision: await gameRevision(files),
-  };
-}
-
-/** A real Engine checkpoint image: the starter's first resumable room. */
-function starterCheckpoint(rig: Rig): { image: Uint8Array; room: number } {
-  const engine = new Engine(
-    openContainer(new Map(Object.entries(rig.files)), { profile: rig.profileId }),
-    HOST,
-    rig.words,
-    { profile: rig.profileId },
-  );
-  for (let i = 0; i < 8 && !engine.autosaveImage(); i++) engine.tick();
-  const image = engine.autosaveImage();
-  assert.ok(image, "the starter draws a resumable room");
-  return { image, room: engine.readState().room };
 }
 
 function checkpointRecord(

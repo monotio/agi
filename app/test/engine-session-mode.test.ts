@@ -59,6 +59,9 @@ interface TestFaultHooks {
   roomAuthoringImpl: ((owner: RoomProjectOwner) => Promise<string>) | null;
   mapBuildImpl: (() => Promise<void>) | null;
   buildRoomFromMap: RoomMapDeps["buildRoomFromMap"] | null;
+  onWorldEdited: RoomMapDeps["onWorldEdited"] | null;
+  referenceListCalls: string[];
+  listReferencesResult: unknown[];
   historyViewDeps: HistoryViewDepsCapture | null;
   audioGate: PromiseWithResolvers<void> | null;
   audioImportStarted: boolean;
@@ -80,6 +83,9 @@ const hooks: TestFaultHooks = {
   roomAuthoringImpl: null,
   mapBuildImpl: null,
   buildRoomFromMap: null,
+  onWorldEdited: null,
+  referenceListCalls: [],
+  listReferencesResult: [],
   historyViewDeps: null,
   audioGate: null,
   audioImportStarted: false,
@@ -192,8 +198,14 @@ registerHooks({
                 return null;
               },
               adoptSessionState: async () => {},
-              persistSessionState: async () => {},
-              buildRoomFromMap: async () => hooks.mapBuildImpl?.(),
+              persistSessionState: async () => {
+                hooks.agentCalls.push("save plan of " + deps.getBootedGame()?.projectId);
+                return true;
+              },
+              buildRoomFromMap: async () => {
+                hooks.agentCalls.push("build room in " + deps.getBootedGame()?.projectId);
+                return hooks.mapBuildImpl?.();
+              },
               handleRoomAuthoring: async (_req, _agent, _sendDirection, owner) =>
                 (await hooks.roomAuthoringImpl?.(owner)) ?? "",
               roomAnswered: () => {},
@@ -204,11 +216,25 @@ registerHooks({
               continueAgent: () => {},
               discardAgent: () => {},
               getAgentRuntime: async () => null,
-              listReferences: async () => [],
-              attachRoomReference: async () => {},
-              attachCharacterReference: async () => {},
-              attachStudioReference: async () => {},
-              detachReference: async () => {},
+              listReferences: async () => {
+                hooks.referenceListCalls.push("list references of " + deps.getBootedGame()?.projectId);
+                return hooks.listReferencesResult;
+              },
+              attachRoomReference: async () => {
+                hooks.agentCalls.push("attach room in " + deps.getBootedGame()?.projectId);
+                return { id: "ref-room" };
+              },
+              attachCharacterReference: async () => {
+                hooks.agentCalls.push("attach character in " + deps.getBootedGame()?.projectId);
+                return { id: "ref-char" };
+              },
+              attachStudioReference: async () => {
+                hooks.agentCalls.push("attach studio in " + deps.getBootedGame()?.projectId);
+                return { id: "ref-studio" };
+              },
+              detachReference: async () => {
+                hooks.agentCalls.push("detach reference in " + deps.getBootedGame()?.projectId);
+              },
             };
           }
         `,
@@ -274,6 +300,7 @@ registerHooks({
           export function useRoomMap(deps) {
             if (hooks.roomMapThrow) throw hooks.roomMapThrow;
             hooks.buildRoomFromMap = deps.buildRoomFromMap;
+            hooks.onWorldEdited = deps.onWorldEdited;
             return {
               select() {},
               observeFrame() {},
@@ -377,6 +404,10 @@ function installBrowserGlobals(): FakeStorage {
     removeEventListener(type: string, listener: EventListener) {
       listeners.get(type)?.delete(listener);
     },
+    dispatchEvent(event: Event): boolean {
+      for (const listener of listeners.get(event.type) ?? []) listener(event);
+      return !event.defaultPrevented;
+    },
   };
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
   Object.defineProperty(globalThis, "window", { value: win, configurable: true });
@@ -402,7 +433,7 @@ function installBrowserGlobals(): FakeStorage {
 }
 
 installWebLocksFixture();
-installIndexedDbFixture();
+const idbRecords = installIndexedDbFixture();
 installBrowserGlobals();
 
 const { useEngine } = await import("../src/engine/useEngine.ts");
@@ -451,6 +482,9 @@ function resetHooks(): void {
   hooks.roomAuthoringImpl = null;
   hooks.mapBuildImpl = null;
   hooks.buildRoomFromMap = null;
+  hooks.onWorldEdited = null;
+  hooks.referenceListCalls = [];
+  hooks.listReferencesResult = [];
   hooks.historyViewDeps = null;
   hooks.audioGate = null;
   hooks.audioImportStarted = false;
@@ -1154,6 +1188,156 @@ for (const [name, ask] of [
     }
   });
 
+const dummyDecoded = {
+  width: 1,
+  height: 1,
+  rgba: new Uint8ClampedArray(4),
+  mime: "image/png",
+  bytes: new Uint8Array([0]),
+};
+
+for (const [name, ask, check] of [
+  [
+    "building a room from the World map",
+    () => hooks.buildRoomFromMap!(2, 1, []),
+    async (settled: Promise<unknown>) => {
+      assert.equal(await settled, undefined);
+    },
+  ],
+  [
+    "saving a World plan edit",
+    () => Promise.resolve(hooks.onWorldEdited!()),
+    async (settled: Promise<unknown>) => {
+      assert.equal(await settled, false);
+    },
+  ],
+  [
+    "listing reference art",
+    (engine: ReturnType<typeof useEngine>) => {
+      hooks.listReferencesResult = [{ id: "next-game-ref" }];
+      return engine.listReferences();
+    },
+    async (settled: Promise<unknown>) => {
+      assert.deepEqual(await settled, []);
+      assert.deepEqual(hooks.referenceListCalls, []);
+    },
+  ],
+  [
+    "attaching a room reference",
+    (engine: ReturnType<typeof useEngine>) => engine.attachRoomReference(dummyDecoded, 2, "Castle"),
+    async (settled: Promise<unknown>) => {
+      await assert.rejects(settled, /The game changed/);
+    },
+  ],
+  [
+    "attaching a character reference",
+    (engine: ReturnType<typeof useEngine>) =>
+      engine.attachCharacterReference(
+        [{ decoded: dummyDecoded, facing: "right" }],
+        { poses: 1, celHeight: 32, symmetric: false },
+        0,
+        "Hero",
+      ),
+    async (settled: Promise<unknown>) => {
+      await assert.rejects(settled, /The game changed/);
+    },
+  ],
+  [
+    "attaching a studio reference",
+    (engine: ReturnType<typeof useEngine>) =>
+      engine.attachStudioReference(dummyDecoded, { kind: "room", num: 2 }, "Background"),
+    async (settled: Promise<unknown>) => {
+      await assert.rejects(settled, /The game changed/);
+    },
+  ],
+  [
+    "detaching a reference",
+    (engine: ReturnType<typeof useEngine>) => engine.detachReference("ref-1"),
+    async (settled: Promise<unknown>) => {
+      await assert.rejects(settled, /The game changed/);
+    },
+  ],
+] satisfies [
+  string,
+  (engine: ReturnType<typeof useEngine>) => Promise<unknown>,
+  (settled: Promise<unknown>) => Promise<void>,
+][])
+  test(`${name} never lands in the next game when the player switches games before the Agent has loaded`, async () => {
+    resetHooks();
+    hooks.authoringGate = Promise.withResolvers<void>();
+    const left = makeAuthoredData("left-before-work-lands");
+    const next = makeAuthoredData("next-game-stays-clean");
+    await saveAuthoredGame(left.projectId, left);
+    await saveAuthoredGame(next.projectId, next);
+
+    const scope = effectScope();
+    try {
+      const engine = scope.run(() => useEngine(() => {}))!;
+      onWorkerMessage = (worker, msg) => {
+        if (msg.type === "boot")
+          worker.emit({
+            type: "booted",
+            profile: "2.936",
+            kind: "default",
+            projectAdmission: { runToken: `run-${workers.length}`, identity: makeIdentity(1) },
+          });
+        if (msg.type === "exportFiles")
+          worker.emit({ type: "exportFiles", id: msg.id, files: left.files });
+      };
+      await bootCached(engine, left);
+      const started = ask(engine);
+      // Avoid unhandled rejection warnings before we assert on `started`.
+      started.catch(() => {});
+      await waitUntil(() => hooks.authoringFactoryCalls > 0, "the Agent's code is on its way");
+      await engine.ejectGame({ abandonUnsaved: true, abandonHistory: true });
+      await bootCached(engine, next);
+      assert.equal(engine.getBootedGame()?.projectId, next.projectId);
+
+      hooks.authoringGate.resolve();
+      await check(started);
+      assert.deepEqual(hooks.agentCalls, []);
+    } finally {
+      hooks.authoringGate?.resolve();
+      scope.stop();
+    }
+  });
+
+test("building a room from the World map stops when the game changes while its project is still opening", async () => {
+  resetHooks();
+  hooks.projectSessionGate = Promise.withResolvers<void>();
+  const left = makeAuthoredData("left-during-project-open");
+  const next = makeAuthoredData("next-after-project-open");
+  await saveAuthoredGame(left.projectId, left);
+  await saveAuthoredGame(next.projectId, next);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot")
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: `run-${workers.length}`, identity: makeIdentity(1) },
+        });
+    };
+    await bootCached(engine, left);
+    await waitUntil(() => hooks.projectSessionImports > 0, "left project began opening");
+    const build = hooks.buildRoomFromMap!(2, 1, []);
+    await scheduler.yield();
+    await engine.ejectGame({ abandonUnsaved: true, abandonHistory: true });
+    hooks.projectSessionGate.resolve();
+    hooks.projectSessionGate = null;
+    await bootCached(engine, next);
+    assert.equal(await build, undefined);
+    assert.deepEqual(hooks.agentCalls, []);
+  } finally {
+    hooks.projectSessionGate?.resolve();
+    scope.stop();
+  }
+});
+
 test("Medium 3: replacing an open real ProjectSession disposes previous session A exactly once", async () => {
   resetHooks();
   const data = makeAuthoredData("medium-3-single-dispose");
@@ -1702,6 +1886,128 @@ test("Minor 7: a circular queued log entry does not drop later queued entries or
       [1, 3, 4],
       "sequence numbers must stay strictly monotonic without restarting at 1",
     );
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Play exposes refused project save state, Retry, Discard and beforeunload without Create mounted", async (t) => {
+  resetHooks();
+  const data = makeAuthoredData("play-save-engine");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    let identity = makeIdentity();
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot")
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "play-save-run", identity },
+        });
+      else if (msg.type === "previewUpdateStatus")
+        worker.emit({
+          type: "previewUpdateStatus",
+          id: msg.id,
+          runToken: "play-save-run",
+          current: identity,
+          transaction: null,
+        });
+      else if (msg.type === "previewUpdate") {
+        identity = {
+          epoch: msg.expected.epoch,
+          updateSerial: msg.expected.updateSerial + 1,
+          buildId: msg.candidate.buildId,
+          revision: msg.candidate.revision,
+          ...(msg.candidate.documentId !== undefined
+            ? { documentId: msg.candidate.documentId }
+            : {}),
+        };
+        worker.emit({
+          type: "previewUpdateResult",
+          id: msg.id,
+          runToken: "play-save-run",
+          status: "committed",
+          expected: msg.expected,
+          current: identity,
+          patchGeneration: identity.updateSerial,
+        });
+      }
+    };
+    await bootCached(engine, data);
+    await waitUntil(() => engine.getProjectSession() !== null, "project session opened");
+    const session = engine.getProjectSession()!;
+    await session.ready;
+
+    const asksBeforeLeaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    assert.equal(engine.projectSave.value.state, "saved");
+    assert.equal(asksBeforeLeaving(), false);
+
+    // Refuse IndexedDB project writes so the next project commit fails to store.
+    const storageRefuses = (refuses: boolean) => {
+      if (refuses)
+        idbRecords.set = () => {
+          throw new DOMException("Full storage", "QuotaExceededError");
+        };
+      else Reflect.deleteProperty(idbRecords, "set");
+    };
+    t.after(() => storageRefuses(false));
+    storageRefuses(true);
+
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Play agent change", [
+        { key: "notes", content: "Saved from Play Retry" },
+      ]),
+      label: "Play agent change",
+      origin: "agent",
+      author: "agent",
+    });
+    await assert.rejects(engine.flushProject(), /Could not save\. Retry/);
+
+    assert.equal(engine.projectSave.value.state, "failed");
+    assert.equal(asksBeforeLeaving(), true);
+
+    storageRefuses(false);
+    await engine.flushProject();
+
+    assert.equal(engine.projectSave.value.state, "saved");
+    assert.equal(asksBeforeLeaving(), false);
+
+    const stored = await loadAuthoredGameWithHistoryLifetime(data.projectId);
+    assert.ok(stored);
+    assert.equal(
+      JSON.stringify(stored.data.workspace).includes("Saved from Play Retry"),
+      true,
+      "Retry persisted the Play change to IndexedDB",
+    );
+
+    // Discard without Create mounted clears the session's recovery journal too.
+    storageRefuses(true);
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Discarded change", [
+        { key: "notes", content: "Never keep this" },
+      ]),
+      label: "Discarded change",
+      origin: "agent",
+      author: "agent",
+    });
+    await assert.rejects(engine.flushProject(), /Could not save\. Retry/);
+    assert.equal(asksBeforeLeaving(), true);
+    const journalKey = projectSaveJournalKey(data.projectId, "play-save-run");
+    assert.ok(localStorage.getItem(journalKey), "recovery journal exists before discard");
+    await engine.discardProject();
+    assert.equal(localStorage.getItem(journalKey), null, "discard removes the recovery journal");
+    assert.equal(engine.projectSave.value.pending, false);
+    assert.notEqual(engine.projectSave.value.state, "failed");
+    assert.equal(asksBeforeLeaving(), false);
   } finally {
     scope.stop();
   }

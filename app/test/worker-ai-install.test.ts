@@ -12,8 +12,9 @@ import { scheduler as testScheduler } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
-import { gameContainer } from "./worker-ctx.ts";
+import { gameContainer, hostTicker } from "./worker-ctx.ts";
 import {
   useAuthoringController,
   type PowerUpUiState,
@@ -48,15 +49,10 @@ import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 
 installIndexedDbFixture();
 
-const localValues = new Map<string, string>();
+const localValues = memoryStorage();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => localValues.get(key) ?? null,
-    setItem: (key: string, value: string) => void localValues.set(key, value),
-    removeItem: (key: string) => void localValues.delete(key),
-    clear: () => localValues.clear(),
-  },
+  value: localValues,
 });
 
 const STUB: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
@@ -135,7 +131,7 @@ async function rig(
     historyLifetime: await readHistoryLifetime(projectId),
   };
   const presentation: WorkerPresentation[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const worker = {
     onmessage: null as ((ev: { data: unknown }) => void) | null,
     postMessage(msg: WorkerInbound) {
@@ -146,7 +142,7 @@ async function rig(
   const ctx = createWorkerContext({
     control: (message) => queueMicrotask(() => worker.onmessage?.({ data: message })),
     presentation: (message) => void presentation.push(message),
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const linkState = {
@@ -254,12 +250,7 @@ async function rig(
     authorRooms: hooks.agent !== undefined,
   });
   ctx.fns.stopTimers();
-  const tick = (n = 1): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   tick(hooks.initialTicks ?? 6);
   t.after(() => ctx.fns.stopTimers());
   const settle = () => testScheduler.yield();
@@ -323,7 +314,7 @@ async function savedNotInstalled(
   const after = (await loadAuthoredGame(r.projectId))!;
   assert.equal(after.generation, saved.generation, "no old-engine autosave was written");
   assert.deepEqual(after.files, saved.files);
-  const checkpoint = JSON.parse(localValues.get(autosaveKey(r.projectId)) ?? "null") as {
+  const checkpoint = JSON.parse(localValues.getItem(autosaveKey(r.projectId)) ?? "null") as {
     game: { identity: { revision: string } };
   } | null;
   assert.notEqual(

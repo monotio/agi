@@ -12,6 +12,7 @@ import {
 } from "../src/audio/soundAudition.ts";
 import { PSG_BASE_FREQ, SoundPlayback } from "../../src/sound/sound.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 const TICK_MS = 1000 / AUDITION_TICK_HZ;
 
@@ -1057,13 +1058,10 @@ describe("sound audition lifecycle", () => {
 
   it("matches Play's Amiga clock region and renders standalone IIgs samples in Studio", async () => {
     const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-    const store = new Map<string, string>([["monotio_agi.amigaRegion", "pal"]]);
+    const store = memoryStorage({ "monotio_agi.amigaRegion": "pal" });
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, val: string) => store.set(key, val),
-      },
+      value: store,
     });
     try {
       const studioAmiga = fakeAudioContext();
@@ -1084,7 +1082,7 @@ describe("sound audition lifecycle", () => {
       assert.equal(amigaAudition.audition.snapshot().positionTicks, 1);
       // Divisor 200 -> period 4 * 200 = 800; PAL clock 3,546,895 Hz.
       assert.equal(studioAmiga.sources[0]!.playbackRate.value, ((3546895 / 800) * 32) / 48000);
-      store.set("monotio_agi.amigaRegion", "ntsc");
+      store.setItem("monotio_agi.amigaRegion", "ntsc");
       amigaAudition.scheduler.advance(TICK_MS);
       assert.equal(
         amigaAudition.audition.snapshot().positionTicks,

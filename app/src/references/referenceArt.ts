@@ -20,7 +20,7 @@ import {
   type SheetBitmap,
   type SheetFacing,
 } from "../../../src/view/characterSheet.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64 } from "../../../src/crypto.ts";
 
 /** Uploaded file bytes; a pose sheet or room plate beyond this is refused. */
 export const REFERENCE_BYTE_LIMIT = 8 * 1024 * 1024;

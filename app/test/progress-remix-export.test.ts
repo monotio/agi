@@ -12,6 +12,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
 import { useGameLifecycle, type GameLifecycleOptions } from "../src/engine/useGameLifecycle.ts";
 import type { ResumeBootCarrier } from "../src/saves/useAutosaveController.ts";
@@ -50,15 +51,10 @@ import type { LlmConfig } from "../src/agent/llmClient.ts";
 const records = installIndexedDbFixture();
 
 // Progress/autosave records live in localStorage; this file is one process.
-const localValues = new Map<string, string>();
+const localValues = memoryStorage();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => localValues.get(key) ?? null,
-    setItem: (key: string, value: string) => void localValues.set(key, value),
-    removeItem: (key: string) => void localValues.delete(key),
-    clear: () => localValues.clear(),
-  },
+  value: localValues,
 });
 
 const STUB: LlmConfig = { provider: "stub", apiKey: "", model: "offline-stub" };
@@ -223,8 +219,8 @@ test("a remix of an installed edition keeps the original's physical progress ent
   const target = source.progressTarget!;
   // The checkpoint the instance owns under its locator, and the released
   // hash spelling a pre-binding build could have written under.
-  localValues.set(`monotio_agi.autosave.${target.locator}`, "locator-checkpoint");
-  localValues.set(`monotio_agi.autosave.${SHARED_HASH}`, "legacy-checkpoint");
+  localValues.setItem(`monotio_agi.autosave.${target.locator}`, "locator-checkpoint");
+  localValues.setItem(`monotio_agi.autosave.${SHARED_HASH}`, "legacy-checkpoint");
   const rig = controllerRig(source);
   const author = AgentSession.fromAuthoredData(STUB, () => {}, files, []);
   rig.controller.setSession(author);
@@ -236,8 +232,8 @@ test("a remix of an installed edition keeps the original's physical progress ent
 
   // Forking never clears or rewrites the original's progress records; the
   // remix writes under its own `project:` address from here on.
-  assert.equal(localValues.get(`monotio_agi.autosave.${target.locator}`), "locator-checkpoint");
-  assert.equal(localValues.get(`monotio_agi.autosave.${SHARED_HASH}`), "legacy-checkpoint");
+  assert.equal(localValues.getItem(`monotio_agi.autosave.${target.locator}`), "locator-checkpoint");
+  assert.equal(localValues.getItem(`monotio_agi.autosave.${SHARED_HASH}`), "legacy-checkpoint");
   assert.deepEqual(rig.clearedAutosaves, []);
 });
 

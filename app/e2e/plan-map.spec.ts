@@ -12,7 +12,14 @@ import {
   textHook,
   waitForRoom,
   openWorldRoom,
+  workspaceSaved,
 } from "./engineProbe.ts";
+import { open } from "./pictureWorkspaceShared.ts";
+import type { ProjectSession } from "../src/project/projectSession.ts";
+
+interface ProjectWindow {
+  __AGI_PROJECT__: { getSession(): ProjectSession };
+}
 
 /**
  * The map as a plan surface under one-flow genesis: the agent records the
@@ -90,6 +97,53 @@ async function say(page: Page, text: string): Promise<void> {
   await input.fill(text);
   await input.press("Enter");
 }
+
+test("a plan edit on the map keeps a Launch and shows a room added elsewhere", async ({ page }) => {
+  await createAdventure(page);
+  await enterCreateMode(page);
+  await open(page, "part-room:1:logic");
+  await page.getByTestId("workspace-update-menu").click();
+  await page.getByRole("menuitem", { name: "New launch…" }).click();
+  const name = page.getByTestId("launch-name-input");
+  await name.fill("Practice");
+  await name.press("Tab");
+  await workspaceSaved(page);
+  const world = () =>
+    page.evaluate(() => {
+      const { model } = (window as unknown as ProjectWindow).__AGI_PROJECT__.getSession();
+      return String(model.capture().read("world")!.content);
+    });
+  await expect.poll(world).toContain("Practice");
+  // A room that comes into the plan without the map, as from the Agent.
+  await page.evaluate(async () => {
+    const session = (window as unknown as ProjectWindow).__AGI_PROJECT__.getSession();
+    const base = session.model.capture();
+    const plan = JSON.parse(String(base.read("world")!.content));
+    plan.rooms["9"] = { title: "Attic", description: "", exits: {} };
+    await session.submit({
+      proposal: session.model.propose(base, "Attic", [
+        { key: "world", content: JSON.stringify(plan) },
+      ]),
+      label: "Attic",
+      origin: "agent",
+      author: "agent",
+    });
+  });
+
+  await page.getByTestId("btn-world-map").click();
+  const allRooms = page.getByTestId("world-map").getByTestId("world-all-rooms");
+  if (await allRooms.isVisible()) await allRooms.click();
+  await openWorldRoom(page.getByTestId("world-map"), 9);
+  await expect(page.getByTestId("plan-room-title")).toHaveValue("Attic");
+  await openWorldRoom(page.getByTestId("world-map"), 2);
+  const brief = page.getByTestId("plan-room-brief");
+  await brief.fill("A gallery full of paintings");
+  await brief.press("Tab");
+  await expect.poll(world).toContain("gallery full of paintings");
+  expect(await world()).toContain("Practice");
+  expect(await world()).toContain("Attic");
+  await expect(page.getByTestId("map-plan-unsaved")).toBeHidden();
+});
 
 test("a fresh create yields a playable room 1 and the planned map in one turn", async ({
   page,

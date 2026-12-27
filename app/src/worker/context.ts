@@ -654,6 +654,8 @@ export interface CreateProgress {
   rooms?: Map<number, number>;
   /** The game was stuck in a pass when Create opened, and its moment leaves that pass out. */
   stuck?: boolean;
+  /** Exclude a stopped or ended Play run from a Project file, even after a repair. */
+  stopped?: boolean;
 }
 
 /**

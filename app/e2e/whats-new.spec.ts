@@ -9,7 +9,7 @@ test("What's new visual release guide opens from Home pill and #whats-new deep l
   await page.goto("/");
   const trigger = page.getByTestId("whats-new-trigger");
   await expect(trigger).toBeVisible();
-  await expect(trigger).toContainText("New in 1.3.6");
+  await expect(trigger).toContainText("New in 1.3.7");
   await page.screenshot({ path: testInfo.outputPath("home-with-whats-new-pill.png") });
 
   await trigger.click();
@@ -19,12 +19,12 @@ test("What's new visual release guide opens from Home pill and #whats-new deep l
 
   // The newest release comes first, as a few short points with its own release notes.
   await expect(dialog.getByTestId(/^whats-new-item-/)).toHaveCount(4);
-  await expect(dialog.getByTestId("whats-new-item-change-while-it-runs")).toBeVisible();
+  await expect(dialog.getByTestId("whats-new-item-build-together")).toBeVisible();
   await expect(dialog.getByTestId("whats-new-github-link")).toHaveAttribute(
     "href",
-    "https://github.com/monotio/agi/releases/tag/v1.3.6",
+    "https://github.com/monotio/agi/releases/tag/v1.3.7",
   );
-  await page.screenshot({ path: testInfo.outputPath("whats-new-1.3.6.png") });
+  await page.screenshot({ path: testInfo.outputPath("whats-new-1.3.7.png") });
   await dialog.getByTestId("whats-new-version-1.3").click();
   await expect(dialog.getByTestId("whats-new-spotlight")).toContainText(
     "Built for Gemini 4 and Nano Banana 3",

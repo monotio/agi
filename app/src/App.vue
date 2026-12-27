@@ -134,10 +134,10 @@ const engine = useEngine(
     engine.observeMapFrame(frame);
   },
   {
-    pendingEditorChanges: () => workspaceEditor.pendingChanges.value,
     flushWorkspace: async () => {
       await workspaceEditor.flush.value?.();
     },
+    discardWorkspace: () => workspaceEditor.discard.value?.(),
     onPromptType: (text) => {
       playArea.value?.handlePromptType(text);
     },
@@ -224,6 +224,9 @@ const { exportBusy, exportRefusal } = lib;
 /** A phone held upright: Create is one view-only sheet instead of two docks. */
 const phone = computed(() => touchControls.value && viewport.value.height >= viewport.value.width);
 const workspaceEditor = createWorkspaceEditor(engine);
+watch(workspaceEditor.pendingChanges, (v) => (engine.workspacePending.value = v), {
+  flush: "sync",
+});
 provideWorkspaceEditor(workspaceEditor);
 /** The Create docks' tabs and folds (shell/useCreateWorkspace.ts). */
 const workspace = createCreateWorkspace({
@@ -395,7 +398,7 @@ registerSaveBeforeReload(async () => {
     );
   if (state.powerUp.busy || room)
     throw new Error("The agent is still working. Try Reload when it finishes.");
-  await workspaceEditor.flush.value?.();
+  await engine.flushProject();
   if (state.phase !== "running") return;
   // As Exit does: the game waits while its position and its play history are stored. At a
   // moment the game cannot save its position the last save point stays, and the history holds
@@ -409,7 +412,7 @@ registerSaveBeforeReload(async () => {
     await engine.sealHistory();
     if (status === "not_checkpointable" && state.historyBlocked) throw new HistoryUnsavedError();
     // Create stays open during the waits above, so an edit may have come after the first save.
-    await workspaceEditor.flush.value?.();
+    await engine.flushProject();
   } catch (error) {
     engine.resumeEngine("reload");
     if (!(error instanceof HistoryUnsavedError)) throw error;
@@ -1241,7 +1244,8 @@ watch(
               class="agent-button"
               :class="{ 'agent-button--away': state.powerUp.open }"
               data-testid="menu-agent"
-              :aria-label="VOCABULARY.agent.label"
+              :aria-label="ai.changeWaits.value ? 'Agent, a change waits for you' : 'Agent'"
+              :data-waits="ai.changeWaits.value"
               :aria-expanded="state.powerUp.open"
               title="Ask questions or get hints about this game."
               :disabled="

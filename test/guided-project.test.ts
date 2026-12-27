@@ -757,6 +757,17 @@ describe("guided play sound", () => {
       /if \(said\("wave"\)\) \{\n {2}load\.sound\(1\);\n {2}sound\(1, cue_done\);\n {2}print\("You wave politely\."\);\n\}/,
     );
     assert.match(room, /if \(isset\(cue_done\)\) \{\n {2}reset\(cue_done\);\n\}\n$/);
+    const preview = op.showCode.find((p) => p.key === "logic:1")!;
+    assert.equal(
+      preview.text,
+      [
+        "  load.sound(1);",
+        "  sound(1, cue_done);",
+        "if (isset(cue_done)) {",
+        "  reset(cue_done);",
+        "}",
+      ].join("\n"),
+    );
     const bindings = JSON.parse(op.changes.find((c) => c.key === "bindings")!.content as string);
     assert.equal(bindings.cue_done.kind, "flag");
     assert.equal(bindings.cue_done.num, 32, "lowest free flag above the interpreter-owned band");

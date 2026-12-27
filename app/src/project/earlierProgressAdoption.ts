@@ -5,7 +5,7 @@ import { gameRevision } from "./gameMetadata.ts";
 import { readEarlierProgress } from "./earlierProgress.ts";
 import { earlierProgressReceiptKey } from "./earlierProgressReceipt.ts";
 import { readBodyRecordSet } from "./gameBodyStorage.ts";
-import { base64ToBytes, bytesToBase64 } from "./bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import { listEarlierCheckpoints, prepareEarlierCheckpoint } from "../saves/earlierCheckpoint.ts";
 import { autosaveKey, withCheckpointLock, writeAutosave } from "../saves/gameProgress.ts";
 import { gameSavesKey, readGameSaveRecord } from "../saves/gameSaves.ts";

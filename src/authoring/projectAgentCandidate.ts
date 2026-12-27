@@ -16,6 +16,7 @@
  */
 import { createAgentSessionState, type AgentSessionState } from "../agent/agentState.ts";
 import { GAME_TESTS_FILE, parseGameTests } from "../agent/gameTestFormat.ts";
+import { readWorld } from "./world.ts";
 import { openContainer } from "../container/container.ts";
 import { buildWordsTok, parseWordsTok } from "../logic/words.ts";
 import { PROFILES, type AgiProfile, type ProfileId } from "../runtime/profile.ts";
@@ -33,13 +34,15 @@ import {
 } from "./authoringState.ts";
 import {
   compileProjectDocuments,
+  copyDocuments,
   ProjectDocumentCompileError,
   readBindingsDocument,
   readMusicDocument,
   readProjectDocuments,
+  sameDictionary,
   type ProjectDocumentsCompile,
 } from "./projectDocuments.ts";
-import { copyProjectDocuments } from "./projectContent.ts";
+import { copyProjectDocuments, sameBytes } from "./projectContent.ts";
 import { checkProjectDocumentKey } from "./projectDocumentKey.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 
@@ -232,20 +235,6 @@ const WORLD_FIELDS = ["rooms", "facts", "quests", "launches"];
 const UTF8_ENCODE = new TextEncoder();
 const UTF8_DECODE = new TextDecoder("utf-8", { fatal: true });
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
-}
-
-function copyDocumentMap(
-  documents: Readonly<Record<string, DocumentContent>>,
-): Record<string, DocumentContent> {
-  const out: Record<string, DocumentContent> = Object.create(null);
-  for (const [key, content] of Object.entries(documents)) {
-    out[key] = content instanceof Uint8Array ? new Uint8Array(content) : content;
-  }
-  return out;
-}
-
 function issueProposal(
   label: string,
   changes: readonly AgentDocumentChange[],
@@ -304,12 +293,6 @@ function wordPairs(value: unknown): { word: string; id: number }[] | null {
     out.push({ word, id: id as number });
   }
   return out;
-}
-
-function sameDictionary(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [word, id] of a) if (b.get(word) !== id) return false;
-  return true;
 }
 
 /**
@@ -557,7 +540,7 @@ export function captureAgentWorkspace(input: {
     label: string,
     changes: readonly AgentDocumentChange[],
   ): AgentWorkspaceProposal => {
-    const overlaid = copyDocumentMap(documents);
+    const overlaid = copyDocuments(documents);
     const seen = new Set<string>();
     for (const { key, content } of changes) {
       checkProjectDocumentKey(key);
@@ -888,8 +871,7 @@ export function captureAgentWorkspace(input: {
         if (!sameJsonValue(candidateWorld, createAuthoringState().world))
           emit("world", JSON.stringify(candidateWorld));
       } else if (typeof baseWorld === "string") {
-        const parsed = safeParseJson(baseWorld);
-        if (!parsed.ok || !sameJsonValue(parsed.value, candidateWorld))
+        if (!sameJsonValue(readWorld(baseWorld), candidateWorld))
           emit("world", JSON.stringify(candidateWorld));
       } else {
         problems.push(diagnostic("world", "the world document is not a text record"));
@@ -965,7 +947,7 @@ export function captureAgentWorkspace(input: {
       coordinated: readonly AgentDocumentChange[] = [],
     ): AgentWorkspaceProposal => {
       const staged = changes(coordinated);
-      const effective = copyDocumentMap(documents);
+      const effective = copyDocuments(documents);
       for (const { key, content } of staged) {
         if (content === null) delete effective[key];
         else effective[key] = content;
@@ -990,7 +972,7 @@ export function captureAgentWorkspace(input: {
     diagnostics: Object.freeze(diagnostics),
     defects: Object.freeze(defects),
     referenceFindings: baseFindings,
-    documents: () => Object.freeze(copyDocumentMap(documents)),
+    documents: () => Object.freeze(copyDocuments(documents)),
     propose,
     openToolState,
   });

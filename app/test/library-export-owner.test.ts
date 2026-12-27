@@ -4,7 +4,14 @@ import {
   takeReleasedRestart,
   restoreReleasedRestart,
 } from "./released-history.ts";
-import { collectSegments } from "./worker-ctx.ts";
+import { buildObjectFile } from "../../src/authoring/inventory.ts";
+import { createWorkerQueries } from "../src/engine/workerQueries.ts";
+import { claimProgressWriter } from "../src/saves/progressWriter.ts";
+import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import { enterCreateRun, followRooms, returnToPlay } from "../src/worker/resumePoint.ts";
+import { detachedEngine } from "../src/worker/roomLaunch.ts";
+import { installProjectRestart } from "../src/worker/projectRestart.ts";
+import { collectSegments, workerHarness, type WorkerHarness } from "./worker-ctx.ts";
 import { decodeSave } from "../../src/runtime/persistence.ts";
 /**
  * Project download ownership: a card's private archive must come from one
@@ -21,7 +28,7 @@ import { decodeSave } from "../../src/runtime/persistence.ts";
  */
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { watch } from "vue";
 import { createContainer, openContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
@@ -1922,6 +1929,66 @@ test("a live download survives a storage wall with its worker progress entry and
   );
 });
 
+test("a Project file follows your own copy while its saves stay with the original", async (t) => {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const { container, files } = gameContainer();
+  const { slot, autosaveImage } = playOnce(container);
+  const store = async (id: ReturnType<typeof testProjectId>, saves: number) => {
+    const saved = { title: "Game", provider: "stub", model: "offline-stub", files, words: [] };
+    for (let save = 0; save < saves; save++) assert.equal(await saveAuthoredGame(id, saved), true);
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target !== null);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    return target;
+  };
+  const original = await store(testProjectId("the-original"), 1);
+  // Recorded tests made the copy and were saved with it, and nothing in the game changed.
+  const copy = await store(testProjectId("the-copy"), 3);
+  assert.equal(writeGameSave(localStorage, original.locator, 2, slot), true);
+  assert.equal(writeMapSidecar(localStorage, original.locator, mapWith("before the copy")), true);
+  assert.equal(writeMapSidecar(localStorage, copy.locator, mapWith("on the copy")), true);
+
+  const download = async (target: ProgressTarget | undefined, lifetime: string | null) => {
+    const { engine, game } = liveEngine({
+      files,
+      image: autosaveImage,
+      target,
+      projectId: copy.project,
+      generation: 3,
+    });
+    Object.assign(game.booted!, {
+      historyLifetime: copy.bodyEpoch,
+      retainedProgressTarget: { target: target ?? null, lifetime },
+    });
+    const lib = library(engine);
+    await lib.onExportAgiZip(true, "project");
+    return { said: lib.exportRefusal.value, file: await downloads.at(-1)!.bytes() };
+  };
+  const running = await download(original, original.bodyEpoch);
+  assert.equal(running.said, "");
+  const opened = await readGameZip(running.file);
+  assert.equal(opened.map?.notes["7"], "on the copy");
+  assert.ok(opened.progress?.saves["2"], "the saves of the game that runs");
+
+  // Another tab removes the original: its saves go with it, and the copy stays whole.
+  const alone = await download(undefined, null);
+  assert.match(alone.said, /were removed with the original game/);
+  const rest = await readGameZip(alone.file);
+  assert.equal(rest.map?.notes["7"], "on the copy");
+  assert.deepEqual(rest.progress?.saves ?? {}, {});
+
+  // A browser that cannot read its storage still hands over the game.
+  const unreadable = t.mock.method(records, "get", () => {
+    throw new DOMException("Injected read failure", "UnknownError");
+  });
+  const unread = await download(undefined, null);
+  unreadable.mock.restore();
+  assert.equal(downloads.length, 3, unread.said);
+  assert.equal((await readGameZip(unread.file)).map?.notes["7"], "on the copy");
+});
+
 test("an unbound live export ships the in-memory game and says what it could not carry", async (t) => {
   installLocalStorage(t);
   const { downloads } = installDownloads(t);
@@ -2283,5 +2350,300 @@ for (const route of ["Resume here", "Undo rewind"] as const) {
       assert.equal(run.ctx.run.engine!.replayBehavior, "1.2.6");
       assert.equal(collectSegments(run.control).at(-1)!.boot.replayBehavior, "1.2.6");
     }
+  });
+}
+
+async function downloadWorker(t: TestContext, live: WorkerHarness, name: string, stored?: string) {
+  const cleanup = cleanupAfter(t);
+  installLocalStorage(t);
+  const { downloads } = installDownloads(t);
+  const files = Object.fromEntries(live.ctx.run.engine!.containerFiles);
+  const id = testProjectId(name);
+  const emergency = name === "first-save";
+  if (!emergency) assert.ok(await saveAuthoredGame(id, { title: name, files, words: [] }));
+  const target = emergency ? undefined : (await bindSavedProgressTarget(id))!;
+  if (target) {
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    if (stored) {
+      const record = autosaveFor(target, 0, stored);
+      if (name === "new-writer") {
+        const first = claimProgressWriter(localStorage, target, "first");
+        onWorkerMessage(live.ctx, {
+          type: "playOwner",
+          active: true,
+          generation: first.generation,
+        });
+        record.writerGeneration = claimProgressWriter(localStorage, target, "second").generation;
+      }
+      assert.ok(writeAutosave(localStorage, target, record));
+    }
+  }
+  const { engine, game } = liveEngine({
+    files,
+    target,
+    projectId: id,
+    image: "",
+    generation: (await loadAuthoredGameWithHistoryLifetime(id))?.data.generation ?? 0,
+  });
+  if (name === "rejected-write" && target) {
+    const save = live.presentation.findLast((m) => m.type === "autosave");
+    assert.ok(save);
+    const denied = {
+      getItem: localStorage.getItem,
+      setItem() {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+    };
+    assert.equal(writeAutosave(denied, target, autosaveFor(target, 0, save.image)), null);
+    engine.flushAutosave = async () => false;
+  }
+  if (emergency) markRemoved(game.booted as BootedGame);
+  else
+    for (const message of live.control)
+      if (message.type === "historyBatch")
+        onWorkerMessage(live.ctx, {
+          type: "historyAck",
+          epoch: message.epoch,
+          batch: message.batch.batch,
+        });
+  engine.recoverHistory = async () => {
+    onWorkerMessage(live.ctx, { type: "historyRecover", id: 20 });
+    const recovery = live.control.findLast((m) => m.type === "historyRecovery");
+    assert.ok(recovery);
+    if (name === "mismatch" && recovery.boot) delete recovery.boot.files["VOL.0"];
+    return recovery;
+  };
+  if (name === "stale") engine.state.staleTab = true;
+  if (name.startsWith("ahead")) {
+    const offer = engine.exportCurrentGame;
+    engine.exportCurrentGame = async () => ({ ...(await offer(true)), savedAhead: true });
+  }
+  if (name === "timeout")
+    engine.recoverHistory = () => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const queries = createWorkerQueries();
+      const waiting = queries.query<Awaited<ReturnType<EngineApi["recoverHistory"]>>>(
+        () => ({ postMessage() {} }) as unknown as Worker,
+        "historyRecover",
+      );
+      t.mock.timers.tick(5000);
+      t.mock.timers.reset();
+      return waiting;
+    };
+  const lib = library(engine);
+  if (name === "home") await lib.onExportLibraryGame(getCachedGameMeta(id)!, "project");
+  else await lib.onExportAgiZip(true, "project");
+  assert.equal(downloads.length, 1, lib.exportRefusal.value);
+  return {
+    opened: await readGameZip(await downloads[0]!.bytes()),
+    notice: lib.exportRefusal.value,
+  };
+}
+
+test("Project file from Create after a failed first save keeps the running checkpoint", async (t) => {
+  const { container, files } = gameContainer();
+  const live = workerHarness(container);
+  onWorkerMessage(live.ctx, { type: "boot", files, words: [], progressMode: "create" });
+  live.ctx.fns.stopTimers();
+  live.ctx.fns.tickEngine();
+  live.ctx.run.engine!.vars[80] = 75;
+  const { opened, notice } = await downloadWorker(t, live, "first-save");
+  const checkpoint = opened.progress?.autosave;
+  assert.ok(checkpoint);
+  const restored = new Engine(openContainer(new Map(Object.entries(opened.files))), HOST);
+  restored.restoreImage(Buffer.from(checkpoint.image, "base64"));
+  assert.equal(restored.vars[80], 75);
+  assert.match(notice, /leaves out the map/);
+});
+
+for (const change of ["arrival", "renumber"]) {
+  test(`Project file restores paused Play after a room restart for ${change}`, async (t) => {
+    const profile = "2.917";
+    const make = (room: number, arrival: number) => {
+      const { container } = gameContainer(
+        `if(v0==0){set.menu("Game");set.menu.item("Go",c1);submit.menu();set.key(0,59,1);get(0);new.room(${room});}call.v(v0);return;`,
+      );
+      container.putFile("OBJECT", buildObjectFile([{ name: "key", startingRoom: 1 }]));
+      container.putResource("picture", room, Uint8Array.of(255));
+      container.putResource(
+        "logic",
+        room,
+        assembleLogic(
+          `if(isset(f5)){load.pic(v0);draw.pic(v0);show.pic();accept.input();v80=${arrival};random(1,99,v81);}if(controller(c1)){random(1,99,v82);}return;`,
+          { dictionary: new Map() },
+        ).payload,
+      );
+      container.putResource(
+        "logic",
+        2,
+        assembleLogic("load.pic(v0);draw.pic(v0);show.pic();return;", { dictionary: new Map() })
+          .payload,
+      );
+      container.putResource("picture", 2, Uint8Array.of(255));
+      return container;
+    };
+    const first = make(1, 1);
+    const live = workerHarness(first);
+    const { ctx } = live;
+    onWorkerMessage(ctx, {
+      type: "boot",
+      files: Object.fromEntries(first.files),
+      words: [],
+      profile,
+      rngSeed: 123,
+    });
+    ctx.fns.stopTimers();
+    ctx.fns.poll(true);
+    onWorkerMessage(ctx, { type: "pause", paused: true });
+    enterCreateRun(ctx);
+    const room = change === "renumber" ? 3 : 1;
+    if (room === 3) followRooms(ctx.run.progress, new Map([[1, 3]]), first);
+    const next = make(room, 2);
+    installProjectRestart(
+      ctx,
+      detachedEngine(ctx.run.engine!, next.files, PROFILES[profile], ctx.host),
+    );
+    ctx.fns.onPlayHere({ type: "playHere", id: 2, room: 2, x: 0, y: 0, launch: {} });
+    assert.equal(ctx.run.engine!.vars[0], 2);
+    const { opened } = await downloadWorker(t, live, change);
+    assert.equal(ctx.run.engine!.vars[0], 2);
+    assert.equal(returnToPlay(ctx).restartedRoom, room);
+    const saved = opened.progress?.autosave;
+    assert.ok(saved);
+    assert.deepEqual(
+      [opened.profile, saved.room, saved.cycle],
+      [profile, room, ctx.run.cycle.cycleCount],
+    );
+    const again = workerHarness(next);
+    onWorkerMessage(again.ctx, {
+      type: "boot",
+      files: opened.files,
+      words: [],
+      profile: opened.profile,
+      restoreImage: saved.image,
+      restoreMenus: saved.menus!,
+      restoreRng: saved.rng!,
+    });
+    again.ctx.fns.stopTimers();
+    assert.ok(again.control.some((m) => m.type === "restored" && m.ok));
+    const state = (run: typeof ctx) => {
+      const engine = run.run.engine!;
+      return [
+        engine.vars[0],
+        engine.vars[80],
+        engine.itemLocation(0),
+        engine.readMenuState(),
+        run.run.rng,
+        engine.vars[81],
+        engine.vars[82],
+      ];
+    };
+    assert.deepEqual(state(ctx).slice(0, 3), [room, 2, 255]);
+    assert.deepEqual(state(again.ctx), state(ctx));
+    for (const run of [ctx, again.ctx]) {
+      onWorkerMessage(run, { type: "pause", paused: false });
+      onWorkerMessage(run, { type: "key", code: 0x3b00 });
+      run.fns.poll(true);
+    }
+    assert.ok(ctx.run.engine!.vars[82]! > 0);
+    assert.deepEqual(state(again.ctx), state(ctx));
+  });
+}
+
+const storedNotice =
+  "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.";
+const outdatedNotice =
+  "Your play position is from before the last update, so this ZIP leaves it out.";
+const unmatchedNotice =
+  "This play position could not be matched to the game. Keep this tab open and try downloading again.";
+const historyNotice =
+  "Recent play history could not be downloaded. Keep this tab open and try downloading again.";
+
+// v80 distinguishes the stored place (10), Play (72) and the visit (99).
+for (const [name, mode, storage, expected, note] of [
+  ["cold-create", "create", "none", null, ""],
+  ["cold-stored", "create", "saved", 10, ""],
+  ["cold-undrawn", "create", "none", null, ""],
+  ["cold-stop", "create", "none", null, ""],
+  ["cold-question", "create", "saved", 10, ""],
+  ["undrawn", "play", "none", null, unmatchedNotice],
+  ["question", "play", "none", null, unmatchedNotice],
+  ["question-saved", "play", "saved", 10, storedNotice],
+  ["rejected-write", "play", "saved", 72, "Your newest play position could not be saved first."],
+  ["new-writer", "play", "saved", 10, ""],
+  ["mismatch", "play", "saved", 10, storedNotice],
+  ["changed-profile", "play", "saved", 10, storedNotice],
+  ["incompatible-profile", "play", "saved", null, outdatedNotice],
+  ["incompatible", "create", "bad", null, outdatedNotice],
+  ["home", "create", "bad", null, outdatedNotice],
+  ["ahead-bad", "create", "bad", null, outdatedNotice],
+  ["ahead-empty", "create", "none", null, outdatedNotice],
+  [
+    "stale",
+    "create",
+    "none",
+    null,
+    "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
+  ],
+  ["timeout", "play", "saved", 10, historyNotice + " " + storedNotice],
+] as const) {
+  test(`Project file notice for ${name}`, async (t) => {
+    const source =
+      name.includes("undrawn") || name === "stale"
+        ? "return;"
+        : name === "cold-stop"
+          ? "v200=77;load.pic(v200);return;"
+          : name.includes("question")
+            ? 'load.pic(v0);draw.pic(v0);show.pic();if(isset(f81)){get.num("Door?",v90);}return;'
+            : undefined;
+    const { container, files } = gameContainer(source);
+    const live = workerHarness(container);
+    const { ctx } = live;
+    onWorkerMessage(ctx, { type: "boot", files, words: [], progressMode: mode });
+    ctx.fns.stopTimers();
+    ctx.fns.poll(true);
+    if (name === "cold-stop") assert.ok(ctx.run.cycle.stopped);
+    ctx.run.engine!.vars[80] = 10;
+    const previous =
+      storage === "saved"
+        ? bytesToB64(ctx.run.engine!.autosaveImage()!)
+        : storage === "bad"
+          ? "YmFk"
+          : undefined;
+    ctx.run.engine!.vars[80] = 72;
+    if (name.includes("question")) {
+      ctx.run.engine!.flags[81] = 1;
+      ctx.fns.tickEngine();
+      assert.ok(ctx.run.engine!.hostInteractionPending);
+    } else if (mode === "play") enterCreateRun(ctx);
+    const profile =
+      name === "changed-profile" ? "2.917" : name === "incompatible-profile" ? "2.411" : undefined;
+    if (profile) {
+      installProjectRestart(
+        ctx,
+        detachedEngine(ctx.run.engine!, container.files, PROFILES[profile], ctx.host),
+      );
+      ctx.fns.tickEngine();
+    }
+    ctx.run.engine!.vars[80] = 99;
+    const { opened, notice } = await downloadWorker(t, live, name, previous);
+    if (profile) assert.equal(opened.profile, profile);
+    const checkpoint = opened.progress?.autosave;
+    if (expected === null) assert.ok(!checkpoint, "no playable position");
+    else {
+      assert.ok(checkpoint);
+      const restored = new Engine(
+        openContainer(new Map(Object.entries(opened.files))),
+        HOST,
+        undefined,
+        { profile: opened.profile! },
+      );
+      restored.restoreImage(Buffer.from(checkpoint.image, "base64"));
+      assert.equal(restored.vars[80], expected);
+      if (expected === 10) assert.ok(checkpoint.image === previous);
+    }
+    assert.equal(notice, note ? "Downloaded the game. " + note : "");
+    // Without a stored position the backup of the saved version itself is complete.
+    assert.equal(!!opened.backupWarning, note !== "" && name !== "ahead-empty");
   });
 }

@@ -24,14 +24,13 @@ import {
 } from "../src/project/gameStorage.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { createProgressPreview } from "../src/saves/progressPreview.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
-import { createStarterProject } from "../../src/authoring/starterProject.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { Engine } from "../../src/runtime/engine.ts";
-import type { ResourceRevision } from "../../src/gameIdentity.ts";
-import type { ProfileId } from "../../src/runtime/profile.ts";
+import { starterRig, type StarterRig } from "./starterRig.ts";
 
 installIndexedDbFixture();
 
@@ -43,27 +42,8 @@ const HOST = {
   takeKeys: () => [],
 };
 
-interface Rig {
-  readonly files: Record<string, Uint8Array>;
-  readonly words: Map<string, number>;
-  readonly profileId: ProfileId;
-  readonly revision: ResourceRevision;
-}
-
-/** A detached native Starter build plus the revision its bytes hash to. */
-async function starterRig(): Promise<Rig> {
-  const starter = createStarterProject("starter");
-  const files = Object.fromEntries(starter.files());
-  return {
-    files,
-    words: new Map(starter.sources.words),
-    profileId: starter.profileId,
-    revision: await gameRevision(files),
-  };
-}
-
 /** A real Engine checkpoint image: the starter's first resumable room. */
-function starterCheckpoint(rig: Rig, extraTicks = 0): Uint8Array {
+function starterCheckpoint(rig: StarterRig, extraTicks = 0): Uint8Array {
   const engine = new Engine(
     openContainer(new Map(Object.entries(rig.files)), { profile: rig.profileId }),
     HOST,
@@ -78,8 +58,7 @@ function starterCheckpoint(rig: Rig, extraTicks = 0): Uint8Array {
   return image;
 }
 
-function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<string, string> {
-  const values = new Map<string, string>();
+function installLocalStorageMock(t: { after: (fn: () => void) => void }): void {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -87,22 +66,8 @@ function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<st
   });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem(key: string): string | null {
-        return values.get(key) ?? null;
-      },
-      setItem(key: string, value: string): void {
-        values.set(key, value);
-      },
-      removeItem(key: string): void {
-        values.delete(key);
-      },
-      clear(): void {
-        values.clear();
-      },
-    },
+    value: memoryStorage(),
   });
-  return values;
 }
 
 const STUB_CONFIG = { provider: "stub" as const, apiKey: "", model: "offline-stub" };

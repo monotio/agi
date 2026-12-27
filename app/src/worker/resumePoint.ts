@@ -8,7 +8,7 @@ import {
   type HistoryBoot,
 } from "../../../src/agent/history.ts";
 import type { GameContainer } from "../../../src/types.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import {
   filesIdentical,
   replacesPart,
@@ -117,6 +117,7 @@ export function enterCreateRun(ctx: WorkerContext): void {
     });
   }
   if (stuck) progress.stuck = true;
+  if (ctx.run.cycle.stopped || engine.readLeanState().terminated) progress.stopped = true;
   ctx.run.progress = progress;
   ctx.run.scratchSlots = {};
   ctx.previewVisitSerial++;

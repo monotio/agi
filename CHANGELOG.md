@@ -3,6 +3,63 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
+## [1.3.7] - 2026-12-27
+
+This release lets you and the Agent build at the same time, and it keeps your work
+when the browser cannot save it.
+
+### Changed
+
+- You can keep building while the Agent works. Its changes go in beside yours, and
+  **Undo** takes them back. If you both changed the same line, you see both versions
+  and pick one.
+- A dot on the **Agent** button says when a change waits for you. A change that waits
+  for **Apply** follows your later updates, so the Agent need not start over.
+- Play says when your browser could not save a change to the game, such as a finished
+  AI room, with **Retry** and **Download game**. The page asks before it closes while
+  something is not saved.
+- When the browser has no space left for your changes, the game stays open in its tab
+  until they are saved, also when you open it in another tab.
+- A Project file that you download in Create starts where you were in Play, also after
+  an Update.
+
+### Fixed
+
+- When the browser has no space for a finished AI room, the next room waits without a
+  paid request, and **Retry** still saves the first. **Retry** also adds a room when the
+  game was slow to answer.
+- AI no longer starts a room that your game could not save, or one from the World map
+  while the hero waits for a room at a door.
+- A room from the World map, a change to the plan or a reference picture no longer lands
+  in the next game when you switch games while the Agent is still loading. The room is
+  also kept when the first change to a ready-made game makes your own copy.
+- A finished AI room keeps its Launch when you changed the World map meanwhile, and a
+  Launch that you change while the room goes in no longer removes it.
+- A finished AI room no longer waits or changes its flag because of a new word, a
+  variable written as `%v0032` or a damaged LOGIC.
+- When you change the plan on the World map, a Launch or a room that you or the Agent
+  added meanwhile stays, and the map shows changes to the plan at once.
+- An older tab that wakes up or closes no longer writes over World map notes and places
+  that you changed in a newer tab.
+- World map notes and places stay with your own copy when your first change to a
+  ready-made game makes one.
+- An imported game opens in Create again after you added a Launch to it. Its rooms and
+  LOGIC were missing from the list after a reload.
+- A game downloads again after you record a test in a ready-made game. It said that the
+  game kept changing.
+- The cursor stays on its line in LOGIC and Notes when a change goes in above it, such as
+  one from the Agent.
+- Undo still goes back one step at a time when a VIEW, a SOUND, Words or Objects changed
+  together with another part.
+- When the browser cannot read the timeline, Undo rewind says so and you can try again.
+- When you add a sound to a command that already has an answer, the preview shows the
+  lines that go into the LOGIC.
+- `+` beside PICTURES, VIEWS or SOUNDS no longer takes the number of a part of an
+  imported game that cannot be read.
+- On a phone, Parts stays open when you tap it before the editor has loaded.
+- The lists of keys no longer name ⌘W or Ctrl+W for closing an editor, because the
+  browser closes the whole tab with it. Press Delete on the focused tab, or use its ×.
+
 ## [1.3.6] - 2026-12-26
 
 This release lets you build with fewer questions and fewer restarts. Undo takes
@@ -898,6 +955,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.7]: https://github.com/monotio/agi/releases/tag/v1.3.7
 [1.3.6]: https://github.com/monotio/agi/releases/tag/v1.3.6
 [1.3.5]: https://github.com/monotio/agi/releases/tag/v1.3.5
 [1.3.4]: https://github.com/monotio/agi/releases/tag/v1.3.4

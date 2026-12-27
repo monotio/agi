@@ -16,7 +16,7 @@ import type { SheetFacing } from "../../../src/view/characterSheet.ts";
 import { viewFeedback } from "../../../src/agent/viewFeedback.ts";
 import { DEFAULT_V2_PROFILE, PROFILES, type ProfileId } from "../../../src/runtime/profile.ts";
 import { useOptionalPresentation } from "../play/usePresentation.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShell } from "../shell/useShell.ts";
 import { useViewStudio } from "../world/useViewStudio.ts";
@@ -75,15 +75,7 @@ const stagedPreview = computed(() => {
   const staged = attached.value?.staged;
   if (!staged) return null;
   try {
-    const preview = viewFeedback(
-      new Uint8Array(
-        atob(staged.payload)
-          .split("")
-          .map((c) => c.charCodeAt(0)),
-      ),
-      gameProfile(),
-      staged.num,
-    );
+    const preview = viewFeedback(base64ToBytes(staged.payload), gameProfile(), staged.num);
     return `data:image/png;base64,${bytesToBase64(preview.png)}`;
   } catch {
     return null;

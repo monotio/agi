@@ -1,5 +1,5 @@
 import { saveCandidatePrefix } from "../../../src/runtime/persistence.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import type { LogAgentFn } from "../play/useInputController.ts";
 import { readGameSaves, readGameSaveRecord, writeGameSave } from "./gameSaves.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";

@@ -8,7 +8,7 @@ import { openProjectSession } from "../src/project/projectSession.ts";
 import { saveTests } from "../src/authoring/saveTests.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
-import { sha256Hex } from "../../src/crypto.ts";
+import { bytesToBase64, sha256Hex } from "../../src/crypto.ts";
 import {
   compileProjectDocuments,
   readProjectDocuments,
@@ -63,56 +63,10 @@ import {
 } from "../src/project/gameStorage.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
-import type { ResourceRevision } from "../../src/gameIdentity.ts";
-import { Engine } from "../../src/runtime/engine.ts";
-import { openContainer } from "../../src/container/container.ts";
-import { createStarterProject } from "../../src/authoring/starterProject.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
-import type { ProfileId } from "../../src/runtime/profile.ts";
+import { starterCheckpoint, starterRig } from "./starterRig.ts";
 
 const records = installIndexedDbFixture();
 installWebLocksFixture();
-
-const HOST = {
-  print() {},
-  displayAt() {},
-  statusLine() {},
-  takeInputLine: () => null,
-  takeKeys: () => [],
-};
-
-interface Rig {
-  readonly files: Record<string, Uint8Array>;
-  readonly words: Map<string, number>;
-  readonly profileId: ProfileId;
-  readonly revision: ResourceRevision;
-}
-
-/** A detached native Starter build plus the revision its bytes hash to. */
-async function starterRig(): Promise<Rig> {
-  const starter = createStarterProject("starter");
-  const files = Object.fromEntries(starter.files());
-  return {
-    files,
-    words: new Map(starter.sources.words),
-    profileId: starter.profileId,
-    revision: await gameRevision(files),
-  };
-}
-
-/** A real Engine checkpoint image: the starter's first resumable room. */
-function starterCheckpoint(rig: Rig): { image: Uint8Array; room: number } {
-  const engine = new Engine(
-    openContainer(new Map(Object.entries(rig.files)), { profile: rig.profileId }),
-    HOST,
-    rig.words,
-    { profile: rig.profileId },
-  );
-  for (let i = 0; i < 8 && !engine.autosaveImage(); i++) engine.tick();
-  const image = engine.autosaveImage();
-  assert.ok(image, "the starter draws a resumable room");
-  return { image, room: engine.readState().room };
-}
 
 function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<string, string> {
   const values = new Map<string, string>();

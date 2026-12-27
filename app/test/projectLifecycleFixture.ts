@@ -8,26 +8,13 @@ import { commitProject, loadAuthoredGameWithHistoryLifetime } from "../src/proje
 import { openProjectSession, type ProjectSession } from "../src/project/projectSession.ts";
 import { testProjectId } from "./identity.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 export function installProjectLifecycleStorage() {
   installWebLocksFixture();
   const records = installIndexedDbFixture();
-  const values = new Map<string, string>();
-  const storage: Storage = {
-    get length() {
-      return values.size;
-    },
-    clear: () => values.clear(),
-    key: (index) => [...values.keys()][index] ?? null,
-    getItem: (key) => values.get(key) ?? null,
-    setItem(key, value) {
-      values.set(key, value);
-    },
-    removeItem(key) {
-      values.delete(key);
-    },
-  };
+  const storage = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
   return { records, storage };
 }

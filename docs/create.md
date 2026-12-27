@@ -72,9 +72,15 @@ When an Agent change clashes with a pending edit, **Apply** asks first. **Apply 
 the change and shows both versions; **Cancel** leaves the review and your edit as they were.
 With **Apply changes automatically** on, the change waits for the same answer.
 
+You can keep building while the Agent works. Its change goes in beside your updates. Where both of
+you changed the same lines or the same part, the review asks for **My version** or **The Agent's
+version**. Pick one before you send the next message.
+
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. A game you made keeps **Edit** on its card there. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
 walks into one** in **Details…** to have the agent build them. Play starts from the last update.
+When you visit rooms in Create, the Project file keeps your place in Play if it can, or the last
+saved position that still works with the updated game.
 Create opens matching drafts so you can edit them before you update the copy. An edit that still
 shows both versions stays in this browser: the download names its part, and **Download unsaved
 edits** in Create holds it. If the backup reports missing edits, keep the original project and follow
@@ -136,10 +142,11 @@ your changes in it.
 One tab at a time has a game open. When you open it in another tab, the first tab saves its unsaved
 edits and closes the game, and the new tab opens it with all of them. A task in the Agent chat
 pauses, and **Continue** resumes it in the new tab. The first tab still shows its text and
-cannot change it. **Take back** opens the game in that tab again, as it was last saved. If the first
-tab cannot save an edit, it keeps showing it. **Take back** then offers **Download unsaved edits**
-and **Retry**. Home can rename a game, or change its computer profile or room setting, once no
-other tab has it open.
+cannot change it. **Take back** opens the game in that tab again, as it was last saved.
+
+If the first tab cannot save an edit, the game stays open there. You can keep editing and the
+Agent keeps working. Once the edit is saved, try opening the game in the other tab again.
+Home can rename a game, or change its computer profile or room setting, once no other tab has it open.
 
 A game stays open in its tab while AI makes a room there, also when the room waits for
 **Continue** or **Retry**. The arrow in the bar, the browser's Back and **Start over** say what to
@@ -317,6 +324,7 @@ registered command and key.
 | ⌘Enter        | Update the game                                         |
 | ⇧⌘Enter       | Update and restart the room                             |
 | ⌘K Z          | Focus; press Escape twice to return                     |
+| Delete        | Close the focused editor tab                            |
 | F6 / Shift+F6 | Move between focus zones; Shift+F6 also leaves the game |
 | Ctrl+backtick | Focus the game                                          |
 | Escape        | Close the chooser and return focus                      |

@@ -5,6 +5,7 @@ import { buildWordsTok } from "../../src/logic/words.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  documentLabel,
   numberedOptions,
   numberedLabel,
   numberedSlot,
@@ -26,6 +27,28 @@ test("creator names precede system names and plain fallbacks in every context", 
   );
   assert.equal(numberedLabel("flag", 200, {}, "option"), "Flag 200");
   assert.equal(numberedLabel("variable", 200), "Variable 200");
+});
+
+test("document labels name numbered resources and auxiliary documents plainly", () => {
+  assert.equal(documentLabel("logic:0"), "LOGIC 0");
+  assert.equal(documentLabel("picture:12"), "PICTURE 12");
+  assert.equal(documentLabel("view:3"), "VIEW 3");
+  assert.equal(documentLabel("sound:7"), "SOUND 7");
+  assert.equal(documentLabel("sound:2", { names: { "sound:2": "Chime" } }), "Chime · SOUND 2");
+  assert.equal(
+    documentLabel("sound:2", { names: { "sound:2": "Chime" } }, "option"),
+    "Chime (SOUND 2)",
+  );
+  assert.equal(documentLabel("inventory"), "Objects");
+  assert.equal(documentLabel("words"), "Words");
+  assert.equal(documentLabel("bindings"), "Game state");
+  assert.equal(documentLabel("world"), "World");
+  assert.equal(documentLabel("notes"), "Notes");
+  assert.equal(documentLabel("tests"), "Tests");
+  assert.equal(documentLabel("references"), "References");
+  assert.equal(documentLabel("images"), "Images");
+  assert.equal(documentLabel("music"), "Music");
+  assert.equal(documentLabel("custom"), "custom");
 });
 
 test("inventory, room titles, Parts names, word groups and controllers use the same formats", () => {

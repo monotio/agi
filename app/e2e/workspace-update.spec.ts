@@ -9,6 +9,8 @@ import {
   downloadFromSettings,
   isolateStorage,
   waitForRoom,
+  waitForGameInput,
+  waitForCycles,
   workspaceSaved,
   textHook,
 } from "./engineProbe.ts";
@@ -544,4 +546,61 @@ test("a download holds the last update whole while the game waits to restart", a
     "Your play position is from before the last update, so this ZIP leaves it out.",
   );
   await page.screenshot({ path: test.info().outputPath("download-waiting-update.png") });
+});
+
+test("a Project file downloaded while updating Room 2 resumes Play in Room 1 in a fresh browser", async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await starter(page);
+  await page.getByRole("radio", { name: "Play", exact: true }).click();
+  await waitForGameInput(page);
+  await waitForRoom(page, 1);
+  const x = (await textHook(page)).egoX;
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await textHook(page)).egoX).toBeGreaterThan(x + 8);
+  await page.keyboard.press("ArrowRight");
+  await waitForCycles(page, 3);
+  const stopped = await textHook(page);
+  await page.getByRole("radio", { name: "Create", exact: true }).click();
+  await page
+    .getByTestId("parts-list")
+    .getByRole("button", { name: "Add a room", exact: true })
+    .click();
+  const rename = page.getByTestId("room-rename-input");
+  await rename.fill("Garden");
+  await rename.press("Enter");
+  await workspaceSaved(page);
+  await page.getByTestId("part-room:1:logic").click();
+  const action = page.getByTestId("workspace-update");
+  await action.click();
+  await expect(page.getByTestId("workspace-pending")).toBeHidden();
+  await page.getByTestId("part-room:2:picture:2").click();
+  await expect(action).toHaveAccessibleName("Play Garden");
+  await action.click();
+  await waitForRoom(page, 2);
+  const changed =
+    'display(21, 1, "Garden updated");\n' + (await runningWorkspaceDocument(page, "logic:2"));
+  await replaceWorkspaceDocument(page, "logic:2", changed);
+  await expect.poll(() => runningWorkspaceDocument(page, "logic:2")).toBe(changed);
+  const download = page.waitForEvent("download");
+  await downloadFromSettings(page, true);
+  const path = await (await download).path();
+  const archive = await readGameZip(new Uint8Array(await readFile(path)));
+  expect(archive.progress?.autosave?.room).toBe(1);
+  expect((await textHook(page)).room).toBe(2);
+  const fresh = await browser.newContext();
+  try {
+    const other = await fresh.newPage();
+    await other.goto("/");
+    await other.getByTestId("game-zip-input").setInputFiles(path);
+    const resume = other.getByTestId("btn-resume-cached");
+    await expect(resume).toHaveText("Resume");
+    await resume.click();
+    await waitForRoom(other, 1, { coldBoot: true });
+    await expect.poll(async () => (await textHook(other)).egoX).toBe(stopped.egoX);
+  } finally {
+    await fresh.close();
+  }
 });

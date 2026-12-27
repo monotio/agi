@@ -150,13 +150,13 @@ test("an unsaved LOGIC 1 edit stays editable after Play builds a new room", asyn
   await page.goto("/");
   await savedGameCard(page, title).getByTestId("btn-resume-cached").click();
   const input = page.getByTestId("input-line");
-  await expect(input).toBeVisible();
+  await expect(input).toBeEnabled();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  // Room 1's opening print modal arrives on the first frame, after roomTransition sets room = 1.
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
   await input.focus();
-  if ((await textHook(page)).modal !== null) {
-    await page.keyboard.press("Enter");
-    await expect.poll(async () => (await textHook(page)).modal).toBe(null);
-  }
+  await input.press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBe(null);
   await input.fill("east");
   await input.press("Enter");
   await expect.poll(async () => (await textHook(page)).room, { timeout: 30_000 }).toBe(2);
@@ -329,6 +329,47 @@ for (const version of ["edit", "game"] as const)
 
 // The rule: Undo and Redo step over a part that waits for a choice, also while its two versions
 // are on the screen after a reload. The choice stays until the creator makes it.
+test("a choice over Words or a deleted PICTURE is between the game and my edit, never the Agent", async ({
+  page,
+}) => {
+  const projectId = await starter(page, "Whose version");
+  await page.evaluate(async () => {
+    const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } };
+    const session = probe.__AGI_PROJECT__.getSession();
+    const drafts = session.drafts();
+    const words = JSON.parse(String(session.model.capture().read("words")!.content)) as unknown[];
+    drafts.stageTransaction([{ key: "words", content: JSON.stringify([...words, ["zyx", 999]]) }]);
+    drafts.stageTransaction([{ key: "picture:1", content: null }]);
+    await drafts.flush();
+  });
+  expect(await storeAsReleased(page, projectId, ["words", "picture:1"], true)).toBe(2);
+  await page.reload();
+  await workspaceSaved(page);
+  const choice = page.getByTestId("waiting-edit-choice").filter({ visible: true });
+  for (let part = 0; part < 2; part++) {
+    if (part > 0) await page.getByTestId("kept-edits-open").click();
+    await expect(choice).toBeVisible();
+    if ((await choice.getAttribute("aria-label")) === "Two versions of PICTURE 1") {
+      await expect(choice.getByTestId("agent-art-review").locator("figcaption")).toHaveText([
+        "The game's version",
+      ]);
+      await expect(choice.getByText("Lines marked")).toHaveCount(0);
+    } else {
+      await expect(
+        choice.getByText("+ ", { exact: false }).filter({ hasText: "zyx" }),
+      ).toBeVisible();
+      await expect(
+        choice.getByText("Lines marked − are the game's version. Lines marked + are your edit."),
+      ).toBeVisible();
+    }
+    await expect(choice).not.toContainText("Agent");
+    await expect(choice).not.toContainText("deleted this");
+    await page.screenshot({ path: test.info().outputPath(`whose-${part}.png`) });
+    await choice.getByRole("button", { name: "Use the game's version", exact: true }).click();
+    await expect(choice).toHaveCount(0);
+  }
+});
+
 test("Undo takes back another part's edit while LOGIC 1 has two versions", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const projectId = await starter(page, "Two versions and Undo");

@@ -717,3 +717,27 @@ test("re-entrant closeProject inside session.dispose sees committed post-transit
   assert.equal(observedPhaseDuringDispose, "idle");
   assert.equal(session.disposed, 1);
 });
+
+test("resolveSessionOpen still disposes an obsolete session even if epoch invalidation flipped closed", () => {
+  const staleHandle: DisposableProjectSession = fakeSession("run-1", true);
+  let state = createSessionModeState<DisposableProjectSession, unknown, unknown>();
+  const started1 = stepSessionMode(state, {
+    type: "beginSessionOpen",
+    runToken: "run-1",
+    task: Promise.resolve(),
+  });
+  state = started1.state;
+  const epoch1 = state.session.epoch;
+  // Advance epoch so epoch1's resolution is obsolete, while staleHandle already reports closed.
+  state = stepSessionMode(state, {
+    type: "beginSessionOpen",
+    runToken: "run-2",
+    task: Promise.resolve(),
+  }).state;
+  const obsolete = stepSessionMode(state, {
+    type: "resolveSessionOpen",
+    epoch: epoch1,
+    session: staleHandle,
+  });
+  assert.deepEqual(obsolete.effects, [{ type: "disposeSession", session: staleHandle }]);
+});

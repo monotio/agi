@@ -30,7 +30,8 @@ to notes about working in Claude Code.
   backticked commands.
 - The main session is the orchestrator that AGENTS.md describes. Every step it takes rereads its
   whole context, so follow the workflow targets in docs/agent-lanes.md. Do small jobs directly and
-  give large or independent ones to a subagent or lane matched to the task:
+  give large or independent ones to a subagent or lane matched to the task. Other vendors' models build
+  and review too: [the routing table](docs/agent-lanes.md#routing) says who does what. Of the subagents:
   - `fable`: complex reasoning, deep design and cross-cutting fixes.
   - `opus`: UI design, engine and worker changes, hard diagnosis.
   - `sonnet`: well-specified fixes, tests and documentation.
@@ -38,7 +39,7 @@ to notes about working in Claude Code.
 - Lanes work in their own worktrees (`npm run lane:new -- <name>`) and run only the tests for what
   they touch; the orchestrator runs the full gate once per head, in the main checkout. Use
   `npm run lane:run -- [--read-only] <name> <preset> <brief>` (presets `sol-*`, `astra-*`,
-  `carbon-*`, `neon-*`, `hydrogen-*`, `opus-*`, `fable-*`, `agy-*`, `swe21-*`, `kimi-*`),
+  `carbon-*`, `neon-*`, `helium-*`, `opus-*`, `fable-*`, `agy-*`, `swe21-*`, `kimi-*`),
   `npm run lane:reply -- <name> "<message>"` to resume a stopped session, and
   `npm run lane:stop -- <name>` to stop a running lane's process tree. Private notes and memory hold
   briefs and reports, never a runner. An implementation Codex lane needs the owner's approval to run

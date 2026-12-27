@@ -18,6 +18,7 @@ import {
   readProjectDocuments,
   compileProjectDocuments,
 } from "../../src/authoring/projectDocuments.ts";
+import { projectDictionary } from "../../src/authoring/projectLogicText.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { disassembleLogic } from "../../src/logic/disassembler.ts";
 import { sha256Hex } from "../../src/crypto.ts";
@@ -32,10 +33,11 @@ const entry = (name: string, room = 1) => ({ name, room, steps: [] });
 function fixture(
   extra: Record<string, string> = {},
   tests: readonly unknown[] = [entry("Echo"), entry("Change")],
-  damagedView?: Uint8Array,
+  damaged: { readonly view?: Uint8Array; readonly logic?: Uint8Array } = {},
 ) {
   const starter = openContainer(createStarterProject("starter").files());
-  if (damagedView) starter.putResource("view", 9, damagedView);
+  if (damaged.view) starter.putResource("view", 9, damaged.view);
+  if (damaged.logic) starter.putResource("logic", 10, damaged.logic);
   const files = Object.fromEntries(starter.files);
   const documents = {
     ...readProjectDocuments({ files, profileId: "2.936" }).documents,
@@ -184,7 +186,7 @@ function finishedRoom(
   id: string,
   extra: Record<string, string> = {},
   tests: readonly unknown[] = [],
-  damagedView?: Uint8Array,
+  damaged: { readonly view?: Uint8Array; readonly logic?: Uint8Array } = {},
 ) {
   const f = fixture(
     {
@@ -193,7 +195,7 @@ function finishedRoom(
       ...extra,
     },
     tests,
-    damagedView,
+    damaged,
   );
   const session = openRealSession(id, f.base);
   const base = session.model.capture();
@@ -226,8 +228,10 @@ function finishedRoom(
         author: "creator",
         origin: "guided",
       }),
-    land: async (how: { atDoor: boolean; checkOnly?: boolean } = AT_MAP) => {
-      const changes = validateAgentState(base, f.state, "2.936", true);
+    land: async (
+      how: { atDoor: boolean; checkOnly?: boolean } = AT_MAP,
+      changes: readonly ProjectChange[] = validateAgentState(base, f.state, "2.936", true),
+    ) => {
       const room = { changes, ...how };
       return submitAgentState({
         session,
@@ -274,6 +278,138 @@ test("a finished room goes in beside a change to another part, and Undo takes ba
   }
 });
 
+/** A stored Launch without a scene of its own. */
+const launches = (room: number, id: string, name: string) => ({
+  [room]: { entries: [{ id, name }] },
+});
+for (const [what, mine] of [
+  ["changed the plan", world({ 1: { title: "Meadow", description: "Blue.", exits: {} } })],
+  [
+    "added a Launch to another room",
+    world(
+      { 1: { title: "Meadow", description: "Green.", exits: {} } },
+      { launches: launches(1, "mine", "At the gate") },
+    ),
+  ],
+  [
+    "planned the same room",
+    world({
+      1: { title: "Meadow", description: "Green.", exits: {} },
+      2: { title: "Hall", description: "A long hall.", exits: {} },
+    }),
+  ],
+  [
+    "has a damaged list",
+    world(
+      { 1: { title: "Meadow", description: "Green.", exits: {} } },
+      { launches: { "01": { entries: "lost" } } },
+    ),
+  ],
+] as const)
+  test(`a finished room keeps the Launch that it brings when the creator ${what} meanwhile`, async () => {
+    const f = finishedRoom(`room-launch-${what.replaceAll(" ", "-")}`);
+    const saved = () => JSON.parse(String(f.read("world"))) as { launches?: object };
+    try {
+      await f.session.ready;
+      const flags = [{ id: 70, value: true }];
+      f.tool("configure_launch", { room: 2, action: "create", id: null, name: "Late", flags });
+      await f.creator({ key: "world", content: mine });
+      const before = saved();
+      assert.equal((await f.land())?.status, "committed");
+      assert.deepEqual(saved().launches, {
+        ...before.launches,
+        2: { entries: [{ id: "launch-1", name: "Late", flags: { 70: true } }] },
+      });
+      assert.equal(f.rooms()["1"]!.description, JSON.parse(mine).rooms[1].description);
+      await f.session.undo();
+      assert.deepEqual(saved(), before, "Undo takes back the room's Launch alone");
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+for (const [what, before, mine, change] of [
+  ["each added one", [], [{ id: "mine", name: "Mine" }], { action: "create", id: "late" }],
+  [
+    "it opens with a Launch that the creator removed",
+    [{ id: "gate", name: "Late" }],
+    [],
+    { action: "update", id: "gate", selected: true },
+  ],
+] as const)
+  test(`a finished room waits when both changed the Launches of one room: ${what}`, async () => {
+    const plan = (entries: readonly { id: string; name: string }[]) =>
+      world(
+        { 1: { title: "Meadow", description: "Green.", exits: {} } },
+        entries.length ? { launches: { 1: { entries } } } : {},
+      );
+    const f = finishedRoom(`room-launch-both-${change.action}`, { world: plan(before) });
+    try {
+      await f.session.ready;
+      f.tool("configure_launch", { room: 1, name: "Late", ...change });
+      await f.creator({ key: "world", content: plan(mine) });
+      const { documentId } = f.session.model.capture();
+      await assert.rejects(f.land(), {
+        message:
+          "You and the room both changed World. Your version stays. Undo it and Retry, or discard.",
+      });
+      assert.equal(f.session.model.capture().documentId, documentId, "nothing of the room went in");
+      await f.session.undo();
+      assert.equal((await f.land())?.status, "committed");
+      assert.match(String(f.read("world")), /"name":"Late"/);
+    } finally {
+      f.session.dispose();
+    }
+  });
+
+test("a finished room goes in when both described the same room, and the creator's words stay", async () => {
+  const f = finishedRoom("room-both-described");
+  try {
+    await f.session.ready;
+    const plan = { num: 1, title: "Meadow", description: "The room's words.", exits: [] };
+    f.tool("update_plan", { rooms: [plan], facts: [], quests: [] });
+    await f.creator({
+      key: "world",
+      content: world({ 1: { title: "Meadow", description: "My words.", exits: {} } }),
+    });
+    assert.equal((await f.land())?.status, "committed");
+    assert.equal(f.rooms()["1"]!.description, "My words.");
+    assert.equal(f.rooms()["2"]!.description, "A long hall.");
+  } finally {
+    f.session.dispose();
+  }
+});
+
+test("a finished room leaves a plan that already holds it as the creator wrote it", async () => {
+  const f = finishedRoom("room-planned-already");
+  try {
+    await f.session.ready;
+    // The creator planned the same hall, and a cellar.
+    const mine = world({
+      1: { title: "Meadow", description: "Green.", exits: {} },
+      2: { title: "Hall", description: "A long hall.", exits: {} },
+      3: { title: "Cellar", description: "Dark.", exits: {} },
+    });
+    await f.creator({ key: "world", content: mine });
+    assert.equal((await f.land())?.status, "committed");
+    assert.equal(f.read("world"), mine);
+  } finally {
+    f.session.dispose();
+  }
+});
+
+test("a finished room waits over a plan that cannot be read, so it is never missing on the map", async () => {
+  const f = finishedRoom("room-damaged-plan");
+  try {
+    await f.session.ready;
+    await f.creator({ key: "world", content: "[]" });
+    await assert.rejects(f.land(), /^Error: You and the room both changed World\./);
+    assert.equal(f.read("logic:2"), undefined, "nothing of the room went in");
+  } finally {
+    f.session.dispose();
+  }
+});
+
 test("a finished room waits when the creator changed the same part, and goes in once that change is undone", async () => {
   const { session, creator, land, read } = finishedRoom("room-same-part");
   try {
@@ -297,10 +433,55 @@ test("a finished room waits when the creator changed the same part, and goes in 
   }
 });
 
+for (const [line, mine] of [
+  ["another line", 'print("One");\nprint("Two");\nprint("My three");\nreturn;\n'],
+  ["the same line", 'print("My one");\nprint("Two");\nprint("Three");\nreturn;\n'],
+] as const)
+  test(`a finished room that changed a LOGIC where the creator changed ${line} ${line === "another line" ? "goes in with both" : "waits"}`, async () => {
+    const f = finishedRoom(`room-line-${line.length}`, {
+      "logic:9": 'print("One");\nprint("Two");\nprint("Three");\nreturn;\n',
+    });
+    try {
+      await f.session.ready;
+      const source = 'print("The room\'s one");\nprint("Two");\nprint("Three");\nreturn;\n';
+      f.tool("write_logic", { room: 9, source });
+      await f.creator({ key: "logic:9", content: mine });
+      if (line === "the same line") {
+        await assert.rejects(f.land(), /^Error: You and the room both changed LOGIC 9\./);
+        assert.deepEqual([f.read("logic:9"), f.read("logic:2")], [mine, undefined]);
+        return;
+      }
+      assert.equal((await f.land())?.status, "committed");
+      assert.equal(f.read("logic:9"), mine.replace("One", "The room's one"));
+      assert.match(String(f.read("logic:2")), /The hall\./);
+    } finally {
+      f.session.dispose();
+    }
+  });
+
 const bindings = (names: Record<string, readonly [kind: string, num: number]>) =>
   JSON.stringify(
     Object.fromEntries(Object.entries(names).map(([name, [kind, num]]) => [name, { kind, num }])),
   );
+for (const who of ["room", "creator"] as const)
+  test(`a finished room waits when the ${who} deleted Game state and the other side added a name to it`, async () => {
+    const names = { door: ["flag", 60] } as const;
+    const f = finishedRoom(`room-names-gone-${who}`, { bindings: bindings(names) });
+    const added = bindings({ ...names, lamp: ["flag", 61] });
+    const [theirs, mine] = who === "room" ? [null, added] : [added, null];
+    try {
+      await f.session.ready;
+      await f.creator({ key: "bindings", content: mine });
+      const { documentId } = f.session.model.capture();
+      await assert.rejects(f.land(AT_MAP, [{ key: "bindings", content: theirs }]), {
+        message:
+          "You and the room both changed Game state. Your version stays. Undo it and Retry, or discard.",
+      });
+      assert.equal(f.session.model.capture().documentId, documentId, "the creator's version stays");
+    } finally {
+      f.session.dispose();
+    }
+  });
 const reserve = (name: string, kind: string, id: number) => ({ bindings: null, name, kind, id });
 const bothUse = (what: string) => ({
   message: `You and the room both use ${what}. Your version stays. Undo it and Retry, or discard.`,
@@ -482,36 +663,89 @@ test("a comment in an unsaved LOGIC takes no flag from a finished room", async (
   }
 });
 
-/** A VIEW that promises three loops and ends there, as in a damaged imported game. */
-const THREE_LOOPS_MISSING = Uint8Array.of(1, 1, 3, 0, 0);
-const NOTE = { key: "notes", content: "Remember the bell." };
-
-for (const [how, change] of [
-  [
-    "unsaved Notes",
-    (f: ReturnType<typeof finishedRoom>) => void f.session.drafts().stageTransaction([NOTE]),
-  ],
-  ["updated Notes", (f: ReturnType<typeof finishedRoom>) => f.creator(NOTE)],
-  [
-    "an updated LOGIC",
-    (f: ReturnType<typeof finishedRoom>) =>
-      f.creator({ key: "logic:9", content: "set(f40);\nreturn;\n" }),
-  ],
+for (const [how, updated] of [
+  ["not in the game yet", false],
+  ["in the game", true],
 ] as const)
-  test(`a finished room goes in beside ${how} although the game has a damaged VIEW`, async () => {
-    const f = finishedRoom(`room-damaged-view-${how.length}`, {}, [], THREE_LOOPS_MISSING);
+  test(`a finished room keeps its flag beside an unsaved LOGIC that uses the creator's new word, ${how}`, async () => {
+    const f = finishedRoom(`room-new-word-${updated}`);
     try {
       await f.session.ready;
       await f.session.drafts().ready;
-      f.tool("reserve_name", reserve("hall_visits", "variable", 60));
-      f.tool("write_logic", { room: 2, source: "increment(hall_visits);\n" + enter("The hall.") });
-      await change(f);
+      f.tool("reserve_name", reserve("hall_seen", "flag", 32));
+      f.tool("write_logic", { room: 2, source: "set(hall_seen);\n" + enter("The hall.") });
+      const old = projectDictionary({ words: f.read("words")! });
+      const words = { key: "words", content: JSON.stringify([...old, ["lamp", 900]]) };
+      if (updated) await f.creator(words);
+      // This LOGIC holds the number 32, and no flag 32.
+      const lamp = 'if (said("lamp")) { assignn(v60, 32); }\nreturn;\n';
+      f.session
+        .drafts()
+        .stageTransaction([...(updated ? [] : [words]), { key: "logic:9", content: lamp }]);
       assert.equal((await f.land())?.status, "committed");
-      assert.match(f.running(2), /\bv60\b/);
+      assert.equal(JSON.parse(String(f.read("bindings"))).hall_seen.num, 32);
     } finally {
       f.session.dispose();
     }
   });
+
+test("a finished room avoids a variable that an unsaved LOGIC shows with extra zeros", async () => {
+  const f = finishedRoom("room-variable-zeros");
+  try {
+    await f.session.ready;
+    await f.session.drafts().ready;
+    f.tool("reserve_name", reserve("hall_visits", "variable", 32));
+    f.tool("write_logic", { room: 2, source: "increment(hall_visits);\n" + enter("The hall.") });
+    const coins = 'print("You have %v0032 coins.");\nreturn;\n';
+    f.session.drafts().stageTransaction([{ key: "logic:9", content: coins }]);
+    assert.equal((await f.land())?.status, "committed");
+    assert.equal(JSON.parse(String(f.read("bindings"))).hall_visits.num, 33);
+  } finally {
+    f.session.dispose();
+  }
+});
+
+/** Parts of a damaged imported game. */
+const DAMAGED = {
+  /** It promises three loops and ends there. */
+  view: Uint8Array.of(1, 1, 3, 0, 0),
+  /** It ends inside its own length. */
+  logic: Uint8Array.of(9),
+};
+const NOTE = { key: "notes", content: "Remember the bell." };
+
+for (const part of ["view", "logic"] as const)
+  for (const [how, change] of [
+    [
+      "unsaved Notes",
+      (f: ReturnType<typeof finishedRoom>) => void f.session.drafts().stageTransaction([NOTE]),
+    ],
+    ["updated Notes", (f: ReturnType<typeof finishedRoom>) => f.creator(NOTE)],
+    [
+      "an updated LOGIC",
+      (f: ReturnType<typeof finishedRoom>) =>
+        f.creator({ key: "logic:9", content: "set(f40);\nreturn;\n" }),
+    ],
+  ] as const)
+    test(`a finished room goes in beside ${how} although the game has a damaged ${part.toUpperCase()}`, async () => {
+      const f = finishedRoom(`room-damaged-${part}-${how.length}`, {}, [], {
+        [part]: DAMAGED[part],
+      });
+      try {
+        await f.session.ready;
+        await f.session.drafts().ready;
+        f.tool("reserve_name", reserve("hall_visits", "variable", 60));
+        f.tool("write_logic", {
+          room: 2,
+          source: "increment(hall_visits);\n" + enter("The hall."),
+        });
+        await change(f);
+        assert.equal((await f.land())?.status, "committed");
+        assert.match(f.running(2), /\bv60\b/);
+      } finally {
+        f.session.dispose();
+      }
+    });
 
 /** A test as the game stores it. */
 const expects = (name: string, field: string, id: number, value: unknown) => {

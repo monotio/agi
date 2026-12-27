@@ -71,9 +71,7 @@ test("Download project resumes private history in a fresh browser; Download game
   await expect(projectDialog).toBeVisible();
   await projectDialog.getByTestId("download-library-game").click();
   // This authoring-only fixture has no drawn room or resumable player state.
-  await expect(page.getByTestId("export-refusal")).toContainText(
-    "download again to include the newest one",
-  );
+  await expect(page.getByTestId("export-refusal")).toContainText("try downloading again");
   const saved = await projectDownload;
   expect(saved.suggestedFilename()).toMatch(/-project.zip$/);
   const data = await readGameZip(new Uint8Array(await readFile((await saved.path())!)));
@@ -173,9 +171,7 @@ test("Download project resumes private history in a fresh browser; Download game
     const continuationDialog = other.getByTestId("settings-download-dialog");
     await expect(continuationDialog).toBeVisible();
     await continuationDialog.getByTestId("download-library-game").click();
-    await expect(other.getByTestId("export-refusal")).toContainText(
-      "download again to include the newest one",
-    );
+    await expect(other.getByTestId("export-refusal")).toContainText("try downloading again");
     const continued = await continuationDownload;
     const continuation = await readGameZip(
       new Uint8Array(await readFile((await continued.path())!)),

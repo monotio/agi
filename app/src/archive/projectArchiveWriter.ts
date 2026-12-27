@@ -3,8 +3,8 @@ import { readConversationHistory } from "./projectConversation.ts";
 import { readAgentChats } from "../../../src/agent/chats.ts";
 import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
 import { MAX_GAME_ZIP_ENTRIES } from "./gameZipLimits.ts";
-import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
-import { zlibDeflate } from "../../../src/picture/png.ts";
+import { base64ToBytes, sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
+import { adler32, crc32, pngChunk, zlibDeflate } from "../../../src/picture/png.ts";
 import {
   readProjectHistory,
   writeProjectHistory,
@@ -26,7 +26,6 @@ import {
 } from "../../../src/authoring/projectRecoveryCodec.ts";
 import type { ZipFileInput } from "./zip.ts";
 import { sha256Hex } from "../project/crypto.ts";
-import { base64ToBytes } from "../project/bytes.ts";
 import { gameRevision } from "../project/gameMetadata.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { detectProfile } from "../../../src/runtime/profile.ts";
@@ -344,40 +343,6 @@ export async function collectProjectArchiveEntries(
 const STORED_PNG_REPACK_THRESHOLD = 16_384;
 const PNG_SIGNATURE = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
 
-const PNG_CRC_TABLE = new Uint32Array(256);
-for (let n = 0; n < 256; n++) {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  PNG_CRC_TABLE[n] = c >>> 0;
-}
-
-function pngCrc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++)
-    crc = PNG_CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function pngAdler32(bytes: Uint8Array): number {
-  let a = 1;
-  let b = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    a = (a + bytes[i]!) % 65521;
-    b = (b + a) % 65521;
-  }
-  return ((b << 16) | a) >>> 0;
-}
-
-function buildPngChunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, pngCrc32(out.subarray(4, 8 + data.length)));
-  return out;
-}
-
 /** Cap on stored-only zlib blocks per PNG to bound repacking work. */
 const MAX_STORED_ZLIB_BLOCKS = 4_096;
 /** Standard PNG chunks safe to keep verbatim when recompressing IDAT. */
@@ -445,7 +410,7 @@ function extractStoredZlib(idat: Uint8Array, expectedRawLength: number): Uint8Ar
     offset += slice.length;
   }
   const expectedAdler = new DataView(idat.buffer, idat.byteOffset + trailerStart, 4).getUint32(0);
-  if (pngAdler32(raw) !== expectedAdler) return null;
+  if (adler32(raw) !== expectedAdler) return null;
   return raw;
 }
 
@@ -497,7 +462,7 @@ async function repackStoredPng(bytes: Uint8Array): Promise<Uint8Array> {
     );
     if (!SAFE_REPACK_CHUNKS[type]) return bytes;
     const expectedCrc = view.getUint32(offset + 8 + length);
-    if (pngCrc32(bytes.subarray(offset + 4, offset + 8 + length)) !== expectedCrc) return bytes;
+    if (crc32(bytes.subarray(offset + 4, offset + 8 + length)) !== expectedCrc) return bytes;
 
     if (chunkIndex === 0) {
       if (type !== "IHDR" || length !== 13) return bytes;
@@ -574,7 +539,7 @@ async function repackStoredPng(bytes: Uint8Array): Promise<Uint8Array> {
   const flg = deflated[1]!;
   if ((cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0) return bytes;
 
-  const repackedIdat = buildPngChunk("IDAT", deflated);
+  const repackedIdat = pngChunk("IDAT", deflated);
   const parts = [PNG_SIGNATURE, ...beforeIdat, repackedIdat, ...afterIdat];
   const totalLength = parts.reduce((sum, part) => sum + part.length, 0);
   if (totalLength >= bytes.length) return bytes;

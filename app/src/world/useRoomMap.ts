@@ -50,10 +50,16 @@ import {
 import type { AgentSession } from "../agent/agentSession.ts";
 import type { AuthoringState } from "../../../src/agent/authoringState.ts";
 import type { BootedGame, Frame } from "../project/gameTypes.ts";
-import { resolveProgressTarget } from "../project/progressBinding.ts";
+import { resolveProjectTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import type { EngineState, TextHook } from "../engine/useEngineTypes.ts";
-import { emptyMapSidecar, readMapSidecar, writeMapSidecar } from "./roomMapStore.ts";
+import {
+  emptyMapSidecar,
+  mapArchiveData,
+  mapKey,
+  readMapSidecar,
+  writeMapSidecar,
+} from "./roomMapStore.ts";
 
 import type { RoomTransitionNotice } from "../worker/workerProtocol.ts";
 
@@ -162,8 +168,10 @@ export interface RoomMapDeps {
   /** Injectable for tests; defaults to browser storage. */
   readonly storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
   /** A map edit committed to the live session world — the owner persists it
-   *  and reports whether the write became durable (void counts as written). */
-  readonly onWorldEdited?: (() => boolean | void | Promise<boolean | void>) | undefined;
+   *  and reports whether the write became durable (void counts as written).
+   *  `before` is the plan that the edit changed; Retry has none. */
+  readonly onWorldEdited?:
+    ((before?: WorldPlan) => boolean | void | Promise<boolean | void>) | undefined;
   /** "Build this room": author one planned room against the named inbound edge. */
   readonly buildRoomFromMap?:
     ((room: number, from: number, notes: string[], exitName?: string) => Promise<void>) | undefined;
@@ -200,6 +208,8 @@ export interface RoomMap {
   closeMap(): void;
   /** Another page opens the game: store the map, and read it again when the game is back here. */
   handOver(): void;
+  /** The open game became the creator's copy: its map goes on there, and the original keeps its own. */
+  followCopy(): void;
   select(room: number | undefined): void;
   positionFor(room: number): { x: number; y: number };
   /** Move during a drag: in-memory only; moveNode commits. */
@@ -353,13 +363,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   });
 
   /** Persist the plan the map just edited; durable only tracks acked writes. */
-  async function persistPlan(): Promise<void> {
+  async function persistPlan(before?: WorldPlan): Promise<void> {
     const rev = planRevisionNow();
     const durableAtIssue = state.planDurableRev;
     const ticket = ++planWriteTicket;
     let ok: boolean;
     try {
-      ok = (await deps.onWorldEdited?.()) ?? true;
+      ok = (await deps.onWorldEdited?.(before)) ?? true;
     } catch (error) {
       // A newer save elsewhere: retrying cannot help, reloading the game can.
       if (ticket === planWriteTicket)
@@ -667,6 +677,8 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   let unsavedRetries = 0;
   let unsavedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Exact text at `mapKey(loadedKey)` after this tab's last load or write. */
+  let storedRaw: string | null | undefined;
 
   /**
    * The physical map target a booted game resolves to: an installed instance
@@ -674,7 +686,22 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    * Null names no durable record — an unbound game has no write authority.
    */
   function mapTarget(game: BootedGame | null): ProgressTarget | null {
-    return game ? resolveProgressTarget(game) : null;
+    return game && resolveProjectTarget(game);
+  }
+
+  function writeLoaded(): boolean {
+    try {
+      // A map that another tab wrote since stays.
+      if (storage!.getItem(mapKey(loadedKey)) !== storedRaw) return false;
+    } catch {
+      return false;
+    }
+    const sidecar = exportSidecar();
+    if (!writeMapSidecar(storage!, loadedKey, sidecar)) return false;
+    storedRaw = mapArchiveData(sidecar);
+    unsaved.value = false;
+    unsavedRetries = 0;
+    return true;
   }
 
   function persist(): void {
@@ -684,11 +711,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     // the target this map was loaded for — after a swap the handoff flush owns
     // the old address and nothing follows the incoming game under it.
     if (mapTarget(deps.getBootedGame())?.locator !== loadedKey) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-      return;
-    }
+    if (writeLoaded()) return;
     unsaved.value = true;
     scheduleSaveRetry();
   }
@@ -700,19 +723,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   function flushLoaded(): void {
     if (!loadedKey || !storage || loadedGame?.removed) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-    }
+    writeLoaded();
   }
 
   function retrySave(): void {
     if (!loadedKey || !storage || loadedGame?.removed) return;
     if (mapTarget(deps.getBootedGame())?.locator !== loadedKey) return;
-    if (writeMapSidecar(storage, loadedKey, exportSidecar())) {
-      unsaved.value = false;
-      unsavedRetries = 0;
-    }
+    writeLoaded();
   }
 
   function scheduleSaveRetry(): void {
@@ -758,6 +775,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     }
     drainJournal();
     if (loadedKey) flushLoaded();
+    if (loadedGame !== null) planWriteTicket++;
     loadedKey = key;
     loadedGame = game;
     resetMapMemory();
@@ -795,6 +813,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       clearTimeout(unsavedTimer);
       unsavedTimer = undefined;
     }
+    storedRaw = undefined;
     storageError.value = "";
   }
 
@@ -802,6 +821,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   function loadStoredSidecar(key: ProgressTarget): void {
     if (!storage) return;
     try {
+      const raw = storage.getItem(mapKey(key.locator));
       const stored = readMapSidecar(storage, key);
       journal.push(...stored.journal);
       for (const [num, count] of Object.entries(stored.discovered.rooms))
@@ -816,9 +836,22 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       Object.assign(layout, stored.layout);
       Object.assign(notes, stored.notes);
       Object.assign(edgeNotes, stored.edgeNotes);
+      storedRaw = raw;
     } catch (error) {
       storageError.value = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  function followCopy(): void {
+    const game = deps.getBootedGame();
+    const key = mapTarget(game)?.locator ?? "";
+    if (!loadedKey || key === loadedKey) return;
+    drainJournal();
+    flushLoaded();
+    loadedGame = game;
+    loadedKey = key;
+    storedRaw = null;
+    persist();
   }
 
   function handOver(): void {
@@ -832,6 +865,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   function unload(): void {
     drainJournal();
     if (loadedKey) flushLoaded();
+    if (loadedGame !== null) planWriteTicket++;
     loadedKey = "";
     loadedGame = null;
     state.roomJournal.splice(0, state.roomJournal.length);
@@ -1309,7 +1343,8 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     if (experience.value !== "create") return "Edit the plan from the map in Create.";
     const session = deps.getSession();
     if (!session) return "This game has no authoring plan to edit.";
-    const draft = createWorldDraft(session.state.authoring.world);
+    const before = session.state.authoring.world;
+    const draft = createWorldDraft(before);
     const error = mutate(draft);
     if (error) return error;
     const result = session.commitPlanDraft(draft);
@@ -1319,7 +1354,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       return "The plan changed while you were editing. Close and reopen the map.";
     if (result.status === "invalid") return result.error;
     planVersion.value++;
-    void persistPlan();
+    void persistPlan(before);
     return null;
   }
 
@@ -1564,6 +1599,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     observeFrame,
     exportSidecar,
     handOver,
+    followCopy,
     retrySave,
     storedSidecar,
     planError,

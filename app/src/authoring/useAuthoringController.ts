@@ -62,7 +62,11 @@ import {
   type StoredReference,
 } from "../references/referenceArt.ts";
 import type { CharacterSheetSpec, SheetFacing } from "../../../src/view/characterSheet.ts";
-import { worldRevision } from "../../../src/agent/worldPlan.ts";
+import { readWorld } from "../../../src/authoring/world.ts";
+import { worldRevision, type WorldPlan } from "../../../src/agent/worldPlan.ts";
+import { StaleProposalError } from "../../../src/authoring/projectModel.ts";
+import { partBaseOf } from "../project/projectPartDraftRule.ts";
+import { mergePart } from "../project/projectPartMerge.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { bindProgressTarget } from "../project/progressBinding.ts";
 import { projectProgressTarget } from "../project/progressTarget.ts";
@@ -73,7 +77,7 @@ import type { ConversationAgent } from "../agent/installedConversation.ts";
 import type { borrowWorkspaceAgent, WorkspaceAgentRuntime } from "../agent/workspaceAgent.ts";
 import { WorkerQueryTimeoutError, type AwaitPatchedFn } from "../engine/workerQueries.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import { pendingReferences, removePendingReference } from "../references/referenceUploadState.ts";
 
 export interface RoomGenerationUiState {
@@ -257,9 +261,11 @@ export interface AuthoringController {
   /** Author one planned room's resources into the running game (map build). */
   buildRoomFromMap(room: number, from: number, notes: string[], exitName?: string): Promise<void>;
   /** Persist the session's authoring state; false when storage refused or
-   *  there is no project to write to. Rejects as stale (STALE_SAVE_MESSAGE)
-   *  when the project moved past the running game. */
-  persistSessionState(): Promise<boolean>;
+   *  there is no project to write to. A map edit gives the plan it changed,
+   *  and only that change goes into an open project; without one, a Retry
+   *  finishes the saves that are on their way. Rejects as stale
+   *  (STALE_SAVE_MESSAGE) when the project moved past the running game. */
+  persistSessionState(before?: WorldPlan): Promise<boolean>;
   /** Post the session's authoring state as a tape checkpoint. */
   postSessionSnapshot(author?: AgentSession | null): void;
   /**
@@ -359,6 +365,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   let cancelRoomAuthoring: (() => void) | null = null;
   let recoverRoom: ((retry: boolean) => void) | null = null;
   let planSaveTail: Promise<void> = Promise.resolve();
+  /** Map edits on their way into the project. */
+  let planSaves = 0;
   /** The room request whose saved room waits for the link to post its answer. */
   let roomDelivery: { resolve: () => void; reject: (error: Error) => void } | null = null;
   let publishAnsweredRoom: (() => Promise<void>) | null = null;
@@ -381,14 +389,21 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * to protect.
    */
   function turnBaseGuard(game: BootedGame | null, prepared?: ProjectSnapshot): () => Promise<void> {
-    const revision = game?.revision;
+    // An open project can be ahead of its game, which takes some changes later.
+    const revision = prepared?.lastAdmissibleBuild!.identity.revision ?? game?.revision;
     const capture = prepared ?? options.getProjectSession?.()?.model.capture();
     if (game && capture) projectTurnBases.set(game, capture);
     return async () => {
       if (getBootedGame() !== game)
         throw new ResourceCommitError("stale", STALE_TURN_MESSAGE, { behindStorage: true });
       if (!game || game.installed || !game.projectId) return;
-      await requireSaved(game, { revision, authoring: true, message: STALE_TURN_MESSAGE });
+      try {
+        await requireSaved(game, { revision, authoring: true, message: STALE_TURN_MESSAGE });
+      } catch (error) {
+        // The project has closed, and the hero's door has no place to say why.
+        if (prepared && error instanceof ResourceCommitError && !error.removed) onBehindStorage?.();
+        throw error;
+      }
     };
   }
 
@@ -495,10 +510,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return saved;
   }
 
-  async function refreshProjectTask(author: AgentSession): Promise<ProjectSnapshot | undefined> {
-    const project = options.getProjectSession?.();
-    if (!project) return;
+  /** An open project as a paid room builds on it: saved, so nothing is spent while storage refuses. */
+  async function refreshProjectTask(project: ProjectSession, author: AgentSession) {
     const { refreshProjectAgent } = await import("../agent/projectTurn.ts");
+    // An Update that goes in during the save is saved too.
+    let saving: string;
+    do {
+      saving = project.model.capture().documentId;
+      await project.flush(true);
+    } while (saving !== project.model.capture().documentId);
     return refreshProjectAgent(project, author.state, author.state.profile.id);
   }
 
@@ -539,8 +559,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const admittedRevisions: string[] = [];
     const worker = getWorker();
     const project = options.getProjectSession?.();
-    let expectedAdmission: string | undefined =
-      project?.model.capture().lastAdmissibleBuild?.identity.revision;
     function assertOwner() {
       if (
         getBootedGame() !== game ||
@@ -563,24 +581,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return {
       advanceRevision(before, after, nativeAdmission) {
         assertOwner();
-        if (
-          expectedAdmission !== before ||
-          (game?.revision !== revision &&
-            (!nativeAdmission || game?.revision !== after) &&
-            !admittedRevisions.includes(game?.revision ?? "")) ||
-          project?.model.capture().lastAdmissibleBuild?.identity.revision !== after
-        )
-          throw new Error("The running game changed. Send the request again.");
-        // Deferred admission may install these exact bytes later. Only this
-        // task's accepted transition can advance its captured runtime.
-        expectedAdmission = after;
-        if (nativeAdmission) {
-          if (game?.revision === after) {
-            revision = after;
-            admittedRevisions.length = 0;
-          } else admittedRevisions.push(after);
-        }
-        assertCurrent();
+        // The step went in on the game as it is, so reads follow that game, whoever changed it last.
+        // Deferred admission may install either revision later.
+        revision = game?.revision;
+        if (!nativeAdmission) return;
+        if (revision === after) admittedRevisions.length = 0;
+        else admittedRevisions.push(before, after);
       },
       nativeFiles: async () => {
         assertCurrent();
@@ -1234,6 +1240,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const booted = getBootedGame();
     const agent = await getConversationAgent();
     if (!agent || getBootedGame() !== booted) return;
+    agent.requirePick();
     const selectedIds =
       referenceIds ??
       pendingReferences
@@ -1513,15 +1520,18 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const tools = projectRoom ? await import("../agent/projectTurn.ts") : null;
     const sessionState = game?.projectId ? await import("../agent/sessionState.ts") : null;
     if (!current()) return "";
-    const prepared =
-      projectRoom && tools
-        ? tools.refreshProjectAgent(projectRoom, author.state, author.state.profile.id)
-        : undefined;
+    const prepared = projectRoom ? await refreshProjectTask(projectRoom, completed) : undefined;
+    if (!current()) return "";
+    // The game takes the room beside the bytes it has, and a project with others could not save it.
+    if (prepared && prepared.lastAdmissibleBuild!.identity.revision !== game?.revision)
+      throw new Error(
+        "The game does not have your last change yet. Undo it and Retry, or discard.",
+      );
     const turnBase = turnBaseGuard(game, prepared);
     let previous: AgentSession["state"] | undefined;
     async function beforeAdopt() {
       if (!current()) throw new Error("This room request was cancelled.");
-      // An open project takes the room beside newer changes, so only the start checks storage.
+      // An open project takes the room beside newer changes, and saved its own at the start.
       if (!projectRoom) await turnBase();
       if (!current()) throw new Error("This room request was cancelled.");
       previous = sessionState?.forkAgentState(completed.state);
@@ -1562,12 +1572,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
               keepAnsweredRoom(turn.progress, canPublish, land),
             );
             if (!finish) return;
-            await finish();
+            await finish().catch((error) => {
+              if (projectRoom.saveStatus().state !== "failed") throw error;
+            });
             if (!canPublish()) return;
             postSessionSnapshot(completed);
             // A parked entry window may not advance another cycle. Capture
             // again after publication so its image names the saved revision.
-            if (getBootedGame() === game) await flushAutosave();
+            if (getBootedGame() === game && projectRoom.saveStatus().state === "saved")
+              await flushAutosave();
           } finally {
             turn.finish();
             if (answeredRoomTurn === roomTurn) {
@@ -1657,7 +1670,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const game = getBootedGame();
     if (!game || game.installed || !game.projectId)
       throw new Error("Building from the map extends a game authored here.");
-    if (state.powerUp.busy) throw new Error("Wait for the current agent task to finish.");
+    // A room at the door has the card, and the game waits for it.
+    if (roomActive.value || state.powerUp.busy)
+      throw new Error("Wait for the current agent task to finish.");
     mapBuildActive.value = true;
     pauseEngine("mapBuild");
     const progress = showRoomGeneration(room);
@@ -1670,10 +1685,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const author = await getOrCreateSession(game, config);
       attachSessionRuntime(author, game);
       const project = options.getProjectSession?.();
-      const base = await refreshProjectTask(author);
+      const base = project ? await refreshProjectTask(project, author) : undefined;
       // The same stored-project gate a remix turn commits through: refuse
       // before the turn spends, and again before its staged room lands.
-      const turnBase = turnBaseGuard(game, base);
+      // The first save of a built-in game makes a copy, which goes on as another game.
+      const turnBase = turnBaseGuard(base && !discarded() ? getBootedGame() : game, base);
       await turnBase();
       const { adoptTurnState, forkAgentState } = await import("../agent/sessionState.ts");
       if (discarded()) return;
@@ -1695,7 +1711,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           },
         },
         async () => {
-          // An open project takes the room beside newer changes, so only the start checks storage.
+          // An open project takes the room beside newer changes, and saved its own at the start.
           if (!base) await turnBase();
           previous = forkAgentState(author.state);
         },
@@ -1716,7 +1732,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
               return read;
             },
           );
-      if (!files || getBootedGame() !== game)
+      if (!files || (!base && getBootedGame() !== game))
         throw new Error("The game changed while the room was being authored.");
       const container = openContainer(new Map(Object.entries(files)), {
         profile: author.state.profile,
@@ -1830,9 +1846,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const publish = publishAnsweredRoom;
     publishAnsweredRoom = null;
     if (publish)
-      void publish().catch((error) =>
-        logAgent("error", error instanceof Error ? error.message : String(error)),
-      );
+      void publish().catch((error) => {
+        if (options.getProjectSession?.()?.saveStatus().state !== "failed")
+          logAgent("error", error instanceof Error ? error.message : String(error));
+      });
     roomDelivery?.resolve();
     roomDelivery = null;
     postSessionSnapshot();
@@ -1849,31 +1866,64 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return worldRevision(author.state.authoring.world);
   }
 
+  /** The plan in the project. A game without one has an empty plan. */
+  const planOf = (snapshot: ProjectSnapshot) =>
+    readWorld(String(snapshot.read("world")?.content ?? "{}"));
+
+  /** The map's plan is the project's: what the Agent, an editor or Undo changed shows there too. */
+  function followPlan(): void {
+    const project = options.getProjectSession?.();
+    if (!session || !project || planSaves || session.task.snapshot().status !== "idle") return;
+    const world = planOf(project.model.capture());
+    const rev = worldRevision(world);
+    if (rev === planRevisionOf(session)) return;
+    session.state.authoring = { ...session.state.authoring, world };
+    reportPlanSaved(rev);
+  }
+  watch(() => state.worldTick, followPlan, { flush: "sync" });
+
   /**
    * Store the session's authoring state — plan edits the map committed.
    * The boolean is the durable outcome the map's dirty tracking needs:
    * false for a refused write and for a game with no project to write to
    * (installed/imported), so a newer edit is never labeled saved.
    */
-  async function persistSessionState(): Promise<boolean> {
+  async function persistSessionState(before?: WorldPlan): Promise<boolean> {
     const game = getBootedGame();
     const author = session;
     if (!game || game.installed || !game.projectId || !author) return false;
     const writtenRev = planRevisionOf(author);
     const project = options.getProjectSession?.();
     const world = JSON.stringify(author.state.authoring.world);
+    const typed = before && JSON.stringify(before);
     const saving = project
       ? planSaveTail.then(async () => {
           if (options.getProjectSession?.() !== project || session !== author) return false;
-          const base = project.model.capture();
-          await project.submit({
-            proposal: project.model.propose(base, "Updated plan", [
-              { key: "world", content: world },
-            ]),
-            label: "Updated plan",
-            origin: "guided",
-            author: "creator",
-          });
+          const submit = () => {
+            const base = project.model.capture();
+            const { content, overlap } = mergePart({
+              key: "world",
+              base: partBaseOf(typed),
+              typed,
+              theirs: JSON.stringify(planOf(base)),
+              mine: world,
+              saved: true,
+            });
+            if (overlap)
+              throw new Error("The plan changed while you were editing. Make your change again.");
+            return project.submit({
+              proposal: project.model.propose(base, "Updated plan", [{ key: "world", content }]),
+              label: "Updated plan",
+              origin: "guided",
+              author: "creator",
+            });
+          };
+          // Another change can land in the same moment.
+          if (typed !== undefined)
+            await submit().catch((error: unknown) => {
+              if (error instanceof StaleProposalError) return submit();
+              throw error;
+            });
           try {
             await project.flush();
           } catch (error) {
@@ -1883,11 +1933,18 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           return project.saveStatus().state === "saved";
         })
       : saveSessionRecord(game, author);
-    if (project)
+    if (project) {
+      planSaves++;
       planSaveTail = saving.then(
-        () => {},
-        () => {},
+        () => void planSaves--,
+        () => {
+          planSaves--;
+          // The map shows the plan of the game again, without the edit that could not go in.
+          state.worldTick++;
+        },
       );
+      await planSaveTail;
+    }
     const saved = await saving;
     if (!saved) logAgent("error", "Browser storage could not save the updated world plan.");
     else reportPlanSaved(writtenRev);

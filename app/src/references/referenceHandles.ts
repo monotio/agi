@@ -12,7 +12,7 @@ import {
   type ReferenceBitmap,
   type ReferenceSource,
 } from "../../../src/agent/referenceTools.ts";
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import type { StoredReference } from "./referenceArt.ts";
 import { decodeStoredImage } from "./referenceDecode.ts";
 

@@ -134,6 +134,27 @@ export async function heardFrom(page: Page, other: Page): Promise<void> {
   await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
 }
 
+/**
+ * Model a tab from an earlier release that skips `monotio_agi.edit.*` lock/channel handover,
+ * while keeping journal locks and project-write announcements intact.
+ */
+export async function withoutEditHandover(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const request = LockManager.prototype.request;
+    LockManager.prototype.request = function (this: LockManager, name: string, ...rest: unknown[]) {
+      return name.startsWith("monotio_agi.edit.")
+        ? Promise.resolve((rest.at(-1) as (lock: null) => unknown)(null))
+        : Reflect.apply(request, this, [name, ...rest]);
+    } as typeof request;
+    const NativeChannel = window.BroadcastChannel;
+    window.BroadcastChannel = class extends NativeChannel {
+      constructor(name: string) {
+        super(name.startsWith("monotio_agi.edit.") ? `ignored.${name}` : name);
+      }
+    };
+  });
+}
+
 export async function storedDocument(
   page: Page,
   projectId: string,

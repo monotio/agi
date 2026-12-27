@@ -1119,7 +1119,8 @@ test("tabs persist until closed, close uses the keyboard or the tab's ×", async
   await page.locator(".monaco-editor").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText("\n// Edited");
-  await page.keyboard.press("ControlOrMeta+w");
+  // The browser keeps Mod+W for its own tab; Delete closes the focused editor tab.
+  await page.getByTestId("project-tab-logic:1").press("Delete");
   await expect(page.getByTestId("project-tab-logic:1")).toHaveCount(0);
   const parts = await page
     .locator("[data-part-row]")

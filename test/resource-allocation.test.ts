@@ -198,6 +198,16 @@ test("a form takes the highest flag or variable that nothing names, where a game
   assert.equal(freeStateId(context(), "flag", all), undefined, "never one that has a use");
 });
 
+test("beside a truncated LOGIC a form takes the highest flag or variable, and the Agent none", () => {
+  const state = createAgentSessionState();
+  state.container.putResource("logic", 9, Uint8Array.of(9));
+  const context = contextOf(state);
+  for (const kind of ["flag", "variable"] as const) {
+    assert.equal(freeStateId(context, kind, { named: new Set(), byNumber: false }), 255);
+    assert.throws(() => allocateProjectIds(context, kind), /logic resource too short/);
+  }
+});
+
 test("message text naming f32 or v32 is not an operand", () => {
   const state = createAgentSessionState();
   assert.equal(

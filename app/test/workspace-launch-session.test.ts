@@ -671,3 +671,69 @@ test("New launch opens the requested editor when room keys compete", async (t) =
   await project.flushWorkspace();
   assert.equal(owner.workingSnapshot().read("world")?.content, source);
 });
+
+for (const where of ["other", "same"] as const) {
+  test(`a Launch edit queued behind a finished room merges with it (${where} room) and Undo reverses only the edit`, async (t) => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    t.after(() => release.resolve());
+    let hold = false;
+    const owner = await openOwner(t, `queued-behind-room-${where}`, async () => {
+      if (!hold) return;
+      hold = false;
+      entered.resolve();
+      await release.promise;
+    });
+    const { launches, editor, project } = mountWorkspace(t, owner);
+    const old = JSON.parse(world([initial, alternative]));
+    const late: Launch = { id: "late", name: "From the room" };
+    const next =
+      where === "same"
+        ? { ...old, launches: { "1": { entries: [initial, alternative, late] } } }
+        : { ...old, launches: { ...old.launches, "2": { entries: [late] } } };
+    hold = true;
+    const room = owner.submit({
+      proposal: owner.model.propose(owner.model.capture(), "Room", [
+        { key: "logic:2", content: "set(f40); return;" },
+        { key: "world", content: JSON.stringify(next) },
+      ]),
+      label: "AI: Room",
+      origin: "logic",
+      author: "agent",
+    });
+    await entered.promise;
+    editFirst(launches, { flags: { "70": true } });
+    editFirst(launches, { name: "Renamed" });
+    release.resolve();
+    assert.equal((await room).status, "committed");
+    await project.flushWorkspace();
+    assert.equal(editor.error.value, "");
+    const savedLaunches = () =>
+      JSON.parse(String(owner.model.capture().read("world")!.content)).launches;
+    const edited = { ...initial, name: "Renamed", flags: { "70": true } };
+    if (where === "other") {
+      assert.deepEqual(savedLaunches(), {
+        "1": { entries: [edited, alternative] },
+        "2": { entries: [late] },
+      });
+      await owner.undo();
+      assert.deepEqual(savedLaunches(), {
+        "1": { entries: [{ ...initial, flags: { "70": true } }, alternative] },
+        "2": { entries: [late] },
+      });
+      await owner.undo();
+      assert.deepEqual(savedLaunches(), {
+        "1": { entries: [initial, alternative] },
+        "2": { entries: [late] },
+      });
+    } else {
+      assert.deepEqual(savedLaunches(), { "1": { entries: [edited, alternative] } });
+      await owner.undo();
+      assert.deepEqual(savedLaunches(), {
+        "1": { entries: [{ ...initial, flags: { "70": true } }, alternative] },
+      });
+      await owner.undo();
+      assert.deepEqual(savedLaunches(), { "1": { entries: [initial, alternative, late] } });
+    }
+  });
+}

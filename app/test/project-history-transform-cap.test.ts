@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -20,18 +21,9 @@ import { requireProjectId } from "../../src/gameIdentity.ts";
 
 installWebLocksFixture();
 installIndexedDbFixture();
-const values = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      values.set(key, value);
-    },
-    removeItem: (key: string) => {
-      values.delete(key);
-    },
-  },
+  value: memoryStorage(),
 });
 const frames = new Map<number, FrameRequestCallback>();
 let frame = 0;

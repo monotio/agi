@@ -267,8 +267,8 @@ async function onEjectGame(
     // A field stores what was typed as it loses focus, which the browser's Back does not cause.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (retry) await workspaceEditor.retry.value?.();
-    if (leave === "abandonUnsaved") await workspaceEditor.discard.value?.();
-    else await workspaceEditor.flush.value?.();
+    if (leave === "abandonUnsaved") await engine.discardProject();
+    else await engine.flushProject();
     // An edit that cannot be saved keeps the game open, and then its dialogs stay too.
     closeNavMenus();
     for (const dialog of document.querySelectorAll("dialog")) dialog.close();
@@ -296,6 +296,14 @@ bridge.roomKeepsGame = roomKeepsGame;
 const ejectRefusal = ref<string>("");
 /** Only this page has the game, so leaving loses all of it. */
 const neverSaved = computed(() => state.projectRemoved === NEVER_SAVED_MESSAGE);
+const projectSaveRefused = computed(
+  () =>
+    shell.mode.value === "play" && engine.projectSave.value.state === "failed" && !state.otherTab,
+);
+async function retryPlaySave(): Promise<void> {
+  await engine.flushProject().catch(() => {});
+  if (state.historyUnsaved) await retryHistorySave();
+}
 watch(ejectRefusal, (message) => {
   workspaceEditor.exitRefusal.value = message.length > 0;
 });
@@ -565,6 +573,7 @@ async function onRecordSave(): Promise<void> {
     <div
       v-if="
         state.phase === 'running' &&
+        !projectSaveRefused &&
         !workspaceEditor.readOnly.value &&
         workspaceEditor.save.value === 'Could not save. Retry'
       "
@@ -708,26 +717,44 @@ async function onRecordSave(): Promise<void> {
       </template>
     </div>
     <div
-      v-else-if="(state.historyUnsaved || state.historyRetry) && !ejectRefusal && !historyStartOver"
+      v-if="
+        (projectSaveRefused ||
+          (!state.historyBlocked && (state.historyUnsaved || state.historyRetry))) &&
+        !ejectRefusal &&
+        !historyStartOver
+      "
       class="history-unsaved"
       data-testid="history-unsaved"
       role="status"
     >
-      <p v-if="state.historyRetry?.status === 'saving'">Saving…</p>
+      <p v-if="projectSaveRefused">Could not save.</p>
+      <p v-else-if="state.historyRetry?.status === 'saving'">Saving…</p>
       <p v-else-if="state.historyRetry?.status === 'saved'">Saved.</p>
       <p v-else-if="state.historyRetry?.status === 'failed'">
         Not saved yet: {{ state.historyRetry.reason }}. Saving keeps retrying in the background.
       </p>
       <p v-else>Play keeps recording; saving is retrying in the background.</p>
       <UiButton
-        v-if="state.historyUnsaved"
+        v-if="projectSaveRefused || state.historyUnsaved"
         size="sm"
         data-testid="history-retry"
-        :disabled="state.historyRetry?.status === 'saving'"
-        :title="`Not saved since ${new Date(state.historyUnsaved.since).toLocaleTimeString()}`"
-        @click="retryHistorySave()"
+        :disabled="!projectSaveRefused && state.historyRetry?.status === 'saving'"
+        :title="
+          !projectSaveRefused && state.historyUnsaved
+            ? `Not saved since ${new Date(state.historyUnsaved.since).toLocaleTimeString()}`
+            : undefined
+        "
+        @click="projectSaveRefused ? retryPlaySave() : retryHistorySave()"
       >
         Retry
+      </UiButton>
+      <UiButton
+        v-if="projectSaveRefused"
+        size="sm"
+        :disabled="exportBusy"
+        @click="onExportAgiZip('project')"
+      >
+        Download game
       </UiButton>
     </div>
     <div

@@ -87,11 +87,12 @@ commits fence project lifetimes and generations.
 
 One tab at a time has a project open: it holds the Web Lock `monotio_agi.edit.<projectId>`, and
 a tab that opens the project posts on the `BroadcastChannel` of the same name, so that the holder
-stores its place in Play, its unsaved edits and its unfinished Agent tasks, then closes its
-session and lets the lock go. A room that AI makes lives in its tab only until it is saved, so
-until then the holder answers that it keeps the project, and the other tab opens nothing. The
-opening tab waits three seconds at most, so a tab that hangs keeps no project shut, and the
-conditional commits still guard every save (`app/src/project/projectOwner.ts`).
+tries to save its place in Play and stores its edits before stopping the Agent and saving its
+unfinished tasks. Only then does it close the session and release the lock. If the browser
+refuses an edit or a task, or AI is still making a room, the holder answers that it keeps the
+project and the other tab opens nothing. A failed save of play progress alone does not block
+the other tab. The opening tab waits three seconds at most, so a tab that hangs keeps no
+project shut, and the conditional commits still guard every save (`app/src/project/projectOwner.ts`).
 
 Installed games store only their conversation. Each page journals its newest
 unacknowledged chats in browser storage before the IndexedDB write, under a key it
@@ -268,9 +269,9 @@ runs apply the same merge to the Agent's proposed tests first.
 3. `authoring/useAuthoringController.ts` loads the authoring stack and hands the request to `AgentSession` (`agent/agentSession.ts`), which forks the game state.
 4. The provider conversation (`agent/llmClient.ts`) calls tools through `executeAgentToolAsync` (`src/agent/tools.ts`), which refuses any tool outside the session's allowlist.
 5. Each tool validates what it writes: logic goes through the assembler (`src/logic/assembler.ts`), pictures and views through their compilers, and the `finish` tool runs the tests last, as Apply would leave them, against all prepared edits and pending proposals. A turn that hands over no documents keeps its answer without a handover check or test status. That check belongs to the Agent handover: creator approval, partial approval and test saves never rerun it, and proposal labels never become finish notes. The Agent may finish with red tests when its `testReasons` give every failing test a reason; its result and reply start with the test status, followed by each `test: reason` as written, which review shows again. The Agent never weakens a test on its own; a test change the creator asks for is proposed, `testReasons` say why each existing test changed, and review shows the test before and after. Existing test edits or deletions need the creator's Apply even when changes apply automatically. Direct room and power-up turns refuse those edits and keep game edits available. Creator test and game writes remain free.
-6. The gate: `turnBaseGuard` (`authoring/useAuthoringController.ts`) records the revision the turn builds on, and `requireSaved` (`project/projectTransaction.ts`) refuses the turn before it spends if the stored project moved on, and without an open project again before its room lands. Test saves and test Undo leave the turn current.
+6. The gate: an open project first saves what it holds (`flush` in `project/projectSessionCore.ts`), so the model is asked nothing while storage refuses an earlier change. `turnBaseGuard` (`authoring/useAuthoringController.ts`) records the revision the turn builds on, and `requireSaved` (`project/projectTransaction.ts`) refuses the turn before it spends if the stored project moved on, and without an open project again before its room lands. A room at the hero's door also waits, before anything is spent, while the game does not have the project's last change: Undo lets the room in, and Discard lets the game take the change. Test saves and test Undo leave the turn current.
 7. `prepareRoomPatch` (`src/agent/roomPatch.ts`) checks the room as a whole, the answer returns in `hostAnswer`, and the worker checks it again before `Engine.patchResources` resumes `new.room`. The answer holds WORDS.TOK only when the room adds words and OBJECT only when it changes them, as the exact bytes that the project gets: a game made with other tools can spell the same content differently.
-8. For an owned project, the controller validates the complete candidate through `ProjectSession`. A finished room, from the World map or at the hero's door, goes in beside what the creator changed since the turn began (`submitAgentState` in `agent/projectTurn.ts`). Tests merge by name, and the plan, bindings, music and images entry by entry, as unsaved edits do (`projectDocumentMerge.ts`). When both changed the same LOGIC, PICTURE, VIEW, SOUND, Words, Objects or Notes, or the same merged entry outside the plan, the creator's version stays and the room waits on its card with Retry and Discard. When both started to use the same flag or variable, by name or by number, a room from the World map moves its own to a free number (`apartFromCreator`), in its name and in the tests that it adds. Tests and Launches that were there stay as they are, and the free number is none of theirs. The room waits when it has the number itself in a LOGIC, a Launch or a text, when both named the same new resource, and at the hero's door, where the game has its LOGIC already. So does a room that no longer fits the project, and a room at the door when Undo or Redo changed the game's bytes, because the running game goes on with the bytes it has. Retry checks the finished room against the project of that moment and never asks the model again. AI settings and a history version still refuse a project that changed. After the room answer resumes the worker, `mainProjectAdmission.ts` verifies the exact landed resource revision before recording one History commit and saving the background task chat. When the project cannot take a room that the game has already, the controller tries once more by itself and then keeps the finished room on the card with Retry and Discard while the game waits (`keepAnsweredRoom`). The Agent's own state takes the room only from the project. Detached compatibility services retain `writeOverSaved` and `confirmSaved`.
+8. For an owned project, the controller validates the complete candidate through `ProjectSession`. A finished room, from the World map or at the hero's door, goes in beside what the creator changed since the turn began (`submitAgentState` in `agent/projectTurn.ts`). Tests merge by name, LOGIC, PICTURE and Notes line by line, and the plan, bindings, music and images entry by entry, as unsaved edits do (`mergePart`). The Launches of a room merge as one list, and the room waits when both changed the same list. When both changed the same lines of a LOGIC, PICTURE or Notes, or the same VIEW, SOUND, Words or Objects, or the same merged entry outside the plan, the creator's version stays and the room waits on its card with Retry and Discard. When both started to use the same flag or variable, by name or by number, a room from the World map moves its own to a free number (`apartFromCreator`), in its name and in the tests that it adds. Tests and Launches that were there stay as they are, and the free number is none of theirs. The room waits when it has the number itself in a LOGIC, a Launch or a text, when both named the same new resource, and at the hero's door, where the game has its LOGIC already. So does a room that no longer fits the project, and a room at the door when Undo or Redo changed the game's bytes, because the running game goes on with the bytes it has. Retry checks the finished room against the project of that moment and never asks the model again. AI settings and a history version still refuse a project that changed. After the room answer resumes the worker, `mainProjectAdmission.ts` verifies the exact landed resource revision before recording one History commit and saving the background task chat. When the game took a room and its word was lost, Retry finds the same image there and records it once. When the project cannot take a room that the game has already, the controller tries once more by itself and then keeps the finished room on the card with Retry and Discard while the game waits (`keepAnsweredRoom`). The Agent's own state takes the room only from the project. Detached compatibility services retain `writeOverSaved` and `confirmSaved`.
 
 **A PICTURE edit becomes bytes**
 
@@ -314,7 +315,10 @@ with code intelligence from the analysis worker. `projectPartDrafts.ts` saves on
 the edited part after a short pause and journals pending writes for recovery. Each
 stored edit records the part it was typed over, so an edit whose part the game
 left alone stays ordinary, and a part both changed is combined or waits for the
-creator's choice.
+creator's choice. `mergePart` (`projectPartMerge.ts`) is the only way in which two changes to one
+part meet, for an unsaved edit, for a finished room and for the Agent's change: it alone knows which parts merge by line, by
+entry or not at all, and its callers decide what to do with the answer. The Agent's tests merge by
+the same names in `src/authoring/projectTestsMerge.ts`.
 Invalid source remains a draft while the admitted game runs. Update sends the changed parts together through `ProjectSession`
 admission and adds one History step. The worker compares two hidden arrivals in the running room
 (`app/src/worker/roomArrival.ts`), one on the new files and one that takes them after its first cycle.
@@ -339,8 +343,8 @@ that stopped on an error starts its room again. Every editor shares the same upd
 - `prepareRoomPatch` accepts a room only if it is whole: it parses every payload under the game's profile, lets the vocabulary only grow, and stages the result on a copy.
 - `editValidation.ts` checks Studio gestures by their decoded pixels. Workspace agent changes use `src/authoring/projectAgentCandidate.ts` to validate complete coordinated documents and native resources; `src/studio/agentScope.ts` holds a proposal for a selection to that selection.
 - `src/agent/projectInspection.ts` reads a detached native image for agent inspection, with resource-local failures and no candidate or admission capability. Exact document reads carry draft identity; native reads retain resource evidence origins and add the selected profile and resource revision. Admitted metadata accompanies live bytes only when their resource identities match. Agent inspection withholds authored world intent, retains pending reviews on interruption, and saves conversations through the ordinary ownership and storage checks.
-- `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. It refuses an AI turn, and a write without an open `ProjectSession` (a room built during Play, a chat), as stale unless storage still holds its base; a session's commits and an autosave check theirs as they are written (`gameStorage.ts`). Only an acknowledged install moves the booted game forward.
-- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, changes a part whose unsaved edit clashes or still waits for a choice, was made for a project that changed since, or has an uncertain result: a follow-up that failed or had a failing step, a continued task whose parts had changed, or anything after a change that waits; a step that failed and was corrected in the first request holds nothing. Chat checkpoints identify the change and its preceding History commit.
+- `project/projectTransaction.ts` owns saved, installed and current: the base an edit was made from, what storage holds, and what the running game confirmed it installed. Without an open `ProjectSession` it refuses an AI turn and a write (a room built during Play, a chat) as stale unless storage still holds its base; a session's commits and an autosave check theirs as they are written (`gameStorage.ts`). Only an acknowledged install moves the booted game forward.
+- `project/projectSession.ts` owns Create’s current documents, diagnostics, live admission, autosave and History. Workspace editors store per-part drafts. Update submits their complete change set; approved agent changes submit through the same admission pipeline. Apply takes a validated coordinated change set; while **Apply changes automatically** is on (`settings/autoApply.ts`, a browser setting that starts on), each valid proposal is recorded immediately. It waits for Apply when it edits a stored test, changes a part whose unsaved edit clashes or still waits for a choice, changes a place that the creator changed too since the task began, fails a test only beside the creator's changes, or has an uncertain result: a follow-up that failed or had a failing step, a continued task whose parts had changed, or anything after a change that waits; a step that failed and was corrected in the first request holds nothing. The Agent's change goes in beside what the creator changed meanwhile, by the same rules as a finished room (`agentStepOnto` in `agent/projectTurn.ts`). A review that waits keeps its original base and follows the project (`followGame`), so it shows what Apply does, and it ends when nothing is left to change. For each part in its `both` the creator picks a version: a pick belongs to its review and to the two versions that it was made between, and a new message or Continue in that chat waits for it (`requirePick`). `problem` says why a change cannot go in. After a change that met the creator's own, its tool result names the parts and moved numbers for the Agent to read again. Chat checkpoints identify the change and its preceding History commit.
 - The logic assembler and the container writer are the validators of last resort.
 
 Two words carry more than one meaning. `prepareRoom` is the engine's host hook,
@@ -624,17 +628,6 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   free, and the Add forms take the highest that no LOGIC names, as does a finished AI room whose flag
   has to move. One Undo takes it back. The Agent's tools refuse instead.
   `src/authoring/resourceAllocation.ts`, `freeStateId`.
-- **A finished AI room can wait or take another flag without need, beside unsaved edits.** A creator can
-  meet it who adds a word and uses it in a LOGIC while the Agent writes a room: the check does not know
-  the new word yet and reads that LOGIC as half typed. **Update**, then **Retry**, puts the room in.
-  Nobody is known to have met the other two cases: unsaved Notes in a game with a truncated LOGIC make
-  the room wait, and a variable written with extra zeros in a text, such as `%v0032`, is not seen, so
-  the room can take it too. `app/src/agent/projectTurn.ts`, `apartFromCreator`;
-  `src/authoring/resourceAllocation.ts`, `sourceStateUse`.
-- **`+` beside PICTURES, VIEWS or SOUNDS can take the number of a damaged part.** Nobody is known to
-  have met it. An imported game can list a part whose file is missing, and `+` takes the lowest number
-  that shows no part. One Undo takes it back, and the forms avoid such numbers.
-  `app/src/studio/workspace/useWorkspaceParts.ts`, `add`.
 - **A deleted room and a new LOGIC in one Update count as a new number.** A creator can meet it:
   the hero, and what lies in the deleted room, move to the new LOGIC in the running game. The bytes
   alone cannot tell the two apart, and Undo and the timeline hold nothing more. The project and its
@@ -648,6 +641,67 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   Agent's first try at one part fails, a later one works, and the change goes in by itself. Asking
   each time would stop most tasks, and Undo beside the message takes the whole change back.
   `app/src/agent/workspaceAgent.ts`, `hadFollowupFailure`.
+- **The Agent can still write over a line of yours after it was told to read again.** A creator can
+  meet it: both changed one LOGIC and the two versions were joined, or a stopped task went on after
+  an Update. The Agent then writes that LOGIC whole from memory, or in the same answer, before it
+  reads the note. Undo beside the message and History bring the line back. Refusing such a write
+  needs a list of what each tool replaces and costs a paid round each time.
+  `app/src/agent/workspaceAgent.ts`, `creatorChangesHint` and `READ_AGAIN`.
+- **A change of the Agent can go in without a run of the tests.** A creator can meet it while changes
+  apply by themselves: a step that the Agent makes with `propose_changes` goes in at once, and the
+  tests run only when the Agent asks for them or finishes with work still in hand. Undo beside the
+  message takes the step back. Running every test after every step would slow each task.
+  `app/src/agent/workspaceAgent.ts`, `offer`.
+- **A stopped task offers a line again that the creator had declined.** A creator can meet it: they
+  press Stop, pick **My version**, then **Continue**. The stopped task still holds its own line and
+  offers it once more. It never goes in by itself: the change waits for Apply, and **Reject** ends
+  it. `app/src/agent/unfinishedTask.ts`, `restageChanges`.
+- **After a reload the dot on the Agent button waits until the Agent has been opened.** A creator
+  meets it when they reload while a change waits. The chats load with the Agent, which keeps them
+  out of the start of every game, and the change waits there unharmed.
+  `app/src/agent/AgentPanel.vue`, `changeWaits`.
+- **A room added on the World map can give way to a room that the Agent adds in the same moment.** A
+  creator can meet it when both get one number and the creator edits the new room before the Agent's
+  change has landed, most easily while the game is paused at a breakpoint. The creator's room is
+  refused, and the edit after it lands on the Agent's room, where Undo takes it back. The map edits a
+  copy of the plan and joins the two; it ends when the map edits the project's plan itself.
+  `app/src/authoring/useAuthoringController.ts`, `persistSessionState`.
+- **An automatic change can wait for Apply after an unrelated edit.** A creator can meet it when
+  their own edit to another part lands in the instant that the Agent's change goes in. Nothing is
+  lost: **Apply** puts it in. `app/src/agent/workspaceAgent.ts`, `offer`.
+- **New words from both sides can leave a choice where neither version goes in.** A creator can meet
+  it: they add a command while the Agent adds another, or an AI room and a chat task each add one.
+  The Words list is one part, and each LOGIC needs its own new word, so Apply says that the change
+  does not build. Nothing is lost: **Reject**,
+  then ask again, and the Agent starts from the game as it is. Joining the lists needs new word
+  numbers. `app/src/project/projectPartDraftRule.ts`, `partHasEditor`.
+- **The Agent's version that the creator picks can call a LOGIC that they deleted.** Nobody is known
+  to have met it: both changed one line, and the Agent's line calls that LOGIC. Apply puts it in,
+  says that the change left errors, and shows Undo beside it. Without a choice open the change waits
+  and says why. `app/src/agent/projectTurn.ts`, `agentStepOnto`.
+- **An Agent change can use a flag that only an unsaved edit uses.** A creator can meet it: they type
+  `reset(f60)` and have not pressed Update when the Agent's change starts to use flag 60. Only
+  updated parts count, or every key would check the review again. Changing either number mends it.
+  `app/src/agent/projectTurn.ts`, `agentStepOnto`.
+- **A Project file does not open when one of its saved positions no longer fits the game.** A creator
+  can meet it: they save in a slot, then delete a PICTURE, VIEW or SOUND of that room or change its
+  number, and open the file later. The message names the position, such as `SAVES/SG.1`. Saving in
+  that slot again before the download avoids it, and removing that entry from the ZIP opens the file.
+  It is to open without the position and say so, as with a map that cannot be read.
+  `app/src/saves/gameProgressImport.ts`, `readProgressEntries`.
+- **The copy of a remix in a local `games/` folder names the remix's parent as its own.** Nobody is
+  known to have met it: only a development server has such a folder, a recorded test makes the copy,
+  and it is downloaded before it opens again. Only the line about its origin is wrong.
+  `app/src/library/useGameLibrary.ts`, `onExportAgiZip`.
+- **Picking My version does not settle a flag that both took by number.** Nobody is known to have met
+  it: the creator and the Agent change one line of a LOGIC, and both start to use the same free flag
+  or variable there by its number instead of a name. Apply stays off and says which flag it is, also
+  for the Agent's other changes. Nothing is lost: change the number, or ask the Agent to use another.
+  `app/src/agent/projectTurn.ts`, `agentStepOnto`.
+- **My version of the World can lose a Launch for a LOGIC that the Agent deletes.** Nobody is known to
+  have met it: both changed the same room text, and the same Agent change deletes a LOGIC that the
+  creator gave a Launch meanwhile. The review names the deleted LOGIC and not the Launch that goes
+  with it. One Undo brings both back. `src/authoring/projectEdit.ts`, `prepareProjectEdit`.
 - **A new image provider counts from the next picture, also in the middle of a task.** A creator who
   changes it in AI settings meets it. Often the old one just refused, and waiting for the next task
   would keep the pictures failing. `app/src/agent/agentImageGenerator.ts`.
@@ -677,11 +731,14 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   says so; undoing the Launch and **Retry** lets the room in. In an imported game whose tests were
   never edited, a moved flag can also meet the number that such a test checks.
   `app/src/agent/projectTurn.ts`, `apartFromCreator`.
-- **A Project file downloaded in Create holds the place of the visit.** A creator meets it when they
-  look around in Create and download there: the file starts in the room they look at. Their own place
-  in the browser stays, and **Play**, then **Download**, puts it in the file. After an Update their
-  own moment has to be carried onto the new files first, as Play does. `app/src/worker/dispatch.ts`,
-  `historyRecover`.
+- **The tutorial says "Depth" where the PICTURE editor says Priority.** A player who repairs the third
+  exhibit reads it. New text makes a new release of the tutorial, which would stand on Home as a second
+  game beside the one that a player has. Correct it with the next change to its resources.
+  `games/adventure-department/game.ts`, `STUDIO_LINE`.
+- **An edited message can delay saving your place in a Project file.** A creator who updates a
+  message while it stays open in Play gets the last saved position that still loads, or none.
+  Return to **Play**, close the message and download again. `app/src/worker/dispatch.ts`,
+  `projectCheckpoint`.
 - **A timeline can refuse a moment made after a playing sound got shorter.** A creator can meet it: they
   shorten a SOUND with an Update while the game plays it. The game plays the old notes to their end, and
   a pause in that time cannot be resumed from the timeline. Other moments can. `src/runtime/engine.ts`,
@@ -699,16 +756,15 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **A room given number 255 takes its things to the player.** Nobody is known to have met it: 255 means
   "carried" in the list of items, so what lies in that room counts as carried, also after Undo.
   `src/authoring/projectRenumber.ts`.
-- **A room asked for on the World map can go to the next game.** Nobody is known to have met it: the
-  Agent's code is still loading, and another game is opened before it has loaded.
-  `app/src/engine/useEngine.ts`, `buildRoomFromMap`.
+- **A tab that never heard of a test saved in another tab can pay for a room that it cannot save.**
+  Nobody is known to have met it: tabs of one browser hear of each other's saves, and the tab opened
+  last takes the game over. The check before a paid room compares the game, not its tests, and the
+  save then says that the project changed elsewhere. `app/src/authoring/useAuthoringController.ts`,
+  `turnBaseGuard`.
 - **An edit of two parts made while Undo runs can lose one of them.** Nobody is known to have met it,
   and a hand is hardly quick enough: after **Discard changes** and an Agent change, a door is moved in
   the picture before **Undo this** has ended. Its LOGIC waits for a choice, and the next Undo puts the
   discarded picture over the new one. `app/src/project/projectPartDrafts.ts`, `rebase`.
-- **A very early tap on Parts can be lost on a phone.** A creator can meet it who chooses **Edit** on a
-  game's card and taps **Parts** before the game's own part is open: that part then covers the list.
-  A second tap shows it. `app/src/studio/workspace/CreateWorkspace.vue`, the watch on `selected`.
 - **A picked colour can also reach a part of the picture beside the one that was clicked.** A creator can
   meet it where a later line cuts a filled area in two: a picture holds one colour for each drawing
   command, so both halves take it. One Undo takes it back. `src/studio/pictureQuery.ts`, `patchLines`.
@@ -718,6 +774,3 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **A half-typed name of a Launch is stored when the page goes to the back.** A creator can meet it on a
   phone. The page may never come back, so its field stores what it holds, and the cursor stays for
   the rest of the name. `app/src/App.vue`, `commitTypedText`.
-- **Undo rewind can leave a stopped game's last moment behind.** Nobody is known to have met it: the
-  browser fails to read the timeline without saying why. The project and saved games stay.
-  `app/src/history/useHistoryView.ts`.

@@ -6,6 +6,7 @@ import { workspaceParts } from "../src/studio/host/workspaceParts.ts";
 
 import type { EngineApi } from "../src/engine/engineContext.ts";
 import { createCreateWorkspace, DOCKS_STORAGE_KEY } from "../src/shell/useCreateWorkspace.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 test("an unavailable Launch editor names a present cause and a recovery action", () => {
   const editor = createWorkspaceEditor({} as EngineApi);
@@ -13,16 +14,6 @@ test("an unavailable Launch editor names a present cause and a recovery action",
   editor.requestLaunchEditor("edit");
   assert.equal(editor.error.value, "The Launch editor is still opening. Try again.");
 });
-
-function memoryStorage(seed: Record<string, string> = {}) {
-  const data = new Map(Object.entries(seed));
-  return {
-    data,
-    getItem: (key: string) => data.get(key) ?? null,
-    setItem: (key: string, value: string) => void data.set(key, value),
-    removeItem: (key: string) => void data.delete(key),
-  };
-}
 
 test("workspace split orientation defaults side by side on wide windows, stacked on narrow, and remembers each split ratio", () => {
   const storage = memoryStorage();
@@ -44,13 +35,13 @@ test("workspace split orientation defaults side by side on wide windows, stacked
 
     // Resizing side-by-side and stacked persist independently.
     wide.resize(44);
-    assert.equal(storage.data.get("monotio_agi.workspaceSplit.horizontal"), "44");
+    assert.equal(storage.getItem("monotio_agi.workspaceSplit.horizontal"), "44");
     assert.equal(wide.effectiveSplit.value, 44);
     wide.setSplitAxis("vertical");
-    assert.equal(storage.data.get("monotio_agi.workspaceSplitAxis"), "vertical");
+    assert.equal(storage.getItem("monotio_agi.workspaceSplitAxis"), "vertical");
     assert.equal(wide.effectiveSplit.value, 50);
     wide.resize(62);
-    assert.equal(storage.data.get("monotio_agi.workspaceSplit.vertical"), "62");
+    assert.equal(storage.getItem("monotio_agi.workspaceSplit.vertical"), "62");
     wide.setSplitAxis("horizontal");
     assert.equal(wide.effectiveSplit.value, 44);
 
@@ -143,7 +134,7 @@ test("a folded dock is remembered per viewer and survives unreadable storage", (
   const ws = workspace(storage);
   assert.deepEqual({ ...ws.collapsed }, { left: false, right: false });
   ws.toggleDock("left");
-  assert.equal(storage.data.get(DOCKS_STORAGE_KEY), '{"left":true,"right":false}');
+  assert.equal(storage.getItem(DOCKS_STORAGE_KEY), '{"left":true,"right":false}');
   // The next page load reads it back.
   assert.equal(workspace(storage).collapsed.left, true);
   // Corrupt text or a throwing store leaves both docks open, and a refused
@@ -239,14 +230,14 @@ test("Parts toggles temporarily beside the Agent and preserves the stored dock c
   ws.toggleParts();
   assert.equal(open.value, true);
   assert.equal(focus.value, false);
-  assert.equal(storage.data.get(DOCKS_STORAGE_KEY), undefined);
+  assert.equal(storage.getItem(DOCKS_STORAGE_KEY), null);
   ws.toggleParts();
   assert.equal(open.value, false);
-  assert.equal(storage.data.get(DOCKS_STORAGE_KEY), undefined);
+  assert.equal(storage.getItem(DOCKS_STORAGE_KEY), null);
   temporary.value = false;
   ws.toggleParts();
   assert.equal(ws.collapsed.left, true);
-  const folded = storage.data.get(DOCKS_STORAGE_KEY);
+  const folded = storage.getItem(DOCKS_STORAGE_KEY);
   temporary.value = true;
   ws.toggleParts();
   assert.equal(open.value, true);
@@ -254,7 +245,7 @@ test("Parts toggles temporarily beside the Agent and preserves the stored dock c
   ws.toggleParts();
   assert.equal(open.value, false);
   assert.equal(ws.collapsed.left, true);
-  assert.equal(storage.data.get(DOCKS_STORAGE_KEY), folded);
+  assert.equal(storage.getItem(DOCKS_STORAGE_KEY), folded);
 });
 
 test("closing the Agent restores the saved Parts setting after a resize, and a vanished rename stops holding it", async () => {
@@ -270,7 +261,7 @@ test("closing the Agent restores the saved Parts setting after a resize, and a v
     parts: { open, focus: ref(false), phone: () => false },
   });
   ws.toggleDock("left");
-  const folded = storage.data.get(DOCKS_STORAGE_KEY);
+  const folded = storage.getItem(DOCKS_STORAGE_KEY);
   // The component's rule: renaming a room that is still listed holds Parts.
   const renaming = ref<number>();
   const rooms = ref([2]);
@@ -292,7 +283,7 @@ test("closing the Agent restores the saved Parts setting after a resize, and a v
   rooms.value = [];
   await nextTick();
   assert.equal(open.value, false);
-  assert.equal(storage.data.get(DOCKS_STORAGE_KEY), folded);
+  assert.equal(storage.getItem(DOCKS_STORAGE_KEY), folded);
   // A hold still active when the page unmounts is released as well.
   open.value = true;
   rooms.value = [2];
@@ -304,7 +295,7 @@ test("closing the Agent restores the saved Parts setting after a resize, and a v
   scope.stop();
   await nextTick();
   assert.equal(open.value, false);
-  assert.equal(storage.data.get(DOCKS_STORAGE_KEY), folded);
+  assert.equal(storage.getItem(DOCKS_STORAGE_KEY), folded);
 });
 
 test("naming a new room keeps Parts open when the Agent stayed closed", async () => {
@@ -386,8 +377,8 @@ test("legacy workspaceSplit restores to the previously saved axis, closing the l
     const legacyHoriz = createWorkspaceEditor({} as EngineApi);
     assert.equal(legacyHoriz.splitAxis.value, "horizontal");
     assert.equal(legacyHoriz.effectiveSplit.value, 46);
-    assert.equal(horizStorage.data.get("monotio_agi.workspaceSplit.horizontal"), "46");
-    assert.equal(horizStorage.data.has("monotio_agi.workspaceSplit"), false);
+    assert.equal(horizStorage.getItem("monotio_agi.workspaceSplit.horizontal"), "46");
+    assert.equal(horizStorage.getItem("monotio_agi.workspaceSplit"), null);
     legacyHoriz.setSplitAxis("vertical");
     const reloadedAfterToggle = createWorkspaceEditor({} as EngineApi);
     assert.equal(reloadedAfterToggle.splitAxis.value, "vertical");

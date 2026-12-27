@@ -5,7 +5,7 @@
  * request, checked against the VIEW as it was when the guide opened the
  * editor.
  */
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import { type EngineApi, useEngineApi } from "../engine/engineContext.ts";
 import { stagedRefusal } from "../references/referenceArt.ts";
 import type { StoredReference } from "../references/referenceArt.ts";

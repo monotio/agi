@@ -6,7 +6,7 @@
  */
 import type { EngineMenuState } from "../../../src/runtime/engine.ts";
 import { readHostRngState, type HostRngState } from "../../../src/runtime/rng.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import { readGameSaveRecord, writeGameSave } from "./gameSaves.ts";
 import { claimProgressWriter, progressWriterMatches } from "./progressWriter.ts";
 import { isProgressPreview, storeRecordWithPreviewFallback } from "./progressPreview.ts";

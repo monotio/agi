@@ -199,7 +199,9 @@ export function validateAuthoringState(value: unknown): AuthoringState {
     };
   }
   const world = record(raw["world"], "world", 4);
-  for (const [num, entry] of Object.entries(record(world["rooms"], "rooms", 255))) {
+  // A game that came without a plan has only its Launches here.
+  const rooms = world["rooms"] === undefined ? {} : record(world["rooms"], "rooms", 255);
+  for (const [num, entry] of Object.entries(rooms)) {
     if (!/^\d+$/.test(num) || Number(num) < 1 || Number(num) > 255)
       throw new Error(`Invalid room '${num}'.`);
     const item = record(entry, "room", 5);

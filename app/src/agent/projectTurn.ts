@@ -5,7 +5,10 @@ import {
   sameNonTestDocuments,
 } from "../../../src/authoring/projectTestsMerge.ts";
 import { PROFILES, type AgiProfile } from "../../../src/runtime/profile.ts";
-import { captureAgentWorkspace } from "../../../src/authoring/projectAgentCandidate.ts";
+import {
+  AgentCandidateError,
+  captureAgentWorkspace,
+} from "../../../src/authoring/projectAgentCandidate.ts";
 import {
   freeStateId,
   numbersInText,
@@ -15,15 +18,20 @@ import {
 } from "../../../src/authoring/resourceAllocation.ts";
 import { readBindingsDocument } from "../../../src/authoring/projectBindings.ts";
 import { compileProjectLogic } from "../../../src/authoring/projectLogic.ts";
+import { projectLogicReader } from "../../../src/authoring/projectLogicText.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { RESOURCE_KINDS } from "../../../src/types.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
-import { StaleProposalError, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
-import { mergeDocumentDraft } from "../project/projectDocumentMerge.ts";
-import { judgePartDraft, partBaseOf } from "../project/projectPartDraftRule.ts";
-import { copyWorldLaunches } from "../project/projectWorld.ts";
+import {
+  StaleProposalError,
+  type ProjectProposal,
+  type ProjectSnapshot,
+} from "../../../src/authoring/projectModel.ts";
+import { partBaseOf } from "../project/projectPartDraftRule.ts";
+import { mergePart } from "../project/projectPartMerge.ts";
+import { partSourceCompiles } from "../project/projectWorkingImage.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import { forkAgentState } from "./sessionState.ts";
@@ -66,38 +74,49 @@ export function validateAgentState(
 }
 
 /**
- * What a finished room changes in the project as it is now, beside what the creator changed since
- * the room was started. Documents without an editor of their own merge entry by entry, as unsaved
- * edits do. Where both changed the same part the creator's version stays: in the plan only that
- * entry, elsewhere the room waits, because its LOGIC was written for its own version.
+ * What finished work changes in the game as it is now, beside what the creator changed since it was
+ * started: `mergePart` for each part. `both` names the parts that both changed in one place, and
+ * they hold the Agent's version. A finished room waits there, but in the plan the creator's entry
+ * stays.
  */
 function besideCreator(
   base: ProjectSnapshot,
   current: ProjectSnapshot,
-  room: readonly ProjectChange[],
-): ProjectChange[] {
-  return room.flatMap((change) => {
-    const { key, content } = change;
-    if (key === "tests") return [change];
-    const before = base.read(key)?.content;
-    const mine = current.read(key)?.content;
-    const verdict = judgePartDraft({
+  finished: readonly ProjectChange[],
+  profileId: ProfileId,
+  saved: true | "room" = true,
+): { readonly changes: readonly ProjectChange[]; readonly both: readonly string[] } {
+  const both: string[] = [];
+  const made = new Map(finished.map(({ key, content }) => [key, content]));
+  const merged = new Map(made);
+  const read = (changes: typeof made, game: ProjectSnapshot) => (key: string) =>
+    (changes.has(key) ? changes.get(key) : game.read(key)?.content) ?? undefined;
+  const sides = { mine: read(made, base), merged: read(merged, current) };
+  // Changes come in the order of their keys: a LOGIC after the merged names that it needs.
+  for (const { key, content } of finished) {
+    if (key === "tests") continue;
+    const typed = base.read(key)?.content;
+    const now = current.read(key)?.content;
+    const plan = saved === "room" && key === "world";
+    const { verdict, overlap, ...part } = mergePart({
       key,
-      base: partBaseOf(before),
-      game: content ?? undefined,
-      draft: mine ?? null,
+      base: partBaseOf(typed),
+      typed,
+      theirs: plan ? content : now,
+      mine: plan ? now : content,
+      saved,
+      compiles: (text, side) => partSourceCompiles(key, text, sides[side], profileId),
     });
-    if (verdict === "remove") return [change];
-    if (verdict === "hidden" || verdict === "keep") return [];
-    if (verdict === "merge" && typeof content === "string" && typeof mine === "string") {
-      const theirs = key === "world" ? copyWorldLaunches(content, mine) : content;
-      const merged = mergeDocumentDraft(key, { content: before }, theirs, mine);
-      if (key === "world" || !merged.overlap) return [{ key, content: merged.content }];
-    }
-    throw new Error(
-      `You and the room both changed ${documentLabel(key)}. Your version stays. Undo it and Retry, or discard.`,
-    );
-  });
+    // A document that the creator deleted never comes back by itself.
+    const gone = typed !== undefined && now === undefined && content !== null;
+    if (verdict === "choose" || overlap || gone) both.push(key);
+    if (both.length && saved === "room")
+      throw new Error(
+        `You and the room both changed ${documentLabel(key)}. Your version stays. Undo it and Retry, or discard.`,
+      );
+    merged.set(key, part.content);
+  }
+  return { changes: [...merged].map(([key, content]) => ({ key, content })), both };
 }
 
 /** What tells which numbers the game of `snapshot` uses. */
@@ -120,12 +139,15 @@ function numbersOf(snapshot: ProjectSnapshot, profile: AgiProfile): AllocationCo
 function apartFromCreator(
   was: ProjectSnapshot,
   now: ProjectSnapshot,
-  room: AllocationContext,
+  state: AgentSessionState,
   changes: readonly ProjectChange[],
   atDoor: boolean,
   pending: readonly ProjectChange[],
+  who: "room" | "Agent" = "room",
 ): readonly ProjectChange[] {
-  const [base, current] = [numbersOf(was, room.profile), numbersOf(now, room.profile)];
+  const { container, profile, sources, authoring } = state;
+  const room = { container, profile, dictionary: sources.words, bindings: authoring.bindings };
+  const [base, current] = [numbersOf(was, profile), numbersOf(now, profile)];
   const draftBindings: Record<string, { readonly kind: string; readonly num: number }> = {};
   for (const { key, content } of pending) {
     if (key !== "bindings" || typeof content !== "string") continue;
@@ -138,12 +160,13 @@ function apartFromCreator(
   const allBindings = { ...current.bindings, ...draftBindings };
   const draft = { flag: new Set<number>(), variable: new Set<number>() };
   const indirect = { flag: false, variable: false };
+  const words = pending.find(({ key }) => key === "words")?.content ?? now.read("words")?.content;
+  const dictionary = projectLogicReader(words ? { words } : {}, room.profile).dictionary();
   for (const { key, content } of pending) {
     if (typeof content !== "string") continue;
     if (key.startsWith("logic:")) {
       try {
-        const { profile, dictionary } = room;
-        compileProjectLogic(content, { profile, dictionary, bindings: allBindings });
+        compileProjectLogic(content, { profile: room.profile, dictionary, bindings: allBindings });
       } catch {
         // Nothing is provably free while a LOGIC is half typed, as in the ready-made forms.
         indirect.flag = indirect.variable = true;
@@ -219,7 +242,7 @@ function apartFromCreator(
       };
       if (free === undefined || changes.some(byNumber))
         throw new Error(
-          `You and the room both use ${state ? `${kind} ${num}` : documentLabel(`${kind}:${num}`)}. Your version stays. Undo it and Retry, or discard.`,
+          `You and the ${who} both use ${state ? `${kind} ${num}` : documentLabel(`${kind}:${num}`)}. ${who === "room" ? "Your version stays. Undo it and Retry, or discard." : "Change yours, or ask the Agent to use another."}`,
         );
       theirs.add(free);
       moved.set(`${kind}:${num}`, free);
@@ -247,6 +270,45 @@ function apartFromCreator(
   });
 }
 
+export interface AgentStep {
+  readonly proposal: ProjectProposal;
+  /** Parts that both changed in one place: the creator picks a version in the review. */
+  readonly both: readonly string[];
+  /** Why the step cannot go in, whichever version is picked. */
+  readonly problem?: string | undefined;
+}
+
+/** The Agent's step on the game as the creator left it. */
+export function agentStepOnto(
+  { model, allowMissingRooms }: Pick<ProjectSession, "model" | "allowMissingRooms">,
+  step: ProjectProposal,
+  profileId: ProfileId,
+): AgentStep {
+  const { base, label } = step;
+  const now = model.capture();
+  if (sameNonTestDocuments(base.documents(), now.documents())) return { proposal: step, both: [] };
+  const { changes, both } = besideCreator(base, now, step.changes(), profileId);
+  const left = model.propose(now, label, changes);
+  // Where both made the same change there is nothing left to check.
+  if (!left.changes().length) return { proposal: left, both };
+  let merged: readonly ProjectChange[] = changes.filter(({ key }) => key !== "tests");
+  let problem: string | undefined;
+  try {
+    const own = { ...base, documents: step.documents };
+    const { state } = workspaceOf(own, profileId, allowMissingRooms).openToolState();
+    const apart = apartFromCreator(base, now, state, changes, false, [], "Agent");
+    merged = mergeAgentTestChanges(base.documents(), now.documents(), apart, state.profile);
+    // With a choice open it depends on the pick, which Apply builds.
+    if (!both.length) workspaceOf(now, profileId, allowMissingRooms).propose(label, merged);
+  } catch (cause) {
+    problem = cause instanceof Error ? cause.message : String(cause);
+    if (cause instanceof AgentCandidateError)
+      for (const { key, message } of cause.diagnostics)
+        problem += ` ${key ? `${documentLabel(key)}: ` : ""}${message}`;
+  }
+  return { proposal: model.propose(now, label, merged), both, problem };
+}
+
 export async function submitAgentState(input: {
   session: ProjectSession;
   base: ProjectSnapshot;
@@ -267,7 +329,6 @@ export async function submitAgentState(input: {
   };
 }) {
   const { session, base, room } = input;
-  const { container, sources, authoring } = input.state;
   const profile = PROFILES[input.profileId];
   const changes =
     room?.changes ??
@@ -286,8 +347,10 @@ export async function submitAgentState(input: {
         ? apartFromCreator(
             base,
             current,
-            { container, profile, dictionary: sources.words, bindings: authoring.bindings },
-            moved ? besideCreator(base, current, changes) : changes,
+            input.state,
+            moved
+              ? besideCreator(base, current, changes, input.profileId, "room").changes
+              : changes,
             room.atDoor,
             pending,
           )

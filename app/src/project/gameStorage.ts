@@ -11,7 +11,7 @@ import {
   lifetimeHolds,
   ProjectDeletedError,
   INITIAL_LIFETIME,
-  storageError,
+  abortReason,
   StorageFullError,
   type HistoryLifetime,
   type BodyRecordsOutcome,
@@ -517,12 +517,7 @@ async function putVersionedRecord<S, T>(
       }
     };
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () =>
-      reject(
-        contractError ??
-          storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
-      );
+    transaction.onabort = () => reject(contractError ?? abortReason(transaction));
   });
 }
 
@@ -695,12 +690,7 @@ async function writeCurrentBody(
     };
 
     transaction.oncomplete = () => resolve({ lifetime, replaced });
-    transaction.onabort = () =>
-      reject(
-        contractError ??
-          storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
-      );
+    transaction.onabort = () => reject(contractError ?? abortReason(transaction));
   });
 }
 
@@ -2311,12 +2301,7 @@ async function removeProjectRecords(
         resolve(outcome);
       }
     };
-    transaction.onabort = () =>
-      reject(
-        contractError ??
-          storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
-      );
+    transaction.onabort = () => reject(contractError ?? abortReason(transaction));
   }).catch((error: unknown) => {
     // Removing a game is how a person makes room, so a full browser gets one more try.
     if (options?.browserFull || !(error instanceof StorageFullError)) throw error;
@@ -2411,8 +2396,7 @@ export async function listLegacyProgress(source?: string): Promise<LegacyProgres
       },
       () => resolve(found),
     );
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery listing was aborted."));
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 
@@ -2429,8 +2413,7 @@ export async function loadLegacyProgressRecord(
     const transaction = db.transaction("projects", "readonly");
     const request = transaction.objectStore("projects").get(recoveryId);
     request.onsuccess = () => resolve(readLegacyProgressRecord(request.result));
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery lookup was aborted."));
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 
@@ -2466,8 +2449,7 @@ export async function listLegacyProgressRows(
       () => resolve(rows),
       bounds,
     );
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery listing was aborted."));
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 
@@ -2499,8 +2481,7 @@ export async function readLegacyProgressRow(key: string): Promise<LegacyProgress
           : { key, state, value };
     };
     transaction.oncomplete = () => resolve(row ?? { key, state: "absent" });
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery lookup was aborted."));
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 
@@ -2556,8 +2537,7 @@ export async function readLegacySourceSnapshot(source: string): Promise<LegacySo
         records.push({ key: `lifetime/${source}`, value: receipt.result });
       resolve({ source, records });
     };
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Legacy source read was aborted."));
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 
@@ -2609,8 +2589,7 @@ export async function scanLegacyHistoryKeys(
         limit: limit + 1,
       },
     );
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("History key scan was aborted."));
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 
@@ -2663,8 +2642,7 @@ async function storedProjectRecords(): Promise<CapturedRecord[]> {
         }
       };
       transaction.oncomplete = () => resolve(found);
-      transaction.onabort = () =>
-        reject(transaction.error ?? new Error("Project storage transaction aborted."));
+      transaction.onabort = () => reject(abortReason(transaction));
     });
   })();
 }
@@ -2777,8 +2755,7 @@ async function readRecoveryRecords(
       records.push({ key, value: cursor.value });
     });
     transaction.oncomplete = () => resolve({ raw: body.result, records });
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Project download was aborted."));
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 

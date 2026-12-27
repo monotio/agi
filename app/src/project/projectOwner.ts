@@ -72,18 +72,22 @@ function hold(locks: LockManager, projectId: ProjectId, handOver: HandOver): Hol
       release();
     },
   };
+  // Answer all waiting pages together. Closing this page can still release the lock during a save.
+  let answering = false;
   async function giveUp(): Promise<void> {
-    if (!opened || holds.get(projectId) !== held) return;
-    holds.delete(projectId);
-    let kept = false;
+    if (!opened || answering || holds.get(projectId) !== held) return;
+    answering = true;
+    const answer = held.handOver;
+    let kept = true;
     try {
-      kept = (await held.handOver(projectId)) === "kept" && !holds.has(projectId);
-    } finally {
-      if (kept) {
-        holds.set(projectId, held);
-        channel?.postMessage("kept");
-      } else held.release();
+      kept = (await answer(projectId)) === "kept";
+    } catch (error) {
+      console.error("Project handover failed:", error);
     }
+    answering = false;
+    if (holds.get(projectId) !== held) return;
+    if (kept || held.handOver !== answer) channel?.postMessage("kept");
+    else held.release();
   }
   const ask = () => channel?.postMessage("open");
   const asking = setInterval(ask, ASK_AGAIN_MS);
@@ -124,6 +128,8 @@ export function createProjectOwner(handOver: HandOver) {
       else holds.set(projectId, (held = hold(locks, projectId, handOver)));
       await held.ready;
     },
+    /** A waiting page may have taken the project while this one read it from storage. */
+    canFinishOpening: (id: ProjectId) => !webLocks() || holds.get(id)?.handOver === handOver,
     /** Let go of every project but `projectId`, which is the one still open. */
     keepOnly(projectId?: ProjectId): void {
       for (const [id, held] of holds)

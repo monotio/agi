@@ -833,6 +833,9 @@ export type WorkerControl =
   | {
       type: "historyRecovery";
       id: number;
+      profile?: ProfileId | undefined;
+      noPlayPosition?: boolean;
+      writerGeneration?: number;
       batches: HistoryBatch[];
       boot: HistoryBoot | null;
       cycle: number;

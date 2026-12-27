@@ -41,7 +41,6 @@ test("an unanswered historical tool call is reported as unexecuted, never succes
 });
 
 test("room helper edits are transactional and may rewrite another room", async (t) => {
-  const { assembleLogic } = await import("../../src/logic/assembler.ts");
   const { sourceContextRevision } = await import("../../src/agent/authoringTools.ts");
   const state = createAgentSessionState();
   const original = assembleLogic("assignn(v40, 1); return;", { dictionary: new Map() }).payload;

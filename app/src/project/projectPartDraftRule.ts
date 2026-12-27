@@ -6,7 +6,7 @@ import {
 } from "../../../src/authoring/projectContent.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import type { PartBase } from "./projectPartDraftRecords.ts";
-import { sameWorldGameContent } from "./projectWorld.ts";
+import { sameWorldGameContent } from "./projectDocumentMerge.ts";
 
 export function partBaseOf(content: ProjectContent | null | undefined): PartBase {
   return content == null ? null : projectContentHash(content, sha256Hex);
@@ -21,7 +21,7 @@ export function samePartContent(
 }
 
 /** Parts the creator opens and edits by themselves. Other documents change along with them. */
-export function partHasEditor(key: string): boolean {
+function partHasEditor(key: string): boolean {
   return (
     /^(?:logic|picture|view|sound):/.test(key) || ["words", "inventory", "notes"].includes(key)
   );

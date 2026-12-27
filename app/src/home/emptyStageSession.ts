@@ -20,8 +20,8 @@ export const emptyStageBootFailure = shallowRef<CachedGameData | null>(null);
 
 let held: { projectId: ProjectId; session: ProjectSession } | null = null;
 /** Another tab opens the project: the stage stays, and its closed session refuses more changes. */
-const projectOwner = createProjectOwner(async () => {
-  await held?.session.handOver();
+const projectOwner = createProjectOwner(async (projectId) => {
+  if (held?.projectId === projectId && !(await held.session.handOver())) return "kept";
 });
 
 export async function emptyStageSession(project: CachedGameData): Promise<ProjectSession | null> {
@@ -30,7 +30,7 @@ export async function emptyStageSession(project: CachedGameData): Promise<Projec
   held = null;
   await projectOwner.take(project.projectId);
   const loaded = await loadAuthoredGameWithHistoryLifetime(project.projectId);
-  if (!loaded?.lifetime) return null;
+  if (!loaded?.lifetime || !projectOwner.canFinishOpening(project.projectId)) return null;
   const session = openProjectSession({
     data: loaded.data,
     lifetime: loaded.lifetime,

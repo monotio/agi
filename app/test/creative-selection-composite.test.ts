@@ -9,6 +9,7 @@ import {
   EDIT_COMPOSITE_ALGORITHM,
   normalizeSelection,
 } from "../src/studio/creative/creativeSelectionComposite.ts";
+import { CREATIVE_LIMITS } from "../../src/creative/catalog.ts";
 import { inspectCreativeImageHeader } from "../../src/creative/imageHeader.ts";
 
 function raster(
@@ -131,6 +132,26 @@ test("composite refuses mismatched raster lengths and out-of-bounds selections",
   );
   assert.throws(
     () => compositeSelection(base, edited, { x: 1, y: 0, width: 2, height: 2 }),
+    (error: unknown) => error instanceof CreativeSelectionError && error.reason === "bounds",
+  );
+  // Both composite checks share CREATIVE_LIMITS: side and total pixel bounds
+  // fail as CreativeSelectionError("bounds") before reaching composite.ts.
+  const tooWide = {
+    width: CREATIVE_LIMITS.maxDecodedSide + 1,
+    height: 1,
+    pixels: new Uint8Array((CREATIVE_LIMITS.maxDecodedSide + 1) * 4),
+  };
+  assert.throws(
+    () => compositeSelection(tooWide, edited, { x: 0, y: 0, width: 1, height: 1 }),
+    (error: unknown) => error instanceof CreativeSelectionError && error.reason === "bounds",
+  );
+  const tooManyPixels = {
+    width: 4097,
+    height: 4097,
+    pixels: new Uint8Array(0),
+  };
+  assert.throws(
+    () => compositeSelection(base, tooManyPixels, { x: 0, y: 0, width: 1, height: 1 }),
     (error: unknown) => error instanceof CreativeSelectionError && error.reason === "bounds",
   );
 });

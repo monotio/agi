@@ -1181,13 +1181,6 @@ h2 {
   overflow: hidden;
   overflow-wrap: break-word;
 }
-.draft-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--action);
-}
 .live-dot {
   width: 6px;
   height: 6px;

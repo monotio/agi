@@ -9,7 +9,7 @@ import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts
 import type { ProjectCommitMetadata } from "../../../src/authoring/projectHistoryData.ts";
 import type { ProjectSession, PendingProjectRestart } from "../project/projectSession.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import { detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
 import {
@@ -56,7 +56,7 @@ import {
   setStoredRoomGeneration,
 } from "../project/gameStorage.ts";
 import { resolveProgressTarget } from "../project/progressBinding.ts";
-import { createProjectPublication } from "./projectPublication.ts";
+import { createProjectPublication, watchUnsavedBeforeUnload } from "./projectPublication.ts";
 import {
   adoptStoredProject,
   advanceAuthoring,
@@ -145,7 +145,7 @@ export function useEngine(
   engineOptions?: {
     onPromptType?: (text: string) => void;
     flushWorkspace?: () => Promise<void>;
-    pendingEditorChanges?: () => boolean;
+    discardWorkspace?: () => Promise<void> | undefined;
     /** A new engine replaced the game, or the game was left: drop its picture. */
     onScreenReset?: () => void;
     onAppearance?: (
@@ -156,6 +156,11 @@ export function useEngine(
   },
 ) {
   let sessionMode: SessionModeState<ProjectSession, BootedGame, Worker> = createSessionModeState();
+  const projectSave = shallowRef({
+    state: "saved" as ReturnType<ProjectSession["saveStatus"]>["state"],
+    pending: false,
+  });
+  const workspacePending = shallowRef(false);
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
@@ -255,6 +260,14 @@ export function useEngine(
 
   const CONVERSATION_TRANSFER_STATUS = "Finishing the current conversation before opening Create…";
 
+  const syncProjectSave = () => {
+    const active = activeProjectSession(sessionMode);
+    projectSave.value = {
+      state: active?.saveStatus().state ?? "saved",
+      pending: active?.pendingChanges ?? false,
+    };
+  };
+
   function applySessionMode(step: SessionModeStep<ProjectSession, BootedGame, Worker>): void {
     sessionMode = step.state;
     state.conversationTransitioning = sessionMode.conversationTransition !== undefined;
@@ -275,6 +288,7 @@ export function useEngine(
         }
       }
     }
+    syncProjectSave();
     if (hasError) throw firstError;
   }
 
@@ -452,28 +466,39 @@ export function useEngine(
       // The other tab goes on from here. A game that does not answer must not hold it up.
       await autosaveController.flushAutosave();
       if (authoringLoader.peek()?.unsavedRoom()) return "kept";
-      // A field stores what was typed as it loses focus.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      roomMap.value?.handOver();
-      progressOwnership.giveUp();
-      authoringLoader.peek()?.resetSession();
       const opening = currentSessionState();
       if (opening.phase === "opening") await opening.task;
+      if (lifecycle.getBootedGame()?.projectId !== projectId) return;
+      // A field stores what was typed as it loses focus.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const session = activeProjectSession(sessionMode);
-      if (session && !(await session.handOver(flushProject))) return;
+      if (session && !(await session.handOver(flushProject))) return "kept";
+      syncProjectSave();
+      if (lifecycle.getBootedGame()?.projectId !== projectId) return;
+      // The session has closed. A cleanup error must not keep the lock on a closed game.
+      try {
+        roomMap.value?.handOver();
+        progressOwnership.giveUp();
+        authoringLoader.peek()?.resetSession();
+      } catch (error) {
+        console.error("Game cleanup after handover failed:", error);
+      }
     }
     openElsewhere = projectId;
   });
   /** The first change of a built-in game made a copy, which this tab has open from then on. */
   function copyOpened(projectId: ProjectId): void {
     openedProject = projectId;
+    roomMap.value?.followCopy();
     void projectOwner.take(projectId);
   }
   const gaveProjectUp = () =>
     openElsewhere !== undefined && lifecycle.getBootedGame()?.projectId === openElsewhere;
+  const unsavedProject = computed(() => workspacePending.value || projectSave.value.pending);
   const observeOwner = (event: StorageEvent) => progressOwnership.observe(event.key);
   window.addEventListener("storage", observeOwner);
-  if (getCurrentScope())
+  if (getCurrentScope()) {
+    watchUnsavedBeforeUnload(() => unsavedProject.value);
     onScopeDispose(() => {
       engineDisposed = true;
       audioLoader.reset();
@@ -496,6 +521,7 @@ export function useEngine(
       window.removeEventListener("storage", observeOwner);
       progressOwnership.close();
     });
+  }
   const acquireRuntimePauseLease = createRuntimePauseLeaseAcquire({
     getWorker: () => link.getWorker(),
     pause: pauseEngine,
@@ -629,6 +655,13 @@ export function useEngine(
     if (session === null || session.closed) return;
     await session.flush();
     if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+  }
+  async function discardProject(): Promise<void> {
+    const workspace = engineOptions?.discardWorkspace?.();
+    if (workspace) await workspace;
+    else if (activeProjectSession(sessionMode)?.saveStatus().state !== "conflict")
+      activeProjectSession(sessionMode)?.discard();
+    syncProjectSave();
   }
 
   const autosaveController = useAutosaveController({
@@ -905,6 +938,7 @@ export function useEngine(
             state.status = active?.saveStatus().message ?? "";
             pendingProjectRestart.value = active?.pendingRestart ?? null;
           }
+          syncProjectSave();
         },
       });
       unmounted = opened;
@@ -1407,6 +1441,12 @@ export function useEngine(
     // A saved copy keeps the worker, and a restart keeps the game.
     return lifecycle.getBootedGame() === game || link.getWorker() === worker ? controller : null;
   }
+  async function loadAuthoringForReference(): Promise<ReturnType<typeof useAuthoringController>> {
+    const controller = await loadAuthoringForGame();
+    if (!controller)
+      throw new Error("The game changed. Open it again to add or remove a reference.");
+    return controller;
+  }
 
   const testRecorder = useTestRecorder({
     state,
@@ -1454,9 +1494,7 @@ export function useEngine(
     onAppearance: (id, files) =>
       engineOptions?.onAppearance?.(id, files, pcDisplaySettings.display.value),
     stopHistoryWriter: () => historyController?.stopWriterRenewal(),
-    pendingEditorChanges: () =>
-      (engineOptions?.pendingEditorChanges?.() ?? false) ||
-      (activeProjectSession(sessionMode)?.pendingChanges ?? false),
+    pendingEditorChanges: () => unsavedProject.value,
     getDraftSession: () => activeProjectSession(sessionMode),
     flushProject,
     getProjectMode: () => sessionMode.mode,
@@ -1890,16 +1928,22 @@ export function useEngine(
           resumeEngine,
           pauseWalkthrough: walkthrough.pauseWalkthrough,
           resumeWalkthrough: walkthrough.resumeWalkthrough,
-          onWorldEdited: () =>
-            loadAuthoringController().then((controller) => controller.persistSessionState()),
+          onWorldEdited: async (before) => {
+            const controller = await loadAuthoringForGame();
+            return controller ? controller.persistSessionState(before) : false;
+          },
           buildRoomFromMap: async (room, from, notes, exitName) => {
+            const game = lifecycle.getBootedGame();
+            const worker = link.getWorker();
             // A project that is opening takes the room, so it comes first.
             const opening = currentSessionState();
             if (opening.phase === "opening") await opening.task;
+            if (lifecycle.getBootedGame() !== game && link.getWorker() !== worker) return;
             const built = Promise.withResolvers<void>();
             mapBuild = built.promise;
             try {
-              const controller = await loadAuthoringController();
+              const controller = await loadAuthoringForGame();
+              if (!controller) return;
               await controller.buildRoomFromMap(room, from, notes, exitName);
             } finally {
               built.resolve();
@@ -2346,6 +2390,10 @@ export function useEngine(
       }
     },
     getProjectSession: () => mountedProjectSession(sessionMode),
+    projectSave,
+    workspacePending,
+    flushProject,
+    discardProject,
     async setRoomGeneration(
       projectId: ProjectId,
       enabled: boolean,
@@ -2510,19 +2558,19 @@ export function useEngine(
     submitPowerUp,
     listReferences: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["listReferences"]>
-    ) => (await loadAuthoringController()).listReferences(...args),
+    ) => (await loadAuthoringForGame())?.listReferences(...args) ?? [],
     attachRoomReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachRoomReference"]>
-    ) => (await loadAuthoringController()).attachRoomReference(...args),
+    ) => (await loadAuthoringForReference()).attachRoomReference(...args),
     attachCharacterReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachCharacterReference"]>
-    ) => (await loadAuthoringController()).attachCharacterReference(...args),
+    ) => (await loadAuthoringForReference()).attachCharacterReference(...args),
     attachStudioReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["attachStudioReference"]>
-    ) => (await loadAuthoringController()).attachStudioReference(...args),
+    ) => (await loadAuthoringForReference()).attachStudioReference(...args),
     detachReference: async (
       ...args: Parameters<ReturnType<typeof useAuthoringController>["detachReference"]>
-    ) => (await loadAuthoringController()).detachReference(...args),
+    ) => (await loadAuthoringForReference()).detachReference(...args),
     isInstalledGame: lifecycle.isInstalledGame,
     currentGame: lifecycle.currentGame,
     getBootedGame: lifecycle.getBootedGame,

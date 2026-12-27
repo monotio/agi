@@ -4,21 +4,10 @@ import { useSaveSlotController } from "../src/saves/useSaveSlotController.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { testProjectId } from "./identity.ts";
-
-function createMockStorage(): Pick<Storage, "getItem" | "setItem"> {
-  const store = new Map<string, string>();
-  return {
-    getItem(key: string): string | null {
-      return store.get(key) ?? null;
-    },
-    setItem(key: string, value: string): void {
-      store.set(key, value);
-    },
-  };
-}
+import { memoryStorage } from "./storageFixture.ts";
 
 test("released numbered saves remain restorable and survive the first bound save", async () => {
-  const storage = createMockStorage();
+  const storage = memoryStorage();
   const game: BootedGame = {
     installed: false,
     projectId: testProjectId("released-slots"),
@@ -42,7 +31,7 @@ test("released numbered saves remain restorable and survive the first bound save
 });
 
 test("useSaveSlotController handles saveList, saveWrite, and restore lifecycle", async () => {
-  const storage = createMockStorage();
+  const storage = memoryStorage();
   let booted: BootedGame | null = null;
   const logs: Array<{ level: string; msg: string }> = [];
 

@@ -8,7 +8,8 @@ import { ProjectModel, type ProjectSnapshot } from "../../../src/authoring/proje
 import { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
 import { readProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import { migrateScriptSize } from "../../../src/authoring/scriptSizeMigration.ts";
-import { sameWorldGameContent, copyWorldLaunches } from "./projectWorld.ts";
+import { sameWorldGameContent } from "./projectDocumentMerge.ts";
+import { mergeWorldLaunches } from "./projectWorld.ts";
 import { compileWorkingProjectImage, partSourceCompiles } from "./projectWorkingImage.ts";
 import {
   prepareProjectEdit,
@@ -417,10 +418,7 @@ function createSession(
       const status = partDrafts.store.status();
       return !(status.conflict || status.error || status.pending);
     },
-    /**
-     * Runs first when another page opens this project: end what still writes, store its work and
-     * answer whether storage took it.
-     */
+    /** Once the creator's edits are safe, end what still writes and report whether it was stored. */
     beforeHandOver(stop: () => Promise<boolean> | undefined): void {
       stops.push(stop);
     },
@@ -429,16 +427,20 @@ function createSession(
      * storage refuses any of it the project stays open and the answer is false.
      */
     async handOver(save: () => Promise<void> = () => session.flush()): Promise<boolean> {
-      const stored = await Promise.all(stops.map((stop) => stop()));
       try {
         do await save();
         while (session.saveStatus().state === "pending");
-      } catch {
+      } catch (error) {
+        console.error("Project save failed during handover:", error);
         return false;
       }
+      if (stops.length) {
+        if (!(await session.storeDrafts()) || session.saveStatus().state !== "saved") return false;
+        const stored = await Promise.all(stops.map((stop) => stop()));
+        if (stored.includes(false)) return false;
+      }
+      // The Agent can save a final message, and the creator can still type while it stops.
       if (!(await session.storeDrafts()) || session.saveStatus().state !== "saved") return false;
-      // Asked last: whatever stays here, the other page opens with the text.
-      if (stored.includes(false)) return false;
       session.dispose();
       return true;
     },
@@ -499,23 +501,23 @@ function createSession(
         typeof world.content === "string" &&
         sameWorldGameContent(session.workingSnapshot().read("world")?.content, world.content)
       ) {
+        const before = model.capture().read("world")?.content;
         const edited = world.content;
-        const result = await admission.schedule(() =>
-          admission.apply({
-            proposal: model.propose(model.capture(), "Edit launches", [
-              {
-                key: "world",
-                content: copyWorldLaunches(model.capture().read("world")?.content, edited),
-              },
-            ]),
+        const result = await admission.schedule(() => {
+          const saved = model.capture().read("world")?.content;
+          const content = mergeWorldLaunches(before, saved, edited);
+          if (content === saved)
+            return Promise.resolve({ status: "committed" as const, diagnostics });
+          return admission.apply({
+            proposal: model.propose(model.capture(), "Edit launches", [{ key: "world", content }]),
             metadata: {
               label: "Edit launches",
               origin: "logic",
               author: "creator",
               time: Date.now(),
             },
-          }),
-        );
+          });
+        });
         if (result.status !== "committed")
           throw new Error("Launch changes could not be saved. Try again.");
         const remaining = changes.filter((change) => change.key !== "world");
@@ -628,10 +630,14 @@ function createSession(
         journal.captureSave(model.capture());
       });
     },
-    async flush() {
+    /**
+     * Save all changes. With `acceptedOnly` a change that the project has not accepted yet is not
+     * waited for: Re-enter room can wait for a game that itself waits at the door for this save.
+     */
+    async flush(acceptedOnly = false) {
       if (!current() || journal.writeBlock !== undefined)
         throw new Error(session.saveStatus().message || "Project session was closed.");
-      if (journal.sourceClaimsNeedCapture && journal.automaticWritesAllowed())
+      if (!acceptedOnly && journal.sourceClaimsNeedCapture && journal.automaticWritesAllowed())
         await schedule(async () => {
           if (!journal.sourceClaimsNeedCapture) return;
           journal.recordOperation({ kind: "capture" });
@@ -640,12 +646,12 @@ function createSession(
       let scheduled: Promise<unknown>;
       do {
         scheduled = documentTail;
-        await scheduled;
+        if (!acceptedOnly) await scheduled;
         await journal.flush();
         const status = journal.status();
         if (status.state !== "saved")
           throw new Error(status.message || "Project save is pending. Retry the save.");
-      } while (scheduled !== documentTail);
+      } while (!acceptedOnly && scheduled !== documentTail);
     },
     async prepareCheckpoint(revision?: string) {
       const status = session.saveStatus();

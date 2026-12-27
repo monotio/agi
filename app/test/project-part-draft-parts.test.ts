@@ -5,33 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage as journal } from "./storageFixture.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { partBaseOf } from "../src/project/projectPartDraftRule.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { createContainer } from "../../src/container/container.ts";
 
 const records = installIndexedDbFixture();
-
-function journal() {
-  const entries = new Map<string, string>();
-  return {
-    get length() {
-      return entries.size;
-    },
-    key(index: number) {
-      return [...entries.keys()][index] ?? null;
-    },
-    getItem(key: string) {
-      return entries.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      entries.set(key, value);
-    },
-    removeItem(key: string) {
-      entries.delete(key);
-    },
-  };
-}
 
 /** A game whose parts and whole-game identity change together, as the saved project does. */
 function game(parts: Record<string, ProjectContent>) {
@@ -1535,6 +1515,29 @@ test("no Undo step of a combined text brings back a text without the game's chan
   }
 });
 
+test("Undo still takes one step at a time after the game got a VIEW that a step changed with its LOGIC", async () => {
+  const [drawn, redrawn] = [new Uint8Array([1]), new Uint8Array([2])];
+  const saved = game({ "logic:1": "return;", "view:1": drawn });
+  const drafts = open("parts-step-of-two", journal(), saved);
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "logic:1", content: "set(f40);\nreturn;" }]);
+    drafts.stage([
+      { key: "view:1", content: redrawn },
+      { key: "logic:1", content: "set(f40);\nanimate.obj(o1);\nreturn;" },
+    ]);
+    // An AI change brings the same VIEW and nothing else.
+    changeLive(drafts, saved, { "view:1": redrawn });
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:1"], "set(f40);\nreturn;");
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:1"] ?? saved.read("logic:1"), "return;");
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
 test("a combined text can be set apart: the creator's own text waits beside the game's", async () => {
   const projectId = "parts-combine-apart";
   const storage = journal();
@@ -1910,6 +1913,35 @@ test("an edit whose version is gone from History goes back to the game's text, n
     assert.equal(drafts.next("redo"), "edit");
     assert.equal(drafts.redo(), true);
     assert.equal(drafts.changes()[0]!.content, "// mine\n// two\nreturn; // the Agent's");
+  } finally {
+    drafts.dispose();
+  }
+});
+
+test("typing that waits, since the joined text would not compile, is not taken by Undo", async () => {
+  const saved = game({ "logic:1": roomBase });
+  let version = "first";
+  const drafts = openProjectDrafts({
+    projectId: "parts-late-waits",
+    lifetime: "initial",
+    journal: journal(),
+    currentImage: saved.image,
+    read: saved.read,
+    place: () => ({ version, next: undefined }),
+    compiles: (_key, source) => !(source.includes("AGENT") && source.includes("MINE")),
+  });
+  try {
+    await drafts.ready;
+    // Typed while the Agent's change was on its way, so the step was made after the press.
+    const mine = lines("one", "two", "three", "four", "five", "MINE");
+    drafts.stageTransaction([{ key: "logic:1", content: mine }]);
+    const before = saved.capture();
+    saved.change("logic:1", roomAgent);
+    version = "second";
+    drafts.rebase(before, saved.capture(), undefined, 0);
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    assert.equal(drafts.next("undo"), "version", "Undo is about the Agent's change");
+    await drafts.clear();
   } finally {
     drafts.dispose();
   }

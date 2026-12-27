@@ -3,7 +3,7 @@ import { useTemplateRef } from "vue";
 
 /**
  * A single-choice segmented control (radio group). Arrow keys move and select,
- * Home/End jump; only the selected segment is in the tab order.
+ * Home/End jump; only the selected segment, or before a choice the first enabled one, is in the tab order.
  */
 const { size = "md", block = false } = defineProps<{
   label: string;
@@ -29,7 +29,7 @@ function move(
 ) {
   const enabled = options.filter((option) => !option.disabled);
   if (enabled.length === 0) return;
-  const current = enabled.findIndex((option) => option.value === model.value);
+  const current = enabled.findIndex(({ value }) => value === (model.value ?? enabled[0]!.value));
   const next =
     step === "first"
       ? 0
@@ -63,7 +63,7 @@ function move(
       role="radio"
       class="ui-seg__item"
       :aria-checked="option.value === model"
-      :tabindex="option.value === model ? 0 : -1"
+      :tabindex="option.value === (model ?? options.find((it) => !it.disabled)?.value) ? 0 : -1"
       :disabled="option.disabled"
       :title="option.title"
       :data-testid="option.testid"

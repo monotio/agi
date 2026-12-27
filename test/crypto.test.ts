@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { sha256Hex } from "../src/crypto.ts";
+import { base64ToBytes, bytesToBase64, sha256Hex } from "../src/crypto.ts";
 
 test("sha256Hex matches the FIPS 180-4 vectors", () => {
   assert.equal(
@@ -28,4 +28,15 @@ test("sha256Hex agrees with node:crypto across the block-padding boundaries", ()
   const backing = new Uint8Array(randomBytes(200));
   const view = backing.subarray(37, 150);
   assert.equal(sha256Hex(view), createHash("sha256").update(view).digest("hex"));
+});
+
+test("bytes come back from base64 as they were, at every length and past the argument limit", () => {
+  const large = Uint8Array.from({ length: 200_001 }, (_, index) => (index * 31) & 0xff);
+  for (const length of [0, 1, 2, 3, 0x8000, 0x8001, large.length]) {
+    // A view into a larger buffer: only its own bytes may be read.
+    const bytes = large.subarray(large.length - length);
+    const text = bytesToBase64(bytes);
+    assert.equal(text, Buffer.from(bytes).toString("base64"));
+    assert.deepEqual(base64ToBytes(text), Uint8Array.from(bytes));
+  }
 });

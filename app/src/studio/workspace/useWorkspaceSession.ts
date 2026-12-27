@@ -35,7 +35,11 @@ import {
   type Launch,
   type WorldLaunches,
 } from "../../../../src/authoring/launches.ts";
-import { copyWorldLaunches, rebaseWorldDraft } from "../../project/projectWorld.ts";
+import {
+  copyWorldLaunches,
+  mergeWorldLaunches,
+  rebaseWorldDraft,
+} from "../../project/projectWorld.ts";
 import type { EngineApi } from "../../engine/engineContext.ts";
 import type { RuntimePauseLease } from "../../engine/runtimePauseLease.ts";
 import type { createWorkspaceEditor } from "../../shell/workspaceEditor.ts";
@@ -1071,12 +1075,15 @@ export function useWorkspaceSession(input: {
     if (!active || editingPaused.value || actionBusy.value) return;
     const next = readWorldLaunches(launches);
     if (JSON.stringify(next) === JSON.stringify(pendingLaunches.value)) return;
+    const prior = pendingLaunches.value
+      ? JSON.stringify({ launches: pendingLaunches.value })
+      : active.owner.workingSnapshot().read("world")?.content;
     const edited = JSON.stringify(Object.keys(next).length ? { launches: next } : {});
     stageWorld(
       active,
       (current) => {
-        const content = copyWorldLaunches(current, edited);
-        if (content !== copyWorldLaunches(current, String(current ?? "{}"))) return content;
+        const content = mergeWorldLaunches(prior, current, edited);
+        if (content !== (current ?? "{}")) return content;
       },
       next,
     );
@@ -1391,19 +1398,6 @@ export function useWorkspaceSession(input: {
     return historyAction((owner) => owner.renameTag(name, null));
   }
 
-  function warnBeforeUnload(event: BeforeUnloadEvent): void {
-    event.preventDefault();
-    event.returnValue = "";
-  }
-  watch(
-    () => editor.pendingChanges.value,
-    (unsaved) => {
-      if (typeof window === "undefined") return;
-      if (unsaved) window.addEventListener("beforeunload", warnBeforeUnload);
-      else window.removeEventListener("beforeunload", warnBeforeUnload);
-    },
-    { immediate: true, flush: "sync" },
-  );
   function flushHidden(): void {
     if (!writeConflict.value) void flushWorkspace().catch(() => {});
   }
@@ -1473,10 +1467,7 @@ export function useWorkspaceSession(input: {
     if (editor.flush.value === flushWorkspace) editor.flush.value = undefined;
     if (editor.discard.value === discardCallback) editor.discard.value = undefined;
     if (editor.retry.value === retryCallback) editor.retry.value = undefined;
-    if (typeof window !== "undefined") {
-      window.removeEventListener("beforeunload", warnBeforeUnload);
-      window.removeEventListener("pagehide", flushHidden);
-    }
+    if (typeof window !== "undefined") window.removeEventListener("pagehide", flushHidden);
     if (typeof document !== "undefined")
       document.removeEventListener("visibilitychange", visibilityChanged);
   });

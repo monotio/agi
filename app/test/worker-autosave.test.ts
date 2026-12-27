@@ -29,7 +29,7 @@ test("autosave reload continues the host RNG word and reseed cursor", (t) => {
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { gameContainer, workerHarness } from "./worker-ctx.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 
 // Blue box outline (10,10)-(60,40), filled — the same fixture bytes
 // test/autosave.test.ts uses.

@@ -9,6 +9,7 @@
  * encoded original is produced by `encodePngRgba`, a deterministic RGBA
  * PNG writer (filter 0, stored deflate blocks, sRGB chunk).
  */
+import { pngChunk, zlibStored } from "../picture/png.ts";
 import { CREATIVE_LIMITS, CreativeCatalogError, type Rect } from "./catalog.ts";
 
 export interface CreativeRaster {
@@ -126,66 +127,6 @@ export function compositeSelection(
 
 // ---------- deterministic RGBA PNG encoding ----------
 
-const CRC_TABLE = new Uint32Array(256);
-for (let n = 0; n < 256; n++) {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  CRC_TABLE[n] = c >>> 0;
-}
-
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function adler32(bytes: Uint8Array): number {
-  let a = 1;
-  let b = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    a = (a + bytes[i]!) % 65521;
-    b = (b + a) % 65521;
-  }
-  return ((b << 16) | a) >>> 0;
-}
-
-const STORED_BLOCK_MAX = 0xffff;
-
-function zlibStored(raw: Uint8Array): Uint8Array {
-  const blocks = Math.max(1, Math.ceil(raw.length / STORED_BLOCK_MAX));
-  const out = new Uint8Array(2 + blocks * 5 + raw.length + 4);
-  let p = 0;
-  out[p++] = 0x78;
-  out[p++] = 0x01;
-  for (let i = 0; i < blocks; i++) {
-    const start = i * STORED_BLOCK_MAX;
-    const len = Math.min(STORED_BLOCK_MAX, raw.length - start);
-    out[p++] = i === blocks - 1 ? 1 : 0;
-    out[p++] = len & 0xff;
-    out[p++] = (len >> 8) & 0xff;
-    out[p++] = ~len & 0xff;
-    out[p++] = (~len >> 8) & 0xff;
-    out.set(raw.subarray(start, start + len), p);
-    p += len;
-  }
-  const sum = adler32(raw);
-  out[p] = (sum >>> 24) & 0xff;
-  out[p + 1] = (sum >>> 16) & 0xff;
-  out[p + 2] = (sum >>> 8) & 0xff;
-  out[p + 3] = sum & 0xff;
-  return out;
-}
-
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
-}
-
 function ihdrChunk(width: number, height: number): Uint8Array {
   const ihdr = new Uint8Array(13);
   const view = new DataView(ihdr.buffer);
@@ -193,7 +134,7 @@ function ihdrChunk(width: number, height: number): Uint8Array {
   view.setUint32(4, height);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 6; // colour type: truecolour with alpha
-  return chunk("IHDR", ihdr);
+  return pngChunk("IHDR", ihdr);
 }
 
 /**
@@ -216,9 +157,9 @@ export function encodePngRgba(width: number, height: number, rgba: Uint8Array): 
   const parts = [
     new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     ihdrChunk(width, height),
-    chunk("sRGB", new Uint8Array([0])), // perceptual rendering intent
-    chunk("IDAT", zlibStored(raw)),
-    chunk("IEND", new Uint8Array(0)),
+    pngChunk("sRGB", new Uint8Array([0])), // perceptual rendering intent
+    pngChunk("IDAT", zlibStored(raw)),
+    pngChunk("IEND", new Uint8Array(0)),
   ];
   const png = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
   let offset = 0;

@@ -43,7 +43,7 @@ import {
   type StartOverOutcome,
   type useAutosaveController,
 } from "../saves/useAutosaveController.ts";
-import { bindProgressTarget } from "../project/progressBinding.ts";
+import { bindProgressTarget, resolveProjectTarget } from "../project/progressBinding.ts";
 import { ProjectKeptError } from "../project/projectOwner.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import {
@@ -1535,7 +1535,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     const ownsDraftCapture = () => options.getDraftSession?.() === draftOwner;
     if (
       (!privateProject ||
-        game.progressTarget?.kind !== "project" ||
+        resolveProjectTarget(game)?.kind !== "project" ||
         game.removed ||
         needsReload(game)) &&
       options.pendingEditorChanges?.()
@@ -1548,6 +1548,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
     else if (needsReload(game)) notes.push("The game is from before the changes in the other tab.");
     if (game !== booted) throw new DownloadMovedError();
     const progressTarget = game.progressTarget;
+    const projectTarget = resolveProjectTarget(game);
     const session = options.authoring?.getSession() ?? null;
     const data: CachedGameData | null = game.installed
       ? {
@@ -1614,17 +1615,17 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       progressTarget,
       savedAhead,
       notes,
-      ...(draftOwner && progressTarget?.kind === "project"
+      ...(draftOwner && projectTarget?.kind === "project"
         ? {
             ownsDraftCapture,
             hasFailedDraftSave: () =>
               !game.removed &&
               !needsReload(game) &&
               ownsDraftCapture() &&
-              draftOwner.hasFailedDraftSave(progressTarget.project, progressTarget.bodyEpoch),
+              draftOwner.hasFailedDraftSave(projectTarget.project, projectTarget.bodyEpoch),
             readDraftOwner: () =>
               ownsDraftCapture()
-                ? draftOwner.partDraftBackup(progressTarget.project, progressTarget.bodyEpoch)
+                ? draftOwner.partDraftBackup(projectTarget.project, projectTarget.bodyEpoch)
                 : { entries: new Map(), knownReceipts: new Set(), blocked: true },
           }
         : {}),

@@ -20,11 +20,10 @@ import {
   writeProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
 import { openContainer } from "../../../src/container/container.ts";
-import { sha256Hex } from "../../../src/crypto.ts";
+import { base64ToBytes, bytesToBase64, sha256Hex } from "../../../src/crypto.ts";
 import { diffResources, filesIdentical } from "../../../src/runtime/previewAdmission.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
 import type { GameContainer, ResourceKind } from "../../../src/types.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
 
 type ProjectImage = Extract<HistoryEventCause, { kind: "projectImage" }>;
 

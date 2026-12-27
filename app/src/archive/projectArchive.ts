@@ -28,7 +28,7 @@ import {
   MAX_GAME_ZIP_ENTRIES,
 } from "./gameZipLimits.ts";
 import { buildZip, deflateZipFiles, type ZipFileInput } from "./zip.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64, sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
 import { validateAuthoringState } from "../../../src/agent/authoringState.ts";
 import { buildView, type BuildViewInput } from "../../../src/view/view.ts";
 import { buildSound, type SoundTrackInput } from "../../../src/agent/soundBuilder.ts";
@@ -37,7 +37,6 @@ import {
   readSoundDocumentSource,
 } from "../../../src/sound/source.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";
-import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
 import type { CachedGameData } from "../project/gameTypes.ts";
 import {
   mimeExtension,

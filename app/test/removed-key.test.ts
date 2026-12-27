@@ -10,6 +10,7 @@ import { AI_SETTINGS_KEY, loadAiSettings } from "../src/settings/aiSettings.ts";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
 import { DEFAULT_MODELS } from "../../src/agent/modelEffort.ts";
 import { waitUntil } from "./async.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import {
   declined,
   finish,
@@ -204,11 +205,7 @@ test("a key that cannot be removed from storage stays with the waiting room", as
 for (const provider of PROVIDERS)
   test(`${provider}: a task goes on with the key that another tab left in the browser`, async (t) => {
     const { session, agent } = openChat(provider);
-    const stored = new Map<string, string>();
-    const localStorage = {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => void stored.set(key, value),
-    };
+    const localStorage = memoryStorage();
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: localStorage });
     t.after(() => Reflect.deleteProperty(globalThis, "localStorage"));
     // This tab still holds "first-key"; only what the browser has saved changes.

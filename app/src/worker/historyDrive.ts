@@ -16,7 +16,7 @@ import { Engine } from "../../../src/runtime/engine.ts";
 import { fingerprintMatchesRecorded, recordedHostImageVersion } from "./releasedHostImage.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import {
   computeSyncMark,
   HISTORY_FINGERPRINT_VERSION,

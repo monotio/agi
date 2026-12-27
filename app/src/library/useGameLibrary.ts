@@ -51,7 +51,7 @@ import {
   type CachedGameMeta,
 } from "../project/gameStorage.ts";
 import { readFailure } from "../project/gameBodyStorage.ts";
-import { bindSavedProgressTarget } from "../project/progressBinding.ts";
+import { bindSavedProgressTarget, resolveProjectTarget } from "../project/progressBinding.ts";
 import { earlierProgressReceiptKey } from "../project/earlierProgressReceipt.ts";
 import { readEarlierProgress } from "../project/earlierProgress.ts";
 import { adoptEarlierProjectProgress } from "../project/earlierProgressAdoption.ts";
@@ -1846,11 +1846,15 @@ export function createGameLibrary(
       // The one physical owner every stored sidecar reads under: the live
       // binding captured at entry, or the stored body's epoch target. No
       // bare legacy spelling or derived key ever reaches storage here.
+      const liveLost = liveRemoved === true || liveBehindStorage === true || liveStale;
       const ownerTarget: ProgressTarget | undefined = live
-        ? liveRemoved === true || liveBehindStorage === true || liveStale
+        ? liveLost
           ? undefined
           : (storedTarget ?? liveTarget)
         : (storedTarget ?? undefined);
+      // Its map, drafts and generation belong to the project, also while the saves do not yet.
+      const projectTarget =
+        !liveLost && game?.retainedProgressTarget ? resolveProjectTarget(game) : ownerTarget;
       if (running && project) await engine.drainHistoryCommits();
       let recovery: Awaited<ReturnType<EngineApi["recoverHistory"]>> | null = null;
       const backupReader = project ? await import("../archive/historyBackup.ts") : null;
@@ -1903,20 +1907,25 @@ export function createGameLibrary(
             ? game?.historyLifetime === null
               ? "This ZIP leaves out the map of visited rooms and its notes."
               : "Saved play positions, the map and saved play history were removed with the project."
-            : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
+            : projectTarget
+              ? "Saved play positions and play history were removed with the original game."
+              : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
         );
       // The reply owns a current checkpoint independently of browser storage.
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
       // The runtime's actual interpreter choice is the override the archive
       // declares for reimport — independent of whether a checkpoint shipped.
-      const bootProfile = running && project ? snapshot?.boot?.profile : undefined;
+      const bootProfile = snapshot?.profile ?? snapshot?.boot?.profile;
       if (data.library && bootProfile !== undefined && data.library.profile !== bootProfile)
         data = { ...data, library: { ...data.library, profile: bootProfile } };
-      if (running && project && progress && snapshot?.boot?.image) {
+      const effectiveProfile = data.library?.profile ?? bootProfile;
+      const storedPosition = progress?.autosave;
+      // Only a new game whose first save failed needs the temporary Create run.
+      const useStored =
+        (snapshot?.noPlayPosition && !(liveRemoved && game?.historyLifetime === null)) ||
+        (storedPosition?.writerGeneration ?? 0) > (snapshot?.writerGeneration ?? Infinity);
+      if (progress && !useStored && snapshot?.boot?.image) {
         const boot = snapshot.boot;
-        // The checkpoint embeds the physical target's own identity — the
-        // logical project and the full native revision — never a locator
-        // re-derived through projectId(), which cannot spell one.
         const identity = ownerTarget?.identity ?? {
           project: data.projectId,
           revision: computeResourceRevision(data.files),
@@ -1925,6 +1934,7 @@ export function createGameLibrary(
           format: "monotio.agi.autosave",
           version: 1,
           image: snapshot.boot.image,
+          rng: { word: boot.rng, policy: boot.rngPolicy ?? { kind: "external" } },
           ...(boot.menus ? { menus: boot.menus } : {}),
           cycle: snapshot.cycle,
           room: snapshot.room,
@@ -1933,49 +1943,64 @@ export function createGameLibrary(
         };
         // The checkpoint must restore under the interpreter the archive
         // ships with, against the offered bytes — vocabulary included.
-        const effectiveProfile: ProfileId | undefined =
-          data.library?.profile ?? bootProfile ?? liveProfileToProfileId(liveProfile);
         if (
           checkpointBasisMatches(boot, data.files) &&
           (await autosaveRecordRestores(record, data.files, effectiveProfile))
         ) {
           progress.autosave = record;
-        } else {
+        }
+      }
+      const downloadOnly: string[] = [];
+      if (progress && progress.autosave === storedPosition) {
+        if (
+          storedPosition &&
+          !(await autosaveRecordRestores(storedPosition, data.files, effectiveProfile))
+        )
+          progress.autosave = null;
+        if (
+          !progress.autosave &&
+          (storedPosition ||
+            savedAhead ||
+            (ownerTarget?.kind === "project" && projectCheckpoint(ownerTarget)))
+        ) {
+          // A different revision's position was never part of this version's backup.
+          (storedPosition ? notes : downloadOnly).push(
+            "Your play position is from before the last update, so this ZIP leaves it out.",
+          );
+        } else if (running && !useStored) {
           notes.push(
-            "This play position could not be matched to the game. Keep this tab open and try downloading again.",
+            progress.autosave
+              ? "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one."
+              : "This play position could not be matched to the game. Keep this tab open and try downloading again.",
           );
         }
-      } else if (running && project) {
-        notes.push(
-          "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.",
-        );
       }
       // The map sidecar is read and detached before the remaining awaited
       // work — the archive ships the record the captured owner held, not a
       // live map that moved underneath the download. An unbound live game
       // has no stored authority and its running map answers under no proven
       // spelling, so the archive omits it and the backup report says so.
-      const mapSidecar = project
-        ? ownerTarget === undefined
-          ? undefined
-          : structuredClone(
-              engine.roomMap?.storedSidecar(ownerTarget.locator) ?? storedMap(ownerTarget.locator),
+      const mapSidecar =
+        project && projectTarget
+          ? structuredClone(
+              engine.roomMap?.storedSidecar(projectTarget.locator) ??
+                storedMap(projectTarget.locator),
             )
-        : undefined;
+          : undefined;
       let verifyDraftCapture: (() => Promise<string | undefined>) | undefined;
       let saveJournalWarning: (() => string | undefined) | undefined;
       const pendingRecovery = data.recoveryDraft;
       if (backup) {
-        if (ownerTarget?.kind === "project") {
+        if (projectTarget?.kind === "project") {
           const { captureDraftBackup, projectSaveBackupWarning } =
             await import("../project/projectDraftBackup.ts");
-          const pendingUpdate = projectSaveBackupWarning(ownerTarget.project);
+          const pendingUpdate = projectSaveBackupWarning(projectTarget.project);
           if (pendingUpdate === undefined)
-            saveJournalWarning = () => projectSaveBackupWarning(ownerTarget.project);
+            saveJournalWarning = () => projectSaveBackupWarning(projectTarget.project);
           else notes.push(pendingUpdate);
           const captured = await captureDraftBackup(
             data,
-            ownerTarget.bodyEpoch,
+            projectTarget.bodyEpoch,
             exportResult?.readDraftOwner,
           );
           if (captured.warning !== undefined) notes.push(captured.warning);
@@ -2009,17 +2034,18 @@ export function createGameLibrary(
         if (live) {
           const now = getBootedGame();
           if (now !== game || game?.progressTarget !== liveTarget) throw new DownloadMovedError();
-          if (ownerTarget?.kind === "project") {
-            const proof = await loadAuthoredGameWithHistoryLifetime(ownerTarget.project).catch(
+          if (projectTarget?.kind === "project") {
+            const proof = await loadAuthoredGameWithHistoryLifetime(projectTarget.project).catch(
               (error: unknown) => {
-                if (!storedMetadataUnavailable) throw error;
+                // The recovery ZIP goes out while storage fails, as long as nothing was read from it.
+                if (ownerTarget !== undefined && !storedMetadataUnavailable) throw error;
                 return undefined;
               },
             );
             if (
               proof !== undefined &&
               (!proof ||
-                proof.lifetime !== ownerTarget.bodyEpoch ||
+                proof.lifetime !== projectTarget.bodyEpoch ||
                 proof.data.generation !== data.generation)
             )
               throw new DownloadMovedError();
@@ -2069,14 +2095,10 @@ export function createGameLibrary(
       }
       // The ZIP can contain a draft whose browser write failed. The failure
       // belongs to this tab's save status, so report it in the UI.
-      const downloadNotes = [...(backup?.report.notes ?? notes)];
+      const downloadNotes = [...(backup?.report.notes ?? notes), ...downloadOnly];
       if (exportResult?.hasFailedDraftSave?.())
         downloadNotes.push(
           "Browser storage did not save your draft edits. Use Retry to save them in this browser.",
-        );
-      if (savedAhead && ownerTarget && progress && !progress.autosave)
-        downloadNotes.push(
-          "Your play position is from before the last update, so this ZIP leaves it out.",
         );
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");

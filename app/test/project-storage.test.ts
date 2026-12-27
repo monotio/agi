@@ -2,6 +2,7 @@ import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
 import * as storage from "../src/project/gameStorage.ts";
 import { decodeJournalValue } from "../src/project/projectJournalCapture.ts";
@@ -10,14 +11,10 @@ import { writeProjectHistory } from "../../src/authoring/projectHistoryCodec.ts"
 import { sha256Hex } from "../../src/crypto.ts";
 
 const records = installIndexedDbFixture();
-const cache = new Map<string, string>();
+const cache = memoryStorage();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => cache.get(key) ?? null,
-    setItem: (key: string, value: string) => cache.set(key, value),
-    removeItem: (key: string) => cache.delete(key),
-  },
+  value: cache,
 });
 const manual = () => ({
   title: "Manual adventure",
@@ -36,8 +33,8 @@ test("unsupported nested History stays recoverable beside a readable project", a
   const sibling = { projectId: siblingKey, bytes: new Uint8Array([0, 128, 255]) };
   records.set(siblingKey, sibling);
   const before = structuredClone(body);
-  const index = cache.get(storage.getStorageKey(id));
-  cache.delete(storage.getStorageKey(valid));
+  const index = cache.getItem(storage.getStorageKey(id));
+  cache.removeItem(storage.getStorageKey(valid));
   assert.throws(() => storage.readStoredBody(body, id), /history version/);
   assert.ok(
     (await storage.listUnsupportedStoredProjects()).some((entry) => entry.projectId === id),
@@ -45,13 +42,13 @@ test("unsupported nested History stays recoverable beside a readable project", a
   assert.ok((await storage.listStoredProjects()).some((entry) => entry.projectId === valid));
   assert.ok((await storage.listStoredProjects()).every((entry) => entry.projectId !== id));
   assert.equal(await storage.reconcileGameIndex(), true);
-  assert.ok(cache.get(storage.getStorageKey(valid)));
+  assert.ok(cache.getItem(storage.getStorageKey(valid)));
   assert.equal(await storage.reconcileGameIndex(), false);
   const downloaded = JSON.parse(await storage.downloadUnsupportedStoredProject(id));
   assert.deepEqual(decodeJournalValue(downloaded.record), before);
   assert.deepEqual(decodeJournalValue(downloaded.records), [{ key: siblingKey, value: sibling }]);
   assert.deepEqual(records.get(id), before);
-  assert.equal(cache.get(storage.getStorageKey(id)), index);
+  assert.equal(cache.getItem(storage.getStorageKey(id)), index);
 });
 
 for (const [field, format] of [
@@ -71,7 +68,7 @@ for (const [field, format] of [
       future: new Uint8Array([255, 0]),
     };
     const before = structuredClone(body);
-    const index = cache.get(storage.getStorageKey(id));
+    const index = cache.getItem(storage.getStorageKey(id));
     const entry = (await storage.listUnsupportedStoredProjects()).find(
       (entry) => entry.projectId === id,
     );
@@ -83,7 +80,7 @@ for (const [field, format] of [
     const downloaded = JSON.parse(await storage.downloadUnsupportedStoredProject(id));
     assert.deepEqual(decodeJournalValue(downloaded.record), before);
     assert.deepEqual(records.get(id), before);
-    assert.equal(cache.get(storage.getStorageKey(id)), index);
+    assert.equal(cache.getItem(storage.getStorageKey(id)), index);
     assert.equal(await storage.saveAuthoredGame(id, manual()), false);
   });
 }
@@ -107,8 +104,8 @@ for (const [name, patch] of [
     await storage.saveAuthoredGame(valid, manual());
     Object.assign(records.get(id) as object, patch);
     const before = structuredClone(records.get(id));
-    const index = cache.get(storage.getStorageKey(id));
-    cache.delete(storage.getStorageKey(valid));
+    const index = cache.getItem(storage.getStorageKey(id));
+    cache.removeItem(storage.getStorageKey(valid));
     const entry = (await storage.listUnsupportedStoredProjects()).find(
       (entry) => entry.projectId === id,
     );
@@ -117,13 +114,13 @@ for (const [name, patch] of [
     assert.ok(entry.reason);
     assert.equal(entry.recoverable, true);
     await storage.reconcileGameIndex();
-    assert.ok(cache.get(storage.getStorageKey(valid)));
+    assert.ok(cache.getItem(storage.getStorageKey(valid)));
     assert.ok((await storage.listStoredProjects()).some((entry) => entry.projectId === valid));
     assert.ok((await storage.listStoredProjects()).every((entry) => entry.projectId !== id));
     const downloaded = JSON.parse(await storage.downloadUnsupportedStoredProject(id));
     assert.deepEqual(decodeJournalValue(downloaded.record), before);
     assert.deepEqual(records.get(id), before);
-    assert.equal(cache.get(storage.getStorageKey(id)), index);
+    assert.equal(cache.getItem(storage.getStorageKey(id)), index);
   });
 }
 
@@ -151,8 +148,8 @@ for (const defect of ["future-blob", "missing-blob", "corrupt-manifest"] as cons
     if (defect === "missing-blob") records.delete(key);
     if (defect === "corrupt-manifest") body.editHistory.commits = "broken";
     const before = structuredClone([...records]);
-    const index = cache.get(storage.getStorageKey(id));
-    cache.delete(storage.getStorageKey(valid));
+    const index = cache.getItem(storage.getStorageKey(id));
+    cache.removeItem(storage.getStorageKey(valid));
     await assert.rejects(storage.loadAuthoredGame(id));
     const entry = (await storage.listUnsupportedStoredProjects()).find(
       (entry) => entry.projectId === id,
@@ -161,8 +158,8 @@ for (const defect of ["future-blob", "missing-blob", "corrupt-manifest"] as cons
     assert.equal(entry.state, defect === "future-blob" ? "unsupported" : "corrupt");
     assert.ok((await storage.listStoredProjects()).every((entry) => entry.projectId !== id));
     await storage.reconcileGameIndex();
-    assert.ok(cache.get(storage.getStorageKey(valid)));
-    assert.equal(cache.get(storage.getStorageKey(id)), index);
+    assert.ok(cache.getItem(storage.getStorageKey(valid)));
+    assert.equal(cache.getItem(storage.getStorageKey(id)), index);
     const downloaded = JSON.parse(await storage.downloadUnsupportedStoredProject(id));
     assert.deepEqual(decodeJournalValue(downloaded.record), body);
     assert.deepEqual(
@@ -179,7 +176,7 @@ test("a corrupt null body preserves its index and remains downloadable", async (
   const id = testProjectId("corrupt-null");
   await storage.saveAuthoredGame(id, manual());
   records.set(id, null);
-  const index = cache.get(storage.getStorageKey(id));
+  const index = cache.getItem(storage.getStorageKey(id));
   const key = storage.getStorageKey(id);
   // Native Storage exposes saved keys to Object.keys during stale-index repair.
   Object.defineProperty(localStorage, key, { configurable: true, enumerable: true, value: index });
@@ -192,7 +189,7 @@ test("a corrupt null body preserves its index and remains downloadable", async (
   const downloaded = JSON.parse(await storage.downloadUnsupportedStoredProject(id));
   assert.equal(decodeJournalValue(downloaded.record), null);
   await storage.reconcileGameIndex();
-  assert.equal(cache.get(storage.getStorageKey(id)), index);
+  assert.equal(cache.getItem(storage.getStorageKey(id)), index);
   assert.equal(records.get(id), null);
 });
 
@@ -207,7 +204,7 @@ test("future stored projects remain discoverable and download their untouched re
   records.set(blobKey, blob);
   records.set(`project-history/${id}-other/blobs/unrelated`, { content: "Another project" });
   const before = structuredClone(body);
-  const index = cache.get(storage.getStorageKey(id));
+  const index = cache.getItem(storage.getStorageKey(id));
   assert.ok(
     (await storage.listUnsupportedStoredProjects()).some(
       (entry) => entry.projectId === id && entry.title === "Manual adventure",
@@ -221,7 +218,7 @@ test("future stored projects remain discoverable and download their untouched re
   await storage.reconcileGameIndex();
   assert.deepEqual(records.get(id), before);
   assert.deepEqual(records.get(blobKey), blob);
-  assert.equal(cache.get(storage.getStorageKey(id)), index);
+  assert.equal(cache.getItem(storage.getStorageKey(id)), index);
   assert.equal(await storage.saveAuthoredGame(id, manual()), false);
   assert.deepEqual(records.get(id), before);
 });
@@ -258,7 +255,7 @@ test("manual saves use v1 body and index envelopes without provider metadata", a
   assert.equal(body["version"], 1);
   assert.equal(body["provider"], undefined);
   assert.equal(body["model"], undefined);
-  const index = JSON.parse(cache.get(storage.getStorageKey(id))!);
+  const index = JSON.parse(cache.getItem(storage.getStorageKey(id))!);
   assert.equal(index.version, 1);
   assert.equal(Object.hasOwn(index, "provider"), false);
   assert.equal(Object.hasOwn(index, "model"), false);
@@ -276,9 +273,9 @@ test("v1 bodies read without mutation and keep version 1 on the next conditional
   });
   const stored = records.get(id) as Record<string, unknown>;
   stored["version"] = 1;
-  const oldIndex = JSON.parse(cache.get(storage.getStorageKey(id))!);
+  const oldIndex = JSON.parse(cache.getItem(storage.getStorageKey(id))!);
   oldIndex.version = 1;
-  cache.set(storage.getStorageKey(id), JSON.stringify(oldIndex));
+  cache.setItem(storage.getStorageKey(id), JSON.stringify(oldIndex));
   const before = structuredClone(stored);
   const loaded = (await storage.loadAuthoredGame(id))!;
   assert.deepEqual(records.get(id), before);
@@ -348,14 +345,14 @@ test("removed index and commit versions refuse reads and writes without rewritin
   const id = testProjectId("unknown-index");
   await storage.saveAuthoredGame(id, manual());
   const key = storage.getStorageKey(id);
-  const index = JSON.parse(cache.get(key)!);
+  const index = JSON.parse(cache.getItem(key)!);
   index.version = 2;
   const raw = JSON.stringify(index);
-  cache.set(key, raw);
+  cache.setItem(key, raw);
   const before = structuredClone(records.get(id));
   await assert.rejects(storage.loadAuthoredGame(id), /version is not supported/);
   assert.equal(await storage.saveAuthoredGame(id, manual()), false);
-  assert.equal(cache.get(key), raw);
+  assert.equal(cache.getItem(key), raw);
   assert.deepEqual(records.get(id), before);
 
   const projectId = testProjectId("unknown-commit");

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 import { projectLabelContext } from "../shell/projectLabelContext.ts";
+import { bytesToBase64 } from "../../../src/crypto.ts";
 import { launchRemovalMessages } from "../../../src/authoring/projectRemoval.ts";
 import { readWorldLaunches } from "../../../src/authoring/launches.ts";
 import { computed, defineAsyncComponent, ref, watchEffect } from "vue";
@@ -37,6 +38,8 @@ const props = defineProps<{
   inspection?: boolean;
   /** What the two sides are called; "Before" and "After" when omitted. */
   sideNames?: readonly [before: string, after: string];
+  /** The page around the review already says whose the two sides are. */
+  captioned?: boolean;
 }>();
 defineEmits<{ open: [target: { resource: string; loop: number; cel: number }] }>();
 const engine = useEngineApi();
@@ -54,18 +57,18 @@ const launchChanges = computed(() => {
 });
 const CodeDiff = defineAsyncComponent(() => import("../studio/logic/AgentCodeDiff.vue"));
 const SoundPreview = defineAsyncComponent(() => import("../authoring/SoundPreview.vue"));
+/** The side that deleted the part: words say so, in place of an empty picture. */
+const deleted = computed(() =>
+  props.after === null ? 1 : props.sideNames && props.before === undefined ? 0 : undefined,
+);
 const sides = computed(() =>
-  props.inspection
-    ? [{ image: props.afterImage, index: 1 }]
-    : [
-        { image: props.beforeImage, index: 0 },
-        { image: props.afterImage, index: 1 },
-      ],
+  [
+    { image: props.beforeImage, index: 0 },
+    { image: props.afterImage, index: 1 },
+  ].filter(({ index }) => index !== (props.inspection ? 0 : deleted.value)),
 );
 function dataUrl(bytes: Uint8Array, mime: string): string {
-  let data = "";
-  for (const byte of bytes) data += String.fromCharCode(byte);
-  return `data:${mime};base64,${btoa(data)}`;
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
 }
 const targets = computed(() =>
   props.documentKey === "images"
@@ -229,6 +232,12 @@ const removed = computed(() =>
   <p v-for="message in launchChanges" :key="message" data-testid="launch-removal-change">
     {{ message }}
   </p>
+  <template v-if="!captioned">
+    <p v-if="deleted !== undefined">{{ deleted ? "The Agent" : "You" }} deleted this.</p>
+    <p v-else-if="sideNames && !images.length && !views.length && !sounds.length">
+      Lines marked − are your version. Lines marked + are the Agent's.
+    </p>
+  </template>
   <template v-if="images.length || views.length">
     <div v-if="images.length" class="agent-art-review" data-testid="agent-art-review">
       <figure v-for="image in images" :key="image.label">

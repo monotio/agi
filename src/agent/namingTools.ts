@@ -10,6 +10,7 @@ import { inspectProjectSourceDependencies } from "../authoring/projectSourceDepe
 import { expandProjectLogic } from "../authoring/projectLogic.ts";
 import { offsetAt } from "../logic/lspTypes.ts";
 import { analyzeLogicSyntax, type Stmt } from "../logic/syntax.ts";
+import { spliceText, type TextEdit } from "../logic/textEdit.ts";
 import { disassembleLogic } from "../logic/disassembler.ts";
 import { parseWordsTok } from "../logic/words.ts";
 import { readInventoryObjects } from "./inventory.ts";
@@ -319,15 +320,16 @@ export function proposeNames(input: {
       dictionary,
       bindings: original,
     });
-    let after = source;
-    for (const token of [...analyzeLogicSyntax(source).tokens].reverse()) {
+    const edits: TextEdit[] = [];
+    for (const token of analyzeLogicSyntax(source).tokens) {
       const definition = snapshot.definitionAt(token.start);
       const rename =
         definition?.kind === "binding"
           ? input.names.find((proposal) => proposal.rename === definition.name)
           : undefined;
-      if (rename) after = after.slice(0, token.start) + rename.name + after.slice(token.end);
+      if (rename) edits.push({ start: token.start, end: token.end, text: rename.name });
     }
+    const after = spliceText(source, edits).text;
     const beforeBytes = compileProjectLogic(source, {
       profile: input.profile,
       dictionary,

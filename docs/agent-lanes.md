@@ -8,27 +8,44 @@ Tasks that depend on the same files usually belong in one lane or in sequence.
 
 ## Model roster
 
-Any agent vendor or model may take a lane. Record what a model did in this
-repository here; a vendor benchmark is a lead, not evidence. Choose by task and the owner's current quota. Match reasoning effort to
-the task: low or medium for UI, copy, docs and well-specified fixes; high or xhigh for
-storage, save and sync, worker and engine internals, and complex architecture.
-`run-lane.sh` starts only the presets below.
+Any agent vendor or model may take a lane. `run-lane.sh` starts only the presets below. Record what a
+model did in this repository here; a benchmark is a lead, not evidence.
 
-| Model (how it runs)                                                                           | Use it for                                                       | Watch for                                                                                                                                                                                                          |
-| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GPT-6.2 Sol (`sol-low`, `sol-medium`, `sol-high`, `sol-xhigh`, `sol-max`, Codex)              | Engine, worker, integration and well-specified fixes             | Pins `service_tier="default"` and `project_doc_max_bytes=65536`; read its diff, not its summary                                                                                                                    |
-| GPT-6.3 Astra (`astra-high`, `astra-xhigh`, `astra-max`, Codex)                               | Reviews (`--read-only`), design, state machines and hard fixes   | Same vendor as Sol: pair it with another vendor's reviewer on Sol-built deep changes when quota allows                                                                                                             |
-| Gemini 4 Carbon (`carbon-low`, `carbon-medium`, `carbon-high`, agy)                           | Architecture, plans and cross-vendor reviews                     | Prints only when the run ends, so an empty log is not a hang                                                                                                                                                       |
-| Gemini 4 Neon (`neon-low`, `neon-medium`, `neon-high`, `neon-xhigh`, agy)                     | Primary builder across engine, worker, UI and tests              | Prints only when the run ends, so an empty log is not a hang                                                                                                                                                       |
-| Gemini 4 Hydrogen (`hydrogen-low`, `hydrogen-medium`, `hydrogen-high`, `hydrogen-xhigh`, agy) | Fast bounded edits, docs and mechanical passes                   | Does not review; prints only when the run ends                                                                                                                                                                     |
-| Claude Opus & Fable (`opus-*`, `fable-*`, `agy-opus-*`, `agy-sonnet-high`)                    | Native subagents or CLI lanes (`ANTHROPIC_API_KEY` unset on CLI) | `opus-*` / `fable-*` run on the Claude login rather than API spend; `agy-*` runs via `agy`                                                                                                                         |
-| Devin SWE-2.1 (`swe21-high`, `swe21-xhigh`, `swe21-max`)                                      | Bounded tasks and mechanical updates                             | Only `swe-2-1-*` presets (never Ultrafast `-lightning`, which bills API spend). `run-lane.sh` can return while `devin acp` keeps running, so use `npm run lane:stop` or check `pgrep -fl devin` before relaunching |
-| Kimi K3.1 Pro (`kimi-high`, `kimi-max`, omp)                                                  | Bounded implementation with a clear acceptance test              | Read its diff line by line; brief it to run every spec that mounts the touched component                                                                                                                           |
+| Model (how it runs)                                                               | Use it for                                                                                          | Watch for                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Opus 5.6 (`opus-*`, or a native subagent)                                  | Building of every kind, most of all UI and design; plans                                            | Builds the path that the brief describes and tests from a state that is already right. Name the second ways in the brief: a refused read, a late answer, another tab, a reload                                     |
+| GPT-6.3 Astra (`astra-high`, `astra-xhigh`, `astra-max`, Codex)                   | Complex building: engine, worker, storage, the harness. Plans. Whole-change reviews (`--read-only`) | Suggests more machinery than a fault needs. Check whole journeys on screen; its read-only runs cannot open a browser                                                                                               |
+| Gemini 4 Neon (`neon-low`, `neon-medium`, `neon-high`, `neon-xhigh`, agy)         | Building across engine, worker, UI and tests. Whole-change reviews (`neon-xhigh`)                   | Proves its findings with unit tests, but later rounds find ever rarer orders of events: hold each against [Done](../AGENTS.md#done)                                                                                |
+| Gemini Helium (`helium-low`, `helium-medium`, `helium-high`, `helium-xhigh`, agy) | Clear, well-specified builds, small edits, docs and mechanical passes                               | Shares Neon's allowance. Does not review. New here: read its diff line by line                                                                                                                                     |
+| Gemini 4 Carbon (`carbon-low`, `carbon-medium`, `carbon-high`, agy)               | Architecture, plans and read-only studies                                                           | Shares Neon's allowance                                                                                                                                                                                            |
+| Claude Fable 5.2 (`fable-*`)                                                      | Hard reasoning and deep design, when the owner asks                                                 | Uses the Claude allowance fastest                                                                                                                                                                                  |
+| GPT-6.2 Sol (`sol-low`, `sol-medium`, `sol-high`, `sol-xhigh`, `sol-max`, Codex)  | Nothing by default: Helium does the same work                                                       | Shares Astra's allowance                                                                                                                                                                                           |
+| Devin SWE-2.1 (`swe21-high`, `swe21-xhigh`, `swe21-max`)                          | Bounded tasks and mechanical updates                                                                | Only `swe-2-1-*` presets (never Ultrafast `-lightning`, which bills API spend). `run-lane.sh` can return while `devin acp` keeps running, so use `npm run lane:stop` or check `pgrep -fl devin` before relaunching |
+| Kimi K3.1 Pro (`kimi-high`, `kimi-max`, omp)                                      | Bounded implementation with a clear acceptance test                                                 | Read its diff line by line; brief it to run every spec that mounts the touched component                                                                                                                           |
+
+`opus-*` and `fable-*` run on the Claude login rather than API spend. `agy-opus-*` and `agy-sonnet-high`
+run the 5.5 models on agy's own allowance, for copy and small edits. An agy lane prints only when it
+ends, so an empty log is not a hang.
+
+### Routing
+
+| Work                                                      | Models                                            | Effort         |
+| --------------------------------------------------------- | ------------------------------------------------- | -------------- |
+| Storage, save and sync, worker, engine, Undo, the harness | Astra, Opus, Neon                                 | high or xhigh  |
+| UI and design                                             | Opus, Neon                                        | medium or high |
+| A clear fix, test or deletion                             | Helium, then Neon                                 | high or xhigh  |
+| Copy, docs, mechanical passes                             | Helium                                            | low or medium  |
+| Plans and architecture                                    | Opus or Astra writes; two others read             | high           |
+| Review of a whole change                                  | Two of Astra, Neon and Opus that did not build it | xhigh          |
+
+Balance the work over the vendors. Of the models that a row names, take the one with the most allowance left
+for the time until its reset (`npm run lane:quota`), so that no week ends unused and none runs out before a
+review. Tasks that run side by side go to different vendors where their files allow it.
 
 ### Escalation ladder
 
-When a lane fails review or the gate, consider giving the fix to a stronger
-model: Devin → Sol high → Astra high. Sol low or medium goes to Sol high. The fix
+When a lane fails review or the gate, consider giving the fix to a stronger model of another vendor: from
+Helium, Devin or Kimi to Neon, Astra or Opus at high. The fix
 lane's report names the root cause (for example, only new tests were run) so the
 brief or the checks change too; a stronger model is never the diagnosis. Lane failures and automated
 review threads both count toward the [third round](../AGENTS.md#done) that goes to the owner: reviews
@@ -47,11 +64,18 @@ permutation matrix.
 
 ### Review rule
 
-A different vendor reviews where quota allows; otherwise a different model of the
-same vendor, and the review says which. Choose review effort for the risk and
-scope: deep design and whole-change reviews suit high effort; narrow checks need
-less. Models of different vendors miss different faults, so a whole change that
-Opus built goes to both Astra (`astra-xhigh`) and Neon (`neon-xhigh`).
+Models of different vendors miss different faults. So the vendor that built a change never reviews it alone,
+and a whole change goes to two others: Astra (`astra-xhigh`) and Neon (`neon-xhigh`) for one that Opus built.
+When an allowance is out, a different model of the same vendor reviews, and the review says so. Narrow checks
+need one reader and less effort.
+
+### Small clean-ups between larger work
+
+One small model, `helium-high`, can keep the repository tidy while others build. Each pass names one kind
+of thing to look for, such as copies of a test helper or sentences in a guide that are no longer true, makes one
+small change and reports what it saw and left alone. That list gives the next pass its subject. The behavior stays
+the same, and saving, Undo, stored formats, interpreter behavior and texts in the app are only reported. The
+integrator reads every change before it is merged. When two passes in a row find nothing worth merging, stop.
 
 ## Prepare
 
@@ -230,7 +254,7 @@ lane that starts on a used-up week spends paid credits, so ask the owner first.
 Presets: `sol-*` and `astra-*` run `codex exec -m gpt-6.2-sol|gpt-6.3-astra` with
 `service_tier="default"`, `project_doc_max_bytes=65536`, and `--json`; `--read-only` restricts
 Codex lanes to `--sandbox read-only` and writes the final reply to `reports/<name>.md`.
-`carbon-*`, `neon-*`, `hydrogen-*`, and `agy-*` run `agy -p --output-format json`; `opus-*` and
+`carbon-*`, `neon-*`, `helium-*`, and `agy-*` run `agy -p --output-format json`; `opus-*` and
 `fable-*` run `claude --print --output-format json` with `ANTHROPIC_API_KEY` unset; `swe21-*` runs
 `devin -p --model swe-2-1-*`; `kimi-*` runs `omp -p --mode json`. Each receives the prompt
 "Read and follow the brief at <absolute path> exactly." Configure paid usage limits in your chosen

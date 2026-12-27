@@ -7,6 +7,7 @@ import {
 } from "../src/engine/useGameLifecycle.ts";
 import type { ResumeBootCandidate, ResumeBootCarrier } from "../src/saves/useAutosaveController.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
 import {
   clearCachedGame,
@@ -30,14 +31,9 @@ import type { BootMessage } from "../src/worker/workerProtocol.ts";
 
 const records = installIndexedDbFixture();
 // The project index lives in localStorage; each test file runs in its own process.
-const localValues = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => localValues.get(key) ?? null,
-    setItem: (key: string, value: string) => void localValues.set(key, value),
-    removeItem: (key: string) => void localValues.delete(key),
-  },
+  value: memoryStorage(),
 });
 
 test("Exit preserves the worker and session when autosave succeeds but history cannot become durable", async () => {

@@ -9,6 +9,7 @@ import { useGameKeys, type KeyTarget } from "../src/play/useGameKeys.ts";
 import { ARROW_DIAGONALS_KEY } from "../src/settings/arrowDiagonals.ts";
 import type * as ArrowDiagonalsModule from "../src/settings/arrowDiagonals.ts";
 import { createSwitchSetting, readSwitch } from "../src/settings/switchSetting.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 // Player-visible rule: with Settings → Advanced… → Arrow diagonals on (the
 // default), two perpendicular arrows pressed together walk the diagonal,
@@ -236,14 +237,6 @@ test("flushPending respects run ownership and never flushes into an inactive run
   assert.deepEqual(sent, []);
   assert.equal(timers.size, 0);
 });
-
-function memoryStorage(initial: Record<string, string> = {}) {
-  const items = new Map(Object.entries(initial));
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-  };
-}
 
 test("Arrow diagonals is on by default, survives a reload when turned off, and reaches a second tab", () => {
   assert.equal(readSwitch(memoryStorage(), ARROW_DIAGONALS_KEY, true), true);

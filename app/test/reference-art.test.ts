@@ -15,7 +15,7 @@ import { readGameZip } from "../src/archive/gameZip.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildView, parseView, selectViewCel } from "../../src/view/view.ts";
-import { base64ToBytes } from "../src/project/bytes.ts";
+import { base64ToBytes } from "../../src/crypto.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 
 import { PROFILES } from "../../src/runtime/profile.ts";

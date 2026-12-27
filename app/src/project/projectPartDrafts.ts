@@ -30,14 +30,9 @@ import {
   type PartDraftRetirements,
   type RenumberReceipt,
 } from "./projectPartDraftRecords.ts";
-import { mergeDocumentDraft } from "./projectDocumentMerge.ts";
-import { changeEnd, mergeText } from "./projectTextMerge.ts";
-import {
-  judgePartDraft,
-  partBaseOf,
-  partHasEditor,
-  samePartContent,
-} from "./projectPartDraftRule.ts";
+import { mergePart, type PartVersions } from "./projectPartMerge.ts";
+import { changeEnd } from "./projectTextMerge.ts";
+import { partBaseOf, samePartContent } from "./projectPartDraftRule.ts";
 import { rebaseWorldDraft } from "./projectWorld.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import type { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
@@ -504,14 +499,14 @@ export async function capturePartDraftRecovery<
     // Typed over an earlier game, or set apart from a change this game made: the edit is
     // judged by its own part, as the workspace judges it on opening.
     if (earlier || (move === undefined && draft.basePart !== undefined)) {
-      const verdict = judgePartDraft({ key, base: draft.basePart, game, draft: content });
-      if (verdict === "remove") continue;
-      if (verdict === "choose") {
+      const merged = mergePart({ key, base: draft.basePart, theirs: game, mine: content });
+      if (merged.verdict === "remove") continue;
+      if (merged.verdict === "choose") {
         waiting.set(key, draft.receipt);
         continue;
       }
-      if (verdict === "merge") {
-        content = mergeDocumentDraft(key, undefined, game, content).content;
+      if (merged.verdict === "merge") {
+        content = merged.content;
         if (samePartContent(key, content, game)) continue;
       }
     }
@@ -581,8 +576,6 @@ interface TransferredPartDraftSnapshot {
   readonly renumber?: ActiveDraftRenumber | undefined;
   readonly editVersion: number;
 }
-/** Parts held as text that a line merge can combine: LOGIC, picture source and the Notes. */
-const TEXT_PART = /^(?:(?:logic|picture):\d+|notes)$/;
 /** A pause this long between two keys starts a new Undo step. A beginner looks for the next key. */
 const TYPING_PAUSE_MS = 1000;
 const lineCount = (text: string): number => text.split("\n").length;
@@ -919,12 +912,11 @@ export function openProjectDrafts(input: {
         : draft.baseImage === image
           ? partBaseOf(game)
           : undefined;
-    const verdict = judgePartDraft({ key, base, game, draft: draft.content });
-    if (verdict === "choose") wait(key, base);
-    else if (verdict === "remove") held.set(key, "removed");
-    else if (verdict === "merge") {
-      // Only a hash of the text the edit was typed over is left, so nothing is taken out.
-      const merged = mergeDocumentDraft(key, undefined, game, draft.content);
+    // Only a hash of the text the edit was typed over is left, so nothing is taken out.
+    const merged = mergePart({ key, base, theirs: game, mine: draft.content });
+    if (merged.verdict === "choose") wait(key, base);
+    else if (merged.verdict === "remove") held.set(key, "removed");
+    else if (merged.verdict === "merge") {
       if (merged.overlap) overlapped.add(key);
       const { baseImage: _older, ...kept } = draft;
       return (drafts[key] = {
@@ -2295,17 +2287,11 @@ export function openProjectDrafts(input: {
           if (key !== "world" && (names || taken.has(key) || samePartContent(key, typed, game)))
             return [change];
           if (samePartContent(key, content, typed)) return [{ key, content: game ?? null }];
-          if (!partHasEditor(key))
-            return [
-              { key, content: mergeDocumentDraft(key, { content: typed }, game, content).content },
-            ];
-          const text =
-            TEXT_PART.test(key) &&
-            [typed, game, content].every((part) => typeof part === "string") &&
-            held.get(key) !== "waiting"
-              ? mergeText(typed as string, game as string, content as string)
-              : undefined;
-          return text === undefined ? [] : [{ key, content: text }];
+          if (held.get(key) === "waiting") return [];
+          // Steps have no limit, so whether each merged text compiles is not looked at here.
+          const base = partBaseOf(typed);
+          const merged = mergePart({ key, base, typed, theirs: game, mine: content });
+          return merged.verdict === "choose" ? [] : [{ key, content: merged.content }];
         });
         return carried.length === side.length ? carried : undefined;
       };
@@ -2320,15 +2306,14 @@ export function openProjectDrafts(input: {
       const kept = carried.slice(from).filter((step) => step !== undefined);
       follows.splice(0, follows.length, ...kept);
     };
-    const follow = (draft: PartDraft, base: PartBase | undefined, merge = typedOver(draft)) => {
+    const follow = (draft: PartDraft, base: PartBase | undefined) => {
+      const { key, content } = draft;
+      const rebased = key === "world" && typedOver(draft);
       changes.push({
-        key: draft.key,
-        content:
-          draft.key === "world" && merge
-            ? rebaseWorldDraft(before.world, after.world, draft.content)
-            : draft.content,
+        key,
+        content: rebased ? rebaseWorldDraft(before.world, after.world, content) : content,
       });
-      bases.set(draft.key, base);
+      bases.set(key, base);
     };
     for (const draft of all) {
       const { key } = draft;
@@ -2357,31 +2342,19 @@ export function openProjectDrafts(input: {
         follow(draft, samePartContent(key, draft.content, game) ? base : partBaseOf(game));
         continue;
       }
-      const verdict = judgePartDraft({ key, base, game, draft: draft.content });
+      const typed = before.read(key);
+      const compiles = compilesOn(key, before, after);
+      const merged = mergePart({ key, base, typed, theirs: game, mine: draft.content, compiles });
+      const { verdict, content } = merged;
       if (verdict === "hidden" || verdict === "keep") follow(draft, base);
       else if (verdict === "remove") held.set(key, "removed");
-      else if (verdict === "merge") {
-        // Entry by entry against the text the edit was typed over, when that text is at hand.
-        const typed = before.read(key);
-        const merged = mergeDocumentDraft(
-          key,
-          base !== undefined && base === partBaseOf(typed) ? { content: typed } : undefined,
-          game,
-          draft.content,
-        );
+      else if (verdict === "choose") wait(key, base);
+      else {
         if (merged.overlap) overlapped.add(key);
-        changes.push({ key, content: merged.content });
+        changes.push({ key, content });
         bases.set(key, partBaseOf(game));
-      } else {
-        const typed = before.read(key);
-        const text =
-          base !== undefined && base === partBaseOf(typed)
-            ? combineText(key, typed, game, draft.content, before, after)
-            : undefined;
-        if (text === undefined) wait(key, base);
-        else {
-          changes.push({ key, content: text });
-          bases.set(key, partBaseOf(game));
+        if (verdict === "combine") {
+          const text = content as string;
           // A text combined once more still goes back to the creator's own first text.
           const first = earlier.get(key);
           const mark = {
@@ -2443,31 +2416,15 @@ export function openProjectDrafts(input: {
       else combined.delete(key);
     }
   }
-  /**
-   * The game's and the creator's changes to one text, when they leave each other's lines alone.
-   * `undefined` when they clash, or when the creator's text compiled and the combined one does not.
-   */
-  function combineText(
-    key: string,
-    typed: ProjectContent | undefined,
-    game: ProjectContent | undefined,
-    draft: ProjectContent | null,
-    before: GameStep,
-    after: GameStep,
-  ): string | undefined {
-    if (!TEXT_PART.test(key)) return undefined;
-    if (typeof typed !== "string" || typeof game !== "string" || typeof draft !== "string")
-      return undefined;
-    const text = mergeText(typed, game, draft);
-    if (text === undefined || key === "notes" || input.compiles === undefined) return text;
+  /** Whether a text compiles in the game before or after a change. */
+  function compilesOn(key: string, before: GameStep, after: GameStep): PartVersions["compiles"] {
     // The creator's other unsaved edits count: a name the text uses may be one of them.
     const among = (step: GameStep) => (part: string) =>
       part !== key && Object.hasOwn(drafts, part) && !held.has(part)
         ? (drafts[part]!.content ?? undefined)
         : step.read(part);
-    return input.compiles(key, draft, among(before)) && !input.compiles(key, text, among(after))
-      ? undefined
-      : text;
+    return (text, side) =>
+      input.compiles?.(key, text, among(side === "mine" ? before : after)) ?? true;
   }
   function transferSnapshot(): TransferredPartDraftSnapshot {
     return {
@@ -2701,12 +2658,11 @@ export function openProjectDrafts(input: {
         if (draft === undefined || renumber !== undefined || moving(draft)) return [];
         if (held.get(key) === "removed") return [];
         const typed = readPart(key);
-        return judgePartDraft({ key, base: partBaseOf(typed), game, draft: draft.content }) ===
-          "choose" &&
-          (held.has(key) ||
-            combineText(key, typed, game, draft.content, before, after) === undefined)
-          ? [key]
-          : [];
+        const base = partBaseOf(typed);
+        const compiles = compilesOn(key, before, after);
+        const part = { key, base, typed, theirs: game, mine: draft.content, compiles };
+        const { verdict } = mergePart(part);
+        return verdict === "choose" || (verdict === "combine" && held.has(key)) ? [key] : [];
       });
     },
     /**

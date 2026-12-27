@@ -5877,7 +5877,7 @@ profiles); the same boundary caps a pack's destination volume at 14 for
 the nibble-f rule and 15 under exact-fff.
 
 **Tests:** [amiga-directory.test.ts](../test/amiga-directory.test.ts),
-[amiga-directory-review.test.ts](../test/amiga-directory-review.test.ts),
+[amiga-directory-absence.test.ts](../test/amiga-directory-absence.test.ts),
 [container-profile-roundtrip.test.ts](../app/test/container-profile-roundtrip.test.ts).
 
 ### Original Amiga sound player

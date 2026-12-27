@@ -12,6 +12,9 @@ import {
   type ProjectCommitRequest,
 } from "../src/project/gameStorage.ts";
 import {
+  claimProjectSaveJournal,
+  discardProjectSaveRecoveries,
+  markProjectSaveRecovery,
   observeProjectSaveJournals,
   projectSaveJournalKey,
   readProjectSaveRecoveries,
@@ -238,7 +241,6 @@ test("a recovery marker failure still opens the project and exposes retained edi
     await resumeProjectSaveJournals(cache, input.projectId, async () => {
       throw Object.assign(new Error("Project changed"), { name: "ConcurrencyConflictError" });
     });
-    const { readProjectSaveRecoveries } = await import("../src/project/projectSaveJournal.ts");
     assert.equal(readProjectSaveRecoveries(cache, input.projectId)[0]?.raw, raw);
     assert.equal(cache.getItem(key), raw);
   } finally {
@@ -247,8 +249,6 @@ test("a recovery marker failure still opens the project and exposes retained edi
 });
 
 test("discard removes only the observed recovery bytes and removal clears both journal namespaces", async () => {
-  const { discardProjectSaveRecoveries, markProjectSaveRecovery } =
-    await import("../src/project/projectSaveJournal.ts");
   const values = new Map<string, string>();
   const storage = {
     clear: () => values.clear(),
@@ -353,7 +353,6 @@ test("removal retires only the exact project namespace, including dotted IDs", a
 });
 
 test("journal ownership is ready only inside the acquired lock callback", async () => {
-  const { claimProjectSaveJournal } = await import("../src/project/projectSaveJournal.ts");
   const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
   let acquire!: () => Promise<void>;
   Object.defineProperty(globalThis, "navigator", {
@@ -524,8 +523,6 @@ test("an unsupported commit receipt keeps the last save readable and marks its p
 });
 
 test("readProjectSaveRecoveries and discardProjectSaveRecoveries never expose or delete a newer journal after marking", async () => {
-  const { markProjectSaveRecovery, discardProjectSaveRecoveries } =
-    await import("../src/project/projectSaveJournal.ts");
   const project = testProjectId("journal-recovery-toctou");
   const key = projectSaveJournalKey(project, "owner");
   const backing = new Map<string, string>();
@@ -590,4 +587,53 @@ test("readProjectSaveRecoveries and discardProjectSaveRecoveries never expose or
     newerRaw,
     "discardProjectSaveRecoveries must never delete an unmarked live journal",
   );
+});
+
+test("readProjectSaveRecoveries and discardProjectSaveRecoveries find source-keyed journals targeting a forked remix", async () => {
+  const data = new Map<string, string>();
+  const storage = {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (key: string) => data.get(key) ?? null,
+    key: (index: number) => [...data.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  } as Storage;
+  const catalogSource = testProjectId("catalog-adventure-department");
+  const forkedRemix = testProjectId("remix-123");
+  const journalKey = projectSaveJournalKey(catalogSource, "tab1");
+  writeProjectSaveJournal(storage, journalKey, [
+    {
+      attempted: true,
+      request: {
+        projectId: forkedRemix,
+        commitId: "edit-1",
+        workspaceId: "editor",
+        buildId: "a".repeat(64),
+        expected: null,
+        documents: [{ key: "logic:1", version: 1 }],
+        data: {
+          title: "Adventure Department",
+          files: { "VOL.0": Uint8Array.of(1, 2, 3) },
+          words: [],
+        },
+      },
+    },
+  ]);
+  const raw = storage.getItem(journalKey)!;
+  markProjectSaveRecovery(storage, journalKey, "Another tab edited this project.");
+
+  const recoveries = readProjectSaveRecoveries(storage, forkedRemix);
+  assert.equal(recoveries.length, 1);
+  assert.equal(recoveries[0]!.key, journalKey);
+
+  discardProjectSaveRecoveries(storage, forkedRemix, [{ key: journalKey, raw }]);
+  assert.equal(readProjectSaveRecoveries(storage, forkedRemix).length, 0);
+  assert.equal(storage.getItem(journalKey), null);
 });

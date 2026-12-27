@@ -10,8 +10,9 @@ import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
-import { gameContainer } from "./worker-ctx.ts";
+import { gameContainer, hostTicker } from "./worker-ctx.ts";
 import {
   useAuthoringController,
   type PowerUpUiState,
@@ -42,15 +43,9 @@ import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 installIndexedDbFixture();
 installWebLocksFixture();
 
-const localValues = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => localValues.get(key) ?? null,
-    setItem: (key: string, value: string) => void localValues.set(key, value),
-    removeItem: (key: string) => void localValues.delete(key),
-    clear: () => localValues.clear(),
-  },
+  value: memoryStorage(),
 });
 
 const STUB: LlmConfig = { provider: "stub", model: "offline-stub", apiKey: "" };
@@ -112,7 +107,7 @@ async function rig(t: TestContext, name: string) {
   };
 
   const posted: WorkerInbound[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   let heldStop: WorkerInbound | null = null;
   let holdStop = false;
   const worker = {
@@ -127,7 +122,7 @@ async function rig(t: TestContext, name: string) {
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => queueMicrotask(() => worker.onmessage?.({ data: message })),
     presentation: () => {},
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const linkState = {
@@ -178,12 +173,7 @@ async function rig(t: TestContext, name: string) {
   worker.postMessage({ type: "boot", files, words: [] });
   ctx.fns.stopTimers();
   t.after(() => ctx.fns.stopTimers());
-  const tick = (n: number): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   tick(6);
 
   const controller = useAuthoringController({

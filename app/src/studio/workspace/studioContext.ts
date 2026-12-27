@@ -3,6 +3,7 @@ import type { AgiProfile } from "../../../../src/runtime/profile.ts";
 import type { ProjectContent } from "../../../../src/authoring/projectContent.ts";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
 import { createAuthoringState } from "../../../../src/agent/authoringState.ts";
+import { readWorld } from "../../../../src/authoring/world.ts";
 import { studioRoomSource, studioViewSource } from "../../world/studioSource.ts";
 
 export function workspaceStudioContext(
@@ -16,7 +17,7 @@ export function workspaceStudioContext(
   const bindings = documents["bindings"];
   if (typeof bindings === "string") authoring.bindings = readBindingsDocument(bindings);
   const world = documents["world"];
-  if (typeof world === "string") authoring.world = JSON.parse(world) as typeof authoring.world;
+  if (typeof world === "string") authoring.world = readWorld(world);
   const logics = Object.entries(documents).flatMap(([key, value]) =>
     key.startsWith("logic:") && typeof value === "string" ? [[Number(key.slice(6)), value]] : [],
   );

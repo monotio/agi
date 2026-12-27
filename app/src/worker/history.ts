@@ -26,8 +26,7 @@ import {
 } from "../../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId } from "../../../src/authoring/projectContent.ts";
 import { readProjectDocumentKey } from "../../../src/authoring/projectDocumentKey.ts";
-import { sha256Hex } from "../../../src/crypto.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64, sha256Hex } from "../../../src/crypto.ts";
 import { openRecordedImage, type RecordedImage } from "./recordedImage.ts";
 import { OperationRecorder } from "../../../src/agent/recordedReplay.ts";
 import { recordedEventFromCause } from "../authoring/gameRecording.ts";

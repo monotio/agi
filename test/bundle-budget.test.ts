@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   BUDGET_CEILING,
   budgetVerdict,
+  collectStaticClosure,
   workerEntryImportBacks,
   workerStaticClosure,
   type GraphChunk,
@@ -235,4 +236,32 @@ test("a size over its budget warns and only a size beyond the ceiling fails", ()
   assert.equal(budgetVerdict(474_300, 474_000), "over");
   assert.equal(budgetVerdict(521_400, 474_000), "over");
   assert.equal(budgetVerdict(521_401, 474_000), "beyond");
+});
+
+test("collectStaticClosure rejects missing referenced chunks and deduplicates shared chunks", () => {
+  const byFile = new Map([
+    [
+      "assets/entry.js",
+      chunk("assets/entry.js", {
+        isEntry: true,
+        imports: ["assets/shared.js", "assets/a.js"],
+      }),
+    ],
+    [
+      "assets/a.js",
+      chunk("assets/a.js", {
+        imports: ["assets/shared.js"],
+      }),
+    ],
+    ["assets/shared.js", chunk("assets/shared.js")],
+  ]);
+  const closed = collectStaticClosure(["assets/entry.js"], byFile);
+  assert.equal(closed.length, 3);
+
+  const broken = new Map(byFile);
+  broken.delete("assets/shared.js");
+  assert.throws(
+    () => collectStaticClosure(["assets/entry.js"], broken),
+    /missing referenced chunk assets\/shared\.js/,
+  );
 });

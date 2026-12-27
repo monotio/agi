@@ -4,6 +4,7 @@ import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { readBindingsDocument } from "../../../src/authoring/projectDocuments.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { offsetAt, type WorkspaceEdit } from "../../../src/logic/lspTypes.ts";
+import { spliceText } from "../../../src/logic/textEdit.ts";
 import { projectOperandInfos, type BindingInfo } from "../../../src/logic/projectNames.ts";
 import { numberedLabel, documentLabel } from "../../../src/logic/numberedLabels.ts";
 import { systemName, systemMeaning } from "../../../src/logic/systemNames.ts";
@@ -186,6 +187,64 @@ export function workspaceReferenceInfo(
   };
 }
 
+const STAGED_EDIT_STATUSES = new Set([
+  "draft",
+  "committed",
+  "unchanged",
+  "diagnostics",
+  "restartRequired",
+  "deferred",
+]);
+
+/** Resolve, verify and stage a language-server edit against the captured revision and sources. */
+export async function applyWorkspaceEdit(input: {
+  readonly session:
+    | {
+        workingSnapshot(): Pick<ProjectSnapshot, "revision" | "keys" | "read">;
+        stage(
+          changes: readonly { key: string; content: string }[],
+        ): Promise<{ readonly status: string }>;
+      }
+    | null
+    | undefined;
+  readonly revision: number;
+  readonly edit: WorkspaceEdit;
+  /** The text the edit was made for; `undefined` when that is no longer what the creator sees. */
+  readonly expectedSource: (key: string, uri: string) => string | undefined;
+  readonly uriOf?: (key: string) => string;
+  readonly messages: {
+    readonly projectChanged: string;
+    readonly sourceChanged: string;
+    readonly waiting: string;
+  };
+}): Promise<void> {
+  const base = input.session?.workingSnapshot();
+  if (!input.session || !base || base.revision !== input.revision)
+    throw new Error(input.messages.projectChanged);
+  const uriOf = input.uriOf ?? ((key: string) => `agi-project:///logic.${key.slice(6)}.lgc`);
+  const changes = input.edit.documentChanges.map((change) => {
+    const uri = change.textDocument.uri;
+    const key =
+      uri === "agi-project:///bindings.json"
+        ? "bindings"
+        : base.keys.find((candidate) => candidate.startsWith("logic:") && uriOf(candidate) === uri);
+    const source = key ? base.read(key)?.content : undefined;
+    if (!key || typeof source !== "string" || source !== input.expectedSource(key, uri))
+      throw new Error(input.messages.sourceChanged);
+    const content = spliceText(
+      source,
+      change.edits.map((entry) => ({
+        start: offsetAt(source, entry.range.start),
+        end: offsetAt(source, entry.range.end),
+        text: entry.newText,
+      })),
+    ).text;
+    return { key, content };
+  });
+  const outcome = await input.session.stage(changes);
+  if (!STAGED_EDIT_STATUSES.has(outcome.status)) throw new Error(input.messages.waiting);
+}
+
 /** Rename a name across the project from the current working copy, after pending edits save. */
 export async function renameBindingInWorkspace(
   engine: EngineApi,
@@ -194,60 +253,26 @@ export async function renameBindingInWorkspace(
   newName: string,
 ): Promise<void> {
   await flush?.();
-  const snapshot = engine.getProjectSession()?.workingSnapshot();
-  if (!snapshot) throw new Error("Open a project to rename its parts.");
-  await renameWorkspaceBinding(
-    engine,
-    snapshot,
-    engine.roomMap.resources.value.profile?.id ?? "2.936",
-    name,
-    newName,
-  );
-}
-
-async function renameWorkspaceBinding(
-  engine: EngineApi,
-  base: ProjectSnapshot,
-  profileId: ProfileId,
-  name: string,
-  newName: string,
-): Promise<void> {
-  const server = createLogicLspServer({ project: namesProject(base, profileId) });
-  const response = server.handle({
+  const base = engine.getProjectSession()?.workingSnapshot();
+  if (!base) throw new Error("Open a project to rename its parts.");
+  const project = namesProject(base, engine.roomMap.resources.value.profile?.id ?? "2.936");
+  const response = createLogicLspServer({ project }).handle({
     jsonrpc: "2.0",
     id: 1,
     method: "agi/renameBinding",
     params: { name, newName },
   })!;
   if (response.error) throw new Error(response.error.message);
-  const edit = response.result as WorkspaceEdit;
-  const session = engine.getProjectSession();
-  if (!session || session.workingSnapshot().revision !== base.revision)
-    throw new Error("The project changed. Try Rename again.");
-  const changes = edit.documentChanges.map((change) => {
-    const key =
-      change.textDocument.uri === "agi-project:///bindings.json"
-        ? "bindings"
-        : `logic:${/^agi-project:\/\/\/logic\.(\d+)\.lgc$/.exec(change.textDocument.uri)?.[1]}`;
-    const source = base.read(key)?.content;
-    if (typeof source !== "string") throw new Error("The source changed. Try Rename again.");
-    let content = source;
-    for (const entry of change.edits
-      .map((edit) => ({
-        start: offsetAt(source, edit.range.start),
-        end: offsetAt(source, edit.range.end),
-        text: edit.newText,
-      }))
-      .sort((a, b) => b.start - a.start)) {
-      content = content.slice(0, entry.start) + entry.text + content.slice(entry.end);
-    }
-    return { key, content };
+  await applyWorkspaceEdit({
+    session: engine.getProjectSession(),
+    revision: base.revision,
+    edit: response.result as WorkspaceEdit,
+    expectedSource: (key) =>
+      key === "bindings" ? project.bindingDocument?.source : project.documents[key]?.source,
+    messages: {
+      projectChanged: "The project changed. Try Rename again.",
+      sourceChanged: "The source changed. Try Rename again.",
+      waiting: "The game is waiting. Try Rename at the next game boundary.",
+    },
   });
-  const outcome = await session.stage(changes);
-  if (
-    !["draft", "committed", "unchanged", "diagnostics", "restartRequired", "deferred"].includes(
-      outcome.status,
-    )
-  )
-    throw new Error("The game is waiting. Try Rename at the next game boundary.");
 }

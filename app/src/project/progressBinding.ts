@@ -81,6 +81,11 @@ export function resolveProgressTarget(game: ProgressBindingSource): ProgressTarg
   return projectProgressTarget(game.projectId, game.revision, epoch);
 }
 
+/** The project a game belongs to: a copy at once, while its saves stay with the original until it runs. */
+export function resolveProjectTarget(game: ProgressBindingSource): ProgressTarget | null {
+  return resolveProgressTarget({ ...game, retainedProgressTarget: undefined });
+}
+
 /** The captured runtime history lifetime stays with progress through document-only copies. */
 export function resolveProgressLifetime(
   game: ProgressBindingSource | null | undefined,

@@ -12,6 +12,7 @@ import { useHistoryController } from "../src/history/useHistoryController.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import type { HistoryBatch, HistoryBoot } from "../../src/agent/history.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { bindProgressTarget, resolveProgressTarget } from "../src/project/progressBinding.ts";
 import { installedProgressTarget, type ProgressTarget } from "../src/project/progressTarget.ts";
@@ -25,6 +26,7 @@ import {
 import {
   clearStagedOriginal,
   commitStagedOriginal,
+  loadGameHistory,
   resolveStagedSwap,
   saveHistoryBookmark,
   stageRetainedOriginal,
@@ -191,7 +193,6 @@ test("a mid-session storage-key change migrates the tape instead of orphaning it
   assert.equal(state.historyUnsaved, null, "no batch is stranded by the key change");
 
   // The moved record holds the whole stream; a resend dedups under it.
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   const moved = await loadGameHistory(targetOf(booted).locator);
   assert.equal(moved?.segments.length, 1);
   assert.equal(await controller.handleHistoryBatch({ epoch: 0, batch: b(4) }), true);
@@ -324,14 +325,9 @@ test("an old boot resend cannot steal renewal from the current paused segment", 
 
 test("a delayed first batch from a deleted game cannot join a recreated project", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: memoryStorage(),
   });
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -505,7 +501,6 @@ test("a queued boot batch cannot enter a recreated project's timeline after relo
   release.resolve();
 
   const outcomes = await Promise.all([first, queued, fresh]);
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   const tape = await loadGameHistory(replacement.locator);
   assert.deepEqual(
     tape?.segments.map((segment) => segment.id),
@@ -517,14 +512,9 @@ test("a queued boot batch cannot enter a recreated project's timeline after relo
 
 test("a removed game's timeline is not owed: nothing is retried or listed unsaved", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: memoryStorage(),
   });
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -664,7 +654,6 @@ test("an installed folder and a saved project sharing one bare id keep separate 
   booted = installed;
   assert.equal(await controller.handleHistoryBatch({ epoch: 0, batch: batch("inst.s1") }), true);
 
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   assert.deepEqual(
     (await loadGameHistory(targetOf(saved).locator))?.segments.map((s) => s.id),
     ["saved.s1"],
@@ -719,7 +708,6 @@ test("Tests are documents: the first test save keeps the running tape durable an
   await controller.drainHistoryCommits();
   assert.equal(state.historyUnsaved, null);
   assert.deepEqual(logs, []);
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   const recorded = await loadGameHistory(target.locator);
   assert.deepEqual(
     recorded?.segments[0]!.events.map((event) => event.cause),

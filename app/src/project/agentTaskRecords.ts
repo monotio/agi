@@ -7,7 +7,7 @@ import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import {
   historyLifetimeGuard,
   lifetimeHolds,
-  storageError,
+  abortReason,
   liveLifetime,
   openDatabase,
   ProjectDeletedError,
@@ -99,12 +99,7 @@ async function taskTransaction(
       transaction.abort();
     };
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () =>
-      reject(
-        failure ??
-          storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
-      );
+    transaction.onabort = () => reject(failure ?? abortReason(transaction));
     try {
       work(transaction.objectStore("projects"), fail);
     } catch (error) {
