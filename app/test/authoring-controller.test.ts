@@ -2214,6 +2214,10 @@ for (const end of ["Retry", "Discard"] as const)
     assert.equal(controller.unsavedRoom(), null);
     assert.equal(holds.size, 0);
     assert.equal(await stored(2), end === "Retry");
+    // Exit keeps what the model was paid for in the game's chats, also without the room.
+    await controller.persistRemix(open.game(), author, open.game().files!);
+    const { chats } = (await loadAuthoredGame(open.projectId()))!;
+    assert.equal(chats?.chats.filter(({ id }) => id.startsWith("room-task-")).length, 1);
   });
 
 test("the hero gets no new room while the World map builds one, and that one goes on", async (t) => {

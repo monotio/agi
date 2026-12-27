@@ -1192,6 +1192,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   ): Promise<void> {
     const project = options.getProjectSession?.();
     if (project && !game.installed) {
+      const tasks = author.getBackgroundChats();
+      if (tasks.length)
+        await project.saveChats(appendAgentTasks({ chats: project.chats() }, tasks));
       await project.flush();
       if (project.saveStatus().state !== "saved") throw new Error(project.saveStatus().message);
       return;
