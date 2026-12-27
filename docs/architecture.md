@@ -652,6 +652,14 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   tests run only when the Agent asks for them or finishes with work still in hand. Undo beside the
   message takes the step back. Running every test after every step would slow each task.
   `app/src/agent/workspaceAgent.ts`, `offer`.
+- **A stopped task offers a line again that the creator had declined.** A creator can meet it: they
+  press Stop, pick **My version**, then **Continue**. The stopped task still holds its own line and
+  offers it once more. It never goes in by itself: the change waits for Apply, and **Reject** ends
+  it. `app/src/agent/unfinishedTask.ts`, `restageChanges`.
+- **After a reload the dot on the Agent button waits until the Agent has been opened.** A creator
+  meets it when they reload while a change waits. The chats load with the Agent, which keeps them
+  out of the start of every game, and the change waits there unharmed.
+  `app/src/agent/AgentPanel.vue`, `changeWaits`.
 - **New words from both sides can leave a choice where neither version goes in.** A creator can meet
   it: they add a command while the Agent adds another. The Words list is one part, and each LOGIC
   needs its own new word, so Apply says that the change does not build. Nothing is lost: **Reject**,
