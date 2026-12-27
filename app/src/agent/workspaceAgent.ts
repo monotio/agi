@@ -161,6 +161,10 @@ class CreatorTestReviewRequired extends Error {}
 export interface AgentReview extends AgentStep {
   /** The step as the Agent made it, to put on a later game; absent when its stored base is damaged. */
   readonly offered: ProjectProposal | undefined;
+  /** The game that its tests ran on. */
+  readonly tested: ProjectSnapshot | undefined;
+  /** The game that it was last put on. */
+  game?: ProjectSnapshot;
   readonly chatId: string;
   readonly messageId: string;
   changes(): ReturnType<ProjectProposal["changes"]>;
@@ -212,7 +216,7 @@ interface TaskStart {
   readonly addBudget?: boolean;
 }
 export interface WorkspaceAgentRuntime extends AgentRuntimeDeps {
-  /** Authorize only the revision produced by this task's own admission. */
+  /** Reads of the running game go on after this task's step, or its Continue, took up `after`. */
   readonly advanceRevision?: (before: string, after: string, nativeAdmission: boolean) => void;
 }
 export interface AgentTurnContext {
@@ -484,6 +488,7 @@ export function borrowWorkspaceAgent(options: Options) {
 const UNCHANGED = "The agent finished without changing anything.";
 const DAMAGED =
   "The project changed while the agent worked. Send a follow-up to revise these changes.";
+const MOVED = "The game changed. Check these changes again, then choose Apply.";
 const LEFT_ERRORS = "This change left errors. Check Problems, or choose Undo this.";
 /** What the Agent reads when its step met changes of the creator: its own copies are old now. */
 function creatorChangesHint(step: ProjectProposal, game: ProjectSnapshot): string {
@@ -507,10 +512,12 @@ export function createWorkspaceAgent(options: Options) {
     chatId: string,
     messageId: string,
     step: AgentStep,
+    tested?: ProjectSnapshot,
   ): AgentReview {
     return {
       ...step,
       offered,
+      tested,
       chatId,
       messageId,
       changes: () => step.proposal.changes(),
@@ -529,32 +536,36 @@ export function createWorkspaceAgent(options: Options) {
     baseImage: writeProjectWorkspace(base.lastAdmissibleBuild!.documents()),
     candidate: writeProjectWorkspace(documents()),
   });
-  const onGame = ({ proposal }: AgentReview) =>
-    sameNonTestDocuments(proposal.base.documents(), session.model.capture().documents());
+  const isGame = (game: ProjectSnapshot | undefined) =>
+    !!game && sameNonTestDocuments(game.documents(), session.model.capture().documents());
   function closeReview(chat: AgentChat): void {
     delete chat.pendingReview;
     reviews.delete(chat.id);
     if (review?.chatId === chat.id) review = null;
   }
   /**
-   * The pending review on the game as it is now, so it compares and applies what the creator sees.
-   * Its tests ran on another game, so their report goes. With nothing left to change it ends.
+   * Puts the pending review on the game as it is now, so it compares and applies what the creator
+   * sees. A report of tests that ran on another game goes. With nothing left to change it ends.
    */
-  function pendingReview(): AgentReview | null {
-    if (!review?.offered || applying || onGame(review)) return review;
-    const { offered, chatId, messageId } = review;
+  function followGame(): void {
+    const game = session.model.capture();
+    if (!review?.offered || applying || review.game === game) return;
+    review.game = game;
+    if (isGame(review.proposal.base)) return;
+    const { offered, chatId, messageId, tested } = review;
     const step = agentStepOnto(session, offered, options.profileId);
     const ended = !step.problem && !step.proposal.changes().length;
     const chat = store.chats.find(({ id }) => id === chatId)!;
     const at = chat.messages.findIndex((message) => message.id === messageId);
     const { testReport, result, ...said } = chat.messages[at]!;
     const text = withoutReport(said.text, testReport);
-    chat.messages[at] = ended
-      ? { ...said, text: `${text}\n\n${UNCHANGED}` }
-      : { ...said, text, result: result! };
+    if (ended) chat.messages[at] = { ...said, text: `${text}\n\n${UNCHANGED}` };
+    else if (step.both.length || step.problem || !isGame(tested))
+      chat.messages[at] = { ...said, text, result: result! };
     reviews.set(chatId, (review = reviewOf(offered, chatId, messageId, step)));
-    if (ended) closeReview(chat);
-    return review;
+    if (!ended) return;
+    closeReview(chat);
+    void saveMessages();
   }
   for (const chat of store.chats) {
     const pending = chat.pendingReview;
@@ -652,6 +663,7 @@ export function createWorkspaceAgent(options: Options) {
       }
   }
   const notify = () => {
+    followGame();
     options.changed?.();
     for (const observer of observers) observer();
   };
@@ -756,12 +768,12 @@ export function createWorkspaceAgent(options: Options) {
       void leaveGame();
     } else {
       syncTasks();
-      pendingReview();
       tasks?.follow();
     }
     notify();
   });
   if (store.active === null) newChat();
+  followGame();
   /** Show the tasks that an earlier page left, each in its own chat. */
   async function restoreTasks(from: TaskStore): Promise<void> {
     await session.ready;
@@ -825,9 +837,10 @@ export function createWorkspaceAgent(options: Options) {
   }
   async function approve(keys?: readonly string[], approval: ApproveOptions = {}) {
     const { automatic = false, taskRuntime } = approval;
+    const approving = review;
     if (!automatic && isPaused()) await setAside();
-    const approving = pendingReview();
     if (approving === null || applying || (!automatic && busy)) return;
+    if (review !== approving) throw new Error(MOVED);
     applying = true;
     notify();
     try {
@@ -897,8 +910,7 @@ export function createWorkspaceAgent(options: Options) {
       let result: Awaited<ReturnType<ConversationSession["submit"]>> | undefined;
       for (let attempt = 0; attempt < 2; attempt++) {
         if (approving.problem) throw new Error(approving.problem);
-        if (!onGame(approving))
-          throw new Error("The game changed. Check these changes again, then choose Apply.");
+        if (!isGame(approving.proposal.base)) throw new Error(MOVED);
         try {
           requireAutomaticTestReview();
           requireShownTests();
@@ -1202,7 +1214,7 @@ export function createWorkspaceAgent(options: Options) {
     let driver = projectDriver();
     let selectionReview = "";
     /** Undo brings back what goes in: only tests, a version to pick and a doubtful result wait. */
-    let forceReview = review?.chatId === chat.id && !!pendingReview()?.both.length;
+    let forceReview = false;
     /** Continue found that the game or the creator had moved on; that holds until the task ends. */
     let reviewHeld = false;
     let stagedLabel: string | undefined;
@@ -1249,6 +1261,8 @@ export function createWorkspaceAgent(options: Options) {
       );
       return session.model.propose(current, "Handover", changes).changes().length > 0;
     }
+    /** The game that the last tests to pass, or to be explained, ran on. */
+    let tested: ProjectSnapshot | undefined;
     function handoverState(proposal: ProjectProposal) {
       const candidate = captureWorkspace(proposal.documents()).openToolState().state;
       candidate.readCommittedTests = () => session.model.capture().read("tests")?.content;
@@ -1587,8 +1601,26 @@ export function createWorkspaceAgent(options: Options) {
     let capturedRuntime: WorkspaceAgentRuntime = {};
     let failedSave: { cause: unknown } | undefined;
     let kept: WaitingTask | undefined;
-    async function offer(proposal: ProjectProposal, text: string) {
+    /**
+     * A question stays open until the creator picks or rejects: what is still in `both` goes on,
+     * from its own base, in the review that the next step replaces it with.
+     */
+    function withOpenQuestion(step: ProjectProposal): ProjectProposal {
+      const { both = [], offered } = reviews.get(chat.id) ?? {};
+      if (!offered || !both.length || !step.changes().length) return step;
+      const open = (side: ReturnType<ProjectProposal["documents"]>) =>
+        both.map((key) => ({ key, content: side[key] ?? null }));
+      const was = withChanges(step.base.documents(), open(offered.base.documents()));
+      const made = withChanges(withChanges(was, open(offered.documents())), step.changes());
+      const model = new ProjectModel({ documents: was, digest: sha256Hex });
+      const base = model.capture();
+      const proposal = model.propose(base, step.label, diffProjectDocuments(was, made));
+      const { lastAdmissibleBuild } = step.base;
+      return { ...proposal, base: { ...base, lastAdmissibleBuild } };
+    }
+    async function offer(step: ProjectProposal, text: string) {
       assertLive();
+      const proposal = withOpenQuestion(step);
       const changes = proposal.changes();
       if (!changes.length) return false;
       const current = session.model.capture();
@@ -1634,16 +1666,15 @@ export function createWorkspaceAgent(options: Options) {
           ? { testReport: finishReport(finishStatus, finishLines) }
           : {}),
       });
-      const capturedCommit = session.history.capture().cursor!;
+      const offeredBefore = reviews.get(chat.id);
+      review = reviewOf(proposal, chat.id, messageId, { proposal, both: [] }, tested);
       chat.pendingReview = {
         label: proposal.label,
         messageId,
         baseRevision: base.revision,
-        baseCommit: capturedCommit,
+        baseCommit: session.history.capture().cursor!,
         ...comparisonOf(proposal),
       };
-      const offeredBefore = reviews.get(chat.id);
-      review = reviewOf(proposal, chat.id, messageId, { proposal, both: [] });
       // The same changes offered again keep the question about the creator's unsaved edits.
       if (clash !== null && clash.review === offeredBefore)
         clash =
@@ -1653,7 +1684,7 @@ export function createWorkspaceAgent(options: Options) {
       reviews.set(chat.id, review);
       notify();
       assertLive();
-      const joined = pendingReview();
+      const joined = reviews.get(chat.id);
       // Where both changed one place the creator chooses between the versions in the review.
       const waits = forceReview || !joined || joined.both.length > 0 || !!joined.problem;
       if ((autoApply.enabled.value || automatic) && !waits) {
@@ -1721,6 +1752,8 @@ export function createWorkspaceAgent(options: Options) {
         chat.sessionId ??= crypto.randomUUID();
         const runtime = (turnContext.runtime ?? options.runtime)?.() ?? {};
         capturedRuntime = runtime;
+        const { revision } = base.lastAdmissibleBuild!.identity;
+        if (from) runtime.advanceRevision?.(revision, revision, true);
         const imageGenerator = readOnly ? undefined : resolveImageGenerator(runtime);
         // Every turn lists the same tools, in Play and in Create and with or without an image
         // key: Claude's reasoning and every provider's cache hold only for an unchanged list.
@@ -2054,6 +2087,7 @@ export function createWorkspaceAgent(options: Options) {
                   for (const change of input["changes"] as ProjectChange[]) touched.add(change.key);
               } else if (call.name === "finish" || call.name === "run_game_tests") {
                 const candidate = stagedProposal();
+                const game = session.model.capture();
                 const inGame = agentStepOnto(session, candidate, profileId).proposal;
                 result =
                   call.name === "finish" && !hasHandoverDocuments(candidate)
@@ -2064,7 +2098,8 @@ export function createWorkspaceAgent(options: Options) {
                         readOnly,
                         allowedTools,
                       });
-                if (call.name === "finish" && result.success) finishedProposal = candidate;
+                if (call.name === "finish" && result.success)
+                  [finishedProposal, tested] = [candidate, game];
               } else {
                 nativeState = openNativeToolState(call.name);
                 result = await executeAgentToolAsync(nativeState, call.name, input, {
@@ -2260,12 +2295,21 @@ export function createWorkspaceAgent(options: Options) {
           if (hadFollowupFailure) forceReview = true;
         }
         let handoverPassed = candidate !== undefined;
-        if (!readOnly && !candidate) {
+        if (!readOnly && (!candidate || !isGame(tested))) {
           let verdict: AgentToolResult | undefined;
           try {
-            candidate = stagedProposal();
+            candidate ??= stagedProposal();
+            const step = agentStepOnto(session, candidate, profileId);
+            const checked = step.both.length || step.problem ? candidate : step.proposal;
+            tested = session.model.capture();
             if (hasHandoverDocuments(candidate))
-              verdict = validateAgentHandover(handoverState(candidate));
+              verdict = validateAgentHandover(handoverState(checked));
+            if (verdict && !verdict.success && checked !== candidate) {
+              const { success, error } = validateAgentHandover(handoverState(candidate));
+              // What fails only beside the creator's changes waits for Apply and says so.
+              forceReview ||= success;
+              verdict = { ...verdict, success, error };
+            }
           } catch (cause) {
             // Candidate construction can fail before the handover verdict. It is
             // still a visible authoring failure; provider and cancellation errors
@@ -2847,7 +2891,7 @@ export function createWorkspaceAgent(options: Options) {
     },
     newChat,
     chats: () => readAgentChats(store).chats,
-    pending: pendingReview,
+    pending: () => review,
     /**
      * Parts whose unsaved edits clash with the pending review. Apply waits for the creator's
      * answer; `automatic` says an automatic Apply was held back for it.
@@ -3010,7 +3054,6 @@ export function createWorkspaceAgent(options: Options) {
         });
         closeReview(chat);
       }
-      review = null;
       await save();
     },
     undoMessage(messageId: string) {

@@ -54,13 +54,15 @@ const launchChanges = computed(() => {
 });
 const CodeDiff = defineAsyncComponent(() => import("../studio/logic/AgentCodeDiff.vue"));
 const SoundPreview = defineAsyncComponent(() => import("../authoring/SoundPreview.vue"));
+/** The side that deleted the part: words say so, in place of an empty picture. */
+const deleted = computed(() =>
+  props.after === null ? 1 : props.sideNames && props.before === undefined ? 0 : undefined,
+);
 const sides = computed(() =>
-  props.inspection
-    ? [{ image: props.afterImage, index: 1 }]
-    : [
-        { image: props.beforeImage, index: 0 },
-        { image: props.afterImage, index: 1 },
-      ],
+  [
+    { image: props.beforeImage, index: 0 },
+    { image: props.afterImage, index: 1 },
+  ].filter(({ index }) => index !== (props.inspection ? 0 : deleted.value)),
 );
 function dataUrl(bytes: Uint8Array, mime: string): string {
   let data = "";
@@ -229,7 +231,8 @@ const removed = computed(() =>
   <p v-for="message in launchChanges" :key="message" data-testid="launch-removal-change">
     {{ message }}
   </p>
-  <p v-if="sideNames && !images.length && !views.length && !sounds.length">
+  <p v-if="deleted !== undefined">{{ deleted ? "The Agent" : "You" }} deleted this.</p>
+  <p v-else-if="sideNames && !images.length && !views.length && !sounds.length">
     Lines marked − are your version. Lines marked + are the Agent's.
   </p>
   <template v-if="images.length || views.length">

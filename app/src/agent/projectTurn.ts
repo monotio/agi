@@ -285,6 +285,9 @@ export function agentStepOnto(
   const now = model.capture();
   if (sameNonTestDocuments(base.documents(), now.documents())) return { proposal: step, both: [] };
   const { changes, both } = besideCreator(base, now, step.changes(), profileId);
+  const left = model.propose(now, label, changes);
+  // Where both made the same change there is nothing left to check.
+  if (!left.changes().length) return { proposal: left, both };
   let merged: readonly ProjectChange[] = changes.filter(({ key }) => key !== "tests");
   let problem: string | undefined;
   try {

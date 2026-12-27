@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { providerReply } from "../../test/provider-stream.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import {
@@ -51,11 +52,14 @@ async function unsavedEdits(page: Page) {
 }
 
 /** A new starter project open in Create on LOGIC 1, with the test provider's Agent. */
-async function starter(page: Page, name: string): Promise<string> {
+async function starter(page: Page, name: string, newUser = false): Promise<string> {
   await isolateStorage(page);
-  await agentAsksFirst(page);
+  if (!newUser) await agentAsksFirst(page);
   await page.goto("/");
-  await configureAi(page, { provider: "stub" });
+  await configureAi(
+    page,
+    newUser ? { provider: "openai", key: "placeholder" } : { provider: "stub" },
+  );
   await page.goto("/#create-adventure");
   await page
     .getByTestId("create-adventure-disclosure")
@@ -417,6 +421,122 @@ test("I pick the Agent's version by keyboard, and the pick stays when Apply asks
   expect(await runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
   expect(await unsavedEdits(page)).toEqual({ pending: {}, waiting: { "logic:1": typed } });
 });
+
+type Part = { key: string; content: string | null };
+/** The creator's Update, also of parts that no editor has open. */
+const update = (page: Page, ...changes: Part[]) =>
+  page.evaluate(async (changes) => {
+    const probe = window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } };
+    const session = probe.__AGI_PROJECT__.getSession();
+    const { status } = await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Mine", changes),
+      label: "Mine",
+      origin: "logic",
+      author: "creator",
+    });
+    if (status !== "committed") throw new Error(`The Update went wrong: ${status}`);
+  }, changes);
+
+for (const size of SIZES)
+  test(`with the settings of a new user a step goes in beside my Update, and where we both changed a part I see both versions ${size.width}${size.tag || " @webkit-desktop"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await starter(page, "New user", true);
+    const names = JSON.parse(await runningWorkspaceDocument(page, "bindings")) as object;
+    const flag = (num: number): Part => ({
+      key: "bindings",
+      content: JSON.stringify({ ...names, gate: { kind: "flag", num } }),
+    });
+    const drawing = (colour: number, key = "picture:2"): Part => ({
+      key,
+      content: `vis ${colour}\nfill 0,0\nend\n`,
+    });
+    const notes = (content: string | null): Part => ({ key: "notes", content });
+    const logic = await runningWorkspaceDocument(page, "logic:1");
+    const line = (text: string): Part => ({ key: "logic:1", content: logic.replace(LOOK, text) });
+    // While the Agent thinks about its step, I update the game.
+    let next: { mine: Part[]; agents: Part[] } | undefined;
+    let request = 0;
+    await page.route("**/api/openai/v1/responses", async (route) => {
+      const turn = next;
+      next = undefined;
+      if (turn) await update(page, ...turn.mine);
+      const id = `r${++request}`;
+      const said = { type: "output_text", text: "Done." };
+      const output = turn
+        ? {
+            type: "function_call",
+            call_id: id,
+            name: "propose_changes",
+            arguments: JSON.stringify({ label: "Agent", changes: turn.agents }),
+          }
+        : { type: "message", role: "assistant", content: [said] };
+      await route.fulfill(providerReply("openai", { id, output: [output] }));
+    });
+    const ask = async (text: string, turn: typeof next) => {
+      next = turn;
+      await page.getByTestId("agent-message").fill(text);
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+    };
+    await openAgent(page);
+    await ask("Draw a second picture", {
+      mine: [notes("My notes")],
+      agents: [drawing(1)],
+    });
+    await expect(page.getByTestId("agent-review-outcome")).toHaveText("Applied automatically");
+    expect(await runningWorkspaceDocument(page, "picture:2")).toBe(drawing(1).content);
+    expect(await runningWorkspaceDocument(page, "notes")).toBe("My notes");
+
+    await expect(page.getByTestId("agent-message")).toBeEnabled();
+    await ask("Make it a dark clearing", {
+      mine: [
+        line("My own clearing."),
+        { key: "picture:2", content: null },
+        flag(60),
+        notes("My later notes"),
+      ],
+      agents: [line("The Agent's clearing."), drawing(4), flag(61), notes(null)],
+    });
+    const review = page.getByTestId("agent-review");
+    await expect(review.getByRole("radiogroup")).toHaveCount(4);
+    const part = (name: string) => review.locator("article").filter({ hasText: name });
+    await expect(part("PICTURE 2")).toContainText("You deleted this.");
+    await expect(part("PICTURE 2").locator("img")).toHaveCount(1);
+    await expect(part("Notes")).toContainText("The Agent deleted this.");
+    const state = part("Game state");
+    await expect(state).toContainText("Lines marked");
+    for (const num of [60, 61]) {
+      const entry = `"gate": { "kind": "flag", "num": ${num} }`;
+      await expect(state.locator(".view-line").filter({ hasText: entry }).last()).toHaveText(entry);
+    }
+    await part("PICTURE 2").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`new-user-${size.width}.png`),
+      animations: "disabled",
+    });
+
+    // From the chat, Apply takes the keyboard to the first choice.
+    await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+    await page.getByTestId("agent-approve").press("Enter");
+    await expect(review.getByRole("radio", { name: "My version" }).first()).toBeFocused();
+
+    // A pick belongs to its two versions: my Update of another part leaves it alone.
+    const pick = (name: string, side: string) => part(name).getByRole("radio", { name: side });
+    await pick("PICTURE 2", "My version").click();
+    await pick("Game state", "My version").click();
+    await update(page, drawing(5, "picture:3"), flag(62));
+    await expect(pick("Game state", "My version")).not.toBeChecked();
+    await expect(pick("PICTURE 2", "My version")).toBeChecked();
+    await pick("Game state", "My version").click();
+    await pick("Notes", "My version").click();
+    await pick("LOGIC 1", "The Agent's version").click();
+    await page.getByTestId("agent-approve").filter({ visible: true }).click();
+    await expect(review).toHaveCount(0);
+    expect(await runningWorkspaceDocument(page, "logic:1")).toContain("The Agent's clearing.");
+    expect(await runningWorkspaceDocument(page, "bindings")).toBe(flag(62).content);
+    expect(await runningWorkspaceDocument(page, "notes")).toBe("My later notes");
+  });
 
 test("automatic Apply waits when an unsaved edit clashes, and says why", async ({ page }) => {
   await page.setViewportSize(SIZES[0]!);

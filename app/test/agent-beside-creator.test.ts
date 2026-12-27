@@ -5,10 +5,17 @@ import assert from "node:assert/strict";
 import { beforeEach, test, type TestContext } from "node:test";
 import { readProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import type { ProjectChange, ProjectContent } from "../../src/authoring/projectContent.ts";
-import { AgentTestReviewChanged, createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
+import { approveCapturedReview, captureReviewOwner } from "../src/agent/agentRequestOwner.ts";
+import {
+  AgentTestReviewChanged,
+  createWorkspaceAgent,
+  type WorkspaceAgentRuntime,
+} from "../src/agent/workspaceAgent.ts";
+import { useAuthoringController } from "../src/authoring/useAuthoringController.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { useAutoApply } from "../src/settings/autoApply.ts";
 import { DOT_EGO } from "../../test/studioAgentFixtures.ts";
+import { waitUntil } from "./async.ts";
 import {
   MODELS,
   finish,
@@ -65,13 +72,15 @@ function open(
     auto = true,
     parts = {},
     beforeApprove,
+    runtimeOf,
   }: {
     auto?: boolean;
     parts?: Record<string, ProjectContent>;
     beforeApprove?: () => Promise<void>;
+    runtimeOf?: (session: ProjectSession) => WorkspaceAgentRuntime;
   } = {},
 ) {
-  const { session } = openGame(
+  const { session, saved } = openGame(
     newGame({ "logic:1": LOGIC, "logic:9": "return;\n", world: world("Start"), ...parts }),
   );
   t.after(() => session.dispose());
@@ -92,8 +101,11 @@ function open(
           update(...changes),
     ),
   );
+  // The panel gives a task one runtime, which it keeps over Continue.
+  const runtime = runtimeOf?.(session);
   const options = {
     session,
+    ...(runtime ? { runtime: () => runtime } : {}),
     profileId: "2.936" as const,
     config: () => ({
       provider: "anthropic" as const,
@@ -105,7 +117,14 @@ function open(
   };
   const agent = createWorkspaceAgent(options);
   agent.autoApprove = auto;
-  return { session, script, options, agent, update };
+  /** Close the game and open it again from what was saved. */
+  const reopen = async () => {
+    await session.flush();
+    const again = openGame(saved()).session;
+    t.after(() => again.dispose());
+    return { session: again, agent: createWorkspaceAgent({ ...options, session: again }) };
+  };
+  return { session, script, options, agent, update, reopen };
 }
 type Agent = ReturnType<typeof createWorkspaceAgent>;
 const read = (session: ProjectSession, key: string) => session.model.capture().read(key)?.content;
@@ -182,19 +201,46 @@ for (const auto of [true, false])
       assert.deepEqual([lines(session), read(session, "notes")], [SAME, undefined]);
     });
 
-test("a question that is still open is not answered by the next message to the Agent", async (t) => {
+const TWO = AGENT.replace("Two", "Agent two");
+for (const [second, step] of [
+  ["changes another line", write(1, TWO)],
+  ["is about something else", propose({ key: "notes", content: "A lesson" })],
+] as const)
+  for (const reload of [false, true])
+    test(`the creator's line stays until they pick, over three messages, when the second ${second}${reload ? ", and after a reload" : ""}`, async (t) => {
+      const game = open(t, (creator) => [
+        write(1, AGENT),
+        creator({ key: "logic:1", content: SAME }),
+        "Done.",
+        step,
+        "Done.",
+        write(1, TWO.replace("Three", "Agent three")),
+        "Done.",
+      ]);
+      await game.agent.send("Greet the player");
+      assert.deepEqual(game.agent.pending()?.both, ["logic:1"], game.agent.error);
+      await game.agent.send("One more thing");
+      assert.deepEqual(game.agent.pending()?.both, ["logic:1"], game.agent.error);
+      const { session, agent } = reload ? await game.reopen() : game;
+      await agent.send("Also change line three");
+      assert.equal(lines(session), SAME);
+      assert.deepEqual(agent.pending()?.both, ["logic:1"], agent.error);
+      await applyBut(agent);
+      assert.match(lines(session), /Agent one[^]*Agent two[^]*Agent three/);
+    });
+
+test("a follow-up that keeps the creator's line answers the question in their favour", async (t) => {
   const { session, agent } = open(t, (creator) => [
     write(1, AGENT),
     creator({ key: "logic:1", content: SAME }),
     "Done.",
-    write(1, AGENT.replace("Two", "Agent two")),
+    write(1, SAME.replace("Four", "Agent four")),
     "Done.",
   ]);
   await agent.send("Greet the player");
-  assert.deepEqual(agent.pending()?.both, ["logic:1"], agent.error);
-  await agent.send("Also change line two");
-  assert.equal(lines(session), SAME);
-  assert.ok(agent.pending(), "the new version waits for Apply");
+  await agent.send("Keep my line, and change line four");
+  assert.equal(agent.pending(), null, agent.error);
+  assert.match(lines(session), /My one[^]*Agent four/);
 });
 
 test("a step that met the creator's changes tells the Agent which parts to read again, and which number moved", async (t) => {
@@ -443,6 +489,38 @@ for (const auto of [true, false])
     assert.deepEqual(agent.pending()?.both, ["logic:1"]);
   });
 
+for (const typing of [false, true])
+  test(`a pick counts only for the versions it was made between: an Update while Apply sets the task aside${typing ? ", and typing there" : ""}`, async (t) => {
+    const { session, agent, script, update } = open(t, (creator) => [
+      write(1, AGENT),
+      creator({ key: "logic:1", content: SAME }),
+      "Done.",
+      "WAIT",
+    ]);
+    await agent.send("Greet the player");
+    void agent.send("Go on").catch(() => {});
+    await waitUntil(() => script.requests.length === 3, "the follow-up was not sent");
+    agent.stop();
+    await waitUntil(() => agent.task?.status === "paused", "Stop never paused the task");
+    if (typing) session.draftClashes = () => ["logic:1"];
+    const second = LOGIC.replace("One", "My second one");
+    const { saveChats } = session;
+    session.saveChats = async (...chats) => {
+      session.saveChats = saveChats;
+      await update({ key: "logic:1", content: second });
+      return saveChats(...chats);
+    };
+    const owner = () => captureReviewOwner(agent, session, undefined, true);
+    await assert.rejects(
+      approveCapturedReview(owner(), owner, async () => {}, undefined, false, ["logic:1"]),
+      /The game changed\. Check these changes again, then choose Apply\./,
+    );
+    assert.equal(lines(session), second);
+    assert.deepEqual(agent.pending()?.both, ["logic:1"]);
+    assert.equal(agent.clash(), undefined, "no question about the comparison that went");
+    assert.equal(shown(agent).before["logic:1"], second, "the new comparison shows");
+  });
+
 test("Apply first shows a test that the creator saved under the same name", async (t) => {
   const named = (room: number) => tests({ name: "Future", room, steps: [] });
   const { session, agent, update } = open(
@@ -481,6 +559,34 @@ for (const when of ["while the Agent works", "while the review waits"])
     assert.equal(session.history.capture().commits.filter((it) => it.author === "agent").length, 0);
   });
 
+for (const when of ["while the Agent works", "while the review waits"])
+  test(`a new flag that both set in the same way ${when} is no clash, and the step ends`, async (t) => {
+    const early = when === "while the Agent works";
+    const own = { key: "logic:9", content: "set(f60);\nreturn;\n" };
+    const { agent, update } = open(
+      t,
+      (creator) => [write(9, own.content), ...(early ? [creator(own)] : []), "Done."],
+      { auto: early },
+    );
+    await agent.send("Set a flag");
+    if (!early) await update(own);
+    assert.equal(agent.pending(), null, agent.pending()?.problem);
+  });
+
+test("a review that ended by itself stays away after an Undo and a reload", async (t) => {
+  const { session, agent, update, reopen } = open(t, () => [write(1, AGENT), "Done."], {
+    auto: false,
+  });
+  await agent.send("Greet the player");
+  await session.flush();
+  await update({ key: "logic:1", content: AGENT });
+  assert.equal(agent.pending(), null);
+  await session.undo();
+  const again = await reopen();
+  assert.equal(lines(again.session), LOGIC);
+  assert.equal(again.agent.pending(), null);
+});
+
 /** A room with a hero, which leaves this score. */
 const scored = (score: number) => ({
   key: "logic:1",
@@ -518,7 +624,7 @@ test("no message says that the tests pass on a game that they did not run on", a
     /1 test fails: Score/,
     "Finish ran it on both changes",
   );
-  assert.equal(works.agent.current().messages.at(-1)!.text, "Done.");
+  assert.match(works.agent.current().messages.at(-1)!.text, /^1 test fails: Score/);
   assert.ok(works.agent.pending(), "the step still waits for Apply");
   t.mock.restoreAll();
   const waits = open(t, () => [write(9, "set(f41);\nreturn;\n"), finish], {
@@ -532,6 +638,101 @@ test("no message says that the tests pass on a game that they did not run on", a
   const { text, testReport } = waits.agent.current().messages.at(-1)!;
   assert.deepEqual([text.includes("passes"), testReport], [false, undefined]);
 });
+
+for (const [when, steps] of [
+  ["and the Agent never called Finish", () => [write(9, "set(f41);\nreturn;\n")]],
+  [
+    "since the Agent called Finish",
+    (agent: () => Agent) => [
+      write(9, "set(f41);\nreturn;\n"),
+      async () => agent().steer("Thank you"),
+      finish,
+    ],
+  ],
+] as const)
+  test(`a step whose tests fail beside the creator's change waits and says so, ${when}`, async (t) => {
+    const game = open(
+      t,
+      (creator) => [...steps(() => game.agent), creator(scored(0)), "Welcome."],
+      { parts: SCORE },
+    );
+    const { session, agent } = game;
+    await agent.send("Set the flag");
+    assert.equal(lines(session, "logic:9"), "return;\n", "nothing goes in by itself");
+    assert.ok(agent.pending(), "and nothing is thrown away");
+    assert.match(agent.current().messages.at(-1)!.text, /^1 test fails: Score/);
+    await agent.approve();
+    assert.match(lines(session, "logic:9"), /set\(f41\)/);
+  });
+
+/** What a task sees of the running game, which installs each Update at once. */
+function liveRuntime(session: ProjectSession): WorkspaceAgentRuntime {
+  const game = {
+    get revision() {
+      return session.model.capture().lastAdmissibleBuild!.identity.revision;
+    },
+  };
+  const worker = {};
+  return useAuthoringController({
+    state: { phase: "running", powerUp: {}, agentTask: null, agentLog: [], profile: "2.936" },
+    getWorker: () => worker,
+    getBootedGame: () => game,
+    getProjectSession: () => session,
+    query: async (type: string) => (type === "state" ? { room: 1 } : []),
+    readFrames: async () => [],
+  } as never).getAgentRuntime();
+}
+test("the Agent still sees the running game after its step went in beside the creator's Update", async (t) => {
+  const { session, agent, script } = open(
+    t,
+    (creator) => [
+      creator({ key: "logic:9", content: "set(f40);\nreturn;\n" }),
+      propose({ key: "logic:1", content: AGENT }),
+      { name: "read_room", input: { room: 1 } },
+      "Done.",
+    ],
+    { runtimeOf: liveRuntime },
+  );
+  await agent.send("Greet the player");
+  assert.equal(lines(session), AGENT);
+  assert.doesNotMatch(script.conversation(-1), /running game changed/);
+});
+for (const when of ["before the step is in", "after the step is in"])
+  test(`Continue goes on after an Update during an automatic Apply, ${when}, and a broken answer`, async (t) => {
+    const own = { key: "logic:9", content: "set(f40);\nreturn;\n" };
+    let landed = false;
+    const game = open(
+      t,
+      () => [
+        propose({ key: "logic:1", content: AGENT }),
+        "CUT",
+        { name: "read_room", input: { room: 1 } },
+        "Done.",
+      ],
+      {
+        runtimeOf: liveRuntime,
+        beforeApprove: async () => {
+          if (landed || when !== "before the step is in") return;
+          landed = true;
+          await game.update(own);
+        },
+      },
+    );
+    const { session, agent, script, update } = game;
+    const { submit } = session;
+    if (when === "after the step is in")
+      session.submit = async (input) => {
+        const result = await submit(input);
+        session.submit = submit;
+        await update(own);
+        return result;
+      };
+    await assert.rejects(agent.send("Greet the player"), /was cut off/);
+    assert.equal(read(session, "logic:9"), own.content);
+    await agent.continue();
+    assert.equal(script.requests.length, 4, agent.error);
+    assert.doesNotMatch(script.conversation(-1), /running game changed/);
+  });
 
 test("after a reload the review asks the same question", async (t) => {
   const { session, options, agent } = open(t, (creator) => [

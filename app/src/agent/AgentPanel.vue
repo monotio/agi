@@ -118,6 +118,7 @@ let draftProject = engine.getBootedGame()?.projectId;
 const draft = takeDraft(draftProject);
 const { input, readOnly, taskContext, formatReply, contexts } = draft;
 const composer = useTemplateRef("composer");
+const comparison = useTemplateRef("comparison");
 let consumedFocusRequest: typeof props.focusRequest;
 watch(
   [() => props.focusRequest, agent, composer],
@@ -176,9 +177,14 @@ function appendSelectedContext(): void {
 const selected = computed(() => review.value?.changes().map((change) => change.key) ?? []);
 const SIDE_NAMES = ["My version", "The Agent's version"] as const;
 const VERSIONS = SIDE_NAMES.map((name) => ({ value: name, label: name }));
-/** The creator's pick for each part that both changed; Apply waits for all of them. */
-const versions = ref<Record<string, string>>({});
-const undecided = computed(() => review.value?.both.some((key) => !versions.value[key]) ?? false);
+/** The creator's picks for parts that both changed, each by the two versions that it was made between. */
+const picks = ref<Record<string, string>>({});
+function versionsOf(key: string): string {
+  const { base, documents } = review.value!.proposal;
+  return JSON.stringify([key, base.documents()[key], documents()[key]]);
+}
+/** Apply waits for all of them. */
+const undecided = computed(() => review.value?.both.some((key) => !picks.value[versionsOf(key)]));
 const resultMessageId = ref<string>();
 const resultResource = ref<string>();
 const resultMessage = computed(() =>
@@ -218,6 +224,12 @@ function wholeSentence({ taskId }: { taskId?: string }, text: string): string {
 function openResult(message: AgentChat["messages"][number], resource?: string): void {
   resultMessageId.value = message.id;
   resultResource.value = resource;
+}
+/** Apply of a change that holds a choice opens it, and the keyboard goes there. */
+async function choose() {
+  resultMessageId.value = review.value?.messageId;
+  await nextTick();
+  comparison.value?.querySelector<HTMLElement>("[role=radio]")?.focus();
 }
 /** A pending review compares the tests as Apply would commit them now, against the creator's current ones. */
 const liveTests = computed(() => {
@@ -561,6 +573,10 @@ watch(
   },
   { immediate: true },
 );
+const task = computed(() => {
+  void tick.value;
+  return agent.value?.task ?? null;
+});
 const review = computed(() => {
   void tick.value;
   return autoApply.value && task.value?.status === "running" ? null : agent.value?.pending();
@@ -571,7 +587,6 @@ const waitingMessageId = computed(() => {
   return id === resultMessageId.value ? undefined : id;
 });
 watch(review, (value, before) => {
-  versions.value = {};
   // The same step on a later game leaves the panel as the creator has it.
   if (value && (!before || value.offered !== before.offered)) {
     resultMessageId.value = value.messageId;
@@ -634,10 +649,6 @@ const canSend = computed(() => {
 const progress = computed(() => {
   void tick.value;
   return agent.value?.progress ?? [];
-});
-const task = computed(() => {
-  void tick.value;
-  return agent.value?.task ?? null;
 });
 watch(
   () => task.value?.status === "running",
@@ -893,7 +904,7 @@ async function approve(chooseAfterwards = false) {
   if (!canManualApprove.value) return;
   const captured = currentReviewOwner();
   if (!captured?.writable || !captured.review) return;
-  const keys = selected.value.filter((key) => versions.value[key] !== SIDE_NAMES[0]);
+  const keys = selected.value.filter((key) => picks.value[versionsOf(key)] !== SIDE_NAMES[0]);
   if (!keys.length) return reject();
   // Apply carries the Tests comparison on screen at the click. The chat banner
   // and a preview of another resource show none, so they carry none.
@@ -926,11 +937,10 @@ async function approve(chooseAfterwards = false) {
     if (agent.value === captured.owner && !agent.value.clash()) resultMessageId.value = undefined;
   });
 }
-function reject(): void {
+async function reject() {
   if (!creating.value || editor.readOnly.value) return;
-  agent.value?.reject();
+  await action(() => agent.value?.reject());
   resultMessageId.value = undefined;
-  tick.value++;
 }
 function close() {
   engine.closePowerUp();
@@ -1188,7 +1198,7 @@ onBeforeUnmount(() => {
       :show-shortcut="canManualApprove && !input.trim()"
       :clash="clashNames"
       :held-back="reviewClash?.automatic ?? false"
-      @apply="undecided ? (resultMessageId = review.messageId) : approve()"
+      @apply="undecided ? choose() : approve()"
       @apply-and-choose="approve(true)"
       @cancel="cancelClash"
       @reject="reject"
@@ -1314,6 +1324,7 @@ onBeforeUnmount(() => {
     </div>
     <section
       v-if="resultMessage"
+      ref="comparison"
       class="agent-panel__result"
       data-testid="agent-result-preview"
       aria-label="Agent result"
@@ -1380,7 +1391,7 @@ onBeforeUnmount(() => {
             <template v-if="resultPending?.both.includes(change.key)">
               <p>You and the Agent both changed this. Which version do you want?</p>
               <UiSegmented
-                v-model="versions[change.key]!"
+                v-model="picks[versionsOf(change.key)]!"
                 size="sm"
                 block
                 :label="`Version of ${documentLabel(change.key, labels)}`"

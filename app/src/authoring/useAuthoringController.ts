@@ -539,8 +539,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const admittedRevisions: string[] = [];
     const worker = getWorker();
     const project = options.getProjectSession?.();
-    let expectedAdmission: string | undefined =
-      project?.model.capture().lastAdmissibleBuild?.identity.revision;
     function assertOwner() {
       if (
         getBootedGame() !== game ||
@@ -563,24 +561,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return {
       advanceRevision(before, after, nativeAdmission) {
         assertOwner();
-        if (
-          expectedAdmission !== before ||
-          (game?.revision !== revision &&
-            (!nativeAdmission || game?.revision !== after) &&
-            !admittedRevisions.includes(game?.revision ?? "")) ||
-          project?.model.capture().lastAdmissibleBuild?.identity.revision !== after
-        )
-          return; // The step is in the game. Reads of the running game refuse from here on.
-        // Deferred admission may install these exact bytes later. Only this
-        // task's accepted transition can advance its captured runtime.
-        expectedAdmission = after;
-        if (nativeAdmission) {
-          if (game?.revision === after) {
-            revision = after;
-            admittedRevisions.length = 0;
-          } else admittedRevisions.push(after);
-        }
-        assertCurrent();
+        // The step went in on the game as it is, so reads follow that game, whoever changed it last.
+        // Deferred admission may install either revision later.
+        revision = game?.revision;
+        if (!nativeAdmission) return;
+        if (revision === after) admittedRevisions.length = 0;
+        else admittedRevisions.push(before, after);
       },
       nativeFiles: async () => {
         assertCurrent();
