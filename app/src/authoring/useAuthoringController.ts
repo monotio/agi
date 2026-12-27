@@ -1,6 +1,7 @@
 import { ref, watch } from "vue";
 import { PROFILES, detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
+import type { AuthoringState } from "../../../src/authoring/authoringState.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { appendAgentTasks, type AgentChats } from "../../../src/agent/chats.ts";
@@ -1689,9 +1690,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       // The bytes must equal the revision the worker reported adopting —
       // a mismatched install throws before touching the session.
       author.adoptAuthoredData(files, words, snapshot, boot.resourceSet);
-      const plan = stored?.workspace && readProjectWorkspace(stored.workspace)["world"];
-      if (typeof plan === "string")
-        author.state.authoring = { ...author.state.authoring, world: readWorld(plan) };
+      if (stored?.workspace) {
+        const plan = readProjectWorkspace(stored.workspace)["world"];
+        const beside = stored.authoringState?.["authoring"] as AuthoringState | undefined;
+        // Undo can leave no plan among the parts. An older game has its plan beside them.
+        const world = typeof plan === "string" ? readWorld(plan) : beside?.world;
+        author.state.authoring = { ...author.state.authoring, world: world ?? readWorld("{}") };
+      }
       if (!game.installed && game.projectId) {
         // Over the record this game booted on only: a newer save refuses
         // as stale and the adoption hold stays until a reload.

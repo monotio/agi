@@ -21,10 +21,11 @@ const COMPASS: Record<string, string> = {
   left: "west",
 };
 const side = (name: string) => COMPASS[name.toLowerCase()] ?? name.toLowerCase();
+const isSide = (name: string) => Object.values(COMPASS).includes(side(name));
 
 /**
  * Every exit once. An exit of the plan is in the game when the game has a way to the same room on
- * its side, or else one that no other exit accounts for.
+ * its side, or else one that no other exit accounts for and that is not on another side.
  */
 export function roomExits(edges: readonly RoomGraphEdge[], room: number): RoomExit[] {
   const out = edges.filter(({ from, to }) => from === room && to !== room && to !== 0);
@@ -37,7 +38,7 @@ export function roomExits(edges: readonly RoomGraphEdge[], room: number): RoomEx
   );
   const exits = planned.map((exit) => {
     const { to, label = "" } = exit;
-    const [way] = ways.get(to) ?? [];
+    const way = [...(ways.get(to) ?? [])].find((name) => !isSide(label) || !isSide(name));
     const made = bySide.has(exit) || way !== undefined;
     if (!bySide.has(exit) && way !== undefined) ways.get(to)!.delete(way);
     return { to, name: label, planned: true, made };

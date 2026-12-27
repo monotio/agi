@@ -3542,62 +3542,78 @@ test("a history adoption with no session stores the adopted files over the recor
   assert.equal(game.revision, await gameRevision(files));
 });
 
-test("a rewind in Play keeps the plan of the saved project, whatever the tape had", async (t) => {
-  const projectId = testProjectId("rewind-keeps-plan");
-  t.after(() => clearCachedGame(projectId));
-  installLocalStorageMock(t);
-  const files = createTestFiles();
-  const rooms = (title: string) => ({ 1: planned(title), 2: planned("Cellar") });
-  await saveAuthoredGame(projectId, {
-    title: "Rewound",
-    provider: "stub",
-    model: "offline-stub",
-    files,
-    words: [],
-    workspace: writeProjectWorkspace({ world: JSON.stringify({ rooms: rooms("The Gallery") }) }),
+for (const saved of ["a renamed room", "a plan that Undo took back", "a plan beside the parts"])
+  test(`a rewind in Play keeps ${saved}, whatever the tape had`, async (t) => {
+    const projectId = testProjectId(`rewind-keeps-plan-${saved.length}`);
+    t.after(() => clearCachedGame(projectId));
+    installLocalStorageMock(t);
+    const files = createTestFiles();
+    const rooms = (title: string) => ({ 1: planned(title), 2: planned("Cellar") });
+    const kept = saved === "a plan that Undo took back" ? {} : rooms("The Gallery");
+    await saveAuthoredGame(projectId, {
+      title: "Rewound",
+      provider: "stub",
+      model: "offline-stub",
+      files,
+      words: [],
+      workspace: writeProjectWorkspace(
+        saved === "a renamed room" ? { world: JSON.stringify({ rooms: kept }) } : {},
+      ),
+      // Older games have their plan only here.
+      ...(saved === "a plan beside the parts"
+        ? {
+            authoringState: {
+              authoring: {
+                version: 1,
+                bindings: {},
+                world: { rooms: kept, facts: {}, quests: {} },
+              },
+            },
+          }
+        : {}),
+    });
+    const game: BootedGame = {
+      installed: false,
+      projectId,
+      title: "Rewound",
+      revision: await gameRevision(files),
+      files,
+      words: [],
+      historyLifetime: await readHistoryLifetime(projectId),
+    };
+    const controller = useAuthoringController({
+      state: {
+        phase: "running",
+        powerUp: createMockPowerUp(),
+        agentTask: null,
+        agentLog: [],
+        profile: "2.936",
+      },
+      getWorker: () => null,
+      query: async <T>() => null as T,
+      logAgent: () => {},
+      readFrames: async () => [],
+      pauseEngine: () => {},
+      resumeEngine: () => {},
+      getBootedGame: () => game,
+      flushAutosave: async () => {},
+    });
+    const author = await controller.getOrCreateSession(game, mockConfig);
+    // The tape has the plan from before the creator changed it in Create.
+    author.state.authoring.world.rooms = rooms("The Hall");
+    const boot = {
+      files: Object.fromEntries(
+        Object.entries(files).map(([name, bytes]) => [name, bytesToBase64(bytes)]),
+      ),
+      dictionary: [],
+      resourceSet: resourceSetHint({ getFiles: () => new Map(Object.entries(files)) }),
+    } as unknown as HistoryBoot;
+    await controller.adoptSessionState(game, boot, author.snapshotAuthoring());
+    assert.deepEqual(author.state.authoring.world.rooms, kept);
+    const { authoringState } = (await loadAuthoredGame(projectId))!;
+    const { world } = authoringState!["authoring"] as { world: { rooms: unknown } };
+    assert.deepEqual(world.rooms, kept, "the next visit has it too");
   });
-  const game: BootedGame = {
-    installed: false,
-    projectId,
-    title: "Rewound",
-    revision: await gameRevision(files),
-    files,
-    words: [],
-    historyLifetime: await readHistoryLifetime(projectId),
-  };
-  const controller = useAuthoringController({
-    state: {
-      phase: "running",
-      powerUp: createMockPowerUp(),
-      agentTask: null,
-      agentLog: [],
-      profile: "2.936",
-    },
-    getWorker: () => null,
-    query: async <T>() => null as T,
-    logAgent: () => {},
-    readFrames: async () => [],
-    pauseEngine: () => {},
-    resumeEngine: () => {},
-    getBootedGame: () => game,
-    flushAutosave: async () => {},
-  });
-  const author = await controller.getOrCreateSession(game, mockConfig);
-  // The tape has the plan from before the creator renamed room 1 in Create.
-  author.state.authoring.world.rooms = rooms("The Hall");
-  const boot = {
-    files: Object.fromEntries(
-      Object.entries(files).map(([name, bytes]) => [name, bytesToBase64(bytes)]),
-    ),
-    dictionary: [],
-    resourceSet: resourceSetHint({ getFiles: () => new Map(Object.entries(files)) }),
-  } as unknown as HistoryBoot;
-  await controller.adoptSessionState(game, boot, author.snapshotAuthoring());
-  assert.deepEqual(author.state.authoring.world.rooms, rooms("The Gallery"));
-  const { authoringState } = (await loadAuthoredGame(projectId))!;
-  const { world } = authoringState!["authoring"] as { world: { rooms: unknown } };
-  assert.deepEqual(world.rooms, rooms("The Gallery"), "the next visit in Play has it too");
-});
 
 for (const action of ["retry", "stop"] as const) {
   test(`room generation keeps its error visible with the drawer closed until ${action}`, async (t) => {

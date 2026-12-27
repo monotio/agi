@@ -1431,6 +1431,22 @@ test("a map edit that storage refuses stays in the project, which says so and tr
   assert.equal((await stored())[room!]!.title, "Tower");
 });
 
+test("a Playing note stays until storage has the room's text, and is not added twice", async (t) => {
+  const { map, project, plan } = await planHarness(t, { 2: { title: "Cellar" } });
+  map.showTab(true);
+  await project.flush();
+  map.setNote(2, "Try the lamp here");
+  const free = fillStorage(t);
+  await map.addNoteToRoom(2);
+  assert.equal(plan()["2"]!.description, "Try the lamp here");
+  assert.equal(map.noteFor(2), "Try the lamp here", "nothing else has it after a reload");
+  free();
+  await project.retry();
+  await map.addNoteToRoom(2);
+  assert.equal(plan()["2"]!.description, "Try the lamp here");
+  assert.equal(map.noteFor(2), "");
+});
+
 test("a text stays in its field when the project refuses the edit, and the map says that it is not saved", async (t) => {
   let status: "committed" | "refused" = "refused";
   const { map, project, plan } = await planHarness(

@@ -1031,16 +1031,27 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   const notesOnTheWay = new Set<number>();
   async function addNoteToRoom(room: number): Promise<boolean> {
     const note = noteFor(room);
-    if (!note.trim() || notesOnTheWay.has(room)) return false;
+    const text = note.trim();
+    if (!text || notesOnTheWay.has(room)) return false;
+    const project = deps.getProjectSession();
     notesOnTheWay.add(room);
     const added = await editPlan((plan, now) => {
       enter(plan, room, now);
-      const before = plan.rooms[String(room)]?.description;
-      describeRoom(plan, room, [before, note.trim()].filter(Boolean).join("\n"));
+      const before = plan.rooms[String(room)]?.description ?? "";
+      // An earlier try that could not be saved has put it there already.
+      if (!`\n${before}`.endsWith(`\n${text}`))
+        describeRoom(plan, room, [before, text].filter(Boolean).join("\n"));
     });
+    // The note stays until storage has the room's text. The project says when it could not save.
+    const kept =
+      added &&
+      (await project!.flush().then(
+        () => true,
+        () => false,
+      ));
     notesOnTheWay.delete(room);
-    // What was typed meanwhile stays.
-    if (added && noteFor(room) === note) setNote(room, "");
+    // Another game can be open by now, and what was typed meanwhile stays.
+    if (kept && project === deps.getProjectSession() && noteFor(room) === note) setNote(room, "");
     return added;
   }
 

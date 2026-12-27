@@ -29,6 +29,16 @@ test("an exit is planned until the game has a way for it", () => {
   ]);
 });
 
+test("a planned exit on one side is not made by a way on another side", () => {
+  assert.deepEqual(rows(planned("north", 2), way(2, "right")), ["north>2 planned", "east>2 in"]);
+  assert.deepEqual(rows(planned("east", 2), planned("west", 2), way(2, "left")), [
+    "east>2 planned",
+    "west>2 in",
+  ]);
+  // A name that is no side can be any way.
+  assert.deepEqual(rows(planned("door", 2), way(2, "right")), ["door>2 in"]);
+});
+
 test("a way that only the game has shows its side, once however it is known", () => {
   assert.deepEqual(rows(planned("north", 2), way(3, "left"), way(3, "left", "observed"), way(4)), [
     "north>2 planned",
