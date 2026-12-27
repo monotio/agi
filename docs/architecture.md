@@ -709,11 +709,6 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **Undo can put the cursor at the other of two equal lines.** A creator can meet it after deleting one of
   them: the text alone does not tell which one went. The text itself is right.
   `app/src/project/projectTextMerge.ts`, `changeEnd`.
-- **A Launch edited in the moment a finished room goes in can remove the Launch that the room brings.**
-  A creator can meet it who edits any Launch while the game takes a room from the Agent: the edit waits
-  its turn and then stores all Launches as they were when it was made. One Undo shows the room's Launch
-  again, without the edit, and a Launch is quickly made again. The same goes for any Agent change that
-  brings a Launch. `app/src/project/projectSessionCore.ts`, `stage`.
 - **A half-typed name of a Launch is stored when the page goes to the back.** A creator can meet it on a
   phone. The page may never come back, so its field stores what it holds, and the cursor stays for
   the rest of the name. `app/src/App.vue`, `commitTypedText`.
