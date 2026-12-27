@@ -29,15 +29,18 @@ import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 import { testProjectId, testRevision } from "./identity.ts";
+import type { ProjectId } from "../../src/gameIdentity.ts";
 import {
   saveAuthoredGame,
   clearCachedGame,
+  generationOf,
   getStorageKey,
   loadAuthoredGame,
   readHistoryLifetime,
   updateAuthoredGameFiles,
   updateGameConversation,
   updateAuthoredReferences,
+  updateProjectConversation,
   commitProject,
 } from "../src/project/gameStorage.ts";
 import { createContainer, openContainer } from "../../src/container/container.ts";
@@ -1571,6 +1574,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
   };
   const running = openContainer(new Map(Object.entries(files)));
   let project: ProjectSession | null = null;
+  let gaveUp = false;
   const worker = { postMessage() {} } as unknown as Worker;
   const controller = useAuthoringController({
     state: ui,
@@ -1590,6 +1594,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     configForGame: (_p, config) => config,
     getLlmConfig: () => mockConfig,
     getProjectSession: () => project,
+    gaveProjectUp: () => gaveUp,
   });
   const author = await controller.getOrCreateSession(game, mockConfig);
   const handle = author.handle.bind(author);
@@ -1627,6 +1632,20 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     waits,
     game: () => game,
     asked: () => asked,
+    /** The game puts the room of an answer in, and says so. */
+    takeRoom(answer: string) {
+      const { resources } = JSON.parse(answer) as {
+        resources: { kind: "logic" | "picture"; num: number; data: number[] }[];
+      };
+      for (const { kind, num, data } of resources)
+        running.putResource(kind, num, Uint8Array.from(data));
+      controller.roomAnswered();
+    },
+    /** Another tab takes the project over, and this one lets its Agent go. */
+    giveUp() {
+      gaveUp = true;
+      controller.resetSession();
+    },
     openProject: async () => {
       project = openProjectSession({
         data: (await loadAuthoredGame(projectId))!,
@@ -2266,20 +2285,84 @@ test("Exit retries refused AI settings once and leaves the game's sources alone"
   assert.equal((await loadAuthoredGame(projectId))!.generation, saved.generation);
 });
 
+/** Another tab chats with the Agent about the same game. */
+async function chatInAnotherTab(projectId: ProjectId) {
+  const stored = (await loadAuthoredGame(projectId))!;
+  const chat = [{ role: "user" as const, text: "From the other tab" }];
+  const update = { provider: "stub" as const, model: "other-model", transcript: [], chat };
+  assert.equal(await updateProjectConversation(projectId, update, generationOf(stored)), true);
+  return (await loadAuthoredGame(projectId))!;
+}
+
+for (const write of ["a room that Retry saves", "earlier AI settings"] as const)
+  test(`the newest AI settings stay when they are saved beside ${write}`, async (t) => {
+    const slug = `newest-${write.length}`;
+    const { controller, projectId, storageRefuses, waits, author, takeRoom } =
+      await gameWithRefusingStorage(t, slug);
+    let built: Promise<string> | undefined;
+    if (write === "a room that Retry saves") {
+      storageRefuses(true);
+      const request = { op: "room" as const, context: { room: 2, from: 1 } };
+      built = controller.handleRoomAuthoring(request, author, () => {});
+      await waits();
+      storageRefuses(false);
+    }
+    // The first write loses its race, and tries once more after the newest settings are saved.
+    const newest = { ...mockConfig, model: "newest" };
+    const older = built ? "test-model" : "older";
+    let settings: Promise<void> | undefined;
+    if (built)
+      records.get = (key) => {
+        Reflect.deleteProperty(records, "get");
+        settings = controller.updateAiConfig(newest);
+        return records.get(key);
+      };
+    records.set = (key, value) => {
+      const lost = key === projectId && (value as { model?: string }).model === older;
+      if (lost) Reflect.deleteProperty(records, "set");
+      if (lost) throw new DOMException("Lost the race", "AbortError");
+      return Map.prototype.set.call(records, key, value) as typeof records;
+    };
+    if (built) controller.retryRoomGeneration();
+    else {
+      const first = controller.updateAiConfig({ ...mockConfig, model: older });
+      settings = Promise.all([first, controller.updateAiConfig(newest)]).then(() => {});
+    }
+    if (built) takeRoom(await built);
+    await settings;
+    assert.equal((await loadAuthoredGame(projectId))!.model, "newest");
+  });
+
+test("a game that another tab changed can be left, and its newer chat stays", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "conflict-exit");
+  const { project, controller, author } = open;
+  const theirs = await chatInAnotherTab(open.projectId());
+  await project.saveChats((chats) => chats);
+  await assert.rejects(project.flush());
+  assert.equal(project.saveStatus().state, "conflict");
+  await controller.saveConversationOnExit(open.game(), author);
+  assert.deepEqual(await loadAuthoredGame(open.projectId()), theirs);
+});
+
+test("AI settings changed in a tab that gave its game up leave the game to the other tab", async (t) => {
+  const { controller, game, giveUp, projectId } = await gameWithRefusingStorage(t, "gave-up");
+  giveUp();
+  const theirs = await chatInAnotherTab(projectId);
+  await controller.updateAiConfig({ ...mockConfig, model: "mine" });
+  assert.equal(controller.getSession()!.getProviderContext().model, "mine");
+  await controller.saveConversationOnExit(game(), controller.getSession()!);
+  assert.deepEqual(await loadAuthoredGame(projectId), theirs);
+});
+
 test("Exit leaves the deleted chat of a room that the hero walked into out of the game", async (t) => {
   const open = await gameWithRefusingStorage(t, "delete-door-chat");
-  const { projectId, controller, author, running } = open;
+  const { projectId, controller, author } = open;
   const answer = await controller.handleRoomAuthoring(
     { op: "room", context: { room: 2, from: 1 } },
     author,
     () => {},
   );
-  const { resources } = JSON.parse(answer) as {
-    resources: { kind: "logic" | "picture"; num: number; data: number[] }[];
-  };
-  for (const { kind, num, data } of resources)
-    running.putResource(kind, num, Uint8Array.from(data));
-  controller.roomAnswered();
+  open.takeRoom(answer);
   const room = (await loadAuthoredGame(projectId))!.chats!.chats.find(
     ({ background }) => background,
   );

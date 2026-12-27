@@ -432,9 +432,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     author: AgentSession,
     reason: "settings" | "exit",
   ): Promise<boolean> {
+    // The tab that has the game now also has its conversation.
+    if (gaveProjectUp?.()) return true;
     const project = options.getProjectSession?.();
     if (project) {
-      if (reason === "exit") await saveRoomChats(project, author);
+      if (reason === "exit") {
+        // Leaving writes nothing over another tab's change, and is not refused for it.
+        if (project.closed || project.saveStatus().state === "conflict") return true;
+        await saveRoomChats(project, author);
+      }
       await project.flush();
       return true;
     }
@@ -450,10 +456,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const tasks = reason === "exit" ? author.getBackgroundChats() : [];
     if (reason === "settings") unsavedSettings = author;
     else if (!tasks.length && unsavedSettings !== author) return true;
-    const update = conversationOf(author);
+    const generation = requestGeneration;
+    let update = conversationOf(author);
     let written: SavedProject | undefined;
     const saved = await writeOverSaved(game, sessionBase(false), (snapshot) => {
       written = snapshot;
+      // Newer settings may have been saved while this write was on its way.
+      if (session && generation === requestGeneration) update = conversationOf(session);
       if (tasks.length) update.chats = appendAgentTasks(snapshot.data, tasks);
       return updateProjectConversation(game.projectId!, update, snapshot.generation);
     });
@@ -1400,13 +1409,16 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const base: SavedBase = { authoring: true, conversation: true, message: STALE_TURN_MESSAGE };
     return async () => {
       if (!current()) return "";
-      // Settings may have changed while the finished room waited for Retry.
-      const currentAuthor = session!;
-      const { provider, model, transcript, sessionId } = conversationOf(currentAuthor);
+      let author = session!;
+      let conversation = conversationOf(author);
       let written: SavedProject | undefined;
       const stored = await writeOverSaved(game, base, (snapshot) => {
         if (!current()) return Promise.resolve(false);
         written = snapshot;
+        // Settings may have changed while the room waited for Retry, or was on its way to storage.
+        author = session!;
+        conversation = conversationOf(author);
+        const { provider, model, transcript, sessionId } = conversation;
         return updateGameConversation(
           game.projectId!,
           transcript,
@@ -1433,16 +1445,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       }
       if (!stored) throw new Error(ROOM_NOT_SAVED);
       completed.forgetBackgroundChats(backgroundChats);
-      if (unsavedSettings === currentAuthor) unsavedSettings = null;
+      if (unsavedSettings === author) unsavedSettings = null;
       Object.assign(completed.state, staged);
       advanceAuthoring(game, authoringState);
       advanceConversation(
         game,
         applyConversationSnapshot(written?.data, {
-          provider,
-          model,
-          transcript,
-          sessionId,
+          ...conversation,
           chat: authoringState["chat"],
           backgroundChats,
         }),

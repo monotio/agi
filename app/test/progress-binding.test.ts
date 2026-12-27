@@ -1107,7 +1107,7 @@ for (const source of ["catalog", "installed"] as const) {
       const lifetime = (await readHistoryLifetime(originalId))!;
       let game: BootedGame = {
         installed: source === "installed",
-        folder: "installed-game",
+        folder: "quest ünï dûx",
         projectId: originalId,
         title: data.title,
         authoredGame: data,
@@ -1124,6 +1124,8 @@ for (const source of ["catalog", "installed"] as const) {
         changed() {},
       });
       await ownership.acquire(originalTarget);
+      const originalPlace = `monotio_agi.autosave.${originalTarget.locator}`;
+      localStorage.setItem(originalPlace, "the original's place");
       const beforeGeneration = ownership.generation();
       const captured = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
@@ -1232,6 +1234,11 @@ for (const source of ["catalog", "installed"] as const) {
         "the receipt transfers document ownership to the new copy",
       );
       assert.equal(game.authoredGame!.library!.revision, admittedRevision);
+      assert.deepEqual(
+        committed.library!.parent,
+        originalTarget.identity,
+        "the copy names the game it came from, also one in a folder with accents and spaces",
+      );
       assert.equal(game.authoredGame!.imported, true);
       for (const name of coalesced ? ["Intro", "Door"] : ["Intro"]) {
         assert.match(String(committedDocuments["tests"]), new RegExp(name));
@@ -1278,6 +1285,7 @@ for (const source of ["catalog", "installed"] as const) {
         {},
         "the original game's save slots are untouched",
       );
+      assert.equal(localStorage.getItem(originalPlace), "the original's place");
       claimProgressWriter(localStorage, target, "second-page");
       ownership.observe(progressWriterKey(target.locator));
       assert.equal(
