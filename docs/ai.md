@@ -97,7 +97,7 @@ The same conversation follows you between Play and Create.
   A coordinated change goes into the game as one History commit. **Undo this** takes it back and
   marks it **Undone**, and **Redo** brings it again. If a change cannot be undone, the message says
   why and points to Project history. Some changes wait for **Apply**, such as changes to your own
-  tests. Turn off **Apply changes automatically** in the agent's settings and every change waits;
+  tests or to lines that you changed too. Turn off **Apply changes automatically** in the agent's settings and every change waits;
   the choice is kept in this browser.
 - Start task chats, or resume earlier ones. The game's **Notes** give every chat its style and
   rules. Private project backups keep the chats. When you open a Project file, its chats are in the

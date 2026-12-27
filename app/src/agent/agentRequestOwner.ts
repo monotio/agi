@@ -4,7 +4,7 @@ import type { AgentTestReview } from "../../../src/authoring/projectTestsMerge.t
 export interface ReviewOwner {
   owner: {
     approve(
-      keys?: undefined,
+      keys?: readonly string[],
       approval?: { shownTests?: AgentTestReview["touched"]; chooseAfterwards?: boolean },
     ): Promise<unknown>;
   };
@@ -28,6 +28,7 @@ export async function approveCapturedReview(
   flush: () => Promise<void>,
   shownTests?: AgentTestReview["touched"],
   chooseAfterwards = false,
+  keys?: readonly string[],
 ): Promise<void> {
   await flush();
   const active = current();
@@ -39,7 +40,7 @@ export async function approveCapturedReview(
     active.review !== captured.review
   )
     throw new Error("The game or review changed. Reopen the proposal to apply it.");
-  await captured.owner.approve(undefined, {
+  await captured.owner.approve(keys, {
     ...(shownTests ? { shownTests } : {}),
     ...(chooseAfterwards ? { chooseAfterwards } : {}),
   });

@@ -1917,3 +1917,32 @@ test("an edit whose version is gone from History goes back to the game's text, n
     drafts.dispose();
   }
 });
+
+test("typing that waits, since the joined text would not compile, is not taken by Undo", async () => {
+  const saved = game({ "logic:1": roomBase });
+  let version = "first";
+  const drafts = openProjectDrafts({
+    projectId: "parts-late-waits",
+    lifetime: "initial",
+    journal: journal(),
+    currentImage: saved.image,
+    read: saved.read,
+    place: () => ({ version, next: undefined }),
+    compiles: (_key, source) => !(source.includes("AGENT") && source.includes("MINE")),
+  });
+  try {
+    await drafts.ready;
+    // Typed while the Agent's change was on its way, so the step was made after the press.
+    const mine = lines("one", "two", "three", "four", "five", "MINE");
+    drafts.stageTransaction([{ key: "logic:1", content: mine }]);
+    const before = saved.capture();
+    saved.change("logic:1", roomAgent);
+    version = "second";
+    drafts.rebase(before, saved.capture(), undefined, 0);
+    assert.deepEqual(contents(drafts.waiting()), { "logic:1": mine });
+    assert.equal(drafts.next("undo"), "version", "Undo is about the Agent's change");
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});

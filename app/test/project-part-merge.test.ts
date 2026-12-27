@@ -50,3 +50,14 @@ test("the Agent's tests and an unsaved edit of the tests merge by the same names
         assert.deepEqual(tests(content), tests(offer ? offer.content : creator));
       }
 });
+
+test("a plan that the creator put back as it was is the game's plan, whatever else is known", () => {
+  const plan = (description: string) =>
+    JSON.stringify({ rooms: { 1: { title: "Meadow", description, exits: {} } } });
+  const [before, game] = [plan("Green."), plan("Blue.")];
+  for (const typed of [before, undefined])
+    assert.deepEqual(
+      mergePart({ key: "world", base: partBaseOf(before), typed, theirs: game, mine: before }),
+      { verdict: "remove", content: game, overlap: false },
+    );
+});
