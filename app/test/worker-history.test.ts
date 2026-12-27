@@ -47,6 +47,7 @@ import {
   type WorkerContext,
   type WorkerPorts,
 } from "../src/worker/context.ts";
+import { enterCreateRun } from "../src/worker/resumePoint.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import type {
@@ -1876,15 +1877,7 @@ test("a template session — menu save, death box, death restore — replays to 
 });
 
 test("recovery export includes queued and unacknowledged history without waiting for storage", () => {
-  const h = historyHarness(historyGame(), undefined, { autoAck: false });
-  h.send({ type: "debugWrite", id: 0, flags: [[200, 1]] });
-  h.tick(8);
-  for (let i = 0; i < 8; i++) {
-    h.tick(2);
-    h.send({ type: "pause", paused: true });
-    h.send({ type: "pause", paused: false });
-  }
-  assert.ok(h.ctx.history.queue.length > 0);
+  const h = queuedHistory();
   h.send({ type: "historyRecover", id: 900 });
   const result = h.control.find((m) => m.type === "historyRecovery");
   assert.ok(result && result.type === "historyRecovery");
@@ -2045,4 +2038,36 @@ test("fallback session identities retain the full clock and a distinct counter",
   } finally {
     Object.defineProperty(globalThis, "crypto", { value: real, configurable: true });
   }
+});
+
+function queuedHistory() {
+  const h = historyHarness(historyGame(), undefined, { autoAck: false });
+  h.send({ type: "debugWrite", id: 0, flags: [[200, 1]] });
+  h.tick(8);
+  for (let i = 0; i < 8; i++) {
+    h.tick(2);
+    h.send({ type: "pause", paused: true });
+    h.send({ type: "pause", paused: false });
+  }
+  assert.ok(h.ctx.history.queue.length > 0);
+  return h;
+}
+
+test("Project file keeps every outstanding history batch when the interpreter changed", () => {
+  const h = queuedHistory();
+  enterCreateRun(h.ctx);
+  const progress = h.ctx.run.progress;
+  assert.ok(progress.mode === "create" && progress.returnPoint.image);
+  progress.returnPoint.profile = "2.917";
+  const expected = structuredClone([
+    ...h.ctx.history.sent,
+    ...h.ctx.history.queue.map((e) => e.batch),
+  ]);
+  assert.ok(h.ctx.history.sent.length && h.ctx.history.queue.length);
+  h.send({ type: "historyRecover", id: 905 });
+  const result = h.control.findLast((m) => m.type === "historyRecovery");
+  assert.ok(result);
+  assert.deepEqual(result.batches, expected);
+  assert.deepEqual([...h.ctx.history.sent, ...h.ctx.history.queue.map((e) => e.batch)], expected);
+  assert.equal(!!result.boot, false);
 });

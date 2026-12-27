@@ -17,6 +17,7 @@ import { buildView } from "../../src/view/view.ts";
 import { buildSound } from "../../src/sound/build.ts";
 import { buildObjectFile } from "../../src/authoring/inventory.ts";
 import { installProjectRestart } from "../src/worker/projectRestart.ts";
+import { followRooms } from "../src/worker/resumePoint.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { openHistoryDrive } from "../src/worker/historyDrive.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
@@ -673,4 +674,192 @@ test("an AI-generated room accepts its new verb in live Play after Create restar
   assert.deepEqual([replayed.error, replayed.diverged], [null, null]);
   assert.equal(replayed.ctx.run.engine!.vars[80], 77);
   assert.equal(historySyncDigest(replayed.ctx.run.engine!), historySyncDigest(ctx.run.engine!));
+});
+
+for (const change of [
+  "visit",
+  "other room",
+  "arrival",
+  "renumber",
+  "Undo",
+  "removed",
+  "undrawn",
+  "edited message",
+  "prompt",
+  "stopped visit",
+]) {
+  test(`Project file takes Play and leaves Create alone after ${change}`, (t) => {
+    const make = (updated: boolean) => {
+      const room = updated && (change === "renumber" || change === "Undo") ? 3 : 1;
+      const draw = "load.pic(v0);draw.pic(v0);show.pic();";
+      const arrival = change === "undrawn" ? "" : draw;
+      const first = `if(isset(f5)){${arrival}v81=${updated && change === "arrival" ? 9 : 1};}
+        if(isset(f80)){reset(f80);print("${updated && change === "edited message" ? "After" : "Before"}");}increment(v80);return;`;
+      const visit = `if(isset(f5)){${draw}load.sound(0);sound(0,f60);}
+        ${updated && change === "other room" ? "v82=2;" : ""}
+        ${change === "prompt" ? 'get.num("Visit?",v90);' : change === "stopped visit" ? "new.room(9);" : ""}return;`;
+      return gameContainer([MOMENT[0]!, first, visit], (c) => {
+        if (room === 3)
+          c.putResource("logic", 3, assembleLogic(first, { dictionary: new Map() }).payload);
+        if (room === 3 || (updated && change === "removed"))
+          c.putResources([{ kind: "logic", num: 1, payload: null }]);
+        for (const n of [room, 2]) c.putResource("picture", n, Uint8Array.of(255));
+        c.putResource(
+          "sound",
+          0,
+          buildSound([{ notes: [{ duration: 1000, freqDivisor: 226, attenuation: 0 }] }]),
+        );
+      });
+    };
+    const first = make(false);
+    const { ctx, control, presentation } = workerHarness(first);
+    t.after(() => ctx.fns.stopTimers());
+    ctx.fns.poll(true);
+    if (change === "edited message") {
+      ctx.run.engine!.flags[80] = 1;
+      ctx.fns.tickEngine();
+      assert.equal(ctx.run.engine!.modalKind, "print");
+    }
+    ctx.run.rng.word = 4567;
+    onWorkerMessage(ctx, { type: "pause", paused: true });
+    enter(ctx);
+    if (change === "renumber" || change === "Undo")
+      followRooms(ctx.run.progress, new Map([[1, 3]]), first);
+    if (change !== "visit") installProjectRestart(ctx, new Engine(make(true), ctx.host));
+    if (change === "Undo") installProjectRestart(ctx, new Engine(make(false), ctx.host));
+    ctx.fns.onPlayHere({ type: "playHere", id: 2, room: 2, x: 0, y: 0, launch: {} });
+    const live = ctx.run.engine!;
+    if (change === "stopped visit") assert.ok(ctx.run.cycle.stopped);
+    else assert.equal(live.vars[0], 2);
+    if (change === "prompt") assert.ok(live.hostInteractionPending);
+    ctx.run.input.keyQueue.push(65);
+    ctx.run.input.inputBuffer.push("look");
+    const state = () =>
+      structuredClone([
+        live.readState(),
+        ctx.run.input,
+        ctx.run.rng,
+        ctx.run.autosave,
+        ctx.run.progress,
+        live.hostInteractionPending,
+        presentation.length,
+      ]);
+    const before = state();
+    const replay = change === "visit" ? live.captureReplayState() : null;
+    if (replay) assert.ok(replay.sound);
+    const recover = () => {
+      onWorkerMessage(ctx, { type: "historyRecover", id: 3 });
+      const result = control.findLast((m) => m.type === "historyRecovery");
+      assert.ok(result);
+      return result;
+    };
+    const result = recover();
+    assert.equal(ctx.run.engine, live);
+    assert.deepEqual(state(), before);
+    if (replay) assert.deepEqual(live.captureReplayState(), replay);
+    if (change === "removed" || change === "undrawn" || change === "edited message")
+      assert.equal(!!result.boot, false);
+    if (change === "removed") return;
+    onWorkerMessage(ctx, { type: "projectPlay", id: 4 });
+    assert.ok(control.findLast((m) => m.type === "projectPlayed")?.ok);
+    if (change === "edited message") {
+      assert.equal(ctx.run.engine!.modalKind, "print");
+      assert.equal(recover().boot, null);
+      onWorkerMessage(ctx, { type: "dismissPrint" });
+      ctx.fns.tickEngine();
+      assert.ok(recover().boot?.image);
+    } else if (change !== "undrawn") {
+      assert.equal(result.room, change === "renumber" ? 3 : 1);
+      assert.equal(result.boot?.rng, 4567);
+      assert.equal(result.cycle, ctx.run.cycle.cycleCount);
+      assert.equal(ctx.run.engine!.vars[81], change === "arrival" ? 9 : 1);
+      assert.ok(result.boot?.image === ctx.fns.historySnapshot()?.image);
+    }
+  });
+}
+
+test("Project file keeps the last save after quit even during a later visit", (t) => {
+  const { ctx, control } = workerHarness(
+    gameContainer(
+      [
+        MOMENT[0]!,
+        "load.pic(v0);draw.pic(v0);show.pic();quit(1);return;",
+        "load.pic(v0);draw.pic(v0);show.pic();return;",
+      ],
+      (c) => {
+        for (const n of [1, 2]) c.putResource("picture", n, Uint8Array.of(255));
+      },
+    ),
+  );
+  t.after(() => ctx.fns.stopTimers());
+  ctx.fns.poll(true);
+  assert.ok(ctx.run.engine!.readLeanState().terminated);
+  onWorkerMessage(ctx, { type: "historyRecover", id: 2 });
+  enter(ctx);
+  ctx.fns.onPlayHere({ type: "playHere", id: 3, room: 2, x: 0, y: 0, launch: {} });
+  assert.equal(ctx.run.engine!.vars[0], 2);
+  onWorkerMessage(ctx, { type: "historyRecover", id: 4 });
+  const repaired = openContainer(ctx.run.engine!.containerFiles);
+  repaired.putResource(
+    "logic",
+    1,
+    assembleLogic("load.pic(v0);draw.pic(v0);show.pic();v81=19;return;", { dictionary: new Map() })
+      .payload,
+  );
+  installProjectRestart(ctx, new Engine(repaired, ctx.host));
+  onWorkerMessage(ctx, { type: "historyRecover", id: 5 });
+  assert.deepEqual(
+    control.filter((m) => m.type === "historyRecovery").map((m) => !!m.boot),
+    [false, false, false],
+    "the repaired room is playable but quit is still the last moment of Play",
+  );
+  onWorkerMessage(ctx, { type: "projectPlay", id: 6 });
+  assert.equal(control.findLast((m) => m.type === "projectPlayed")?.restartedRoom, 1);
+  // Before the room has run, Create has to wait for Play to draw it.
+  enter(ctx);
+  assert.equal(ctx.run.progress.mode, "play");
+  ctx.fns.poll(true);
+  assert.equal(ctx.run.engine!.vars[81], 19);
+  enter(ctx);
+  onWorkerMessage(ctx, { type: "projectPlay", id: 7 });
+  assert.ok(control.findLast((m) => m.type === "projectPlayed")?.ok);
+  assert.equal(ctx.run.engine!.vars[0], 1);
+});
+
+test("a missing room built after a host answer stops Play saves and exports on paused return", (t) => {
+  const draw = "load.pic(v0);draw.pic(v0);show.pic();";
+  const first = gameContainer(
+    [MOMENT[0]!, draw + 'get.num("Door?",v80);new.room(2);return;'],
+    (c) => c.putResource("picture", 1, Uint8Array.of(255)),
+  );
+  const { ctx, control, presentation } = workerHarness(first);
+  t.after(() => ctx.fns.stopTimers());
+  ctx.fns.poll(true);
+  const request = control.findLast((m) => m.type === "hostRequest");
+  assert.ok(request);
+  onWorkerMessage(ctx, {
+    type: "hostAnswer",
+    generation: request.generation,
+    id: request.id,
+    response: "7",
+  });
+  assert.equal(ctx.run.cycle.stopped?.unbuiltRoom, 2);
+  onWorkerMessage(ctx, { type: "pause", paused: true });
+  enter(ctx);
+  const built = openContainer(first.files);
+  built.putResource("logic", 2, assembleLogic(draw + "return;", { dictionary: new Map() }).payload);
+  built.putResource("picture", 2, Uint8Array.of(255));
+  installProjectRestart(ctx, new Engine(built, ctx.host));
+  onWorkerMessage(ctx, { type: "historyRecover", id: 2 });
+  assert.equal(!!control.findLast((m) => m.type === "historyRecovery")?.boot, false);
+  onWorkerMessage(ctx, { type: "projectPlay", id: 3 });
+  assert.ok(control.findLast((m) => m.type === "projectPlayed")?.ok);
+  assert.equal(ctx.run.cycle.paused, true);
+  assert.equal(ctx.run.engine!.vars[80], 7);
+  onWorkerMessage(ctx, { type: "flush", id: 4 });
+  onWorkerMessage(ctx, { type: "historyRecover", id: 5 });
+  assert.equal(presentation.findLast((m) => m.type === "autosave")?.room, 2);
+  const result = control.findLast((m) => m.type === "historyRecovery");
+  assert.ok(result?.boot?.image);
+  assert.equal(result.room, 2);
 });

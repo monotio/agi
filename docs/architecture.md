@@ -674,11 +674,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   says so; undoing the Launch and **Retry** lets the room in. In an imported game whose tests were
   never edited, a moved flag can also meet the number that such a test checks.
   `app/src/agent/projectTurn.ts`, `apartFromCreator`.
-- **A Project file downloaded in Create holds the place of the visit.** A creator meets it when they
-  look around in Create and download there: the file starts in the room they look at. Their own place
-  in the browser stays, and **Play**, then **Download**, puts it in the file. After an Update their
-  own moment has to be carried onto the new files first, as Play does. `app/src/worker/dispatch.ts`,
-  `historyRecover`.
+- **An edited message can delay saving your place in a Project file.** A creator who updates a
+  message while it stays open in Play gets the last saved position that still loads, or none.
+  Return to **Play**, close the message and download again. `app/src/worker/dispatch.ts`,
+  `projectCheckpoint`.
 - **A timeline can refuse a moment made after a playing sound got shorter.** A creator can meet it: they
   shorten a SOUND with an Update while the game plays it. The game plays the old notes to their end, and
   a pause in that time cannot be resumed from the timeline. Other moments can. `src/runtime/engine.ts`,

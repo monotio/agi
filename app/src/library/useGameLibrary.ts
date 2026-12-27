@@ -1909,14 +1909,17 @@ export function createGameLibrary(
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;
       // The runtime's actual interpreter choice is the override the archive
       // declares for reimport — independent of whether a checkpoint shipped.
-      const bootProfile = running && project ? snapshot?.boot?.profile : undefined;
+      const bootProfile = snapshot?.profile ?? snapshot?.boot?.profile;
       if (data.library && bootProfile !== undefined && data.library.profile !== bootProfile)
         data = { ...data, library: { ...data.library, profile: bootProfile } };
-      if (running && project && progress && snapshot?.boot?.image) {
+      const effectiveProfile = data.library?.profile ?? bootProfile;
+      const storedPosition = progress?.autosave;
+      // Only a new game whose first save failed needs the temporary Create run.
+      const useStored =
+        (snapshot?.noPlayPosition && !(liveRemoved && game?.historyLifetime === null)) ||
+        (storedPosition?.writerGeneration ?? 0) > (snapshot?.writerGeneration ?? Infinity);
+      if (progress && !useStored && snapshot?.boot?.image) {
         const boot = snapshot.boot;
-        // The checkpoint embeds the physical target's own identity — the
-        // logical project and the full native revision — never a locator
-        // re-derived through projectId(), which cannot spell one.
         const identity = ownerTarget?.identity ?? {
           project: data.projectId,
           revision: computeResourceRevision(data.files),
@@ -1925,6 +1928,7 @@ export function createGameLibrary(
           format: "monotio.agi.autosave",
           version: 1,
           image: snapshot.boot.image,
+          rng: { word: boot.rng, policy: boot.rngPolicy ?? { kind: "external" } },
           ...(boot.menus ? { menus: boot.menus } : {}),
           cycle: snapshot.cycle,
           room: snapshot.room,
@@ -1933,22 +1937,37 @@ export function createGameLibrary(
         };
         // The checkpoint must restore under the interpreter the archive
         // ships with, against the offered bytes — vocabulary included.
-        const effectiveProfile: ProfileId | undefined =
-          data.library?.profile ?? bootProfile ?? liveProfileToProfileId(liveProfile);
         if (
           checkpointBasisMatches(boot, data.files) &&
           (await autosaveRecordRestores(record, data.files, effectiveProfile))
         ) {
           progress.autosave = record;
-        } else {
+        }
+      }
+      const downloadOnly: string[] = [];
+      if (progress && progress.autosave === storedPosition) {
+        if (
+          storedPosition &&
+          !(await autosaveRecordRestores(storedPosition, data.files, effectiveProfile))
+        )
+          progress.autosave = null;
+        if (
+          !progress.autosave &&
+          (storedPosition ||
+            savedAhead ||
+            (ownerTarget?.kind === "project" && projectCheckpoint(ownerTarget)))
+        ) {
+          // A different revision's position was never part of this version's backup.
+          (storedPosition ? notes : downloadOnly).push(
+            "Your play position is from before the last update, so this ZIP leaves it out.",
+          );
+        } else if (running && !useStored) {
           notes.push(
-            "This play position could not be matched to the game. Keep this tab open and try downloading again.",
+            progress.autosave
+              ? "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one."
+              : "This play position could not be matched to the game. Keep this tab open and try downloading again.",
           );
         }
-      } else if (running && project) {
-        notes.push(
-          "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.",
-        );
       }
       // The map sidecar is read and detached before the remaining awaited
       // work — the archive ships the record the captured owner held, not a
@@ -2069,14 +2088,10 @@ export function createGameLibrary(
       }
       // The ZIP can contain a draft whose browser write failed. The failure
       // belongs to this tab's save status, so report it in the UI.
-      const downloadNotes = [...(backup?.report.notes ?? notes)];
+      const downloadNotes = [...(backup?.report.notes ?? notes), ...downloadOnly];
       if (exportResult?.hasFailedDraftSave?.())
         downloadNotes.push(
           "Browser storage did not save your draft edits. Use Retry to save them in this browser.",
-        );
-      if (savedAhead && ownerTarget && progress && !progress.autosave)
-        downloadNotes.push(
-          "Your play position is from before the last update, so this ZIP leaves it out.",
         );
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
