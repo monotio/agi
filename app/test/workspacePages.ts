@@ -168,8 +168,11 @@ export async function createWorkspacePage(
     } as unknown as EngineApi;
     const editor = modules.editors.createWorkspaceEditor(engine);
     const scope: EffectScope = effectScope();
-    const project = scope.run(() =>
-      modules.workspaces.useWorkspaceSession({
+    const project = scope.run(() => {
+      modules.publication.watchUnsavedBeforeUnload(
+        () => editor.pendingChanges.value || session.pendingChanges,
+      );
+      return modules.workspaces.useWorkspaceSession({
         engine,
         editor,
         profile: () => PROFILES["2.936"],
@@ -178,8 +181,8 @@ export async function createWorkspacePage(
           armRun: () => pause(browser.random() * 60),
           runSelectedLaunch: () => pause(browser.random() * 60),
         },
-      }),
-    )!;
+      });
+    })!;
     editor.actionRoom.value = 1;
     editor.actionRoomName.value = "Room 1";
     const mounted: OpenGame = {
