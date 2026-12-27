@@ -344,6 +344,7 @@ defineExpose({
               size="sm"
               :label="`Remove the exit ${exit.name}`"
               :disabled="readOnly"
+              :title="readOnly ? 'Editing is paused.' : undefined"
               @click="map.removePlannedExit(room, exit.name, exit.to)"
             />
           </li>
