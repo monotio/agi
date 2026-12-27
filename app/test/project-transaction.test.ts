@@ -120,8 +120,6 @@ async function openTab(projectId: ProjectId, files: Record<string, Uint8Array>, 
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   const worker = { postMessage() {} } as unknown as Worker;
   const controller = useAuthoringController({
@@ -229,7 +227,10 @@ for (const [kind, edit] of Object.entries(EDITS)) {
     await saveElsewhere(projectId, edit);
 
     // B's session still holds the authoring content both tabs booted on.
-    await assert.rejects(b.controller.persistSessionState(), staleSave);
+    await assert.rejects(b.controller.persistRemix(b.game, b.controller.getSession()!, files), {
+      code: "stale",
+      behindStorage: true,
+    });
     await b.controller.updateAiConfig({ ...STUB, model: "another-stub" });
     assert.equal(b.ui.powerUp.error, "", "a settings change writes no authoring content");
     const stored = (await loadAuthoredGame(projectId))!;
@@ -266,7 +267,10 @@ test("a tab that hears another tab's authoring edit is stale for authoring at on
   await b.controller.openPowerUp(STUB);
   assert.equal(b.ui.powerUp.error, STALE_SAVE_MESSAGE);
   assert.equal(b.ui.powerUp.offerReload, true);
-  await assert.rejects(b.controller.persistSessionState(), staleSave);
+  await assert.rejects(b.controller.persistRemix(b.game, b.controller.getSession()!, files), {
+    code: "stale",
+    behindStorage: true,
+  });
   assert.ok(EDITS.label.kept((await loadAuthoredGame(projectId))!.authoringState!));
 });
 

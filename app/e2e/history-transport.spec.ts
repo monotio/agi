@@ -7,12 +7,10 @@ import {
   cacheGame,
   canvasPicHash,
   isolateStorage,
-  openWorldMap,
   textHook,
   waitForAutosaveAfter,
   waitForCycles,
   openInspector,
-  openWorldRoom,
 } from "./engineProbe.ts";
 
 test.use({ headless: true });
@@ -744,38 +742,6 @@ test("a tape the app cannot read reports the failure and resumes the verified li
   await page.getByTestId("btn-transport-resume").click();
   await expect.poll(async () => (await textHook(page)).paused).toBe(false);
   await waitForCycles(page, 2);
-});
-
-test("a map visit jumps straight to its moment on the tape", async ({ page }) => {
-  await isolateStorage(page);
-  await bootTapeGame(page);
-  await writeFlag(page, 6);
-  await expect.poll(async () => (await textHook(page)).room).toBe(2);
-  await waitForCycles(page, 3);
-
-  const jumpToRoom1 = async (): Promise<void> => {
-    await openWorldMap(page);
-    await openWorldRoom(page.getByTestId("world-map"), 1);
-    const jump = page.locator("[data-testid^='map-visit-jump-']").first();
-    await expect(jump).toBeVisible();
-    await jump.click();
-    // The map hands over to the transport at the visit's recorded tick.
-    await expect(page.getByTestId("world-map")).toBeHidden();
-    await expect.poll(async () => (await viewState(page))?.active).toBe(true);
-  };
-
-  // The map's own hold is not the player's pause: from running play the
-  // tape opens watching from the visit.
-  await jumpToRoom1();
-  await tapePlaysOn(page);
-  await page.getByTestId("history-live").click();
-  await expect(page.getByTestId("btn-transport-pause")).toBeVisible();
-
-  // Paused by the player, it opens paused at the visit.
-  await pauseLive(page);
-  await jumpToRoom1();
-  await expect.poll(async () => (await viewState(page))!.room, { timeout: 20_000 }).toBe(1);
-  await tapeHolds(page);
 });
 
 /** The element hit-tested at Agent's centre is Agent itself: nothing floats over it. */

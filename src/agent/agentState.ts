@@ -64,6 +64,14 @@ export interface AgentSourceStore {
   sounds: Map<number, SoundSourceBody>;
 }
 
+/** The game as a change to it began. */
+export interface HandoverBase {
+  readonly rooms: AuthoringState["world"]["rooms"];
+  readonly logics: ReadonlyMap<number, Uint8Array>;
+  /** The game may lead to a room that has no LOGIC yet. */
+  readonly allowMissingRooms: boolean;
+}
+
 export interface AgentSessionState {
   authoring: AuthoringState;
   readonly sources: AgentSourceStore;
@@ -83,6 +91,8 @@ export interface AgentSessionState {
   finishTestsNotes?: readonly string[] | undefined;
   /** The tests document as the turn began; changes and deletions are measured from it. */
   finishTestsBase?: string | Uint8Array | null | undefined;
+  /** What the handover measures planned exits from. A new game has none and connects them all. */
+  handoverBase?: (() => HandoverBase) | undefined;
   /** Project hosts supply the current committed tests document for every simulation. */
   readCommittedTests?: (() => string | Uint8Array | undefined) | undefined;
   genesisComplete: boolean;

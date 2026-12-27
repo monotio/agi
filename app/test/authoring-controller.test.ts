@@ -1,4 +1,5 @@
 import { waitUntil } from "./async.ts";
+import { providerSse } from "../../test/provider-stream.ts";
 import { registerHooks } from "node:module";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -11,9 +12,9 @@ import {
 } from "../src/authoring/useAuthoringController.ts";
 import { ResourceCommitError, advanceAuthoring } from "../src/project/projectTransaction.ts";
 import { openProjectSession, type ProjectSession } from "../src/project/projectSession.ts";
+import { projectPlan } from "../../src/authoring/world.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
-import { worldRevision } from "../../src/agent/worldPlan.ts";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { createPauseHolds } from "../src/engine/pauseHolds.ts";
 import { saveTests } from "../src/authoring/saveTests.ts";
@@ -53,6 +54,18 @@ installWebLocksFixture();
 
 const records = installIndexedDbFixture();
 
+/** A plan that names rooms 2 to 41, for the World map to build. */
+const PLANNED = writeProjectWorkspace({
+  world: JSON.stringify({
+    rooms: Object.fromEntries(
+      Array.from({ length: 40 }, (_, index) => [
+        index + 2,
+        { title: "Planned", description: "", exits: {} },
+      ]),
+    ),
+  }),
+});
+
 function createMockPowerUp(): PowerUpUiState {
   return {
     mode: "remix",
@@ -87,8 +100,6 @@ test("closePowerUp closes the bubble and resumes the engine", () => {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async () => assert.fail("query should not be called"),
@@ -127,8 +138,6 @@ test("a request runtime refuses an engine replaced during its query", async () =
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => worker,
     query: async <T>() => (await pending.promise) as T,
@@ -233,8 +242,6 @@ for (const admission of ["committed", "restartRequired", "deferred", "deferred-r
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getWorker: () => worker,
       getProjectSession: () => project,
@@ -395,8 +402,6 @@ for (const reopened of [false, true]) {
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getConversationMode: () => "play",
       getWorker: () => null,
@@ -459,8 +464,6 @@ test("opening the Agent pauses the game and names its room", async () => {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>(type: string): Promise<T> => {
@@ -522,8 +525,6 @@ for (const outcome of [
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getConversationMode: () => mode,
       getWorker: () => null,
@@ -623,8 +624,6 @@ test("resetSession cancels the session's waiting task", async () => {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async () => assert.fail("query should not be called"),
@@ -715,8 +714,6 @@ test("handleRoomAuthoring establishes on-demand session for imported authorable 
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>() => null as T,
@@ -785,8 +782,6 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => worker,
     query: async <T>(type: string) => {
@@ -832,11 +827,15 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
   await confirming.promise;
   assert.equal(bootedGame.revision, await gameRevision(files));
   // The next write waits the confirmation out instead of reading it as stale.
-  const nextWrite = controller.persistSessionState();
+  const nextWrite = controller.persistRemix(
+    bootedGame,
+    controller.getSession()!,
+    Object.fromEntries(controller.getSession()!.state.getFiles()),
+  );
   exported.resolve(stored.files);
   const revision = await gameRevision(stored.files);
   assert.equal(await confirmation, revision);
-  assert.equal(await nextWrite, true);
+  await nextWrite;
   assert.equal(bootedGame.revision, revision);
   assert.notEqual(bootedGame.revision, await gameRevision(files));
   assert.equal(bootedGame.behindStorage, undefined);
@@ -913,8 +912,6 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getWorker: () => worker,
       query: async <T>(type: string) => (type === "exportFiles" ? (running as T) : (null as T)),
@@ -1062,8 +1059,6 @@ for (const outcome of [
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
       roomGeneration: null as RoomGenerationUiState | null,
     });
     const published = Promise.withResolvers<string | undefined>();
@@ -1205,8 +1200,6 @@ test("handleRoomAuthoring shows recovery and sets needsConfig when credentials a
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>() => null as T,
@@ -1265,8 +1258,6 @@ test("a room lives in this page only from its first request until it is saved, d
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
     roomGeneration: null as { room: number; busy: boolean; error: string } | null,
   };
   const replied = Promise.withResolvers<void>();
@@ -1345,8 +1336,6 @@ test("handleRoomAuthoring stops without authoring when roomGeneration is false",
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>() => null as T,
@@ -1404,8 +1393,6 @@ test("reference capacity refuses room and character attachments without discardi
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>() => null as T,
@@ -1498,8 +1485,6 @@ async function openReferenceProject(
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     getProjectSession: () => project,
@@ -1634,8 +1619,6 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   const running = openContainer(new Map(Object.entries(files)));
   let project: ProjectSession | null = null;
@@ -1717,7 +1700,13 @@ for (const kind of ["walked", "World map"] as const)
     installLocalStorageMock(t);
     const projectId = testProjectId(`room-clash-${kind.replace(" ", "-").toLowerCase()}`);
     const files = Object.fromEntries(createStarterProject("starter").files());
-    await saveAuthoredGame(projectId, { title: "Clash", files, words: [], roomGeneration: true });
+    await saveAuthoredGame(projectId, {
+      title: "Clash",
+      files,
+      words: [],
+      roomGeneration: true,
+      workspace: PLANNED,
+    });
     const committed = {
       status: "committed" as const,
       expected: null,
@@ -1746,8 +1735,6 @@ for (const kind of ["walked", "World map"] as const)
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     };
     const controller = useAuthoringController({
       state: ui,
@@ -1789,7 +1776,6 @@ for (const kind of ["walked", "World map"] as const)
       author.state.authoring = { ...authoring, world: { ...authoring.world, rooms } };
       return response;
     };
-    const world = JSON.stringify(author.state.authoring.world);
     const built =
       kind === "walked"
         ? controller.handleRoomAuthoring(
@@ -1814,7 +1800,8 @@ for (const kind of ["walked", "World map"] as const)
     assert.equal(controller.unsavedRoom(), null);
     assert.equal(project.model.capture().documentId, mine, "the creator's version stays");
     assert.equal(author.state.container.getResource("logic", 2), null);
-    assert.equal(JSON.stringify(author.state.authoring.world), world, "nor is it in the plan");
+    const { rooms } = author.state.authoring.world;
+    assert.deepEqual(rooms, projectPlan(project.model.capture()).rooms, "nor is it in the plan");
     await clearCachedGame(projectId);
   });
 
@@ -1855,8 +1842,6 @@ for (const end of ["the second try", "Retry", "Discard"] as const)
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
       entryProblem: "",
     });
     const holds = new Set<string>();
@@ -1971,9 +1956,15 @@ async function openProjectWithRefusingStorage(
   {
     reenter,
     source = "own",
+    rooms,
+    roomGeneration = true,
+    config = mockConfig,
   }: {
     reenter?: Parameters<typeof openProjectSession>[0]["admission"]["reenter"];
     source?: "own" | "catalog";
+    rooms?: Record<string, { title: string; description: string; exits: Record<string, number> }>;
+    roomGeneration?: boolean;
+    config?: LlmConfig;
   } = {},
 ) {
   const projectId = testProjectId(`open-project-${name}`);
@@ -1986,7 +1977,8 @@ async function openProjectWithRefusingStorage(
     title: "Open",
     files,
     words: [],
-    roomGeneration: true,
+    roomGeneration,
+    workspace: rooms ? writeProjectWorkspace({ world: JSON.stringify({ rooms }) }) : PLANNED,
     ...(source === "own"
       ? {}
       : {
@@ -2022,9 +2014,8 @@ async function openProjectWithRefusingStorage(
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   });
+  let held: Promise<void> | undefined;
   const project = openProjectSession({
     data: game.authoredGame!,
     lifetime: game.historyLifetime!,
@@ -2033,13 +2024,13 @@ async function openProjectWithRefusingStorage(
     admission: {
       runToken: name,
       admit: async () => {
+        await held;
         if (answer === "silent") throw new WorkerQueryTimeoutError(1, "previewUpdate");
         return { ...committed, status: answer, roomReentry: true as const };
       },
       ...(reenter ? { reenter } : {}),
     },
     publish(snapshot, data, outcome, nativeInstalled) {
-      ui.worldTick++;
       // Only what the running game confirmed moves it.
       if (!nativeInstalled && !["committed", "unchanged"].includes(outcome?.status ?? "")) return;
       game.files = data.files;
@@ -2055,12 +2046,13 @@ async function openProjectWithRefusingStorage(
   assert.equal(await project.ready, true);
   let told = 0;
   const holds = new Set<string>();
+  const logged: string[] = [];
   const controller = useAuthoringController({
     state: ui,
     getProjectSession: () => project,
     getWorker: () => null,
     query: async <T>(type: string) => (type === "state" ? { room: 1 } : []) as T,
-    logAgent: () => {},
+    logAgent: (_kind, text) => void logged.push(text),
     readFrames: async () => [],
     pauseEngine: (owner) => holds.add(owner),
     resumeEngine: (owner) => holds.delete(owner),
@@ -2071,15 +2063,17 @@ async function openProjectWithRefusingStorage(
     clearAutosave: () => {},
     onBehindStorage: () => told++,
     configForGame: (_p, config) => config,
-    getLlmConfig: () => mockConfig,
+    getLlmConfig: () => config,
   });
   t.after(() => controller.resetSession());
-  const author = await controller.getOrCreateSession(game, mockConfig);
+  const author = await controller.getOrCreateSession(game, config);
   const handle = author.handle.bind(author);
   let asked = 0;
+  let request: Record<string, unknown> = {};
   let duringTurn: () => Promise<void> = async () => {};
   author.handle = async (...args) => {
     asked++;
+    request = args[0].context;
     await duringTurn();
     return handle(...args);
   };
@@ -2092,6 +2086,21 @@ async function openProjectWithRefusingStorage(
     holds,
     game: () => game,
     asked: () => asked,
+    request: () => request,
+    /** A map build waits for the changes before it. */
+    buildWaits: () =>
+      waitUntil(
+        () => logged.some((line) => line.startsWith("[Map build] waits")),
+        "the build never waited",
+      ),
+    gameHolds: (until: Promise<void>) => (held = until),
+    plan: () => projectPlan(project.model.capture()).rooms,
+    editPlan: (edit: (rooms: ReturnType<typeof projectPlan>["rooms"]) => void) =>
+      project.editPlan("Updated plan", (current) => {
+        const plan = projectPlan(current);
+        edit(plan.rooms);
+        return JSON.stringify(plan);
+      }),
     toldToReload: () => told,
     duringTurn: (run: typeof duringTurn) => (duringTurn = run),
     storageRefuses(refuses: boolean) {
@@ -2442,6 +2451,138 @@ test("an Update at any moment of a starting map room is saved, and is no change 
   assert.equal(open.toldToReload(), 0);
 });
 
+const planned = (title: string, exits: Record<string, number> = {}) => ({
+  title,
+  description: "",
+  exits,
+});
+
+test("Build this room waits for the changes before it, and reads the room again before it spends", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "map-queue");
+  const { controller, asked, holds } = open;
+  const game = Promise.withResolvers<void>();
+  open.gameHolds(game.promise);
+  const update = open.update(9);
+  const removed = open.editPlan((rooms) => void delete rooms["2"]);
+  const built = controller.buildRoomFromMap(2, 1);
+  await open.buildWaits();
+  assert.equal(asked(), 0);
+  assert.equal(holds.has("mapBuild"), false, "the player can close the message that holds it up");
+  game.resolve();
+  await assert.rejects(built, { message: "Room 2 is not in the plan." });
+  await Promise.all([update, removed]);
+  assert.equal(asked(), 0, "nothing is spent on a room that is gone");
+  assert.equal(controller.unsavedRoom(), null);
+});
+
+test("Stop ends a map build that waits for the game", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "map-stop");
+  const { controller, asked } = open;
+  const game = Promise.withResolvers<void>();
+  open.gameHolds(game.promise);
+  const update = open.update(9);
+  const built = controller.buildRoomFromMap(2, 1);
+  await open.buildWaits();
+  controller.stopRoomGeneration();
+  await built;
+  assert.equal(controller.unsavedRoom(), null);
+  game.resolve();
+  await update;
+  await open.project.flush();
+  assert.equal(asked(), 0);
+  await controller.buildRoomFromMap(2, 1);
+  assert.ok(await open.stored(2), "the next build goes on as usual");
+});
+
+test("a map room is built from the built room that leads to it, and never paid for twice", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "map-way-in", {
+    rooms: {
+      1: planned("Gate", { south: 3 }),
+      2: planned("Unbuilt", { west: 4 }),
+      3: planned("Hall", { east: 4 }),
+      4: planned("Tower"),
+      5: planned("Attic"),
+    },
+  });
+  const { controller, asked, request } = open;
+  // The exit of this moment counts, not the one that the map was drawn with.
+  await open.editPlan((rooms) => void (rooms["1"]!.exits = { north: 3 }));
+  await controller.buildRoomFromMap(3, 40);
+  assert.deepEqual([request()["from"], request()["plannedExit"]], [1, "north"]);
+  await assert.rejects(controller.buildRoomFromMap(3, 1), {
+    message: "Room 3 is already built.",
+  });
+  assert.equal(asked(), 1);
+  // Room 2 leads there too, and nobody can come from it yet.
+  await controller.buildRoomFromMap(4, 1);
+  assert.deepEqual([request()["from"], request()["plannedExit"]], [3, "east"]);
+  await controller.buildRoomFromMap(5, 3);
+  assert.deepEqual([request()["from"], request()["plannedExit"]], [3, undefined]);
+});
+
+test("a plan edit while a room is made goes in beside it, and no record of the Agent has an older plan", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "map-beside-turn");
+  const { author } = open;
+  open.duringTurn(async () => {
+    await open.editPlan((rooms) => void (rooms["50"] = planned("Attic")));
+    assert.equal(author.task.snapshot().status, "idle");
+  });
+  await open.controller.buildRoomFromMap(2, 1);
+  assert.ok(await open.stored(2));
+  assert.equal(open.plan()["50"]?.title, "Attic");
+  await open.editPlan((rooms) => void (rooms["51"] = planned("Cellar")));
+  // What the tape, a kept session and a download take from the Agent.
+  const { authoring } = author.snapshotAuthoring() as {
+    authoring: { world: { rooms: ReturnType<typeof open.plan> } };
+  };
+  assert.deepEqual(authoring.world.rooms, open.plan());
+});
+
+test("a room that the project would refuse goes back to the model, and is not paid for again", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "map-town", {
+    // A town that is planned further than it is built, in a game whose rooms do not make themselves.
+    rooms: {
+      1: planned("Gate", { north: 2 }),
+      2: planned("Square", { north: 3 }),
+      3: planned("Well"),
+    },
+    roomGeneration: false,
+    config: { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" },
+  });
+  const bodies: string[] = [];
+  const call = (call_id: string, name: string, input: unknown) => ({
+    type: "function_call",
+    call_id,
+    name,
+    arguments: JSON.stringify(input),
+  });
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    bodies.push(String(init.body));
+    const output =
+      bodies.length === 1
+        ? [
+            call("gate", "write_logic", { room: 1, source: "new.room(2); return;" }),
+            call("room", "write_logic", { room: 2, source: "new.room(3); return;" }),
+            call("picture", "write_picture", { room: 2, source: "vis 1\nfill 0,0\nend" }),
+            call("finish", "finish", { testReasons: null }),
+          ]
+        : [
+            call("again", "write_logic", { room: 2, source: "return;" }),
+            call("done", "finish", { testReasons: null }),
+          ];
+    return new Response(providerSse("openai", { id: String(bodies.length), output }), {
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  });
+  await open.controller.buildRoomFromMap(2, 1);
+  assert.equal(bodies.length, 2);
+  assert.match(bodies[1]!, /refers to a part this game does not have/);
+  assert.match(bodies[1]!, /LOGIC 2: [^"]*3/, "the model reads which part it is");
+  assert.ok(await open.stored(2));
+  assert.equal(open.asked(), 1);
+  assert.deepEqual(open.plan()["2"]!.exits, { north: 3 }, "the creator's exit waits on the map");
+});
+
 test("a World map room never saves over what another tab saved while the model wrote it", async (t) => {
   const open = await openProjectWithRefusingStorage(t, "map-moved");
   const files = (await loadAuthoredGame(open.projectId()))!.files;
@@ -2507,7 +2648,7 @@ test("AI settings saved while a finished walked room waits leave the room to Ret
   const session = controller.getSession()!;
   assert.equal(session.getProviderContext().model, "third-model");
   assert.ok(session.state.container.getResource("logic", 2));
-  assert.equal(await controller.persistSessionState(), true);
+  await controller.persistRemix(game(), session, Object.fromEntries(session.state.getFiles()));
   assert.ok((await stored()).container.getResource("logic", 2), "the next save keeps the room");
   await clearCachedGame(projectId);
 });
@@ -2595,8 +2736,6 @@ for (const when of ["before the turn", "mid-turn"] as const) {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     };
     const controller = useAuthoringController({
       state: ui,
@@ -2691,8 +2830,6 @@ for (const stopped of [false, true]) {
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       };
       const controller = useAuthoringController({
         state: ui,
@@ -2773,8 +2910,6 @@ test("an Agent that did not download says so plainly, and opens on the next try"
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getConversationMode: () => "play",
     getLlmConfig: () => mockConfig,
@@ -2833,8 +2968,6 @@ test("a request left behind with its game changes nothing in the next game", asy
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   const controller = useAuthoringController({
     state: ui,
@@ -2877,8 +3010,6 @@ test("Agent opens on Connect AI at once when no model is connected, before the e
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   ui.powerUp.mode = "ask";
   let answer!: (state: unknown) => void;
@@ -2971,8 +3102,6 @@ async function staleTab(t: { after: (fn: () => void) => void }, name: string) {
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   const controller = useAuthoringController({
     state: ui,
@@ -3006,248 +3135,6 @@ const staleSave = (error: unknown) =>
   error.code === "stale" &&
   error.behindStorage &&
   error.message === STALE_SAVE_MESSAGE;
-
-test("a stale tab's world-plan save refuses as stale and never saves over the newer project", async (t) => {
-  const { controller, untouched } = await staleTab(t, "two-tab-plan");
-  await assert.rejects(controller.persistSessionState(), staleSave);
-  await untouched();
-});
-
-test("the plan's boolean save contract reports a refused project flush and Retry saves it", async (t) => {
-  const projectId = testProjectId("plan-project-refusal");
-  t.after(() => clearCachedGame(projectId));
-  installLocalStorageMock(t);
-  const files = createTestFiles();
-  await saveAuthoredGame(projectId, { title: "Plan", files, words: [] });
-  const data = (await loadAuthoredGame(projectId))!;
-  const game: BootedGame = {
-    installed: false,
-    projectId,
-    title: data.title,
-    revision: computeResourceRevision(files),
-    files,
-    words: [],
-    authoredGame: data,
-    historyLifetime: await readHistoryLifetime(projectId),
-  };
-  let fail = true;
-  const project = openProjectSession({
-    data,
-    lifetime: game.historyLifetime!,
-    admission: {
-      runToken: "plan-refusal",
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 1,
-      }),
-    },
-    write: async (request) => {
-      if (fail) throw new Error("quota");
-      return (await commitProject(request)).receipt;
-    },
-  });
-  t.after(() => project.dispose());
-  const ui = {
-    phase: "running" as const,
-    powerUp: createMockPowerUp(),
-    agentTask: null,
-    agentLog: [],
-    profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
-  };
-  const controller = useAuthoringController({
-    state: ui,
-    getProjectSession: () => project,
-    getWorker: () => null,
-    query: async <T>() => null as T,
-    logAgent: () => {},
-    readFrames: async () => [],
-    pauseEngine: () => {},
-    resumeEngine: () => {},
-    getBootedGame: () => game,
-    setBootedGame: () => {},
-    flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-  });
-  const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
-  const before = structuredClone(author.state.authoring.world);
-  author.state.authoring.world.rooms["2"] = {
-    title: "Gallery",
-    description: "Portraits",
-    exits: {},
-  };
-  controller.setSession(author);
-  assert.equal(await controller.persistSessionState(before), false);
-  assert.equal(project.saveStatus().state, "failed");
-  assert.equal(ui.planDurableRev, "");
-  fail = false;
-  assert.equal(await controller.persistSessionState(), true);
-  assert.notEqual(ui.planDurableRev, "");
-  const saved = (await loadAuthoredGame(projectId))!;
-  assert.equal(
-    (saved.authoringState?.["authoring"] as typeof author.state.authoring).world.rooms["2"]?.title,
-    "Gallery",
-  );
-});
-
-test("a map edit keeps what the Agent and the Launch editor changed in the project meanwhile", async (t) => {
-  const projectId = testProjectId("plan-beside-launch");
-  t.after(() => clearCachedGame(projectId));
-  installLocalStorageMock(t);
-  const files = createTestFiles();
-  const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
-  const room = (title: string) => ({ title, description: "", exits: {} });
-  author.state.authoring.world.rooms = { 1: room("Hall"), 2: room("Gallery") };
-  await saveAuthoredGame(projectId, {
-    title: "Plan",
-    files,
-    words: [],
-    authoringState: author.getAuthoringState(),
-  });
-  const data = (await loadAuthoredGame(projectId))!;
-  const game: BootedGame = {
-    installed: false,
-    projectId,
-    title: data.title,
-    revision: computeResourceRevision(files),
-    files,
-    words: [],
-    authoredGame: data,
-    historyLifetime: await readHistoryLifetime(projectId),
-  };
-  const ui = reactive({
-    phase: "running" as const,
-    powerUp: createMockPowerUp(),
-    agentTask: null,
-    agentLog: [],
-    profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
-  });
-  const project = openProjectSession({
-    data,
-    lifetime: game.historyLifetime!,
-    admission: {
-      runToken: "plan-beside",
-      admit: async () => ({
-        status: "committed",
-        expected: null,
-        current: null,
-        patchGeneration: 1,
-      }),
-    },
-    write: async (request) => (await commitProject(request)).receipt,
-    publish: () => void ui.worldTick++,
-  });
-  t.after(() => project.dispose());
-  const controller = useAuthoringController({
-    state: ui,
-    getProjectSession: () => project,
-    getWorker: () => null,
-    query: async <T>() => null as T,
-    logAgent: () => {},
-    readFrames: async () => [],
-    pauseEngine: () => {},
-    resumeEngine: () => {},
-    getBootedGame: () => game,
-    setBootedGame: () => {},
-    flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-  });
-  controller.setSession(author);
-  type World = typeof author.state.authoring.world;
-  const world = () => JSON.parse(String(project.model.capture().read("world")!.content)) as World;
-  const inProject = (change: (world: World) => void) => {
-    const next = world();
-    change(next);
-    return project.submit({
-      proposal: project.model.propose(project.model.capture(), "Elsewhere", [
-        { key: "world", content: JSON.stringify(next) },
-      ]),
-      label: "Elsewhere",
-      origin: "guided",
-      author: "creator",
-    });
-  };
-  const onMap = (change: (world: World) => void) => {
-    const before = author.state.authoring.world;
-    const next = structuredClone(before);
-    change(next);
-    author.state.authoring = { ...author.state.authoring, world: next };
-    return controller.persistSessionState(before);
-  };
-
-  await inProject((next) => {
-    next.rooms["3"] = room("Attic");
-    next.launches = { 1: { entries: [{ id: "start", name: "Practice" }] } };
-  });
-  assert.equal(author.state.authoring.world.rooms["3"]?.title, "Attic", "the map shows it");
-  // Two map edits at once, while another change is on its way into the project.
-  await Promise.all([
-    inProject((next) => void (next.rooms["4"] = room("Cellar"))),
-    onMap((next) => void (next.rooms["2"]!.description = "Portraits")),
-    onMap((next) => void (next.rooms["1"]!.description = "A door")),
-  ]);
-  const { rooms, launches } = world();
-  assert.deepEqual(
-    Object.values(rooms).map(({ title, description }) => [title, description]),
-    [
-      ["Hall", "A door"],
-      ["Gallery", "Portraits"],
-      ["Attic", ""],
-      ["Cellar", ""],
-    ],
-  );
-  assert.equal(launches?.["1"]?.entries[0]?.name, "Practice");
-  assert.deepEqual(author.state.authoring.world, world(), "the map shows the plan of the game");
-  assert.equal(ui.planDurableRev, worldRevision(world()));
-
-  // The Agent and the map take the same number for a new room in the same moment.
-  const both = await Promise.allSettled([
-    inProject((next) => void (next.rooms["5"] = { ...room("Studio"), exits: { west: 1 } })),
-    onMap((next) => void (next.rooms["5"] = room("Greenhouse"))),
-  ]);
-  assert.match(
-    String(both[1].status === "rejected" && both[1].reason),
-    /The plan changed while you were editing\. Make your change again\./,
-  );
-  assert.deepEqual(world().rooms["5"], { ...room("Studio"), exits: { west: 1 } });
-  assert.deepEqual(author.state.authoring.world, world(), "the map shows the room that is there");
-
-  // Retry while a map edit is still on its way finishes that save, and writes no older plan.
-  await Promise.all([
-    inProject((next) => void (next.rooms["6"] = room("Tower"))),
-    onMap((next) => void (next.rooms["2"]!.title = "Long gallery")),
-    controller.persistSessionState(),
-  ]);
-  assert.deepEqual(
-    [world().rooms["6"]?.title, world().rooms["2"]?.title],
-    ["Tower", "Long gallery"],
-  );
-
-  // A game without a plan has an empty one, on the map and for the next edit. An imported game
-  // with only a Launch is such a game too.
-  const onlyLaunches = { launches: { 1: { entries: [{ id: "start", name: "Practice" }] } } };
-  for (const content of [null, JSON.stringify(onlyLaunches)]) {
-    await project.submit({
-      proposal: project.model.propose(project.model.capture(), "No plan", [
-        { key: "world", content },
-      ]),
-      label: "No plan",
-      origin: "guided",
-      author: "creator",
-    });
-    assert.deepEqual(author.state.authoring.world.rooms, {});
-    await onMap((next) => void (next.rooms["2"] = room("Porch")));
-    assert.deepEqual(world().rooms, { 2: room("Porch") });
-    if (content) assert.deepEqual(world().launches, onlyLaunches.launches);
-  }
-});
 
 for (const outcome of ["ready", "disposed", "retired"] as const) {
   test(`AI settings wait for the Agent chat's catalog fork before loading its session (${outcome})`, async (t) => {
@@ -3305,8 +3192,6 @@ for (const outcome of ["ready", "disposed", "retired"] as const) {
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getProjectSession: () => activeProject,
       getWorker: () => null,
@@ -3407,8 +3292,6 @@ for (const fork of ["before the opening ends", "during the Save"] as const) {
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getConversationMode: () => "play",
       getProjectSession: () => activeProject,
@@ -3507,8 +3390,6 @@ test("a history adoption with no session stores the adopted files over the recor
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>() => null as T,
@@ -3534,6 +3415,66 @@ test("a history adoption with no session stores the adopted files over the recor
   const stored = (await loadAuthoredGame(projectId))!;
   assert.equal(await gameRevision(stored.files), await gameRevision(files));
   assert.equal(game.revision, await gameRevision(files));
+});
+
+test("a rewind in Play keeps the plan of the saved project, whatever the tape had", async (t) => {
+  const projectId = testProjectId("rewind-keeps-plan");
+  t.after(() => clearCachedGame(projectId));
+  installLocalStorageMock(t);
+  const files = createTestFiles();
+  const rooms = (title: string) => ({ 1: planned(title), 2: planned("Cellar") });
+  await saveAuthoredGame(projectId, {
+    title: "Rewound",
+    provider: "stub",
+    model: "offline-stub",
+    files,
+    words: [],
+    workspace: writeProjectWorkspace({ world: JSON.stringify({ rooms: rooms("The Gallery") }) }),
+  });
+  const game: BootedGame = {
+    installed: false,
+    projectId,
+    title: "Rewound",
+    revision: await gameRevision(files),
+    files,
+    words: [],
+    historyLifetime: await readHistoryLifetime(projectId),
+  };
+  const controller = useAuthoringController({
+    state: {
+      phase: "running",
+      powerUp: createMockPowerUp(),
+      agentTask: null,
+      agentLog: [],
+      profile: "2.936",
+    },
+    getWorker: () => null,
+    query: async <T>() => null as T,
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: () => {},
+    resumeEngine: () => {},
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+  });
+  const author = await controller.getOrCreateSession(game, mockConfig);
+  // The tape has the plan from before the creator renamed room 1 in Create.
+  author.state.authoring.world.rooms = rooms("The Hall");
+  const boot = {
+    files: Object.fromEntries(
+      Object.entries(files).map(([name, bytes]) => [name, bytesToBase64(bytes)]),
+    ),
+    dictionary: [],
+    resourceSet: resourceSetHint({ getFiles: () => new Map(Object.entries(files)) }),
+  } as unknown as HistoryBoot;
+  await controller.adoptSessionState(game, boot, author.snapshotAuthoring());
+  assert.deepEqual(author.state.authoring.world.rooms, rooms("The Gallery"));
+  const { authoringState } = (await loadAuthoredGame(projectId))!;
+  const { world } = authoringState!["authoring"] as { world: { rooms: unknown } };
+  assert.deepEqual(world.rooms, rooms("The Gallery"), "the next visit in Play has it too");
 });
 
 for (const action of ["retry", "stop"] as const) {
@@ -3563,8 +3504,6 @@ for (const action of ["retry", "stop"] as const) {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
       roomGeneration: null as { busy: boolean; error: string; room: number } | null,
     };
     const controller = useAuthoringController({
@@ -3640,8 +3579,6 @@ for (const outcome of [
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
       roomGeneration: null as RoomGenerationUiState | null,
     };
     let reload = false;
@@ -3766,8 +3703,6 @@ test("installed Play transfer waits for the active read-only turn and carries it
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   const controller = useAuthoringController({
     state: ui,
@@ -3845,8 +3780,6 @@ for (const source of ["catalog", "zip"] as const) {
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getWorker: () => null,
       query: async <T>() => null as T,
@@ -3954,8 +3887,6 @@ for (const turn of ["room", "map"] as const) {
         agentTask: null,
         agentLog: [],
         profile: "2.936",
-        worldTick: 0,
-        planDurableRev: "",
       },
       getProjectSession: () => project,
       getWorker: () => null,
@@ -4047,8 +3978,6 @@ test("a walked-in room whose save is refused after admission stays on the projec
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
     entryProblem: "",
   });
   const loggedErrors: string[] = [];

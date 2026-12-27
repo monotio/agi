@@ -26,8 +26,8 @@ export interface RoomObservation {
   readonly lost: readonly number[];
   /**
    * The visit's position on the recorded tape — segment id plus the tick its
-   * room mark landed at — when the always-on recording covered it. The map's
-   * "travel to this visit" jumps the history transport straight here.
+   * room mark landed at — when the always-on recording covered it. Saved
+   * maps carry it.
    */
   readonly history?: { segment: string; seq: number; tick: number };
 }

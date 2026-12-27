@@ -5,9 +5,8 @@ import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
  * The detail pane's plan editor: when the selected room is in the plan it
  * edits its title, brief and exits; a planned room can be dropped from the
  * plan, and — while a game is running — built where it stands. "Add a room"
- * grows the plan off the selected node. Every write goes through the map's
- * validated edit path (the review draft or a revision-checked commit on the
- * session world); refusals surface in map.planError.
+ * grows the plan off the selected node. Every write is an edit that runs on
+ * the project's plan when its turn comes; refusals surface in map.planError.
  */
 import { computed, ref, watch } from "vue";
 import UiButton from "../ui/UiButton.vue";
@@ -24,9 +23,9 @@ const map = engine.roomMap;
 const entry = computed(() => map.plannedEntry(props.node.room));
 
 /**
- * The field-edit session for the selected room: drafts carry per-field
- * bases captured when the session opened, so a plan update landing under
- * the open form flags a conflict instead of being silently overwritten.
+ * The texts of the selected room as they are typed. Each remembers the plan's
+ * text it started from, so one that another change took is flagged instead of
+ * silently overwritten.
  */
 const edit = ref<PlanRoomEdit>();
 const newExitName = ref("");
@@ -50,9 +49,8 @@ watch(
   { immediate: true },
 );
 
-// The plan moved under the open form — an agent turn or a take adopting a
-// different world. Clean fields follow; dirty ones wait for the user. A
-// room entering the plan while selected opens its session here.
+// The plan moved under the open form. Clean fields follow; dirty ones wait for
+// the user. A room entering the plan while selected gets its fields here.
 watch(entry, (next) => {
   if (!next) return;
   if (!edit.value) edit.value = map.beginPlanEdit(props.node.room) ?? undefined;
@@ -60,35 +58,34 @@ watch(entry, (next) => {
 });
 
 function commitField(field: "title" | "brief"): void {
-  if (edit.value) map.commitPlanField(edit.value, field);
+  if (edit.value) void map.commitPlanField(edit.value, field);
 }
 
-function addExit(): void {
+/** Whether an exit or a room is on its way into the plan. */
+const adding = ref(false);
+
+async function addExit(): Promise<void> {
   const to = Number(newExitTarget.value);
   if (!Number.isInteger(to) || to < 1 || to > 255) {
     map.planError.value = "An exit needs a target room number 1–255.";
     return;
   }
-  if (map.addPlannedExit(props.node.room, newExitName.value, to) === null) {
-    newExitName.value = "";
-    newExitTarget.value = "";
-  }
+  const { room } = props.node;
+  adding.value = true;
+  const added = await map.addPlannedExit(room, newExitName.value, to);
+  adding.value = false;
+  if (!added || props.node.room !== room) return;
+  newExitName.value = "";
+  newExitTarget.value = "";
 }
 
-function addRoom(): void {
-  const result = map.addPlannedRoom(
-    props.node.room,
-    addTitle.value,
-    addBrief.value,
-    addExitName.value,
-  );
-  if (result.room !== undefined) {
-    addOpen.value = false;
-    addTitle.value = "";
-    addBrief.value = "";
-    addExitName.value = "";
-    map.select(result.room);
-  }
+/** The form stays until the room is in the plan, and another room picked meanwhile stays picked. */
+async function addRoom(): Promise<void> {
+  const { room } = props.node;
+  adding.value = true;
+  const added = await map.addPlannedRoom(room, addTitle.value, addBrief.value, addExitName.value);
+  adding.value = false;
+  if (added !== undefined && props.node.room === room) map.select(added);
 }
 
 /** A planned room the resources don't cover yet can be built in place. */
@@ -182,7 +179,16 @@ const building = computed(() => map.buildingRoom.value === props.node.room);
             aria-label="Room the new exit leads to"
             data-testid="plan-exit-to"
           />
-          <UiButton type="submit" size="sm" icon="plus" data-testid="plan-exit-add">Add</UiButton>
+          <UiButton
+            type="submit"
+            size="sm"
+            icon="plus"
+            data-testid="plan-exit-add"
+            :disabled="adding"
+            :title="adding ? 'Adding…' : ''"
+          >
+            Add
+          </UiButton>
         </form>
       </div>
     </template>
@@ -242,7 +248,14 @@ const building = computed(() => map.buildingRoom.value === props.node.room);
       <UiField v-slot="{ id }" label="What happens there" dense>
         <textarea :id v-model="addBrief" rows="2" data-testid="plan-add-brief" />
       </UiField>
-      <UiButton type="submit" size="sm" variant="primary" data-testid="plan-add-room">
+      <UiButton
+        type="submit"
+        size="sm"
+        variant="primary"
+        data-testid="plan-add-room"
+        :disabled="adding"
+        :title="adding ? 'Adding…' : ''"
+      >
         Add room
       </UiButton>
     </form>

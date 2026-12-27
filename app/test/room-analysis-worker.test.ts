@@ -14,7 +14,6 @@ test("a pending room scan keeps positions and rejects cancelled revision answers
   const state = reactive({
     phase: "running",
     patchTick: 0,
-    worldTick: 0,
     roomJournal: [],
     walkthrough: { active: false },
   }) as unknown as EngineState;
@@ -24,6 +23,7 @@ test("a pending room scan keeps positions and rejects cancelled revision answers
     hook: reactive({ room: 1 }) as TextHook,
     getBootedGame: () => game,
     getSession: () => null,
+    getProjectSession: () => null,
     pauseEngine() {},
     resumeEngine() {},
     pauseWalkthrough() {},

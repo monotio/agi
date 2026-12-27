@@ -71,8 +71,8 @@ The setting **AI makes new rooms when the hero walks into one** controls this. I
 Create with AI and off for local templates and every imported game, a Project file included. Change
 it in **Details…**, from Home's **Game actions** or the editor tab's **More actions** menu.
 
-**World map** renames rooms, edits **What happens here** (what the agent builds) and keeps your own
-**Playing notes**, which the agent does not read.
+In Create, **World map** renames rooms, edits **What happens here** (what the agent builds) and
+builds a planned room. Your own **Playing notes**, there or in Play, are not read by the agent.
 
 You can keep editing in Create while AI makes a room. Your changes and the room both go in. If both
 changed the same part, your version stays and the room waits. Undo your change and choose **Retry**,

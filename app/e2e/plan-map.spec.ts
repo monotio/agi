@@ -8,6 +8,8 @@ import {
   agentActivity,
   openCreateAdventure,
   openDeveloperActivity,
+  openWorldMap,
+  playFromCreate,
   screenText,
   textHook,
   waitForRoom,
@@ -15,6 +17,7 @@ import {
   workspaceSaved,
 } from "./engineProbe.ts";
 import { open } from "./pictureWorkspaceShared.ts";
+import { refuseSaves } from "./roomGenerationShared.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 
 interface ProjectWindow {
@@ -45,17 +48,46 @@ async function createAdventure(page: Page): Promise<void> {
   await waitForRoom(page, 1, { coldBoot: true });
 }
 
+/** The map with the plan, which only Create has. */
 async function openMap(page: Page): Promise<void> {
-  // The plan surface is the creator entry — "Discovered" is the player's
-  // view and shows no plan.
-  await enterPlayMode(page);
-  await page.getByTestId("btn-world-map").click();
-  await expect(page.getByTestId("world-map")).toBeVisible();
-  await page.getByTestId("btn-world-plan").click();
-  await expect(page.getByTestId("world-map")).toBeVisible();
+  await enterCreateMode(page);
+  await openWorldMap(page);
   await expect.poll(async () => (await textHook(page)).paused).toBe(true);
   const allRooms = page.getByTestId("world-map").getByTestId("world-all-rooms");
   if (await allRooms.isVisible()) await allRooms.click();
+}
+
+/** The plan as the open project has it. */
+const plannedRooms = (page: Page) =>
+  page.evaluate(() => {
+    const { model } = (window as unknown as ProjectWindow).__AGI_PROJECT__.getSession();
+    return JSON.parse(String(model.capture().read("world")!.content)).rooms as Record<
+      string,
+      { title: string; description: string; exits: Record<string, number> }
+    >;
+  });
+
+/** Change the project beside the map, as the Agent or a form does. */
+async function submitBeside(page: Page, rooms: object, parts: [string, string][] = []) {
+  await page.evaluate(
+    async ({ rooms, parts }) => {
+      const session = (window as unknown as ProjectWindow).__AGI_PROJECT__.getSession();
+      const base = session.model.capture();
+      const plan = JSON.parse(String(base.read("world")!.content));
+      Object.assign(plan.rooms, rooms);
+      const result = await session.submit({
+        proposal: session.model.propose(base, "Beside the map", [
+          ...parts.map(([key, content]) => ({ key, content })),
+          { key: "world", content: JSON.stringify(plan) },
+        ]),
+        label: "Beside the map",
+        origin: "agent",
+        author: "agent",
+      });
+      if (result.status !== "committed") throw new Error(JSON.stringify(result));
+    },
+    { rooms, parts },
+  );
 }
 
 /**
@@ -115,20 +147,7 @@ test("a plan edit on the map keeps a Launch and shows a room added elsewhere", a
     });
   await expect.poll(world).toContain("Practice");
   // A room that comes into the plan without the map, as from the Agent.
-  await page.evaluate(async () => {
-    const session = (window as unknown as ProjectWindow).__AGI_PROJECT__.getSession();
-    const base = session.model.capture();
-    const plan = JSON.parse(String(base.read("world")!.content));
-    plan.rooms["9"] = { title: "Attic", description: "", exits: {} };
-    await session.submit({
-      proposal: session.model.propose(base, "Attic", [
-        { key: "world", content: JSON.stringify(plan) },
-      ]),
-      label: "Attic",
-      origin: "agent",
-      author: "agent",
-    });
-  });
+  await submitBeside(page, { 9: { title: "Attic", description: "", exits: {} } });
 
   await page.getByTestId("btn-world-map").click();
   const allRooms = page.getByTestId("world-map").getByTestId("world-all-rooms");
@@ -142,7 +161,32 @@ test("a plan edit on the map keeps a Launch and shows a room added elsewhere", a
   await expect.poll(world).toContain("gallery full of paintings");
   expect(await world()).toContain("Practice");
   expect(await world()).toContain("Attic");
-  await expect(page.getByTestId("map-plan-unsaved")).toBeHidden();
+});
+
+test("a text that changed while it was typed stays in its field, and the creator chooses", async ({
+  page,
+}) => {
+  await createAdventure(page);
+  await openMap(page);
+  await openWorldRoom(page.getByTestId("world-map"), 2);
+  const title = page.getByTestId("plan-room-title");
+  await title.fill("The Gallery");
+  const { exits } = (await plannedRooms(page))["2"]!;
+  await submitBeside(page, { 2: { title: "The Library", description: "", exits } });
+  await expect(title).toHaveValue("The Gallery");
+  await title.press("Tab");
+  const clash = page.getByTestId("plan-title-conflict");
+  await expect(clash).toContainText("The plan now says “The Library”.");
+  await expect(title).toHaveValue("The Gallery");
+  expect((await plannedRooms(page))["2"]!.title).toBe("The Library");
+  await page.screenshot({ path: test.info().outputPath("plan-clash.png") });
+  await page.getByTestId("plan-title-keep").click();
+  await expect(clash).toHaveCount(0);
+  await expect.poll(async () => (await plannedRooms(page))["2"]!.title).toBe("The Gallery");
+  // One step in the project like any other change.
+  await page.getByTestId("map-close").click();
+  await page.getByTestId("workspace-undo").click();
+  await expect.poll(async () => (await plannedRooms(page))["2"]!.title).toBe("The Library");
 });
 
 test("a fresh create yields a playable room 1 and the planned map in one turn", async ({
@@ -173,7 +217,7 @@ test("a fresh create yields a playable room 1 and the planned map in one turn", 
 test("Attach reference art opens the upload over the open world plan", async ({ page }) => {
   await createAdventure(page);
   await openMap(page);
-  await openWorldRoom(page.getByTestId("world-map"), 1);
+  await openWorldRoom(page.getByTestId("world-map"), 2);
 
   // The map is a native modal on the top layer; a plain positioned overlay
   // would land behind it. The upload must be a top-layer dialog itself.
@@ -204,11 +248,9 @@ test("the player's world map shows walked rooms only — no plan, no controls", 
   await page.getByTestId("btn-world-map").click();
   const map = page.getByTestId("world-map");
   await expect(map).toBeVisible();
-  // The plan entry is the in-dialog switch — the player menu carries no
-  // creator surface.
-  await expect(page.getByTestId("btn-world-plan")).toBeVisible();
   await expect(map.getByRole("heading", { name: "Map" })).toBeVisible();
-  await expect(page.getByTestId("btn-world-discovered")).toHaveAttribute("aria-checked", "true");
+  // The plan is Create's, so there is no view to choose.
+  await expect(map.getByRole("radio")).toHaveCount(0);
   await expect(page.getByTestId("world-map").getByTestId("map-node-1")).toBeVisible();
   await expect(page.getByTestId("world-map").getByTestId("map-node-2")).toHaveCount(0);
   await expect(page.getByTestId("world-map").getByTestId("map-node-3")).toHaveCount(0);
@@ -221,12 +263,9 @@ test("the player's world map shows walked rooms only — no plan, no controls", 
   await page.screenshot({ path: test.info().outputPath("world-map-player.png") });
   await page.getByTestId("map-close").click();
 
-  // The creator entry on the same session shows the full plan.
-  await enterPlayMode(page);
-  await page.getByTestId("btn-world-map").click();
-  await expect(page.getByTestId("world-map")).toBeVisible();
-  await page.getByTestId("btn-world-plan").click();
-  await expect(map).toBeVisible();
+  // The same game in Create shows the full plan.
+  await enterCreateMode(page);
+  await openWorldMap(page);
   await expect(page.getByTestId("btn-world-plan")).toHaveText("Plan");
   await expect(page.getByTestId("btn-world-plan")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("world-map").getByTestId("map-node-2")).toContainText("The Hall");
@@ -259,84 +298,73 @@ test("editing a planned node and walking into it builds the edited version", asy
   await expect.poll(async () => (await textHook(page)).paused).toBe(false);
 
   // Walk east into the unbuilt room: the just-in-time room turn authors it.
+  await playFromCreate(page);
   await say(page, "east");
   await expect.poll(() => agentActivity(page), { timeout: 30_000 }).toContain("authored room 2");
   await expect.poll(async () => (await textHook(page)).room, { timeout: 30_000 }).toBe(2);
 
-  // World state kept the edits: the built node's plan entry still reads The
-  // Gallery and its planned exits are the ones the player saw on the map.
+  // The plan kept the edits, and the exits that the player saw on the map.
+  expect((await plannedRooms(page))["2"]).toMatchObject({
+    title: "The Gallery",
+    description: "A long gallery of portraits.",
+    exits: { west: 1, north: 3 },
+  });
   await openMap(page);
-  await openWorldRoom(page.getByTestId("world-map"), 2);
-  await expect(page.getByTestId("plan-room-title")).toHaveValue("The Gallery");
-  await expect(page.getByTestId("plan-room-brief")).toHaveValue("A long gallery of portraits.");
-  await expect(page.getByTestId("map-detail")).toContainText("west");
-  await expect(page.getByTestId("map-detail")).toContainText("north");
+  await expect(page.getByTestId("world-map").getByTestId("map-node-2")).toHaveAccessibleName(
+    "The Gallery (Room 2)",
+  );
 });
 
-test("a refused plan write flags unsaved, retains the edit, and Retry lands it", async ({
+test("a plan edit that the browser cannot save stays, and the project's own Retry saves it", async ({
   page,
 }) => {
-  // Refuse project-store writes while armed — the flag is a page global, so
-  // arming and disarming it needs no app hooks.
-  await page.addInitScript(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (
-      this: IDBObjectStore,
-      ...args: Parameters<IDBObjectStore["put"]>
-    ) {
-      const w = window as Window & { __agiFailSaves?: boolean };
-      if (w.__agiFailSaves && this.name === "projects")
-        throw new DOMException("quota", "QuotaExceededError");
-      return put.apply(this, args);
-    };
-  });
   await createAdventure(page);
+  await enterCreateMode(page);
+  await workspaceSaved(page);
+  const storage = await refuseSaves(page);
   await openMap(page);
   await openWorldRoom(page.getByTestId("world-map"), 2);
   const title = page.getByTestId("plan-room-title");
-  await expect(title).toHaveValue("The Hall");
-
-  // Storage refuses the write: the edit stays in memory, flagged visibly.
-  await page.evaluate(() => {
-    (window as Window & { __agiFailSaves?: boolean }).__agiFailSaves = true;
-  });
   await title.fill("The Gallery");
   await title.press("Tab");
-  const flag = page.getByTestId("map-plan-unsaved");
-  await expect(flag).toContainText("could not be saved");
+  await expect.poll(storage.refused).toBeGreaterThan(0);
   await expect(title).toHaveValue("The Gallery");
+  await expect(page.getByTestId("map-plan-error")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("plan-not-saved.png") });
 
-  // Close and reopen: the in-memory edit and its flag are still there.
   await page.getByTestId("map-close").click();
-  await expect(page.getByTestId("world-map")).toBeHidden();
+  const saved = page.getByTestId("workspace-saved");
+  await expect(saved).toHaveText("Could not save. Retry");
   await openMap(page);
   await openWorldRoom(page.getByTestId("world-map"), 2);
-  await expect(page.getByTestId("plan-room-title")).toHaveValue("The Gallery");
-  await expect(flag).toBeVisible();
-
-  // Retry with healthy storage writes the exact in-memory revision.
-  await page.evaluate(() => {
-    (window as Window & { __agiFailSaves?: boolean }).__agiFailSaves = false;
-  });
-  await page.getByTestId("map-plan-retry").click();
-  await expect(flag).toBeHidden();
-  const stored = await page.evaluate(async () => {
-    const { listCachedGames, loadAuthoredGame } = await import("/src/project/gameStorage.ts");
-    const id = listCachedGames()[0]!.projectId;
-    const data = await loadAuthoredGame(id);
-    const authoring = data?.authoringState?.["authoring"] as
-      { world?: { rooms?: Record<string, { title?: string }> } } | undefined;
-    return authoring?.world?.rooms?.["2"]?.title ?? null;
-  });
-  expect(stored).toBe("The Gallery");
-
-  // Across a reload the durable revision is what the session reopens with.
+  await expect(title).toHaveValue("The Gallery");
   await page.getByTestId("map-close").click();
+  await storage.makeSpace();
+  await saved.click();
+  await workspaceSaved(page);
+
   await page.reload();
   await expect(page.getByTestId("input-line")).toBeVisible({ timeout: 30_000 });
   await openMap(page);
   await openWorldRoom(page.getByTestId("world-map"), 2);
-  await expect(page.getByTestId("plan-room-title")).toHaveValue("The Gallery");
+  await expect(title).toHaveValue("The Gallery");
+});
+
+test("a plan edit is saved while the game stands on a message", async ({ page }) => {
+  await createAdventure(page);
+  await enterCreateMode(page);
+  await say(page, "dance");
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
+  await openMap(page);
+  const map = page.getByTestId("world-map");
+  await map.getByTestId("map-add-room").click();
+  await expect(map.getByTestId("map-detail")).toHaveAttribute("data-room", "4");
+  await page.getByTestId("plan-room-title").fill("The Cellar");
+  await page.getByTestId("plan-room-title").press("Tab");
+  await expect.poll(async () => (await plannedRooms(page))["4"]?.title).toBe("The Cellar");
+  await map.getByTestId("map-close").click();
+  await workspaceSaved(page);
+  expect((await textHook(page)).modal).toBe("print");
 });
 
 test("the plan surface stays usable on a phone and under reduced motion", async ({ page }) => {
@@ -439,6 +467,52 @@ test("a planned exit the source room lacks becomes a real route when built", asy
   await expect.poll(async () => (await textHook(page)).room, { timeout: 20_000 }).toBe(2);
 });
 
+test("a room of a town that is planned further than it is built can be built", async ({ page }) => {
+  await createAdventure(page);
+  await expect
+    .poll(() => agentActivity(page), { timeout: 30_000 })
+    .toContain("planned a three-room world");
+  await enterCreateMode(page);
+  await workspaceSaved(page);
+  // Rooms 1 and 2 stand; every other exit leads to a room that waits on the map.
+  const exits: Record<string, Record<string, number>> = {
+    1: { north: 2, south: 3, west: 5 },
+    2: { south: 1, up: 4 },
+    3: { north: 1, cave: 6 },
+    4: { down: 2 },
+    5: { east: 1 },
+    6: {},
+  };
+  const room = (door: string) =>
+    `if (isset(f5)) { load.pic(v0); draw.pic(v0); show.pic(); accept.input(); } ${door} return;`;
+  await submitBeside(
+    page,
+    Object.fromEntries(
+      Object.entries(exits).map(([id, to]) => [
+        id,
+        { title: `Place ${id}`, description: "", exits: to },
+      ]),
+    ),
+    [
+      ["logic:1", room('if (said("north")) { new.room(2); }')],
+      ["logic:2", room('if (said("south")) { new.room(1); }')],
+      ["picture:1", "vis 1\nfill 5,5\nend\n"],
+      ["picture:2", "vis 2\nfill 5,5\nend\n"],
+    ],
+  );
+  await workspaceSaved(page);
+  await openMap(page);
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 3);
+  await map.getByTestId("map-build-room").click();
+  await expect.poll(() => agentActivity(page), { timeout: 30_000 }).toContain("authored room 3");
+  await expect(map.getByTestId("map-build-room")).toHaveCount(0);
+  await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("part-room:3:logic")).toBeVisible();
+  await workspaceSaved(page);
+});
+
 // A build started from Create keeps the Agent open into Play, where the open
 // Agent holds the game. When the build finishes and closes the Agent, Play
 // runs again: the Agent's own hold goes with it.
@@ -452,8 +526,7 @@ test("a map build that finishes after Play opens closes the Agent and lets Play 
   await expect.poll(() => agentActivity(page), { timeout: 30_000 }).toContain("assembled room 1");
   await waitForRoom(page, 1, { coldBoot: true });
   await enterCreateMode(page);
-  await page.getByTestId("btn-world-map").click();
-  await page.getByTestId("btn-world-plan").click();
+  await openWorldMap(page);
   const allRooms = page.getByTestId("world-map").getByTestId("world-all-rooms");
   if (await allRooms.isVisible()) await allRooms.click();
   await openWorldRoom(page.getByTestId("world-map"), 2);

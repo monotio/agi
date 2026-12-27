@@ -1,7 +1,7 @@
 import { test, expect } from "./test.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { cacheGame, enterCreateMode, openWorldRoom } from "./engineProbe.ts";
+import { cacheGame, enterCreateMode, openWorldMap, openWorldRoom } from "./engineProbe.ts";
 import { testProjectId } from "../test/identity.ts";
 import { start } from "./pictureWorkspaceShared.ts";
 import type { ProjectSession } from "../src/project/projectSession.ts";
@@ -24,8 +24,8 @@ function mapGame() {
   ];
   for (const [num, source] of sources)
     game.putResource("logic", num, assembleLogic(source, { dictionary: new Map() }).payload);
-  for (const num of [1, 3, 4])
-    game.putResource("picture", num, Uint8Array.of(0xf0, num, 0xf8, 0, 0, 0xff));
+  // In Create a room with a PICTURE opens it, so only room 1 has one.
+  game.putResource("picture", 1, Uint8Array.of(0xf0, 1, 0xf8, 0, 0, 0xff));
   return game;
 }
 
@@ -54,9 +54,8 @@ test("the full map and ROOMS include shared and picture-free rooms @webkit-deskt
   await page.reload();
   await page.getByTestId("btn-resume-cached").click();
   await expect(page.getByTestId("input-line")).toBeEnabled();
-  await page.getByTestId("btn-world-map").click();
-  await expect(page.getByTestId("world-map")).toBeVisible();
-  await page.getByTestId("btn-world-plan").click();
+  await enterCreateMode(page);
+  await openWorldMap(page);
   for (const [width, height] of [
     [1063, 815],
     [1440, 900],
@@ -147,12 +146,11 @@ test("a staged room answer preserves the selected room and graph viewport", asyn
   await page.reload();
   await page.getByTestId("btn-resume-cached").click();
   await expect(page.getByTestId("input-line")).toBeEnabled();
-  await page.getByTestId("btn-world-map").click();
-  await expect(page.getByTestId("world-map")).toBeVisible();
-  await page.getByTestId("btn-world-plan").click();
+  await enterCreateMode(page);
+  await openWorldMap(page);
   await expect(page.getByTestId("world-map")).toHaveAttribute("data-analysis", "literal");
-  await openWorldRoom(page.getByTestId("world-map"), 1);
-  const node = page.getByTestId("map-node-1");
+  await openWorldRoom(page.getByTestId("world-map"), 3);
+  const node = page.getByTestId("map-node-3");
   await expect(node).toBeVisible();
   const before = await node.boundingBox();
   expect(before).not.toBeNull();
@@ -169,7 +167,7 @@ test("a staged room answer preserves the selected room and graph viewport", asyn
   await expect(page.getByTestId("world-map")).toHaveAttribute("data-analysis", "resolved");
   await expect(page.getByTestId("map-runtime-exits")).not.toBeVisible();
   await expect(page.getByTestId("map-detail")).toBeVisible();
-  await expect(page.getByTestId("map-detail")).toContainText("Room 1");
+  await expect(page.getByTestId("map-detail")).toContainText("Room 3");
   await expect
     .poll(async () => {
       const after = await node.boundingBox();
@@ -221,6 +219,14 @@ test("ROOMS keep a room's analysed picture while a commit's room analysis runs",
     const result = await session.submit({
       proposal: session.model.propose(capture, "Rename the garden", [
         { key: "world", content: JSON.stringify(world) },
+        // The plan alone is no reason to look at the rooms again.
+        {
+          key: "logic:8",
+          content: String(capture.read("logic:8")!.content).replace(
+            /return;$/,
+            "reset(f90);return;",
+          ),
+        },
       ]),
       label: "Rename the garden",
       origin: "logic",

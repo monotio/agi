@@ -67,8 +67,9 @@ import {
   relatedCommands,
 } from "./commandReference.ts";
 import { ROOM_TOOLS, executeRoomTool } from "./roomTools.ts";
-import { verifyPlanConnections } from "./roomMap.ts";
+import { verifyPlanConnections, type PlanConnection } from "./roomMap.ts";
 import { readableResources } from "../container/container.ts";
+import { sameBytes } from "../authoring/projectContent.ts";
 import { buildSound, type SoundNoteInput, type SoundTrackInput } from "./soundBuilder.ts";
 import { AUTHORING_GUIDE_TOOL, readAuthoringGuide } from "./authoringGuide.ts";
 import {
@@ -1494,6 +1495,15 @@ export interface AgentRuntimeDeps {
   readonly engine?: EngineStateSource | undefined;
   /** Captures the paused interpreter's resumable image, or null when it cannot. */
   readonly checkpoint?: (() => Uint8Array | null | Promise<Uint8Array | null>) | undefined;
+  /** The open project: its plan is the one a record of the session has. */
+  readonly project?:
+    | (() =>
+        | {
+            readonly plan: AgentSessionState["authoring"]["world"];
+            readonly allowMissingRooms: boolean;
+          }
+        | undefined)
+    | undefined;
   /**
    * A captured editor selection, draft and candidate slot.
    * Selection tools require this host-owned context.
@@ -1881,25 +1891,46 @@ export function finishAfterFailures(failed: readonly string[]): string | undefin
   return `Not finished: ${names.join(", ")} failed earlier in this batch. Read ${failed.length === 1 ? "that result" : "those results"}, repair the change or say why it can stay, then call finish again.`;
 }
 
+/**
+ * Whether this change must connect a planned exit. A new game connects them all. A later change
+ * connects the exits it added or turned, those of a room whose LOGIC it wrote, and those into a
+ * room it built; what the creator only planned elsewhere on the map waits. So does a creator's
+ * exit to a room without LOGIC when the game may not lead to one.
+ */
+function exitIsDue(
+  { handoverBase }: AgentSessionState,
+  logics: ReadonlyMap<number, Uint8Array>,
+): (exit: PlanConnection) => boolean {
+  const base = handoverBase?.();
+  if (!base) return () => true;
+  return ({ from, name, to }) => {
+    if (base.rooms[from]?.exits[name] !== to) return true;
+    if (!logics.has(to) && !base.allowMissingRooms) return false;
+    const before = base.logics.get(from);
+    return (
+      !before || !sameBytes(before, logics.get(from)!) || (logics.has(to) && !base.logics.has(to))
+    );
+  };
+}
+
 /** Validate game exits and initial playability for Agent or creator admission. */
 export function validateAgentGameHandover(
   session: AgentSessionState,
   checkGenesis = true,
 ): AgentToolResult {
-  // Every declared plan exit needs a reachable compiled transition. The first
-  // handover of a new game also boots it to a shown, interactive scene.
-  const connections = verifyPlanConnections(
-    readableResources(session.container, "logic"),
-    session.authoring.world.rooms,
-    session.profile,
+  // The first handover of a new game also boots it to a shown, interactive scene.
+  const logics = readableResources(session.container, "logic");
+  const connections = verifyPlanConnections(logics, session.authoring.world.rooms, session.profile);
+  const due = [...connections.missing, ...connections.mismatched].filter(
+    exitIsDue(session, logics),
   );
-  if (connections.missing.length || connections.mismatched.length) {
-    const first = connections.missing[0] ?? connections.mismatched[0]!;
+  const [first] = due;
+  if (first) {
     const cause =
       "compiled" in first
         ? `its compiled transition leaves the ${first.compiled} edge instead`
         : "no compiled new.room transition reaches it";
-    const extra = connections.missing.length + connections.mismatched.length - 1;
+    const extra = due.length - 1;
     return {
       success: false,
       error:

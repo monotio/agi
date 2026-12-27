@@ -136,8 +136,6 @@ function controllerRig(
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => worker,
     query: async <T>(type: string): Promise<T> => {

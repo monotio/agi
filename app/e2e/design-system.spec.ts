@@ -4,6 +4,7 @@ import {
   isolateStorage,
   openGameOptions,
   openInspector,
+  openWorldMap,
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
@@ -210,8 +211,8 @@ test("the library notes the verified games in one line and Help holds the full l
 
 test("graph exit words read at the same size at any zoom", async ({ page }) => {
   await playTutorial(page);
-  await page.getByTestId("btn-world-map").click();
-  await page.getByTestId("btn-world-plan").click();
+  await enterCreateMode(page);
+  await openWorldMap(page);
   const graph = page.getByTestId("world-map").getByTestId("map-graph");
   const label = graph.locator(".edge-label").first();
   await expect(label).toBeVisible();

@@ -206,7 +206,7 @@ test("Back over the World map says that its room is still being built, and leave
   await page.route("**/api/openai/v1/responses", (route) =>
     release.promise.then(() => route.fulfill(roomReply("built"))),
   );
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
@@ -214,6 +214,8 @@ test("Back over the World map says that its room is still being built, and leave
   // The first step back is from Create to Play, in the same game.
   await page.goBack();
   await expect(page).toHaveURL(/#play\//);
+  await expect(map.getByRole("radio")).toHaveCount(0);
+  await expect(map.getByTestId("map-plan-editor")).toHaveCount(0);
   await page.goBack();
   const stays = page.getByTestId("room-stays");
   await expect(stays).toHaveText("The Agent is still working. Try again when it finishes.");
@@ -253,7 +255,7 @@ async function buildFromMap(page: Page) {
       }),
     );
   });
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
@@ -332,7 +334,7 @@ test("a World map room that waits behind an editor shows its card there, and Dis
 
   await card.getByTestId("room-generation-discard").click();
   await expect(page.getByTestId("room-generation")).toHaveCount(0);
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   await openWorldRoom(map, 2);
   await expect(map.getByTestId("map-build-room")).toHaveText("Build this room");
   await expect(map.getByTestId("map-build-room")).toBeEnabled();
@@ -362,11 +364,11 @@ async function finishRoomsWithoutSpace(page: Page) {
 /** Finish room 2 from the World map while the browser has no space left to save it. */
 async function finishUnsavedFromMap(page: Page) {
   const { storage, requests } = await openWithoutSpace(page, "Create");
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
-  await expect(map.getByTestId("map-plan-error")).toHaveText("Error: Could not save. Retry");
+  await expect(map.getByTestId("map-plan-error")).toHaveText("Could not save. Retry");
   // The room is in the game like any other change, so it has no card.
   await expect(page.getByTestId("room-generation")).toHaveCount(0);
   await expect(map.getByTestId("map-build-room")).toHaveCount(0);
@@ -410,7 +412,7 @@ test("a finished World map room waits in Create when the game does not answer, a
     return route.fulfill(roomReply("finished"));
   });
   const reads = await loseFileReads(page);
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
@@ -459,7 +461,7 @@ test("a room from the World map goes in beside a part changed in Create meanwhil
   await page.setViewportSize({ width: 1280, height: 720 });
   await openGame(page, "Create");
   const room = await heldRoom(page);
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
@@ -480,6 +482,33 @@ test("a room from the World map goes in beside a part changed in Create meanwhil
   expect(room.requests()).toBe(1);
 });
 
+test("the plan can be changed while a room is made, and both stay", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create");
+  const room = await heldRoom(page);
+  await openWorldMap(page);
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect.poll(room.requests).toBe(1);
+  await openWorldRoom(map, 3);
+  const title = map.getByTestId("plan-room-title");
+  await title.fill("The Crypt");
+  await title.press("Tab");
+  await expect(map.getByTestId("map-node-3")).toHaveAccessibleName("The Crypt (Room 3)");
+  await expect(map.getByTestId("map-plan-error")).toHaveCount(0);
+  room.finish();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await map.getByTestId("map-close").click();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await workspaceSaved(page);
+  await page.reload();
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await openWorldMap(page);
+  await expect(map.getByTestId("map-node-3")).toHaveAccessibleName("The Crypt (Room 3)");
+  expect(room.requests()).toBe(1);
+});
+
 test("a World map room that changes the same part as the creator waits, and Retry adds it after Undo", async ({
   page,
 }) => {
@@ -497,7 +526,7 @@ if (said("east")) { assignn(v202, 8); new.room(2); }
 return;`,
     }),
   });
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
@@ -637,11 +666,11 @@ test("the next room asks the model nothing while the browser cannot save the one
     return route.fulfill(roomReply(`room-${requests}`, [], requests === 1 ? 2 : 3));
   });
   const storage = await refuseSaves(page);
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   const map = page.getByTestId("world-map");
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
-  await expect(map.getByTestId("map-plan-error")).toHaveText("Error: Could not save. Retry");
+  await expect(map.getByTestId("map-plan-error")).toHaveText("Could not save. Retry");
   await map.getByTestId("map-close").click();
   const saved = page.getByTestId("workspace-saved");
   await expect(saved).toHaveText("Could not save. Retry");
@@ -702,7 +731,7 @@ test("Undo takes out a World map room that could not be saved, and the map can b
   await page.getByTestId("workspace-saved").click();
   await workspaceSaved(page);
   expect(requests()).toBe(1);
-  await openWorldMap(page, "create");
+  await openWorldMap(page);
   await openWorldRoom(map, 2);
   await map.getByTestId("map-build-room").click();
   await expect(map.getByTestId("map-build-room")).toHaveCount(0);

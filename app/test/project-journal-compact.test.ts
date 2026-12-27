@@ -1233,7 +1233,7 @@ test("project publication fences forked() progress acquisition against game repl
     words: [],
   };
   let flushes = 0;
-  const state = { copyCreated: null, patchTick: 0, worldTick: 0, profile: null, status: "" };
+  const state = { copyCreated: null, patchTick: 0, profile: null, status: "" };
   const callbacks = createProjectPublication({
     getGame: () => activeGame,
     setGame: (next) => {
@@ -1352,7 +1352,7 @@ test("project publication fences publish() progress acquisition against game rep
     words: [],
   };
   let flushes = 0;
-  const state = { copyCreated: null, patchTick: 0, worldTick: 0, profile: null, status: "" };
+  const state = { copyCreated: null, patchTick: 0, profile: null, status: "" };
   const callbacks = createProjectPublication({
     getGame: () => activeGame,
     setGame: (next) => {

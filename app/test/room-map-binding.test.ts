@@ -30,7 +30,6 @@ function makeHarness(storage?: Pick<Storage, "getItem" | "setItem">): {
     roomJournal: [] as RoomTransitionNotice[],
     walkthrough: { active: false, status: "idle", tick: 0 },
     patchTick: 0,
-    worldTick: 0,
     agentLog: [],
     powerUp: { open: false },
   }) as unknown as EngineState;
@@ -41,6 +40,7 @@ function makeHarness(storage?: Pick<Storage, "getItem" | "setItem">): {
     hook,
     getBootedGame: () => live,
     getSession: () => null,
+    getProjectSession: () => null,
     pauseEngine: () => {},
     resumeEngine: () => {},
     pauseWalkthrough: () => {},

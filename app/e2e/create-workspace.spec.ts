@@ -6,7 +6,6 @@ import {
   cacheGame,
   closeWorkspaceEditor,
   enterCreateMode,
-  enterPlayMode,
   openWorkspacePicture,
   textHook,
   waitForCycles,
@@ -122,20 +121,19 @@ test("a room in the parts list opens its picture, or its LOGIC when it has none"
 test("the World map keeps exit words on the selected room when zoomed out", async ({ page }) => {
   await bootWorkspaceGame(page);
   await enterCreateMode(page);
-  await enterPlayMode(page);
   await page.getByTestId("btn-world-map").click();
   const map = page.getByTestId("world-map");
   await expect(map).toBeVisible();
-  await map.getByTestId("btn-world-plan").click();
-  await map.getByTestId("map-node-1").click();
-  await expect(map.getByTestId("map-detail")).toContainText("Castle Gate");
+  // An unbuilt room: a built one opens its PICTURE.
+  await map.getByTestId("map-node-6").click();
+  await expect(map.getByTestId("map-detail")).toContainText("Crypt");
   const words = () =>
     map.locator(".edge-label").evaluateAll((els) => els.map((e) => e.textContent?.trim()).sort());
   await map.getByTestId("map-zoom-level").click();
   await expect.poll(words).toEqual(["down", "north"]);
   for (let i = 0; i < 3; i++) await map.getByTestId("map-zoom-out").click();
   await expect(map.getByTestId("map-zoom-level")).toHaveText("51%");
-  await expect.poll(words).toEqual(["north"]);
+  await expect.poll(words).toEqual(["down"]);
   if (await map.getByTestId("world-all-rooms").isVisible())
     await map.getByTestId("world-all-rooms").click();
   await expect(map.getByTestId("map-add-room")).toBeVisible();

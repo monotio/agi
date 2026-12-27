@@ -2,12 +2,12 @@
 /**
  * The world-map window: the graph filling the window beside a column that
  * holds either the room list or the selected room's details (the World
- * panel's drill-in, useRoomDrill.ts). Which rooms depends on the view, a
- * segmented choice the caller opens on: "Discovered" (experience "play")
- * shows discovered places and observed crossings only; "Full map" or "Plan"
- * (experience "create") adds the plan (authoring intent) and the static scan
- * (a literal new.room in the logic). Node positions and notes are project UI
- * data in either view; plan editing is a creator action.
+ * panel's drill-in, useRoomDrill.ts). Play shows the discovered places and
+ * observed crossings (experience "play"). Create has a segmented choice of
+ * views: "Full map" or "Plan" (experience "create") adds the plan (authoring
+ * intent) and the static scan (a literal new.room in the logic). Node
+ * positions and notes are project UI data in either view; plan editing is a
+ * creator action.
  *
  * A native modal dialog: Escape closes only this shell overlay and returns
  * focus to its invoker, the game's own dialog and prompt state untouched.
@@ -60,7 +60,7 @@ watch(shown, (value) => {
   if (map.open.value) shown.value = true;
 });
 
-/** The two views, each named for what it shows. */
+/** The two views in Create, each named for what it shows. */
 const views = computed(() => [
   {
     value: "play" as const,
@@ -70,8 +70,8 @@ const views = computed(() => [
   },
   {
     value: "create" as const,
-    label: map.planAvailable.value ? "Plan" : "Full map",
-    title: map.planAvailable.value ? "Edit rooms, exits and intent" : "Every room the logic names",
+    label: map.hasPlan.value ? "Plan" : "Full map",
+    title: map.hasPlan.value ? "Edit rooms, exits and intent" : "Every room the logic names",
     testid: "btn-world-plan",
   },
 ]);
@@ -80,6 +80,11 @@ const view = computed<MapExperience>({
   set: (value) => {
     map.experience.value = value;
   },
+});
+
+// Back can lead from Create to Play while the map is open, and Play has no plan.
+watch(shell.mode, (mode) => {
+  if (mode !== "create") view.value = "play";
 });
 
 /** A list pick is a lookup gesture — the graph answers it visually. */
@@ -136,10 +141,16 @@ async function pickRoomPicture(room: number, ticket: number): Promise<void> {
   shown.value = false;
 }
 
+const adding = ref(false);
+const addError = ref("");
+
 /** A bare room in the plan — no connection yet; the detail pane names it. */
-function addStandaloneRoom(): void {
-  const result = map.addPlannedRoom(null, "New room", "", "");
-  if (result.room !== undefined) pickFromList(result.room);
+async function addStandaloneRoom(): Promise<void> {
+  adding.value = true;
+  const room = await map.addPlannedRoom(null, "New room", "", "");
+  adding.value = false;
+  addError.value = room === undefined ? map.planError.value : "";
+  if (room !== undefined && shown.value && !selectedNode.value) pickFromList(room);
 }
 </script>
 
@@ -156,41 +167,24 @@ function addStandaloneRoom(): void {
   >
     <template #actions>
       <span v-if="state.paused" class="map-paused" data-testid="map-paused">Game paused</span>
-      <UiSegmented v-model="view" size="sm" label="Map view" :options="views" />
+      <UiSegmented
+        v-if="shell.mode.value === 'create'"
+        v-model="view"
+        size="sm"
+        label="Map view"
+        :options="views"
+      />
       <UiButton size="sm" variant="ghost" data-testid="map-reset-layout" @click="map.resetLayout()">
         Reset layout
       </UiButton>
     </template>
-    <div
-      v-if="
-        storageError ||
-        unsaved ||
-        (map.canPlan.value && (map.planDirty.value || map.planSaveError.value))
-      "
-      class="map-alerts"
-    >
+    <div v-if="storageError || unsaved" class="map-alerts">
       <span v-if="storageError" class="map-error" role="alert" data-testid="map-error">
         {{ storageError }}
       </span>
       <span v-if="unsaved" class="map-unsaved" data-testid="map-unsaved">
         Map data is not saved yet. Retrying in the background.
         <UiButton size="sm" variant="ghost" @click="map.retrySave()">Retry now</UiButton>
-      </span>
-      <span
-        v-if="map.canPlan.value && (map.planDirty.value || map.planSaveError.value)"
-        class="map-unsaved"
-        role="alert"
-        data-testid="map-plan-unsaved"
-      >
-        {{ map.planSaveError.value || "The plan has unsaved edits." }}
-        <UiButton
-          size="sm"
-          variant="ghost"
-          data-testid="map-plan-retry"
-          @click="map.retryPlanSave()"
-        >
-          Retry
-        </UiButton>
       </span>
     </div>
     <p
@@ -214,10 +208,20 @@ function addStandaloneRoom(): void {
             variant="ghost"
             class="map-add-room"
             data-testid="map-add-room"
+            :disabled="adding"
+            :title="adding ? 'Adding…' : ''"
             @click="addStandaloneRoom"
           >
             Add a room
           </UiButton>
+          <p
+            v-if="map.canPlan.value && addError"
+            class="map-error"
+            role="alert"
+            data-testid="map-add-error"
+          >
+            {{ addError }}
+          </p>
         </div>
         <template v-if="selectedNode">
           <UiButton

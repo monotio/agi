@@ -174,7 +174,6 @@ test("a room built from the World map keeps the game in its tab too, also while 
   const rooms = await answerRooms(context);
   const storage = await refuseSaves(page);
   await page.getByTestId("btn-world-map").click();
-  await page.getByTestId("btn-world-plan").click();
   const map = page.getByTestId("world-map");
   if (await map.getByTestId("world-all-rooms").isVisible())
     await map.getByTestId("world-all-rooms").click();
@@ -186,7 +185,7 @@ test("a room built from the World map keeps the game in its tab too, also while 
   await expectKept(second);
   // The finished room is in the game and waits to be saved, so the game stays with it.
   rooms.finish();
-  await expect(map.getByTestId("map-plan-error")).toHaveText("Error: Could not save. Retry");
+  await expect(map.getByTestId("map-plan-error")).toHaveText("Could not save. Retry");
   await expectKept(await openAgain(page));
   await expect(page.getByTestId("other-tab-notice")).toHaveCount(0);
   await page.getByTestId("map-close").click();

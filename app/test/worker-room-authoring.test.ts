@@ -112,8 +112,6 @@ async function rig(
     prompt: null,
     agentTask: null,
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
     roomGeneration: null,
   } as unknown as EngineState;
   const game: BootedGame = {

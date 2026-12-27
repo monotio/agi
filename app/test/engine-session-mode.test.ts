@@ -59,7 +59,6 @@ interface TestFaultHooks {
   roomAuthoringImpl: ((owner: RoomProjectOwner) => Promise<string>) | null;
   mapBuildImpl: (() => Promise<void>) | null;
   buildRoomFromMap: RoomMapDeps["buildRoomFromMap"] | null;
-  onWorldEdited: RoomMapDeps["onWorldEdited"] | null;
   referenceListCalls: string[];
   listReferencesResult: unknown[];
   historyViewDeps: HistoryViewDepsCapture | null;
@@ -83,7 +82,6 @@ const hooks: TestFaultHooks = {
   roomAuthoringImpl: null,
   mapBuildImpl: null,
   buildRoomFromMap: null,
-  onWorldEdited: null,
   referenceListCalls: [],
   listReferencesResult: [],
   historyViewDeps: null,
@@ -198,10 +196,6 @@ registerHooks({
                 return null;
               },
               adoptSessionState: async () => {},
-              persistSessionState: async () => {
-                hooks.agentCalls.push("save plan of " + deps.getBootedGame()?.projectId);
-                return true;
-              },
               buildRoomFromMap: async () => {
                 hooks.agentCalls.push("build room in " + deps.getBootedGame()?.projectId);
                 return hooks.mapBuildImpl?.();
@@ -300,7 +294,6 @@ registerHooks({
           export function useRoomMap(deps) {
             if (hooks.roomMapThrow) throw hooks.roomMapThrow;
             hooks.buildRoomFromMap = deps.buildRoomFromMap;
-            hooks.onWorldEdited = deps.onWorldEdited;
             return {
               select() {},
               observeFrame() {},
@@ -481,7 +474,6 @@ function resetHooks(): void {
   hooks.roomAuthoringImpl = null;
   hooks.mapBuildImpl = null;
   hooks.buildRoomFromMap = null;
-  hooks.onWorldEdited = null;
   hooks.referenceListCalls = [];
   hooks.listReferencesResult = [];
   hooks.historyViewDeps = null;
@@ -1188,13 +1180,6 @@ for (const [name, ask, check] of [
     () => hooks.buildRoomFromMap!(2, 1),
     async (settled: Promise<unknown>) => {
       assert.equal(await settled, undefined);
-    },
-  ],
-  [
-    "saving a World plan edit",
-    () => Promise.resolve(hooks.onWorldEdited!()),
-    async (settled: Promise<unknown>) => {
-      assert.equal(await settled, false);
     },
   ],
   [

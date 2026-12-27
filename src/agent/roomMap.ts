@@ -249,7 +249,7 @@ export function scanContainerExits(
 }
 
 /** One exit the world plan declares: from --name--> to. */
-interface PlanConnection {
+export interface PlanConnection {
   readonly from: number;
   readonly name: string;
   readonly to: number;
