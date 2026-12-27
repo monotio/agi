@@ -1562,12 +1562,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
               keepAnsweredRoom(turn.progress, canPublish, land),
             );
             if (!finish) return;
-            await finish();
+            await finish().catch((error) => {
+              if (projectRoom.saveStatus().state !== "failed") throw error;
+            });
             if (!canPublish()) return;
             postSessionSnapshot(completed);
             // A parked entry window may not advance another cycle. Capture
             // again after publication so its image names the saved revision.
-            if (getBootedGame() === game) await flushAutosave();
+            if (getBootedGame() === game && projectRoom.saveStatus().state === "saved")
+              await flushAutosave();
           } finally {
             turn.finish();
             if (answeredRoomTurn === roomTurn) {
@@ -1830,9 +1833,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const publish = publishAnsweredRoom;
     publishAnsweredRoom = null;
     if (publish)
-      void publish().catch((error) =>
-        logAgent("error", error instanceof Error ? error.message : String(error)),
-      );
+      void publish().catch((error) => {
+        if (options.getProjectSession?.()?.saveStatus().state === "failed") return;
+        logAgent("error", error instanceof Error ? error.message : String(error));
+      });
     roomDelivery?.resolve();
     roomDelivery = null;
     postSessionSnapshot();

@@ -134,10 +134,11 @@ const engine = useEngine(
     engine.observeMapFrame(frame);
   },
   {
-    pendingEditorChanges: () => workspaceEditor.pendingChanges.value,
     flushWorkspace: async () => {
       await workspaceEditor.flush.value?.();
     },
+    retryWorkspace: () => workspaceEditor.retry.value?.(),
+    discardWorkspace: () => workspaceEditor.discard.value?.(),
     onPromptType: (text) => {
       playArea.value?.handlePromptType(text);
     },
@@ -395,7 +396,7 @@ registerSaveBeforeReload(async () => {
     );
   if (state.powerUp.busy || room)
     throw new Error("The agent is still working. Try Reload when it finishes.");
-  await workspaceEditor.flush.value?.();
+  await engine.flushProject();
   if (state.phase !== "running") return;
   // As Exit does: the game waits while its position and its play history are stored. At a
   // moment the game cannot save its position the last save point stays, and the history holds
@@ -409,7 +410,7 @@ registerSaveBeforeReload(async () => {
     await engine.sealHistory();
     if (status === "not_checkpointable" && state.historyBlocked) throw new HistoryUnsavedError();
     // Create stays open during the waits above, so an edit may have come after the first save.
-    await workspaceEditor.flush.value?.();
+    await engine.flushProject();
   } catch (error) {
     engine.resumeEngine("reload");
     if (!(error instanceof HistoryUnsavedError)) throw error;

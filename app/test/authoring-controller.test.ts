@@ -988,17 +988,19 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       await Promise.race([reachedWrite.promise, finished.promise]);
       assert.deepEqual(errors, []);
       writeGate.resolve();
-      await finished.promise;
       if (delivery === "failure") {
+        await waitUntil(() => controller.unsavedRoom() === null, "room publication settled");
         assert.equal(project.saveStatus().state, "failed");
+        assert.equal(project.saveStatus().message, "Could not save. Retry");
         assert.equal(checkpoints, 0);
-        assert.ok(errors.length > 0, "a publication failure is reported");
+        assert.deepEqual(errors, [], "refused save surfaces via projectSave, not the error log");
         const stored = (await loadAuthoredGame(projectId))!;
         assert.equal(
           openContainer(new Map(Object.entries(stored.files))).getResource("logic", 2),
           null,
         );
       } else {
+        await finished.promise;
         await project.flush();
         assert.equal(
           checkpoints,
@@ -3520,3 +3522,100 @@ for (const turn of ["room", "map"] as const) {
     }
   });
 }
+
+test("a walked-in room whose save is refused after admission stays on the project save status without logging an error", async (t) => {
+  installLocalStorageMock(t);
+  const projectId = testProjectId("walked-room-refused-save");
+  const files = Object.fromEntries(createStarterProject("starter").files());
+  await saveAuthoredGame(projectId, { title: "Door", files, words: [], roomGeneration: true });
+  const storageRefuses = (refuses: boolean) => {
+    if (refuses)
+      records.set = () => {
+        throw new DOMException("Full storage", "QuotaExceededError");
+      };
+    else Reflect.deleteProperty(records, "set");
+  };
+  t.after(() => storageRefuses(false));
+  const project = openProjectSession({
+    data: (await loadAuthoredGame(projectId))!,
+    lifetime: (await readHistoryLifetime(projectId))!,
+    admission: {
+      runToken: "door-refused",
+      admit: async () => assert.fail("the game has the room already"),
+      admitPreparedRoom: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+  });
+  t.after(() => project.dispose());
+  await project.ready;
+  const game: BootedGame = {
+    installed: false,
+    projectId,
+    title: "Door",
+    revision: await gameRevision(files),
+    files,
+    words: [],
+  };
+  const ui = reactive({
+    roomGeneration: null as RoomGenerationUiState | null,
+    phase: "running" as const,
+    powerUp: createMockPowerUp(),
+    agentTask: null,
+    agentLog: [],
+    profile: "2.936",
+    worldTick: 0,
+    planDurableRev: "",
+    entryProblem: "",
+  });
+  const loggedErrors: string[] = [];
+  let postedSnapshots = 0;
+  const worker = {
+    postMessage(msg: { type?: string }) {
+      if (msg.type === "authoring") postedSnapshots++;
+    },
+  } as unknown as Worker;
+  const controller = useAuthoringController({
+    state: ui,
+    getProjectSession: () => project,
+    getWorker: () => worker,
+    query: async <T>() => [] as T,
+    logAgent: (kind, detail) => {
+      if (kind === "error") loggedErrors.push(detail);
+    },
+    readFrames: async () => [],
+    pauseEngine: () => {},
+    resumeEngine: () => {},
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+    configForGame: (_p, config) => config,
+    getLlmConfig: () => mockConfig,
+  });
+  t.after(() => controller.resetSession());
+  const author = await controller.getOrCreateSession(game, mockConfig);
+  const request = { op: "room", context: { room: 2, from: 1 } } as const;
+  assert.ok(await controller.handleRoomAuthoring(request, author, () => {}));
+  storageRefuses(true);
+  const snapshotsBefore = postedSnapshots;
+  controller.roomAnswered();
+  await waitUntil(() => controller.unsavedRoom() === null, "room publication settled");
+  await Promise.resolve();
+  assert.equal(project.saveStatus().state, "failed");
+  assert.equal(project.saveStatus().message, "Could not save. Retry");
+  assert.deepEqual(loggedErrors, [], "refused save must not end up in an unread error log");
+  assert.ok(
+    postedSnapshots > snapshotsBefore,
+    "session snapshot still posts for the room in the game",
+  );
+  storageRefuses(false);
+  await project.flush();
+  assert.equal(project.saveStatus().state, "saved");
+  await clearCachedGame(projectId);
+});

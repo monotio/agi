@@ -19,6 +19,7 @@ import {
   markRaw,
   onScopeDispose,
   reactive,
+  ref,
   watch,
   shallowReactive,
   shallowRef,
@@ -145,7 +146,8 @@ export function useEngine(
   engineOptions?: {
     onPromptType?: (text: string) => void;
     flushWorkspace?: () => Promise<void>;
-    pendingEditorChanges?: () => boolean;
+    retryWorkspace?: () => Promise<void> | undefined;
+    discardWorkspace?: () => Promise<void> | undefined;
     /** A new engine replaced the game, or the game was left: drop its picture. */
     onScreenReset?: () => void;
     onAppearance?: (
@@ -156,6 +158,13 @@ export function useEngine(
   },
 ) {
   let sessionMode: SessionModeState<ProjectSession, BootedGame, Worker> = createSessionModeState();
+  const SAVED_PROJECT = { state: "saved", message: "", pending: false } as const;
+  const projectSave = shallowRef<{
+    readonly state: "saved" | "pending" | "saving" | "failed" | "conflict";
+    readonly message: string;
+    readonly pending: boolean;
+  }>(SAVED_PROJECT);
+  const workspacePending = ref(false);
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
@@ -255,6 +264,20 @@ export function useEngine(
 
   const CONVERSATION_TRANSFER_STATUS = "Finishing the current conversation before opening Create…";
 
+  function syncProjectSave(): void {
+    const active = activeProjectSession(sessionMode);
+    if (!active) {
+      projectSave.value = SAVED_PROJECT;
+      return;
+    }
+    const status = active.saveStatus();
+    projectSave.value = {
+      state: status.state,
+      message: status.message,
+      pending: active.pendingChanges,
+    };
+  }
+
   function applySessionMode(step: SessionModeStep<ProjectSession, BootedGame, Worker>): void {
     sessionMode = step.state;
     state.conversationTransitioning = sessionMode.conversationTransition !== undefined;
@@ -275,6 +298,7 @@ export function useEngine(
         }
       }
     }
+    syncProjectSave();
     if (hasError) throw firstError;
   }
 
@@ -459,6 +483,7 @@ export function useEngine(
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const session = activeProjectSession(sessionMode);
       if (session && !(await session.handOver(flushProject))) return "kept";
+      syncProjectSave();
       if (lifecycle.getBootedGame()?.projectId !== projectId) return;
       // The session has closed. A cleanup error must not keep the lock on a closed game.
       try {
@@ -478,9 +503,23 @@ export function useEngine(
   }
   const gaveProjectUp = () =>
     openElsewhere !== undefined && lifecycle.getBootedGame()?.projectId === openElsewhere;
+  function warnBeforeUnload(event: BeforeUnloadEvent): void {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+  const unsavedProject = computed(() => workspacePending.value || projectSave.value.pending);
   const observeOwner = (event: StorageEvent) => progressOwnership.observe(event.key);
   window.addEventListener("storage", observeOwner);
-  if (getCurrentScope())
+  if (getCurrentScope()) {
+    watch(
+      unsavedProject,
+      (unsaved) => {
+        if (typeof window === "undefined") return;
+        if (unsaved) window.addEventListener("beforeunload", warnBeforeUnload);
+        else window.removeEventListener("beforeunload", warnBeforeUnload);
+      },
+      { immediate: true, flush: "sync" },
+    );
     onScopeDispose(() => {
       engineDisposed = true;
       audioLoader.reset();
@@ -501,8 +540,10 @@ export function useEngine(
       }
       state.soundLocked = false;
       window.removeEventListener("storage", observeOwner);
+      window.removeEventListener("beforeunload", warnBeforeUnload);
       progressOwnership.close();
     });
+  }
   const acquireRuntimePauseLease = createRuntimePauseLeaseAcquire({
     getWorker: () => link.getWorker(),
     pause: pauseEngine,
@@ -601,6 +642,7 @@ export function useEngine(
     if (gaveProjectUp()) return;
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites();
+    syncProjectSave();
     autosaveController.handleRecoveryError(STALE_SAVE_MESSAGE);
     logAgent("error", STALE_SAVE_MESSAGE);
     state.powerUp.error = STALE_SAVE_MESSAGE;
@@ -619,6 +661,7 @@ export function useEngine(
     const message = (state.projectRemoved ||= PROJECT_REMOVED_MESSAGE);
     state.checkpointProblem = "";
     activeProjectSession(sessionMode)?.stopWrites("removed");
+    syncProjectSave();
     autosaveController.handleRecoveryError(message);
     logAgent("error", message);
     state.powerUp.error = message;
@@ -636,6 +679,26 @@ export function useEngine(
     if (session === null || session.closed) return;
     await session.flush();
     if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+  }
+  async function retryProjectSave(): Promise<void> {
+    const workspace = engineOptions?.retryWorkspace?.();
+    if (workspace) {
+      await workspace;
+      return;
+    }
+    await flushProject(false);
+  }
+  async function discardProject(): Promise<void> {
+    const workspace = engineOptions?.discardWorkspace?.();
+    if (workspace) {
+      await workspace;
+      syncProjectSave();
+      return;
+    }
+    const session = activeProjectSession(sessionMode);
+    if (!session || session.saveStatus().state === "conflict") return;
+    session.discard();
+    projectSave.value = SAVED_PROJECT;
   }
 
   const autosaveController = useAutosaveController({
@@ -912,6 +975,7 @@ export function useEngine(
             state.status = active?.saveStatus().message ?? "";
             pendingProjectRestart.value = active?.pendingRestart ?? null;
           }
+          syncProjectSave();
         },
       });
       unmounted = opened;
@@ -1467,9 +1531,7 @@ export function useEngine(
     onAppearance: (id, files) =>
       engineOptions?.onAppearance?.(id, files, pcDisplaySettings.display.value),
     stopHistoryWriter: () => historyController?.stopWriterRenewal(),
-    pendingEditorChanges: () =>
-      (engineOptions?.pendingEditorChanges?.() ?? false) ||
-      (activeProjectSession(sessionMode)?.pendingChanges ?? false),
+    pendingEditorChanges: () => unsavedProject.value,
     getDraftSession: () => activeProjectSession(sessionMode),
     flushProject,
     getProjectMode: () => sessionMode.mode,
@@ -2365,6 +2427,11 @@ export function useEngine(
       }
     },
     getProjectSession: () => mountedProjectSession(sessionMode),
+    projectSave,
+    workspacePending,
+    flushProject,
+    retryProjectSave,
+    discardProject,
     async setRoomGeneration(
       projectId: ProjectId,
       enabled: boolean,

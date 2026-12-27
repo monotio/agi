@@ -306,9 +306,31 @@ export function createWorkspaceEditor(engine: EngineApi) {
    */
   const contextTarget = shallowRef<HTMLElement | null>(null);
   const parts = shallowRef<readonly ChooserItem[]>([]);
-  const save = ref("Saved");
-  const readOnly = ref(false);
-  const pendingChanges = ref(false);
+  const workspaceSave = ref("Saved");
+  const save = computed({
+    get(): string {
+      const project = engine.projectSave?.value;
+      if (project && project.state !== "saved")
+        return project.state === "pending" || project.state === "saving"
+          ? "Saving…"
+          : project.message;
+      return workspaceSave.value;
+    },
+    set(value: string) {
+      workspaceSave.value = value;
+    },
+  });
+  const workspaceReadOnly = ref(false);
+  const readOnly = computed({
+    get: () =>
+      workspaceReadOnly.value ||
+      engine.state?.otherTab === true ||
+      engine.projectSave?.value.state === "conflict",
+    set(value: boolean) {
+      workspaceReadOnly.value = value;
+    },
+  });
+  const pendingChanges = engine.workspacePending ?? ref(false);
   const unsavedEdits = shallowRef<() => Readonly<Record<string, ProjectContent>>>();
   const canUndo = ref(false);
   const canRedo = ref(false);
@@ -477,7 +499,12 @@ export function createWorkspaceEditor(engine: EngineApi) {
     if (downloadFailure && error.value === downloadFailure) error.value = "";
     downloadFailure = "";
     try {
-      const buffers = unsavedEdits.value?.() ?? {};
+      const session = engine.getProjectSession?.();
+      const buffers =
+        unsavedEdits.value?.() ??
+        (session && session.saveStatus().state !== "saved"
+          ? session.model.capture().documents()
+          : {});
       const files = Object.entries(buffers).map(([key, content]) => ({
         name: `unsaved-edits/${key.replace(":", "-")}.${typeof content === "string" ? "txt" : "bin"}`,
         data: typeof content === "string" ? new TextEncoder().encode(content) : content.slice(),

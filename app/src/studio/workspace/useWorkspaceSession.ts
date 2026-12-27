@@ -1398,19 +1398,6 @@ export function useWorkspaceSession(input: {
     return historyAction((owner) => owner.renameTag(name, null));
   }
 
-  function warnBeforeUnload(event: BeforeUnloadEvent): void {
-    event.preventDefault();
-    event.returnValue = "";
-  }
-  watch(
-    () => editor.pendingChanges.value,
-    (unsaved) => {
-      if (typeof window === "undefined") return;
-      if (unsaved) window.addEventListener("beforeunload", warnBeforeUnload);
-      else window.removeEventListener("beforeunload", warnBeforeUnload);
-    },
-    { immediate: true, flush: "sync" },
-  );
   function flushHidden(): void {
     if (!writeConflict.value) void flushWorkspace().catch(() => {});
   }
@@ -1477,13 +1464,12 @@ export function useWorkspaceSession(input: {
     editor.changeCount.value = 0;
     if (editor.unsavedEdits.value === unsavedEditsCallback) editor.unsavedEdits.value = undefined;
     editor.pendingChanges.value = false;
+    editor.save.value = "Saved";
+    editor.readOnly.value = false;
     if (editor.flush.value === flushWorkspace) editor.flush.value = undefined;
     if (editor.discard.value === discardCallback) editor.discard.value = undefined;
     if (editor.retry.value === retryCallback) editor.retry.value = undefined;
-    if (typeof window !== "undefined") {
-      window.removeEventListener("beforeunload", warnBeforeUnload);
-      window.removeEventListener("pagehide", flushHidden);
-    }
+    if (typeof window !== "undefined") window.removeEventListener("pagehide", flushHidden);
     if (typeof document !== "undefined")
       document.removeEventListener("visibilitychange", visibilityChanged);
   });

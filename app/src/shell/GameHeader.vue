@@ -266,9 +266,9 @@ async function onEjectGame(
   try {
     // A field stores what was typed as it loses focus, which the browser's Back does not cause.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    if (retry) await workspaceEditor.retry.value?.();
-    if (leave === "abandonUnsaved") await workspaceEditor.discard.value?.();
-    else await workspaceEditor.flush.value?.();
+    if (retry) await engine.retryProjectSave();
+    if (leave === "abandonUnsaved") await engine.discardProject();
+    else await engine.flushProject();
     // An edit that cannot be saved keeps the game open, and then its dialogs stay too.
     closeNavMenus();
     for (const dialog of document.querySelectorAll("dialog")) dialog.close();
