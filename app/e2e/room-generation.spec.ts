@@ -582,6 +582,51 @@ test("a room that the hero is in waits when the game's word about it is lost, an
   await expect(page.getByTestId("workspace-updated")).toBeVisible();
 });
 
+test("the next room asks the model nothing while the browser cannot save the one before, and Retry in the bar saves that one", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create");
+  let requests = 0;
+  await page.route("**/api/openai/v1/responses", (route) => {
+    requests++;
+    return route.fulfill(roomReply(`room-${requests}`, [], requests === 1 ? 2 : 3));
+  });
+  const storage = await refuseSaves(page);
+  await openWorldMap(page, "create");
+  const map = page.getByTestId("world-map");
+  await openWorldRoom(map, 2);
+  await map.getByTestId("map-build-room").click();
+  await expect(map.getByTestId("map-plan-error")).toHaveText("Error: Could not save. Retry");
+  await map.getByTestId("map-close").click();
+  const saved = page.getByTestId("workspace-saved");
+  await expect(saved).toHaveText("Could not save. Retry");
+
+  // The game has room 2 already. Its door north leads to a room that AI makes.
+  await walkEast(page);
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
+  const input = page.getByTestId("input-line");
+  await input.press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBe(null);
+  await input.fill("north");
+  await input.press("Enter");
+  await expect(page.getByTestId("room-generation-error")).toHaveText("Could not save. Retry");
+  expect(requests).toBe(1);
+  await expect(saved).toHaveText("Could not save. Retry");
+  await page.screenshot({ path: test.info().outputPath("next-room-not-paid.png") });
+
+  await storage.makeSpace();
+  await saved.click();
+  await workspaceSaved(page);
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  expect(requests).toBe(1);
+  await page.getByTestId("room-generation-retry").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(3);
+  await expect(page.getByTestId("part-room:3:logic")).toBeVisible();
+  await workspaceSaved(page);
+  expect(requests).toBe(2);
+});
+
 test("a World map room that waits for Retry keeps the game open after the map closes, and Create opens with it", async ({
   page,
 }) => {
