@@ -38,6 +38,7 @@ room by room while it runs.
   **Discard** let you out.
 - When the page closes right after you delete a part that an unsaved change still uses,
   both are there when you come back.
+- A flag name that **Undo** took back no longer stays in the list of what opens a door.
 
 ## [1.3.7] - 2026-12-27
 
