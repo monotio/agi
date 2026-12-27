@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gameTestReviewChanges } from "../src/agent/gameTestReview.ts";
+import { gameTestReviewChanges, readGameTestReviewSide } from "../src/agent/gameTestReview.ts";
 import { PROFILES } from "../src/runtime/profile.ts";
 const document = (tests: readonly unknown[]) =>
   JSON.stringify({ format: "monotio.agi.tests.v2", tests });
@@ -125,7 +125,6 @@ test("Every changed field of a test shows in review with its old and new value, 
 });
 
 test("Malformed or unsupported tests stay visible during creator review instead of losing the review card", async () => {
-  const { readGameTestReviewSide } = await import("../src/agent/gameTestReview.ts");
   const malformed = readGameTestReviewSide("{", PROFILES["2.936"]!);
   assert.match(malformed.cause ?? "", /valid JSON/);
   assert.deepEqual(malformed.tests, []);

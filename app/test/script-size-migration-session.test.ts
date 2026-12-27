@@ -47,6 +47,7 @@ import {
   commitProject,
   loadAuthoredGame,
   loadAuthoredGameWithHistoryLifetime,
+  saveAuthoredGame,
   serializeWriteAction,
 } from "../src/project/gameStorage.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
@@ -786,7 +787,6 @@ for (const envelope of ["workspace", "legacy"] as const)
       });
       const container = openContainer(new Map(Object.entries(before.files)));
       container.putResource("view", 1, native);
-      const { saveAuthoredGame } = await import("../src/project/gameStorage.ts");
       const data = { ...before, files: Object.fromEntries(container.files) };
       if (envelope === "legacy") {
         delete data.workspace;
@@ -849,7 +849,6 @@ test("one update on open rebuilds VIEWs and LOGIC together; Undo restores exact 
 
 test("a broken room draft accepts the VIEW and LOGIC update exactly once across two opens", async () => {
   const id = await storedCombined("combined-broken-draft");
-  const { saveAuthoredGame } = await import("../src/project/gameStorage.ts");
   const before = (await loadAuthoredGame(id))!;
   await saveAuthoredGame(id, {
     ...before,
@@ -962,7 +961,6 @@ test("closing before the combined VIEW and LOGIC write commits leaves old bytes 
 
 test("an edited recognized original rebuilds its released mirrored VIEW with History and keeps its boot", async () => {
   const id = await storedCombined("original-mirror-update");
-  const { saveAuthoredGame } = await import("../src/project/gameStorage.ts");
   const before = (await loadAuthoredGame(id))!;
   await saveAuthoredGame(id, {
     ...before,
@@ -1226,7 +1224,6 @@ for (const pause of [
     const queues = pause === "storage queue" || closes;
     const id = await storedCombined(`late-journal-${pause.replaceAll(" ", "-")}`);
     if (pause === "automatic flush") {
-      const { saveAuthoredGame } = await import("../src/project/gameStorage.ts");
       const data = (await loadAuthoredGame(id))!;
       const starter = prepareLocalProject({ title: "Sound claim", kind: "starter" }).data();
       const original = readSoundDocumentEnvelope(
@@ -1402,7 +1399,6 @@ for (const pause of [
 
 test("copy and archives keep a recognized remix's VIEW update pending without legacy room memory", async () => {
   const id = await storedCombined("recognized-copy-mirror");
-  const { saveAuthoredGame } = await import("../src/project/gameStorage.ts");
   const before = (await loadAuthoredGame(id))!;
   await saveAuthoredGame(id, {
     ...before,

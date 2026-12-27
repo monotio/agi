@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Engine } from "../src/runtime/engine.ts";
 import { createContainer } from "../src/container/container.ts";
 import { assembleLogic } from "../src/logic/assembler.ts";
-import { decodeSave } from "../src/runtime/persistence.ts";
+import { decodeSave, encodeSave } from "../src/runtime/persistence.ts";
 import { buildView } from "../src/view/view.ts";
 import { customizedLegacyBoot } from "./released-template-fixtures.ts";
 const source = customizedLegacyBoot + "\nif (isset(f230)) { set(f16); restart.game(); }";
@@ -89,7 +89,6 @@ test("live legacy edits retain an explicit smaller declaration; removing it rais
 });
 
 test("a legacy save without a capacity starts at 200; a larger saved allocation is retained", async () => {
-  const { encodeSave } = await import("../src/runtime/persistence.ts");
   const initial = new Engine(game("return;"), host);
   const state = decodeSave(initial.serialize(), initial.profile);
   state.replayCapacity = 0;

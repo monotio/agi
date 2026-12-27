@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gameContainer, replayHistorySegment } from "./worker-ctx.ts";
+import { gameContainer, replayHistorySegment, workerHarness } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerPorts } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -208,7 +208,6 @@ test("the recorded boot carries the override and replays and adoptions use it", 
 });
 
 test("a IIgs boot needs no original system font", async () => {
-  const { workerHarness } = await import("./worker-ctx.ts");
   const { ctx, control } = workerHarness(gameContainer(["return;"]));
   const previous = ctx.run.engine;
   onWorkerMessage(ctx, {

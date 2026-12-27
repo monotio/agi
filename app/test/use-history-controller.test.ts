@@ -26,6 +26,7 @@ import {
 import {
   clearStagedOriginal,
   commitStagedOriginal,
+  loadGameHistory,
   resolveStagedSwap,
   saveHistoryBookmark,
   stageRetainedOriginal,
@@ -192,7 +193,6 @@ test("a mid-session storage-key change migrates the tape instead of orphaning it
   assert.equal(state.historyUnsaved, null, "no batch is stranded by the key change");
 
   // The moved record holds the whole stream; a resend dedups under it.
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   const moved = await loadGameHistory(targetOf(booted).locator);
   assert.equal(moved?.segments.length, 1);
   assert.equal(await controller.handleHistoryBatch({ epoch: 0, batch: b(4) }), true);
@@ -501,7 +501,6 @@ test("a queued boot batch cannot enter a recreated project's timeline after relo
   release.resolve();
 
   const outcomes = await Promise.all([first, queued, fresh]);
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   const tape = await loadGameHistory(replacement.locator);
   assert.deepEqual(
     tape?.segments.map((segment) => segment.id),
@@ -655,7 +654,6 @@ test("an installed folder and a saved project sharing one bare id keep separate 
   booted = installed;
   assert.equal(await controller.handleHistoryBatch({ epoch: 0, batch: batch("inst.s1") }), true);
 
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   assert.deepEqual(
     (await loadGameHistory(targetOf(saved).locator))?.segments.map((s) => s.id),
     ["saved.s1"],
@@ -710,7 +708,6 @@ test("Tests are documents: the first test save keeps the running tape durable an
   await controller.drainHistoryCommits();
   assert.equal(state.historyUnsaved, null);
   assert.deepEqual(logs, []);
-  const { loadGameHistory } = await import("../src/history/historyStorage.ts");
   const recorded = await loadGameHistory(target.locator);
   assert.deepEqual(
     recorded?.segments[0]!.events.map((event) => event.cause),
