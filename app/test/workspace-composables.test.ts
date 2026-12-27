@@ -23,7 +23,7 @@ import {
   type WorkspaceSessionHooks,
 } from "../src/studio/workspace/useWorkspaceSession.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
-import { memoryStorage } from "./storageFixture.ts";
+import { initialPlace, memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { createSoundDocument } from "../../src/sound/document.ts";
@@ -1675,6 +1675,7 @@ test("a second tab cannot clean up the number change while the first tab still o
         operation.then(() => assert.fail("The number change did not reach the project write.")),
       ]);
       const second = openProjectDrafts({
+        place: initialPlace,
         read: noParts,
         projectId,
         lifetime: "initial",

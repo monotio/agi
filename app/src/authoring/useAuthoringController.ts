@@ -19,15 +19,13 @@ import { withFinishReport } from "../../../src/agent/finishReport.ts";
 import type { LlmConfig } from "../agent/llmClient.ts";
 import type { AgentFrame, FrameRequest } from "../../../src/agent/frames.ts";
 import { continuationTranscript } from "../archive/projectConversation.ts";
-import { gameRevision, updateBootedResources } from "../project/gameMetadata.ts";
-import { parseWordsTok } from "../../../src/logic/words.ts";
+import { updateBootedResources } from "../project/gameMetadata.ts";
 import { ProviderRequestError, type ProviderFailureKind } from "../agent/providerFailure.ts";
 import {
   getCachedGameMeta,
   loadAuthoredGame,
   applyConversationSnapshot,
   loadGameConversation,
-  saveAuthoredGameWithLifetime,
   saveGameConversationUpdate,
   updateAuthoredGameFiles,
   updateAuthoredReferences,
@@ -65,8 +63,7 @@ import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { bindProgressTarget } from "../project/progressBinding.ts";
-import { projectProgressTarget } from "../project/progressTarget.ts";
-import { requireProjectId, type ProjectId } from "../../../src/gameIdentity.ts";
+import type { ProjectId } from "../../../src/gameIdentity.ts";
 import type { LogAgentFn } from "../play/useInputController.ts";
 import type { WorkerInbound, WorkerQueryFn } from "../worker/workerProtocol.ts";
 import type { ConversationAgent } from "../agent/installedConversation.ts";
@@ -182,13 +179,9 @@ export interface AuthoringControllerOptions {
   readonly ensureProjectSession?: () => Promise<ProjectSession | null>;
   readonly getConversationMode?: () => "play" | "create";
   readonly getBootedGame: () => BootedGame | null;
-  readonly setBootedGame: (game: BootedGame | null) => void;
   /** Another tab has the game, and this one stored all it had: Take back is its only offer. */
   readonly gaveProjectUp?: () => boolean;
   readonly flushAutosave: (timeoutMs?: number) => Promise<unknown>;
-  readonly getAutosaveWrite: () => Promise<boolean>;
-  readonly clearAutosave: (targetKey: string) => void;
-  readonly onRemixCreated?: ((remixProjectId: ProjectId) => void) | undefined;
   readonly configForGame?: ((projectId: ProjectId, fallback: LlmConfig) => LlmConfig) | undefined;
   readonly getLlmConfig?: (() => LlmConfig) | undefined;
   /** Loads the AI authoring stack on first use; tests pass a fake. */
@@ -211,16 +204,8 @@ export interface AuthoringController {
   discardAgent(): void;
   /** `keyRemoved` lets paused work keep waiting without a key; otherwise it needs one. */
   updateAiConfig(config: LlmConfig, commit?: () => void, keyRemoved?: boolean): Promise<void>;
-  /**
-   * Persist files the running game already holds (Exit) with the session
-   * describing them; the booted game follows. Rejects as stale when storage
-   * moved past the running game.
-   */
-  persistRemix(
-    game: BootedGame,
-    author: AgentSession,
-    files: Record<string, Uint8Array>,
-  ): Promise<void>;
+  /** Save any remaining room chats or refused AI settings before leaving. */
+  saveConversationOnExit(game: BootedGame, author: AgentSession): Promise<void>;
   createGameSession(game: BootedGame, config: LlmConfig): Promise<AgentSession>;
   attachSessionRuntime(s: AgentSession, game: BootedGame): void;
   getOrCreateSession(game: BootedGame, config: LlmConfig): Promise<AgentSession>;
@@ -316,11 +301,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     pauseEngine,
     resumeEngine,
     getBootedGame,
-    setBootedGame,
     gaveProjectUp,
     flushAutosave,
-    getAutosaveWrite,
-    onRemixCreated,
     configForGame,
     getLlmConfig,
     loadAuthoring = loadAuthoringStack,
@@ -328,6 +310,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   } = options;
 
   let session: AgentSession | null = null;
+  let unsavedSettings: AgentSession | null = null;
   let activeAskAgent: ReturnType<typeof borrowWorkspaceAgent> | null = null;
   let conversationAgent: ConversationAgent | null = null;
   let powerUpOpening: {
@@ -423,6 +406,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     });
     if (saved) {
       author.forgetBackgroundChats(backgroundChats);
+      if (unsavedSettings === author) unsavedSettings = null;
       advanceAuthoring(game, authoringState);
       advanceConversation(
         game,
@@ -440,14 +424,17 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   }
 
   /**
-   * Save only the conversation `author` grew (see ConversationUpdate) —
-   * an agent request, an AI settings change. The stored
-   * authoring content is left as it is, so another tab's label, lock or
-   * binding survives it; the record must still hold this game's revision.
+   * Settings leave a waiting room to Retry or Discard. Exit keeps any chats left
+   * after that choice. Neither write replaces the game's sources or bindings.
    */
-  async function saveConversationRecord(game: BootedGame, author: AgentSession): Promise<boolean> {
+  async function saveConversationRecord(
+    game: BootedGame,
+    author: AgentSession,
+    reason: "settings" | "exit",
+  ): Promise<boolean> {
     const project = options.getProjectSession?.();
     if (project) {
+      if (reason === "exit") await saveRoomChats(project, author);
       await project.flush();
       return true;
     }
@@ -460,13 +447,21 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       await saveGameConversationUpdate(locator, conversationOf(author));
       return true;
     }
+    const tasks = reason === "exit" ? author.getBackgroundChats() : [];
+    if (reason === "settings") unsavedSettings = author;
+    else if (!tasks.length && unsavedSettings !== author) return true;
     const update = conversationOf(author);
     let written: SavedProject | undefined;
     const saved = await writeOverSaved(game, sessionBase(false), (snapshot) => {
       written = snapshot;
+      if (tasks.length) update.chats = appendAgentTasks(snapshot.data, tasks);
       return updateProjectConversation(game.projectId!, update, snapshot.generation);
     });
-    if (saved) advanceConversation(game, applyConversationSnapshot(written?.data, update));
+    if (saved) {
+      author.forgetBackgroundChats(tasks);
+      if (unsavedSettings === author) unsavedSettings = null;
+      advanceConversation(game, applyConversationSnapshot(written?.data, update));
+    }
     return saved;
   }
 
@@ -694,6 +689,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     stopRoomGeneration();
     session?.task.cancel();
     session = null;
+    unsavedSettings = null;
   }
 
   /** The game's one conversation: the project's own, or an installed edition's stored chats. */
@@ -930,7 +926,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const savedGame = getBootedGame();
     if (!savedGame) return;
     try {
-      if (!(await saveConversationRecord(savedGame, replacement)))
+      if (!(await saveConversationRecord(savedGame, replacement, "settings")))
         logAgent("error", "Browser storage could not save the updated AI session.");
     } catch (error) {
       if (error instanceof ResourceCommitError && error.code === "stale") {
@@ -951,152 +947,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       state.powerUp.opening = false;
     }
     resumeEngine("powerUp");
-  }
-
-  /**
-   * The durable half of an AI turn: `files` and the session describing them
-   * as one project snapshot — over the record this game runs (an authoring
-   * write: storage must still hold the game's revision and this tab's
-   * authoring content), or as a new remix for an installed edition or a
-   * changed catalog entry. Returns the booted game that owns the record now:
-   * this one, or its remix, still at the revision the running game
-   * confirmed. The caller moves it on once the running game holds `files`.
-   */
-  async function saveTurn(
-    game: BootedGame,
-    author: AgentSession,
-    files: Record<string, Uint8Array>,
-  ): Promise<BootedGame> {
-    await getAutosaveWrite();
-    if (getBootedGame() !== game) throw new Error("The game changed while saving the remix.");
-    const context = author.getProviderContext();
-    const words = files["WORDS.TOK"]
-      ? parseWordsTok(files["WORDS.TOK"]).map(({ word, id }) => [word, id] as [string, number])
-      : game.words;
-    const authoringState = author.getAuthoringState();
-    const base: SavedBase = { authoring: true, conversation: true, message: STALE_TURN_MESSAGE };
-    // A write landing since boot (a commit whose install never arrived,
-    // another tab) is newer than these files: refuse rather than overwrite
-    // it, and let the write below stay conditional on this read.
-    const saved = game.installed ? null : await requireSaved(game, base);
-    const original = saved?.data ?? null;
-    const revision = await gameRevision(files);
-    const unavailable = new Error(
-      "Browser storage could not save this remix. Use Settings → This game → Download… to keep it.",
-    );
-    const catalogChanged =
-      original?.library?.source === "catalog" && original.library.revision !== revision;
-    let owner = game;
-    if (game.installed || catalogChanged) {
-      const remixProjectId = requireProjectId(`remix-${crypto.randomUUID()}`);
-      // The parent is the original's own identity: a stored body's id, or
-      // the bound target's logical project — an installed edition's minted
-      // or folder id — never a physical locator or a shared hash/alias
-      // spelling. When none resolves there is no parent identity to record.
-      const parentProject =
-        original?.projectId ?? game.progressTarget?.identity.project ?? game.projectId ?? undefined;
-      const data: Omit<CachedGameData, "projectId" | "authoredAt"> = {
-        title: `${original?.title ?? game.title} Remix`,
-        authoringConventions: original?.authoringConventions,
-        library: {
-          ...original?.library,
-          version: 1,
-          revision,
-          source: "remix",
-          catalog: undefined,
-          preview: undefined,
-          parent: parentProject
-            ? {
-                project: parentProject,
-                revision: original?.library?.revision ?? game.revision,
-              }
-            : undefined,
-          validation: {
-            status: "unverified",
-            message: "Remixed resources. Check the opening to create a new preview.",
-          },
-        },
-        files,
-        words,
-        ...context,
-        transcript: author.getTranscript(),
-        sessionId: author.getSessionId(),
-        authoringState,
-        imported: true,
-        roomGeneration: false,
-      };
-      const historyLifetime = await saveAuthoredGameWithLifetime(remixProjectId, data);
-      if (historyLifetime === null) throw unavailable;
-      // The durable remix exists either way, but a boot or session that
-      // superseded this one owns the slot now: this turn's owner and its
-      // remix callback must never install into the newer game.
-      if (getBootedGame() !== game || session !== author)
-        throw new Error("The game changed while saving the remix.");
-      // Installed progress remains independent; a catalog checkpoint moves
-      // only after the remix has stored its own continuation.
-      // The remix runs on in the same worker, on the bytes it confirmed.
-      owner = {
-        installed: false,
-        projectId: remixProjectId,
-        historyLifetime,
-        alias: game.alias,
-        title: data.title,
-        revision: game.revision,
-        files: game.files,
-        words: game.words,
-        authoredGame: { ...data, projectId: remixProjectId, authoredAt: new Date().toISOString() },
-      };
-      // The saved body's own epoch and the committed revision bind the
-      // owner's physical progress before it is installed or announced.
-      owner.progressTarget =
-        projectProgressTarget(remixProjectId, revision, historyLifetime) ?? undefined;
-      setBootedGame(owner);
-      onRemixCreated?.(remixProjectId);
-      advanceConversation(owner, owner.authoredGame);
-    } else {
-      const transcript = author.getTranscript();
-      const sessionId = author.getSessionId();
-      const backgroundChats = author.getBackgroundChats();
-      const writeConversation = (generation: number) =>
-        updateGameConversation(
-          game.projectId!,
-          transcript,
-          sessionId,
-          authoringState,
-          context.provider,
-          context.model,
-          files,
-          generation,
-          backgroundChats,
-        );
-      let target = saved!;
-      let stored = await writeConversation(target.generation);
-      if (!stored) {
-        // A write that won the race since the gate either moved the base
-        // (refusing as stale) or kept the same base at a newer generation.
-        const latest = await requireSaved(game, base);
-        if (latest.generation !== target.generation) {
-          target = latest;
-          stored = await writeConversation(target.generation);
-          if (!stored) await requireSaved(game, base);
-        }
-        if (!stored) throw unavailable;
-      }
-      author.forgetBackgroundChats(backgroundChats);
-      advanceConversation(
-        owner,
-        applyConversationSnapshot(target.data, {
-          provider: context.provider,
-          model: context.model,
-          transcript,
-          sessionId,
-          chat: authoringState["chat"],
-          backgroundChats,
-        }),
-      );
-    }
-    advanceAuthoring(owner, authoringState);
-    return owner;
   }
 
   /**
@@ -1157,25 +1007,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     if (!tasks.length) return;
     await project.saveChats((chats) => appendAgentTasks({ chats }, tasks));
     author.forgetBackgroundChats(tasks);
-  }
-
-  async function persistRemix(
-    game: BootedGame,
-    author: AgentSession,
-    files: Record<string, Uint8Array>,
-  ): Promise<void> {
-    const project = options.getProjectSession?.();
-    if (project && !game.installed) {
-      await saveRoomChats(project, author);
-      await project.flush();
-      if (project.saveStatus().state !== "saved") throw new Error(project.saveStatus().message);
-      return;
-    }
-    const owner = await saveTurn(game, author, files);
-    await updateBootedResources(owner, files);
-    // The bound target stays the same address across the revision move;
-    // the rebind keeps its identity at the committed revision.
-    bindProgressTarget(owner);
   }
 
   /** The running game an install of `owner`'s saved files goes to, as it stands now. */
@@ -1565,13 +1396,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const running = runningGame(game, completed);
     const saved: SavedFiles = { files: Object.fromEntries(staged.getFiles()) };
     const authoringState = completed.getAuthoringState(staged);
-    const { provider, model } = completed.getProviderContext();
-    const transcript = completed.getTranscript();
-    const sessionId = completed.getSessionId();
     const backgroundChats = completed.getBackgroundChats();
     const base: SavedBase = { authoring: true, conversation: true, message: STALE_TURN_MESSAGE };
     return async () => {
       if (!current()) return "";
+      // Settings may have changed while the finished room waited for Retry.
+      const currentAuthor = session!;
+      const { provider, model, transcript, sessionId } = conversationOf(currentAuthor);
       let written: SavedProject | undefined;
       const stored = await writeOverSaved(game, base, (snapshot) => {
         if (!current()) return Promise.resolve(false);
@@ -1602,6 +1433,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       }
       if (!stored) throw new Error(ROOM_NOT_SAVED);
       completed.forgetBackgroundChats(backgroundChats);
+      if (unsavedSettings === currentAuthor) unsavedSettings = null;
       Object.assign(completed.state, staged);
       advanceAuthoring(game, authoringState);
       advanceConversation(
@@ -2084,7 +1916,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       else session?.task.cancel();
     },
     updateAiConfig,
-    persistRemix,
+    async saveConversationOnExit(game, author) {
+      if (!(await saveConversationRecord(game, author, "exit")))
+        throw new Error(
+          "Browser storage could not save the conversation. Try again before leaving.",
+        );
+    },
     getAgentRuntime,
     createGameSession,
     attachSessionRuntime,

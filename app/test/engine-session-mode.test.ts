@@ -33,9 +33,6 @@ import { PROFILES } from "../../src/runtime/profile.ts";
 
 interface AuthoringDepsCapture {
   ensureProjectSession: () => Promise<{ runToken: string; closed: boolean } | null>;
-  getBootedGame: () => BootedGame | null;
-  setBootedGame: (game: BootedGame) => void;
-  getProjectSession: () => { runToken: string; closed: boolean } | null;
 }
 
 interface HistoryViewDepsCapture {
@@ -1376,10 +1373,7 @@ test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets ent
     };
     await bootCached(engine, data);
     await engine.getConversationAgent();
-    // Shape the live booted game as an installed catalog game without authoredGame yet.
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
+    Object.assign(engine.getBootedGame()!, {
       installed: true,
       authoredGame: undefined,
       historyLifetime: "catalog-life",
@@ -1398,6 +1392,8 @@ test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets ent
       "transfer status must be cleared on failure",
     );
     assert.equal(engine.state.conversationTransitioning, false);
+    await engine.openPowerUp(dummyConfig);
+    assert.equal(engine.state.paused, true, "engine must have rolled back to Play mode");
     assert.deepEqual(
       workers.at(-1)?.posted.findLast((message) => message.type === "observeSentences"),
       {
@@ -1410,12 +1406,10 @@ test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets ent
   }
 });
 
-test("Medium 4b: same-worker remix via authoring controller setBootedGame during transfer completes Create transition", async () => {
+test("Create opens an installed game's project on the same worker after conversation transfer", async () => {
   resetHooks();
   const data = makeAuthoredData("medium-4b-catalog");
-  const remixData = makeAuthoredData("medium-4b-remix");
   await saveAuthoredGame(data.projectId, data);
-  await saveAuthoredGame(remixData.projectId, remixData);
 
   const scope = effectScope();
   try {
@@ -1440,94 +1434,22 @@ test("Medium 4b: same-worker remix via authoring controller setBootedGame during
 
     await bootCached(engine, data);
     await engine.getConversationAgent();
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
+    Object.assign(engine.getBootedGame()!, {
       installed: true,
       authoredGame: undefined,
       historyLifetime: "catalog-life",
     });
 
-    const savedRemix = (await loadAuthoredGameWithHistoryLifetime(remixData.projectId))!;
-    hooks.prepareConversationTransferImpl = async () => {
-      const current = hooks.authoringDeps!.getBootedGame()!;
-      hooks.authoringDeps!.setBootedGame({
-        ...current,
-        installed: false,
-        projectId: remixData.projectId,
-        authoredGame: savedRemix.data,
-        historyLifetime: savedRemix.lifetime,
-      });
-      return undefined;
-    };
-
+    const worker = workers.at(-1);
     const ok = await engine.setProjectMode("create");
-    assert.equal(ok, true, "same-worker remix during transfer should complete Create transition");
+    assert.equal(ok, true);
+    assert.equal(workers.at(-1), worker);
     assert.equal(engine.getProjectSession()?.runToken, "remix-run");
     assert.doesNotMatch(engine.state.status, /Finishing the current conversation/);
     assert.deepEqual(
       workers.at(-1)?.posted.findLast((message) => message.type === "observeSentences"),
       { type: "observeSentences", enabled: true },
     );
-  } finally {
-    scope.stop();
-  }
-});
-
-test("Medium 4d: failed transfer after same-worker remix still rolls back to Play, sets entryProblem, and clears transfer status", async () => {
-  resetHooks();
-  const data = makeAuthoredData("medium-4d-catalog");
-  const remixData = makeAuthoredData("medium-4d-remix");
-  await saveAuthoredGame(data.projectId, data);
-  await saveAuthoredGame(remixData.projectId, remixData);
-
-  const scope = effectScope();
-  try {
-    const engine = scope.run(() => useEngine(() => {}))!;
-    onWorkerMessage = (worker, msg) => {
-      if (msg.type === "boot") {
-        worker.emit({
-          type: "booted",
-          profile: "2.936",
-          kind: "default",
-        });
-      }
-    };
-
-    await bootCached(engine, data);
-    await engine.getConversationAgent();
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
-      installed: true,
-      authoredGame: undefined,
-      historyLifetime: "catalog-life",
-    });
-
-    const savedRemix = (await loadAuthoredGameWithHistoryLifetime(remixData.projectId))!;
-    hooks.prepareConversationTransferImpl = async () => {
-      const current = hooks.authoringDeps!.getBootedGame()!;
-      hooks.authoringDeps!.setBootedGame({
-        ...current,
-        installed: false,
-        projectId: remixData.projectId,
-        authoredGame: savedRemix.data,
-        historyLifetime: savedRemix.lifetime,
-      });
-      throw new Error("Transfer failed after same-worker remix");
-    };
-
-    const ok = await engine.setProjectMode("create");
-    assert.equal(ok, false);
-    assert.ok(engine.state.entryProblem.length > 0, "entryProblem must be set on failed transfer");
-    assert.doesNotMatch(
-      engine.state.status,
-      /Finishing the current conversation/,
-      "transfer status must be cleared on failure after remix",
-    );
-    // Verify mode rolled back to Play: opening PowerUp in Play pauses the engine (Create never pauses).
-    await engine.openPowerUp(dummyConfig);
-    assert.equal(engine.state.paused, true, "engine must have rolled back to Play mode");
   } finally {
     scope.stop();
   }
@@ -1557,9 +1479,7 @@ test("Medium 4e: switching back to Play during a held transfer clears the transf
 
     await bootCached(engine, data);
     await engine.getConversationAgent();
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
+    Object.assign(engine.getBootedGame()!, {
       installed: true,
       authoredGame: undefined,
       historyLifetime: "catalog-life",

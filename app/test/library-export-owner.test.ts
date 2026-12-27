@@ -27,6 +27,7 @@ import { decodeSave } from "../../src/runtime/persistence.ts";
  * capture (Blob/anchor) in place of a browser click.
  */
 import assert from "node:assert/strict";
+import { initialPlace } from "./storageFixture.ts";
 import { registerHooks } from "node:module";
 import { test, type TestContext } from "node:test";
 import { watch } from "vue";
@@ -645,6 +646,7 @@ test("a project backup keeps unfinished edits separate, including across Undo an
     sha256Hex,
   );
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: id,
     lifetime: target.bodyEpoch,
     currentImage: () => image,
@@ -747,6 +749,7 @@ for (const from of ["Home", "Create"] as const)
     assert.ok(body);
     const documents = storedWorkspaceDocuments(body.data, inspectEditableProject(body.data));
     const drafts = openProjectDrafts({
+      place: initialPlace,
       projectId: id,
       lifetime: target.bodyEpoch,
       currentImage: () => projectDocumentId(documents, sha256Hex),
@@ -933,6 +936,7 @@ for (const duringFinalRead of [false, true])
       sha256Hex,
     );
     const writer = openProjectDrafts({
+      place: initialPlace,
       read: noParts,
       projectId: id,
       lifetime: target.bodyEpoch,
@@ -1023,6 +1027,7 @@ for (const duringArchive of [false, true])
     );
     cleanup.later(() => removeProjectWithProgress(target, []));
     const options = {
+      place: initialPlace,
       read: noParts,
       projectId: id,
       lifetime: target.bodyEpoch,
