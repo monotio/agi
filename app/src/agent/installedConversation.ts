@@ -102,7 +102,7 @@ export async function createInstalledConversation(options: {
       return () => observers.delete(observer);
     },
     saveChats(value) {
-      const next = readAgentChats(value);
+      const next = readAgentChats(typeof value === "function" ? value(session.chats()) : value);
       chats = next;
       const serial = ++journaled;
       if (journaling)

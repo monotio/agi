@@ -433,9 +433,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         profileId: author.state.profile.id,
         label: "Updated game",
       });
-      const tasks = author.getBackgroundChats();
-      if (tasks.length)
-        await project.saveChats(appendAgentTasks({ chats: project.chats() }, tasks));
+      await saveRoomChats(project, author);
       await project.flush();
       return project.saveStatus().state === "saved";
     }
@@ -1179,11 +1177,21 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           text: withFinishReport(made.finishTestsStatus, made.finishTestsNotes, task.title, "\n"),
           ...(own?.parent ? { beforeCommit: own.parent, commit: own.id } : {}),
         });
-        await project.saveChats(appendAgentTasks({ chats: project.chats() }, tasks));
+        await saveRoomChats(project, author, tasks);
       }
       await project.flush();
       reportPlanSaved(planRevisionOf(author));
     };
+  }
+
+  async function saveRoomChats(
+    project: ProjectSession,
+    author: AgentSession,
+    tasks = author.getBackgroundChats(),
+  ) {
+    if (!tasks.length) return;
+    await project.saveChats((chats) => appendAgentTasks({ chats }, tasks));
+    author.forgetBackgroundChats(tasks);
   }
 
   async function persistRemix(
@@ -1193,9 +1201,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   ): Promise<void> {
     const project = options.getProjectSession?.();
     if (project && !game.installed) {
-      const tasks = author.getBackgroundChats();
-      if (tasks.length)
-        await project.saveChats(appendAgentTasks({ chats: project.chats() }, tasks));
+      await saveRoomChats(project, author);
       await project.flush();
       if (project.saveStatus().state !== "saved") throw new Error(project.saveStatus().message);
       return;
@@ -1876,19 +1882,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const saved = await saving;
     if (!saved) logAgent("error", "Browser storage could not save the updated world plan.");
     else reportPlanSaved(writtenRev);
-    // The project already posted its checkpoint. Let the map follow the saved plan.
+    // Rewind takes an open project's plan from its saved workspace.
     if (project) state.worldTick++;
     else postSessionSnapshot();
     return saved;
   }
 
-  /**
-   * The session's authoring state lands on the tape as an `authoring`
-   * cause. Posted after every commit — the baseline at attach, each remix
-   * patch, each room answer, each world-plan commit — so the tape always
-   * names the state a take should restore. A no-op while no segment is
-   * live; the adoption fallback (same-revision carry) covers that gap.
-   */
+  /** Without an open project, rewind takes the authoring state from the tape. */
   function postSessionSnapshot(author: AgentSession | null = session): void {
     if (!author) return;
     // The world may have moved — plan surfaces re-read it even when no

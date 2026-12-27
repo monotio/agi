@@ -1878,7 +1878,7 @@ test("Minor 7: a circular queued log entry does not drop later queued entries or
   }
 });
 
-test("the tape receives the plan at publication, Undo and Redo without an Agent or a storage receipt", async (t) => {
+test("rewind keeps the project's latest plan without recording plan edits on the tape", async (t) => {
   resetHooks();
   const data = makeAuthoredData("plan-tape");
   await saveAuthoredGame(data.projectId, data);
@@ -1893,23 +1893,11 @@ test("the tape receives the plan at publication, Undo and Redo without an Agent 
         kind: "default",
         projectAdmission: { runToken: "plan", identity: makeIdentity() },
       });
-    if (message.type === "previewUpdateStatus")
+    if (message.type === "projectCreate")
       worker.emit({
-        type: "previewUpdateStatus",
+        type: "projectCreated",
         id: message.id,
-        runToken: "plan",
-        current: makeIdentity(),
-        transaction: null,
-      });
-    if (message.type === "previewUpdate")
-      worker.emit({
-        type: "previewUpdateResult",
-        id: message.id,
-        runToken: "plan",
-        expected: message.expected,
-        current: makeIdentity(),
-        status: "refused",
-        patchGeneration: 0,
+        grant: { runToken: "rewound", identity: makeIdentity(2) },
       });
   };
   await bootCached(engine, data);
@@ -1923,16 +1911,26 @@ test("the tape receives the plan at publication, Undo and Redo without an Agent 
   await session.update([{ key: "world", content: after }]);
   await session.undo();
   await session.redo();
-  const checkpoints = posted.slice(start).filter((message) => message.type === "authoring");
-  assert.deepEqual(
-    checkpoints.map(({ snapshot }) => {
-      assert.ok(!("chat" in snapshot));
-      return (snapshot["authoring"] as { world: unknown }).world;
-    }),
-    [JSON.parse(after), JSON.parse(before), JSON.parse(after)],
-  );
   assert.equal(session.saveStatus().state, "pending");
   await session.flush();
+  const files = Object.fromEntries(
+    Object.entries(data.files).map(([name, bytes]) => [
+      name,
+      Buffer.from(bytes).toString("base64"),
+    ]),
+  );
+  const recorded = { ...session.model.capture().documents() };
+  delete recorded["world"];
+  const documents = writeProjectWorkspace(recorded);
+  await hooks.historyViewDeps!.adoptSession(
+    engine.getBootedGame()!,
+    { files, profile: "2.936", project: { documents } },
+    undefined,
+  );
+  const rewound = engine.getProjectSession()!;
+  assert.equal(rewound.runToken, "rewound");
+  assert.equal(rewound.model.capture().read("world")?.content, after);
+  assert.equal(posted.slice(start).filter((message) => message.type === "authoring").length, 0);
 });
 
 test("Play exposes refused project save state, Retry, Discard and beforeunload without Create mounted", async (t) => {

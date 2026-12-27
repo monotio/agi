@@ -1,5 +1,6 @@
 /** Save-journal persistence, Web Locks ownership and catalog-fork handoff for one session. */
 import { createAuthoringState } from "../../../src/authoring/authoringState.ts";
+import { readWorld } from "../../../src/authoring/world.ts";
 import {
   AUTHORING_CONVENTIONS_VERSION,
   type projectConventions,
@@ -45,7 +46,6 @@ export interface ProjectSessionStorage {
 }
 interface SessionSave {
   readonly snapshot: ProjectSnapshot;
-  readonly documentOnly?: boolean;
   readonly automatic?: boolean;
   skipped?: true;
   readonly data: ProjectCommitRequest["data"];
@@ -96,17 +96,9 @@ export function createProjectSessionJournal(input: {
         documentOnly?: boolean,
       ) => void)
     | undefined;
-  readonly planChanged?: ((snapshot: Record<string, unknown>) => void) | undefined;
-  readonly forked?:
-    | ((data: CachedGameData, lifetime: string, documentOnly?: boolean) => void | Promise<void>)
-    | undefined;
+  readonly forked?: ((data: CachedGameData, lifetime: string) => void | Promise<void>) | undefined;
   readonly saved?:
-    | ((
-        data: ProjectCommitRequest["data"],
-        lifetime: string,
-        generation: number,
-        documentOnly?: boolean,
-      ) => void)
+    | ((data: ProjectCommitRequest["data"], lifetime: string, generation: number) => void)
     | undefined;
   readonly history: ProjectHistory;
   readonly inspection: ReturnType<typeof inspectEditableProject>;
@@ -143,7 +135,6 @@ export function createProjectSessionJournal(input: {
     adoptPartDraftsOnFork,
   } = input;
   const initialBuild = input.initialSnapshot.lastAdmissibleBuild!;
-  let planVersion = input.initialSnapshot.version("world");
   let expected: NonNullable<ProjectCommitRequest["expected"]> = {
     projectId: data.projectId,
     lifetime: input.lifetime,
@@ -498,7 +489,7 @@ export function createProjectSessionJournal(input: {
           }
         }
         try {
-          await input.forked?.(forkedData, receipt.saved.lifetime, capture.documentOnly);
+          await input.forked?.(forkedData, receipt.saved.lifetime);
         } catch (error) {
           if (nextLock !== undefined) {
             if (pendingJournal?.ownership === nextLock) pendingJournal = undefined;
@@ -683,12 +674,7 @@ export function createProjectSessionJournal(input: {
       }
       if (forked) adoptPartDraftsOnFork();
       if (current() && writeBlock === undefined)
-        input.saved?.(
-          capture.request!.data,
-          receipt.saved.lifetime,
-          receipt.saved.generation,
-          capture.documentOnly,
-        );
+        input.saved?.(capture.request!.data, receipt.saved.lifetime, receipt.saved.generation);
     },
     conflict(error) {
       if (
@@ -731,7 +717,7 @@ export function createProjectSessionJournal(input: {
         ...(authoringState["authoring"] as Record<string, unknown> | undefined),
         version: 1,
         bindings: JSON.parse((documents["bindings"] as string | undefined) ?? "{}"),
-        world: typeof world === "string" ? JSON.parse(world) : createAuthoringState().world,
+        world: typeof world === "string" ? readWorld(world) : createAuthoringState().world,
       };
     }
     if (authoringState !== undefined) delete authoringState["pendingViewRebuilds"];
@@ -774,18 +760,10 @@ export function createProjectSessionJournal(input: {
     if (next.files["WORDS.TOK"] !== undefined)
       next.words = parseWordsTok(next.files["WORDS.TOK"]).map(({ word, id }) => [word, id]);
     input.publish?.(snapshot, next, outcome, nativeInstalled, documentOnly);
-    if (snapshot.version("world") !== planVersion) {
-      planVersion = snapshot.version("world");
-      input.planChanged?.({
-        authoring: authoringState?.["authoring"] ?? createAuthoringState(),
-        sources: authoringState?.["sources"],
-      });
-    }
     if (!save) return;
     sourceClaimsNeedCapture = false;
     autosave.enqueue({
       snapshot,
-      documentOnly,
       automatic,
       data: next,
       operation: operationSerial,

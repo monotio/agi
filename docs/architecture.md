@@ -254,12 +254,14 @@ publishing the runtime configuration. A task that runs keeps its model until it
 pauses: a conversation changes models only between two requests, never while a
 reply or its tool results are due. Each request reads the saved key itself.
 
-An edit confined to the plan (`world`) and game tests (`tests`) takes one History step
-without asking the running game or disturbing a pending update. The page prepares a plan
-change locally so the last admissible image and recovery journal include the same plan.
+An edit confined to the plan (`world`) and game tests (`tests`) takes one History step.
+The page prepares a plan change locally so the last admissible image and recovery journal
+include the same plan. Only a different playable build needs the running game, for example
+when discarding a draft makes an earlier edit playable. A Launch supplied with Update
+does not by itself require a worker command.
 Launch edits use `ProjectSession.editPlan` to change the plan in the queue, keeping room
-and code drafts separate. The project posts an `authoring` checkpoint to the tape whenever
-the plan changes, including Undo and Redo, even without an Agent or a storage receipt.
+and code drafts separate. Rewinding an open project takes its native sources from the
+timeline and keeps the plan from the saved workspace.
 The next Update can carry those documents to the worker without restarting a stopped game
 when the build and resource revision are unchanged. Explicit Launch and re-entry still
 go through the worker.

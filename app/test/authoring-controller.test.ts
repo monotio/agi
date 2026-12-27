@@ -2215,10 +2215,28 @@ for (const end of ["Retry", "Discard"] as const)
     assert.equal(holds.size, 0);
     assert.equal(await stored(2), end === "Retry");
     // Exit keeps what the model was paid for in the game's chats, also without the room.
+    const agent = (await controller.getConversationAgent())!;
+    const mine = agent.newChat("My chat");
     await controller.persistRemix(open.game(), author, open.game().files!);
     const { chats } = (await loadAuthoredGame(open.projectId()))!;
     assert.equal(chats?.chats.filter(({ id }) => id.startsWith("room-task-")).length, 1);
+    assert.equal(chats?.active, mine.id);
   });
+
+test("Exit leaves a deleted World map chat out of the game", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "delete-map-chat");
+  const { project, controller, author } = open;
+  await controller.buildRoomFromMap(2, 1, []);
+  const agent = (await controller.getConversationAgent())!;
+  const room = agent.chats().find(({ background }) => background);
+  assert.ok(room);
+  agent.deleteChat(room.id);
+  await waitUntil(() => !project.chats().chats.some(({ id }) => id === room.id), "chat deleted");
+  await project.flush();
+  await controller.persistRemix(open.game(), author, open.game().files!);
+  const saved = (await loadAuthoredGame(open.projectId()))!;
+  assert.ok(!saved.chats!.chats.some(({ id }) => id === room.id));
+});
 
 test("the hero gets no new room while the World map builds one, and that one goes on", async (t) => {
   const open = await openProjectWithRefusingStorage(t, "door-beside-map");

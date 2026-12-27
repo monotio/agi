@@ -499,6 +499,11 @@ export class AgentSession implements AgentHandler {
     return structuredClone(this.backgroundChats);
   }
 
+  forgetBackgroundChats(saved: readonly AgentChat[]): void {
+    const ids = new Set(saved.map(({ id }) => id));
+    this.backgroundChats = this.backgroundChats.filter(({ id }) => !ids.has(id));
+  }
+
   getTranscript(): unknown[] {
     return this.conversation?.getTranscript() ?? structuredClone(this.retainedTranscript);
   }
@@ -975,7 +980,7 @@ export class AgentSession implements AgentHandler {
       try {
         return await this.prepareRoom(req, beforeAdopt);
       } finally {
-        const id = `room-task-${Date.now()}-${this.backgroundChats.length}`;
+        const id = `room-task-${crypto.randomUUID()}`;
         this.backgroundChats.push({
           id,
           title: `Built room ${Number(req.context["room"])}`,

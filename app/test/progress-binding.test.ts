@@ -850,7 +850,7 @@ for (const originalKind of ["installed", "project"] as const) {
     });
     const newData = { ...originalData, projectId: remixId, title: "Game Remix" };
     const noticeCount = notices.length;
-    await callbacks.forked(newData, remixLifetime, true);
+    await callbacks.forked(newData, remixLifetime);
     assert.equal(runtime, game, "test saving keeps the running game's object");
     assert.equal(runtime.files, rig.files);
     assert.equal(runtime.revision, rig.revision);
@@ -1006,7 +1006,7 @@ test("Tests are documents: a test-only copy preserves an unbound game's progress
     },
     hook: { autosave: 10 },
   });
-  await callbacks.forked({ ...game.authoredGame!, projectId: id }, "initial", true);
+  await callbacks.forked({ ...game.authoredGame!, projectId: id }, "initial");
   assert.equal(runtime, game);
   assert.equal(resolveProgressTarget(runtime), null);
   const slots = useSaveSlotController({ storage: localStorage, getBootedGame: () => runtime });

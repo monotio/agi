@@ -93,20 +93,14 @@ function createSession(
       nativeInstalled?: boolean,
       documentOnly?: boolean,
     ) => void;
-    readonly planChanged?: (snapshot: Record<string, unknown>) => void;
     readonly roomGenerationChanged?: (enabled: boolean) => void;
     readonly changed?: () => void;
     readonly checkpointReady?: () => void;
-    readonly forked?: (
-      data: CachedGameData,
-      lifetime: string,
-      documentOnly?: boolean,
-    ) => void | Promise<void>;
+    readonly forked?: (data: CachedGameData, lifetime: string) => void | Promise<void>;
     readonly saved?: (
       data: ProjectCommitRequest["data"],
       lifetime: string,
       generation: number,
-      documentOnly?: boolean,
     ) => void;
   },
   storage: ProjectSessionStorage,
@@ -196,7 +190,6 @@ function createSession(
     forkParent: input.forkParent,
     write: input.write,
     publish: input.publish,
-    planChanged: input.planChanged,
     forked: input.forked,
     saved: input.saved,
     history,
@@ -521,7 +514,7 @@ function createSession(
         const result = await session.editPlan("Edit launches", (current) =>
           mergeWorldLaunches(before, current.read("world")?.content, edited),
         );
-        if (result.status !== "committed")
+        if (result.status === "refused")
           throw new Error("Launch changes could not be saved. Try again.");
         const remaining = changes.filter((change) => change.key !== "world");
         if (remaining.length) drafts.stageTransaction(remaining);
@@ -560,11 +553,11 @@ function createSession(
     chats() {
       return readAgentChats(data.chats);
     },
-    saveChats(chats: AgentChats) {
+    saveChats(chats: AgentChats | ((current: AgentChats) => AgentChats)) {
       return schedule(async () => {
         if (!current() || journal.writeBlock !== undefined)
           throw new Error("Project session was closed for writes.");
-        data.chats = readAgentChats(chats);
+        data.chats = readAgentChats(typeof chats === "function" ? chats(session.chats()) : chats);
         journal.recordOperation({ kind: "chats", chats: data.chats });
         journal.captureSave(model.capture(), undefined, false, true, true);
       });

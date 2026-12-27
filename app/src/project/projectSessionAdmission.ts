@@ -242,14 +242,13 @@ export function createProjectSessionAdmission(input: {
       return snapshot;
     }
     const returning = action ? "version" : metadata.origin === "history" ? "change" : undefined;
-    if (
-      !launch &&
+    const documentsOnly =
       updateMode !== "reenter" &&
       (documentChanges.length > 0 || (!preparedRoom && updateMode === undefined)) &&
-      documentChanges.every(({ key }) => key === "world" || key === "tests")
-    ) {
-      // Plans advance the journal's exact image. Tests alone keep the previous one.
-      const prepared = documentChanges.some(({ key }) => key === "world")
+      documentChanges.every(({ key }) => key === "world" || key === "tests");
+    // A discarded draft or a change to AI rooms can make an earlier edit playable.
+    const plan =
+      documentsOnly && documentChanges.some(({ key }) => key === "world")
         ? prepareProjectEdit({
             model: input.model,
             proposal,
@@ -258,33 +257,38 @@ export function createProjectSessionAdmission(input: {
             drafts: input.removalDrafts(),
           })
         : undefined;
-      const application = prepared?.application ?? input.model.issueApplication(proposal);
+    if (
+      documentsOnly &&
+      (!plan?.compiled ||
+        plan.compiled.build.identity.buildId ===
+          proposal.base.lastAdmissibleBuild?.identity.buildId)
+    ) {
+      const application = plan?.application ?? input.model.issueApplication(proposal);
       if (action === undefined) {
         prospectiveHistory = new ProjectHistory(sha256Hex, input.history.capture());
         prospectiveHistory.record(application.proposal.documents(), metadata);
       }
       beforeCommit?.();
-      if (prepared) input.setDiagnostics(prepared.diagnostics);
-      if (updateMode && prepared?.status === "diagnostics") {
+      if (plan) input.setDiagnostics(plan.diagnostics);
+      if (updateMode && plan?.status === "diagnostics") {
         input.notify();
-        return { status: "diagnostics" as const, diagnostics: prepared.diagnostics };
+        return { status: "diagnostics" as const, diagnostics: plan.diagnostics };
       }
-      const snapshot = publish(application, prepared?.proposal.changes() ?? documentChanges);
+      const snapshot = publish(application, plan?.proposal.changes() ?? documentChanges);
       input.captureSave(snapshot, undefined, false, true, true, automatic);
       return {
-        status:
-          prepared?.status === "diagnostics" ? ("diagnostics" as const) : ("committed" as const),
+        status: plan?.status === "diagnostics" ? ("diagnostics" as const) : ("committed" as const),
         diagnostics: input.diagnostics(),
       };
     }
     const beforeNumberDocuments = beforeRenumber?.length
       ? input.model.propose(proposal.base, "Edits before number change", beforeRenumber).documents()
       : undefined;
+    // MAIN verifies the run token, including a Restart confirmed during this admission.
     const fence = {
       projectId: input.data.projectId,
       lifetime: input.lifetime,
       sessionEpoch: input.epoch(),
-      workerRunToken: input.admission.runToken,
       generation: input.expected().generation,
     };
     const renumberStore = renumberDraftVersion === undefined ? undefined : input.draftStore();
@@ -302,7 +306,6 @@ export function createProjectSessionAdmission(input: {
         input.writeBlock() === undefined &&
         input.epoch() === fence.sessionEpoch &&
         input.lifetime === fence.lifetime &&
-        input.admission.runToken === fence.workerRunToken &&
         // The first save may finish this session's catalog fork while an
         // admitted edit waits. Its new body has its own generation counter.
         ((input.data.projectId === fence.projectId &&

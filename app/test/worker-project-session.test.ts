@@ -569,7 +569,7 @@ test("a plan and its tests save and undo together without waking the game", asyn
     { key: "tests", content: tests },
   ];
   const before = session.history.capture().cursor;
-  await session.update(changes);
+  await session.update(changes, false, { room: 1, beginning: false });
   await session.flush();
   session.dispose();
   const data = (await storage.loadAuthoredGame(requireProjectId(name)))!;
