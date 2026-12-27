@@ -4,6 +4,7 @@ import { saveTests } from "../src/authoring/saveTests.ts";
 import { Engine } from "../../src/runtime/engine.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import assert from "node:assert/strict";
+import { initialPlace } from "./storageFixture.ts";
 import { test } from "node:test";
 import { createContainer } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
@@ -2221,6 +2222,7 @@ test("draft transfer refuses to overwrite another tab's existing remix draft", a
 
     // Another tab saves a note draft directly under the newly created remix before transfer runs.
     const otherTabDrafts = openProjectDrafts({
+      place: initialPlace,
       read: savedNotes,
       projectId: remixId,
       lifetime: remixLifetime,
@@ -2243,12 +2245,14 @@ test("draft transfer refuses to overwrite another tab's existing remix draft", a
 
   // Verify the other tab's remix draft was NOT overwritten and the catalog draft was NOT deleted.
   const verifyRemix = openProjectDrafts({
+    place: initialPlace,
     read: savedNotes,
     projectId: remixId!,
     lifetime: remixLifetime!,
   });
   const catalogOpened = (await loadAuthoredGameWithHistoryLifetime(catalogId))!;
   const verifyCatalog = openProjectDrafts({
+    place: initialPlace,
     read: savedNotes,
     projectId: catalogId,
     lifetime: catalogOpened.lifetime!,
@@ -2999,6 +3003,7 @@ async function catalogWithWaitingEdit(name: string) {
   setup.dispose();
   const opened = (await loadAuthoredGameWithHistoryLifetime(catalogId))!;
   const earlier = openProjectDrafts({
+    place: initialPlace,
     read: (key) => (key === "notes" ? "older notes" : undefined),
     projectId: catalogId,
     lifetime: opened.lifetime!,

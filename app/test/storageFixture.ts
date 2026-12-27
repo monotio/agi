@@ -1,3 +1,6 @@
+/** The History position of a project with no commits. */
+export const initialPlace = () => ({ version: null, next: undefined });
+
 export function memoryStorage(initial: Record<string, string> = {}): Storage {
   const values = new Map(Object.entries(initial));
   return {

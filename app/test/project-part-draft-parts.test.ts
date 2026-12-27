@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
-import { memoryStorage as journal } from "./storageFixture.ts";
+import { initialPlace, memoryStorage as journal } from "./storageFixture.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { partBaseOf } from "../src/project/projectPartDraftRule.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
@@ -19,6 +19,7 @@ function game(parts: Record<string, ProjectContent>) {
   let revision = 0;
   return {
     image: () => `game-${revision}`,
+    place: () => ({ version: revision ? `version-${revision}` : null, next: undefined }),
     read: (key: string) => documents.get(key),
     /** A change made outside the edits: a room the AI wrote, or an applied Agent edit. */
     change(key: string, content: ProjectContent | undefined) {
@@ -53,13 +54,14 @@ function changeLive(
   saved: ReturnType<typeof game>,
   changes: Record<string, ProjectContent | undefined>,
   applied?: readonly string[],
+  pressed?: number,
 ) {
   const before = saved.capture();
   const revision = Number(before.documentId.slice(5));
   for (const [key, content] of Object.entries(changes)) saved.change(key, content);
   // One change to the game, however many parts it touched.
   saved.restore(revision + 1);
-  drafts.rebase(before, saved.capture(), applied);
+  drafts.rebase(before, saved.capture(), applied, pressed);
 }
 
 /** Rows as version 1.3.3 saved them: the whole game's identity and nothing about the part. */
@@ -99,6 +101,7 @@ function open(
   saved: ReturnType<typeof game>,
 ) {
   return openProjectDrafts({
+    place: saved.place,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -424,7 +427,8 @@ test("an applied Agent edit leaves an open edit of the same part waiting, and Un
     changeLive(drafts, saved, { "logic:1": "the Agent's edit" });
     assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
     assert.deepEqual(drafts.changes(), [{ key: "notes", content: "new plan" }]);
-    assert.equal(drafts.undo(), true);
+    // This store has no earlier version to undo. Use the same fallback as the session.
+    assert.equal(drafts.undo(undefined, drafts.next("undo") === "version"), true);
     assert.deepEqual(contents(drafts.changes())["notes"], "plan", "Undo steps over the question");
     assert.equal(drafts.status().canUndo, false);
     assert.deepEqual(drafts.waiting(), [{ key: "logic:1", content: "my edit" }]);
@@ -677,6 +681,7 @@ test("a remix carries each edit's remembered part and any edit that waits", asyn
   assert.deepEqual(source.waiting(), [{ key: "logic:1", content: "my edit" }]);
 
   const remix = openProjectDrafts({
+    place: saved.place,
     projectId: remixId,
     lifetime: "initial",
     journal: storage,
@@ -726,6 +731,7 @@ test("a remix carries an edit saved by 1.3.3 over an older game", async () => {
   const source = open(sourceId, storage, saved);
   await source.ready;
   const remix = openProjectDrafts({
+    place: saved.place,
     projectId: remixId,
     lifetime: "initial",
     journal: storage,
@@ -774,6 +780,7 @@ for (const edited of ["old number", "new number"] as const)
       ],
     };
     const input = {
+      place: saved.place,
       projectId,
       lifetime: "initial",
       journal: storage,
@@ -1042,7 +1049,8 @@ test("a document that cannot be merged keeps the edit and leaves every part edit
 // stays in the game, and Undo and Redo move between the two versions only.
 async function waitingLogic(projectId: string, storage: ReturnType<typeof journal>) {
   const saved = game({ "logic:1": "original", notes: "plan", bindings: "{}" });
-  const drafts = open(projectId, storage, saved);
+  // This choice and its Undo steps are all on one version.
+  const drafts = open(projectId, storage, { ...saved, place: initialPlace });
   await drafts.ready;
   drafts.stage([{ key: "notes", content: "new plan" }]);
   drafts.stage([{ key: "logic:1", content: "my first edit" }]);
@@ -1282,6 +1290,7 @@ function interruptedNumberChange(projectId: string) {
   });
   const moved = commit(operation.commit, null, [operation.from, operation.to]);
   const input = {
+    place: saved.place,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -1455,6 +1464,7 @@ async function combinedLogic(
 ) {
   const saved = game({ "logic:1": roomBase, notes: "plan\n" });
   const drafts = openProjectDrafts({
+    place: saved.place,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -1469,7 +1479,8 @@ async function combinedLogic(
     { key: "logic:1", content: lines("one", "two", "three", "four", "five", "MINE", "more") },
   ]);
   drafts.endTyping();
-  changeLive(drafts, saved, { "logic:1": roomAgent });
+  // Both edits were typed while the Agent's change was on its way.
+  changeLive(drafts, saved, { "logic:1": roomAgent }, undefined, 0);
   return { saved, drafts };
 }
 const both = lines("AGENT", "two", "three", "four", "five", "MINE", "more");
@@ -1638,6 +1649,7 @@ test("a name the combined text uses may come from another unsaved edit", async (
   const saved = game({ "logic:1": roomBase, bindings: "{}" });
   const seen: (string | undefined)[] = [];
   const drafts = openProjectDrafts({
+    place: saved.place,
     projectId: "parts-combine-names",
     lifetime: "initial",
     journal: journal(),
@@ -1741,6 +1753,7 @@ test("the notice says which edits were combined with the game's change", () => {
 test("the store names the unsaved edits a change would clash with, and changes nothing", async () => {
   const saved = game({ "logic:1": roomBase, "logic:2": roomBase, words: "[]", notes: "plan\n" });
   const drafts = openProjectDrafts({
+    place: saved.place,
     projectId: "parts-clashes",
     lifetime: "initial",
     journal: journal(),

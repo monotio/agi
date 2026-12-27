@@ -69,7 +69,6 @@ import { createProjectOwner, PROJECT_GIVEN_UP, ProjectKeptError } from "../proje
 import { createProgressOwnership } from "../saves/progressOwnership.ts";
 import { withCheckpointLock } from "../saves/gameProgress.ts";
 import { clearGameSaves } from "../saves/gameSaves.ts";
-import { writeResumePointer } from "../saves/resumePointer.ts";
 import { removeMapSidecar } from "../world/roomMapStore.ts";
 import type { BootedGame, Frame, ProjectId } from "../project/gameTypes.ts";
 export type { BootedGame, Frame, ProjectId };
@@ -1382,39 +1381,7 @@ export function useEngine(
       resumeEngine,
       getBootedGame: () => lifecycle.getBootedGame(),
       gaveProjectUp,
-      setBootedGame: (next) => {
-        const previous = lifecycle.getBootedGame();
-        lifecycle.setBootedGame(next);
-        if (previous !== null && next !== null && previous !== next) {
-          applySessionMode(
-            stepSessionMode(sessionMode, {
-              type: "rebindConversationTransitionGame",
-              fromGame: previous,
-              toGame: next,
-              worker: link.getWorker(),
-            }),
-          );
-        }
-      },
       flushAutosave: () => autosaveController.flushAutosave(),
-      getAutosaveWrite: () => autosaveController.getAutosaveWrite(),
-      clearAutosave,
-      onRemixCreated: (remixProjectId) => {
-        // The remix boot already installed and bound the saved body's physical
-        // target; the resume pointer names that exact locator — but only while
-        // the slot still holds the project this callback reports. A completion
-        // for a world that was replaced since writes nothing and resets nothing.
-        const booted = lifecycle.getBootedGame();
-        const target =
-          booted !== null && !booted.installed && booted.projectId === remixProjectId
-            ? resolveProgressTarget(booted)
-            : null;
-        if (target?.kind !== "project" || target.project !== remixProjectId) return;
-        copyOpened(remixProjectId);
-        writeResumePointer(localStorage, target.locator);
-        autosaveController.reset();
-        hook.autosave = -1;
-      },
       configForGame: (projectId, config) => lifecycle.configForGame(projectId, config),
       getLlmConfig: () => activeLlmConfig,
       onBehindStorage: tellBehindStorage,
@@ -2104,57 +2071,44 @@ export function useEngine(
       } catch (cause: unknown) {
         return refuseOpening(cause);
       }
-      const currentBooted = lifecycle.getBootedGame();
       if (
         link.getWorker() !== worker ||
         !isModeEpochCurrent(sessionMode, change, mode) ||
-        currentBooted === null
+        lifecycle.getBootedGame() !== original
       )
         return false;
-      if (currentBooted !== original) {
-        // A Play conversation finishing inside prepareConversationTransfer() may fork
-        // the catalog game into a remix on the same worker via setBootedGame.
-        const reboundToCurrent =
-          sessionMode.conversationTransition?.modeEpoch === change &&
-          sessionMode.conversationTransition.worker === worker &&
-          sessionMode.conversationTransition.game === currentBooted;
-        if (!reboundToCurrent || !currentBooted.authoredGame) return false;
-        game = currentBooted;
-        state.status = "";
-      } else {
-        const id = requireProjectId(`edition-${crypto.randomUUID()}`);
-        game = {
-          ...game,
+      const id = requireProjectId(`edition-${crypto.randomUUID()}`);
+      game = {
+        ...game,
+        projectId: id,
+        authoredGame: {
           projectId: id,
-          authoredGame: {
-            projectId: id,
-            title: game.title,
-            authoredAt: new Date().toISOString(),
-            files: game.files,
-            words: game.words,
-            imported: true,
-            roomGeneration: false,
-            ...(chats ? { chats } : {}),
-            library: {
-              version: 1,
-              revision: game.revision,
-              source: "folder",
-              profile: roomMap.value?.resources.value.profile?.id ?? "2.936",
-              validation: { status: "ready", message: "Ready to edit" },
-            },
+          title: game.title,
+          authoredAt: new Date().toISOString(),
+          files: game.files,
+          words: game.words,
+          imported: true,
+          roomGeneration: false,
+          ...(chats ? { chats } : {}),
+          library: {
+            version: 1,
+            revision: game.revision,
+            source: "folder",
+            profile: roomMap.value?.resources.value.profile?.id ?? "2.936",
+            validation: { status: "ready", message: "Ready to edit" },
           },
-        };
-        lifecycle.setBootedGame(game);
-        applySessionMode(
-          stepSessionMode(sessionMode, {
-            type: "rebindConversationTransitionGame",
-            fromGame: original,
-            toGame: game,
-            worker,
-          }),
-        );
-        state.status = "";
-      }
+        },
+      };
+      lifecycle.setBootedGame(game);
+      applySessionMode(
+        stepSessionMode(sessionMode, {
+          type: "rebindConversationTransitionGame",
+          fromGame: original,
+          toGame: game,
+          worker,
+        }),
+      );
+      state.status = "";
     }
     if (mode !== "create" || !game?.authoredGame || state.phase !== "running") return true;
     if (gaveProjectUp()) {

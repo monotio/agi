@@ -114,7 +114,7 @@ async function rig(
     roomGeneration: true,
   });
   t.after(() => clearCachedGame(projectId));
-  let game: BootedGame = {
+  const game: BootedGame = {
     installed: false,
     projectId,
     title: "AI install",
@@ -190,12 +190,7 @@ async function rig(
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: (next) => {
-      game = next!;
-    },
     flushAutosave: async () => true,
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_project, config) => config,
     getLlmConfig: () => STUB,
     onBehindStorage,

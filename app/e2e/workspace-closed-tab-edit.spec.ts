@@ -28,6 +28,7 @@ async function leaveClosedTabEdit(page: Page, typeHere: () => Promise<void>): Pr
     const { loadAuthoredGameWithHistoryLifetime } = await import("/src/project/gameStorage.ts");
     const stored = await loadAuthoredGameWithHistoryLifetime(projectId as never);
     const other = openProjectDrafts({
+      place: () => ({ version: null, next: undefined }),
       read: () => undefined,
       projectId,
       lifetime: stored!.lifetime!,

@@ -45,7 +45,7 @@ import { writeAgentTask, type AgentTaskContent } from "../src/project/agentTaskR
 import { importedPartDraftRows } from "../src/project/projectPartDraftRecords.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
-import { memoryStorage } from "./storageFixture.ts";
+import { initialPlace, memoryStorage } from "./storageFixture.ts";
 import { collectSegments, gameContainer, workerHarness } from "./worker-ctx.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 
@@ -1101,7 +1101,13 @@ test("the browser's draft records hold the listed fields", async (t) => {
     seeRow(row);
 
   // Typing while the first write is in flight, then discarding.
-  const typing = openProjectDrafts({ projectId: "typing", lifetime: "initial", journal, read });
+  const typing = openProjectDrafts({
+    place: initialPlace,
+    projectId: "typing",
+    lifetime: "initial",
+    journal,
+    read,
+  });
   await typing.ready;
   typing.stage([
     { key: "notes", content: "first" },
@@ -1125,6 +1131,7 @@ test("the browser's draft records hold the listed fields", async (t) => {
 
   // A remix carries its draft, then a superseded copy and a discard are retired.
   const remix = openProjectDrafts({
+    place: initialPlace,
     projectId: "remix",
     lifetime: "initial",
     journal,
@@ -1157,6 +1164,7 @@ test("the browser's draft records hold the listed fields", async (t) => {
   };
   let image = move.before;
   const input = {
+    place: initialPlace,
     projectId: "move",
     lifetime: "initial",
     journal,
@@ -1194,7 +1202,13 @@ test("the browser's draft records hold the listed fields", async (t) => {
   typing.dispose();
 
   // Typing at the new number while an Update moves the part there.
-  const update = openProjectDrafts({ projectId: "update", lifetime: "initial", journal, read });
+  const update = openProjectDrafts({
+    place: initialPlace,
+    projectId: "update",
+    lifetime: "initial",
+    journal,
+    read,
+  });
   await update.ready;
   update.stage([{ key: move.from, content: "kept" }]);
   await update.flush();

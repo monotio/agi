@@ -110,10 +110,7 @@ test("closePowerUp closes the bubble and resumes the engine", () => {
       resumed = true;
     },
     getBootedGame: () => null,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
 
   controller.closePowerUp();
@@ -146,10 +143,7 @@ test("a request runtime refuses an engine replaced during its query", async () =
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => null,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   const runtime = controller.getAgentRuntime();
   const result = runtime.engine!.state();
@@ -252,10 +246,7 @@ for (const admission of ["committed", "restartRequired", "deferred", "deferred-r
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
     });
     const results: {
       toolCallId: string;
@@ -411,10 +402,7 @@ for (const reopened of [false, true]) {
       pauseEngine: holds.pauseEngine,
       resumeEngine: holds.resumeEngine,
       getBootedGame: () => null,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
     });
     const opening = controller.openPowerUp(mockConfig);
     assert.equal(powerUp.busy, true);
@@ -479,10 +467,7 @@ test("opening the Agent pauses the game and names its room", async () => {
     },
     resumeEngine: () => {},
     getBootedGame: () => null,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
 
   await controller.openPowerUp(mockConfig);
@@ -537,10 +522,7 @@ for (const outcome of [
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
     });
     const author = AgentSession.fromAuthoredData(mockConfig, () => {}, createTestFiles(), []);
     if (outcome !== "no-game") controller.setSession(author);
@@ -632,10 +614,7 @@ test("resetSession cancels the session's waiting task", async () => {
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => null,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
 
   const author = AgentSession.fromAuthoredData(mockConfig, () => {}, createTestFiles(), []);
@@ -722,10 +701,7 @@ test("handleRoomAuthoring establishes on-demand session for imported authorable 
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => bootedGame,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => activeConfig,
   });
@@ -747,7 +723,7 @@ test("handleRoomAuthoring establishes on-demand session for imported authorable 
 });
 
 test("handleRoomAuthoring moves the booted game to the revision it saved once the game confirms it", async (t) => {
-  // A later remix or commit compares the booted revision with storage; a room
+  // A later conversation save compares the booted revision with storage; a room
   // written mid-play that left it behind made every later turn look stale.
   // The worker installs the room as its answer, after this turn returns, so
   // the booted game follows when the running game confirms the saved files.
@@ -794,10 +770,7 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => bootedGame,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
   });
@@ -827,15 +800,12 @@ test("handleRoomAuthoring moves the booted game to the revision it saved once th
   await confirming.promise;
   assert.equal(bootedGame.revision, await gameRevision(files));
   // The next write waits the confirmation out instead of reading it as stale.
-  const nextWrite = controller.persistRemix(
-    bootedGame,
-    controller.getSession()!,
-    Object.fromEntries(controller.getSession()!.state.getFiles()),
-  );
+  const nextWrite = controller.updateAiConfig({ ...mockConfig, model: "next-model" });
   exported.resolve(stored.files);
   const revision = await gameRevision(stored.files);
   assert.equal(await confirmation, revision);
   await nextWrite;
+  assert.equal((await loadAuthoredGame(projectId))!.model, "next-model");
   assert.equal(bootedGame.revision, revision);
   assert.notEqual(bootedGame.revision, await gameRevision(files));
   assert.equal(bootedGame.behindStorage, undefined);
@@ -925,7 +895,6 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => bootedGame,
-      setBootedGame: () => {},
       flushAutosave: async () => {
         assert.equal(bootedGame.revision, computeResourceRevision(running));
         assert.equal(project.saveStatus().state, "saved");
@@ -933,8 +902,6 @@ for (const delivery of ["publish", "cancel", "replace", "failure"] as const) {
         finished.resolve();
       },
       getProjectSession: () => project,
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       configForGame: (_p, config) => config,
       getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
     });
@@ -1073,11 +1040,8 @@ for (const outcome of [
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => booted,
-      setBootedGame: () => {},
       flushAutosave: async () => published.resolve(undefined),
       getProjectSession: () => mounted,
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       configForGame: (_p, config) => config,
       getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
     });
@@ -1208,10 +1172,7 @@ test("handleRoomAuthoring shows recovery and sets needsConfig when credentials a
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => bootedGame,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => activeConfig,
   });
@@ -1270,10 +1231,7 @@ test("a room lives in this page only from its first request until it is saved, d
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
   });
@@ -1344,10 +1302,7 @@ test("handleRoomAuthoring stops without authoring when roomGeneration is false",
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => bootedGame,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
   });
@@ -1401,10 +1356,7 @@ test("reference capacity refuses room and character attachments without discardi
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   const decoded = {
     width: 1,
@@ -1494,10 +1446,7 @@ async function openReferenceProject(
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   return { projectId, project, controller, powerUp };
 }
@@ -1604,7 +1553,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     words: [],
     roomGeneration: true,
   });
-  let game: BootedGame = {
+  const game: BootedGame = {
     installed: false,
     projectId,
     title: "Map room",
@@ -1637,12 +1586,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: (next) => {
-      game = next!;
-    },
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => mockConfig,
     getProjectSession: () => project,
@@ -1746,10 +1690,7 @@ for (const kind of ["walked", "World map"] as const)
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
     });
@@ -1855,10 +1796,7 @@ for (const end of ["the second try", "Retry", "Discard"] as const)
       pauseEngine: (owner) => holds.add(owner),
       resumeEngine: (owner) => holds.delete(owner),
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
     });
@@ -2057,10 +1995,7 @@ async function openProjectWithRefusingStorage(
     pauseEngine: (owner) => holds.add(owner),
     resumeEngine: (owner) => holds.delete(owner),
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     onBehindStorage: () => told++,
     configForGame: (_p, config) => config,
     getLlmConfig: () => config,
@@ -2237,7 +2172,7 @@ for (const end of ["Retry", "Discard"] as const)
     // Exit keeps what the model was paid for in the game's chats, also without the room.
     const agent = (await controller.getConversationAgent())!;
     const mine = agent.newChat("My chat");
-    await controller.persistRemix(open.game(), author, open.game().files!);
+    await controller.saveConversationOnExit(open.game(), author);
     const { chats } = (await loadAuthoredGame(open.projectId()))!;
     assert.equal(chats?.chats.filter(({ id }) => id.startsWith("room-task-")).length, 1);
     assert.equal(chats?.active, mine.id);
@@ -2262,10 +2197,68 @@ for (const settings of ["kept", "changed while the room waited"])
     agent.deleteChat(room.id);
     await waitUntil(() => !project.chats().chats.some(({ id }) => id === room.id), "chat deleted");
     await project.flush();
-    await controller.persistRemix(open.game(), controller.getSession()!, open.game().files!);
+    await controller.saveConversationOnExit(open.game(), controller.getSession()!);
     const saved = (await loadAuthoredGame(open.projectId()))!;
     assert.ok(!saved.chats!.chats.some(({ id }) => id === room.id));
   });
+
+for (const end of ["stop", "failure", "discard"] as const)
+  test(`Exit keeps just the chat of an unfinished room at the door after ${end}`, async (t) => {
+    const { controller, game, author, projectId, storageRefuses, ui, waits } =
+      await gameWithRefusingStorage(t, end);
+    const before = (await loadAuthoredGame(projectId))!;
+    const handle = author.handle.bind(author);
+    if (end === "discard") storageRefuses(true);
+    else
+      author.handle = (req) =>
+        handle(req, async () => {
+          if (end === "stop") controller.stopRoomGeneration();
+          throw new Error("Room cancelled");
+        });
+    const answer = controller.handleRoomAuthoring(
+      { op: "room", context: { room: 2, from: 1 } },
+      author,
+      () => {},
+    );
+    if (end !== "stop") {
+      if (end === "discard") await waits();
+      else await waitUntil(() => !!ui.roomGeneration?.error, "the failed room never waited");
+      controller.stopRoomGeneration();
+    }
+    assert.equal(await answer, "");
+    const exit = () => controller.saveConversationOnExit(game(), author);
+    if (end === "discard") {
+      await assert.rejects(exit(), /could not save.*conversation/i);
+      storageRefuses(false);
+    }
+    await exit();
+    const saved = (await loadAuthoredGame(projectId))!;
+    assert.deepEqual(
+      saved.chats?.chats.map((chat) => chat.title),
+      ["Built room 2"],
+    );
+    assert.deepEqual(saved.files, before.files);
+    assert.equal(saved.authoringState?.["sources"], undefined);
+    await exit();
+    assert.equal((await loadAuthoredGame(projectId))!.generation, saved.generation);
+  });
+
+test("Exit retries refused AI settings once and leaves the game's sources alone", async (t) => {
+  const { controller, game, projectId, storageRefuses } = await gameWithRefusingStorage(
+    t,
+    "settings",
+  );
+  storageRefuses(true);
+  await controller.updateAiConfig({ ...mockConfig, model: "next-model" });
+  storageRefuses(false);
+  const exit = () => controller.saveConversationOnExit(game(), controller.getSession()!);
+  await exit();
+  const saved = (await loadAuthoredGame(projectId))!;
+  assert.equal(saved.model, "next-model");
+  assert.equal(saved.authoringState?.["sources"], undefined);
+  await exit();
+  assert.equal((await loadAuthoredGame(projectId))!.generation, saved.generation);
+});
 
 test("Exit leaves the deleted chat of a room that the hero walked into out of the game", async (t) => {
   const open = await gameWithRefusingStorage(t, "delete-door-chat");
@@ -2293,7 +2286,7 @@ test("Exit leaves the deleted chat of a room that the hero walked into out of th
     chats: chats.chats.filter(({ id }) => id !== room.id),
   }));
   await project.flush();
-  await controller.persistRemix(open.game(), author, open.game().files!);
+  await controller.saveConversationOnExit(open.game(), author);
   const saved = (await loadAuthoredGame(projectId))!;
   assert.ok(!saved.chats!.chats.some(({ id }) => id === room.id));
 });
@@ -2648,7 +2641,10 @@ test("AI settings saved while a finished walked room waits leave the room to Ret
   const session = controller.getSession()!;
   assert.equal(session.getProviderContext().model, "third-model");
   assert.ok(session.state.container.getResource("logic", 2));
-  await controller.persistRemix(game(), session, Object.fromEntries(session.state.getFiles()));
+  const generation = (await loadAuthoredGame(projectId))!.generation;
+  await controller.saveConversationOnExit(game(), session);
+  assert.equal((await loadAuthoredGame(projectId))!.model, "third-model");
+  assert.equal((await loadAuthoredGame(projectId))!.generation, generation);
   assert.ok((await stored()).container.getResource("logic", 2), "the next save keeps the room");
   await clearCachedGame(projectId);
 });
@@ -2746,10 +2742,7 @@ for (const when of ["before the turn", "mid-turn"] as const) {
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       configForGame: (_p, config) => config,
       getLlmConfig: () => ({ provider: "stub", apiKey: "", model: "offline-stub" }),
     });
@@ -2840,10 +2833,7 @@ for (const stopped of [false, true]) {
         pauseEngine: () => {},
         resumeEngine: () => {},
         getBootedGame: () => bootedGame,
-        setBootedGame: () => {},
         flushAutosave: async () => {},
-        getAutosaveWrite: async () => true,
-        clearAutosave: () => {},
         configForGame: (_p, config) => config,
         getLlmConfig: () => mockConfig,
         loadAuthoring,
@@ -2924,10 +2914,7 @@ test("an Agent that did not download says so plainly, and opens on the next try"
       paused = false;
     },
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
 
   await controller.openPowerUp(mockConfig);
@@ -2980,10 +2967,7 @@ test("a request left behind with its game changes nothing in the next game", asy
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   const asked = controller.submitPowerUp("Where next?");
   await reached.promise;
@@ -3030,10 +3014,7 @@ test("Agent opens on Connect AI at once when no model is connected, before the e
       files,
       words: [],
     }),
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     loadAuthoring: async () => assert.fail("an unconnected Agent loads no session"),
   });
 
@@ -3112,10 +3093,7 @@ async function staleTab(t: { after: (fn: () => void) => void }, name: string) {
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   const session = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
   controller.setSession(session);
@@ -3201,12 +3179,7 @@ for (const outcome of ["ready", "disposed", "retired"] as const) {
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: (next) => {
-        game = next!;
-      },
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       loadAuthoring: async () => {
         await loading;
         return authoringStack;
@@ -3303,12 +3276,7 @@ for (const fork of ["before the opening ends", "during the Save"] as const) {
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: (next) => {
-        game = next!;
-      },
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       loadAuthoring: async () => authoringStack,
     });
     const opening = controller.openPowerUp(mockConfig);
@@ -3398,10 +3366,7 @@ test("a history adoption with no session stores the adopted files over the recor
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   // Resume from a moment before logic 2 was added.
   const boot = {
@@ -3455,10 +3420,7 @@ test("a rewind in Play keeps the plan of the saved project, whatever the tape ha
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   const author = await controller.getOrCreateSession(game, mockConfig);
   // The tape has the plan from before the creator renamed room 1 in Create.
@@ -3515,10 +3477,7 @@ for (const action of ["retry", "stop"] as const) {
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
     });
@@ -3591,10 +3550,7 @@ for (const outcome of [
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       onBehindStorage: () => {
         reload = true;
       },
@@ -3716,10 +3672,7 @@ test("installed Play transfer waits for the active read-only turn and carries it
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => booted,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     getLlmConfig: () => mockConfig,
     getConversationMode: () => "play",
   });
@@ -3788,10 +3741,7 @@ for (const source of ["catalog", "zip"] as const) {
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => booted,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       getLlmConfig: () => mockConfig,
       getConversationMode: () => "play",
       getProjectSession: () => project,
@@ -3896,10 +3846,7 @@ for (const turn of ["room", "map"] as const) {
       pauseEngine: () => {},
       resumeEngine: () => {},
       getBootedGame: () => game,
-      setBootedGame: () => {},
       flushAutosave: async () => {},
-      getAutosaveWrite: async () => true,
-      clearAutosave: () => {},
       configForGame: (_p, config) => config,
       getLlmConfig: () => mockConfig,
       loadAuthoring: () => {
@@ -3999,10 +3946,7 @@ test("a walked-in room whose save is refused after admission stays on the projec
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => mockConfig,
   });
