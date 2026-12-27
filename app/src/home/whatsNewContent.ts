@@ -52,7 +52,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
   {
     version: "1.3.8",
     tag: "v1.3.8",
-    date: "2026-12-27",
+    date: "2026-12-28",
     title: "Release 1.3.8",
     intro:
       "Version 1.3.8 puts the World map beside your running game, so you can plan it room by room.",
