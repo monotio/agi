@@ -1,4 +1,4 @@
-import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
+import { sameProjectContent, type ProjectContent } from "../../../src/authoring/projectContent.ts";
 
 /**
  * Documents the game and an unsaved edit both add entries to: a new room writes its title,
@@ -48,6 +48,23 @@ function ordered(value: unknown): unknown {
 const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
 
+/** Launch configurations are saved project metadata; the rest of the world needs Update. */
+export function sameWorldGameContent(
+  a: ProjectContent | null | undefined,
+  b: ProjectContent | null | undefined,
+): boolean {
+  if (sameProjectContent(a, b)) return true;
+  try {
+    const [before, after] = [a, b].map((side) => JSON.parse(String(side ?? "{}")) as unknown);
+    if (!isRecord(before) || !isRecord(after)) return false;
+    delete before["launches"];
+    delete after["launches"];
+    return same(before, after);
+  } catch {
+    return false;
+  }
+}
+
 /** A list of uniquely named records, as a record by name in list order. */
 function named(value: unknown, name: string | undefined): Json | undefined {
   if (name === undefined || !Array.isArray(value)) return undefined;
@@ -68,12 +85,16 @@ function named(value: unknown, name: string | undefined): Json | undefined {
  * it. Without it, every entry only one side has is kept: an entry the creator deleted can
  * come back, and one the game added cannot be lost. Where both sides changed one entry the
  * creator's stays. A document that is not JSON of the same shape keeps the edit whole.
+ *
+ * An unsaved World holds no Launches, so the game's stay. Between two `saved` Worlds they merge as
+ * one list per room, and `overlap` says that both changed one list.
  */
 export function mergeDocumentDraft(
   key: string,
   base: { readonly content: ProjectContent | undefined } | undefined,
   game: ProjectContent | undefined,
   draft: ProjectContent | null,
+  saved = false,
 ): MergedDocument {
   if (typeof draft !== "string" || (game !== undefined && typeof game !== "string"))
     return { content: draft, overlap: game !== undefined };
@@ -145,6 +166,16 @@ export function mergeDocumentDraft(
         : base.content === undefined
           ? empty
           : JSON.parse(base.content as string);
+    let sameList: boolean | undefined;
+    if (key === "world" && saved) {
+      const sides = [before, next, local];
+      if (!sides.every(isRecord)) throw new Error("Expected world JSON.");
+      const [b, n, l] = sides.map((side) => side["launches"] ?? {});
+      const lists = merge(b, n, l, ["launches"]);
+      delete sides[1]!["launches"];
+      if (!same(lists, {})) sides[1]!["launches"] = lists;
+      sameList = overlap;
+    }
     if (key === "world" && isRecord(local) && isRecord(next)) {
       // Launches are saved with the game and are never part of an edit.
       delete local["launches"];
@@ -158,12 +189,12 @@ export function mergeDocumentDraft(
     if (launches !== undefined) (next as Json)["launches"] = launches;
     // Text the game or the creator already has stays byte for byte.
     const content =
-      game !== undefined && same(merged, next)
+      game !== undefined && same(merged, JSON.parse(game))
         ? game
         : same(merged, JSON.parse(draft))
           ? draft
           : JSON.stringify(merged);
-    return { content, overlap };
+    return { content, overlap: sameList ?? overlap };
   } catch {
     // With no such document in the game, nothing of the game's is at stake.
     return { content: draft, overlap: game !== undefined };

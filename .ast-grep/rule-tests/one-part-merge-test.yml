@@ -1,0 +1,8 @@
+id: one-part-merge
+valid:
+  - 'import { mergePart } from "./projectPartMerge.ts";'
+  - 'import { changeEnd } from "./projectTextMerge.ts";'
+invalid:
+  - 'import { changeEnd, mergeText } from "./projectTextMerge.ts";'
+  - 'import { mergeDocumentDraft as merge } from "./projectDocumentMerge.ts";'
+  - 'export { judgePartDraft } from "./projectPartDraftRule.ts";'
