@@ -3179,18 +3179,23 @@ test("a map edit keeps what the Agent and the Launch editor changed in the proje
     ["Tower", "Long gallery"],
   );
 
-  // A game without a plan has an empty one, on the map and for the next edit.
-  await project.submit({
-    proposal: project.model.propose(project.model.capture(), "No plan", [
-      { key: "world", content: null },
-    ]),
-    label: "No plan",
-    origin: "guided",
-    author: "creator",
-  });
-  assert.deepEqual(author.state.authoring.world.rooms, {});
-  await onMap((next) => void (next.rooms["2"] = room("Porch")));
-  assert.deepEqual(world().rooms, { 2: room("Porch") });
+  // A game without a plan has an empty one, on the map and for the next edit. An imported game
+  // with only a Launch is such a game too.
+  const onlyLaunches = { launches: { 1: { entries: [{ id: "start", name: "Practice" }] } } };
+  for (const content of [null, JSON.stringify(onlyLaunches)]) {
+    await project.submit({
+      proposal: project.model.propose(project.model.capture(), "No plan", [
+        { key: "world", content },
+      ]),
+      label: "No plan",
+      origin: "guided",
+      author: "creator",
+    });
+    assert.deepEqual(author.state.authoring.world.rooms, {});
+    await onMap((next) => void (next.rooms["2"] = room("Porch")));
+    assert.deepEqual(world().rooms, { 2: room("Porch") });
+    if (content) assert.deepEqual(world().launches, onlyLaunches.launches);
+  }
 });
 
 for (const outcome of ["ready", "disposed", "retired"] as const) {

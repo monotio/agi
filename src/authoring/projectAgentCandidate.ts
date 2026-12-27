@@ -16,6 +16,7 @@
  */
 import { createAgentSessionState, type AgentSessionState } from "../agent/agentState.ts";
 import { GAME_TESTS_FILE, parseGameTests } from "../agent/gameTestFormat.ts";
+import { readWorld } from "./world.ts";
 import { openContainer } from "../container/container.ts";
 import { buildWordsTok, parseWordsTok } from "../logic/words.ts";
 import { PROFILES, type AgiProfile, type ProfileId } from "../runtime/profile.ts";
@@ -870,8 +871,7 @@ export function captureAgentWorkspace(input: {
         if (!sameJsonValue(candidateWorld, createAuthoringState().world))
           emit("world", JSON.stringify(candidateWorld));
       } else if (typeof baseWorld === "string") {
-        const parsed = safeParseJson(baseWorld);
-        if (!parsed.ok || !sameJsonValue(parsed.value, candidateWorld))
+        if (!sameJsonValue(readWorld(baseWorld), candidateWorld))
           emit("world", JSON.stringify(candidateWorld));
       } else {
         problems.push(diagnostic("world", "the world document is not a text record"));

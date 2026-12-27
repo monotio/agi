@@ -60,7 +60,6 @@ import {
   type StoredReference,
 } from "../references/referenceArt.ts";
 import type { CharacterSheetSpec, SheetFacing } from "../../../src/view/characterSheet.ts";
-import { createAuthoringState } from "../../../src/agent/authoringState.ts";
 import { readWorld } from "../../../src/authoring/world.ts";
 import { worldRevision, type WorldPlan } from "../../../src/agent/worldPlan.ts";
 import { StaleProposalError } from "../../../src/authoring/projectModel.ts";
@@ -1802,13 +1801,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
 
   /** The plan in the project. A game without one has an empty plan. */
   const planOf = (snapshot: ProjectSnapshot) =>
-    String(snapshot.read("world")?.content ?? JSON.stringify(createAuthoringState().world));
+    readWorld(String(snapshot.read("world")?.content ?? "{}"));
 
   /** The map's plan is the project's: what the Agent, an editor or Undo changed shows there too. */
   function followPlan(): void {
     const project = options.getProjectSession?.();
     if (!session || !project || planSaves || session.task.snapshot().status !== "idle") return;
-    const world = readWorld(planOf(project.model.capture()));
+    const world = planOf(project.model.capture());
     const rev = worldRevision(world);
     if (rev === planRevisionOf(session)) return;
     session.state.authoring = { ...session.state.authoring, world };
@@ -1839,7 +1838,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
               key: "world",
               base: partBaseOf(typed),
               typed,
-              theirs: planOf(base),
+              theirs: JSON.stringify(planOf(base)),
               mine: world,
               saved: true,
             });

@@ -540,6 +540,16 @@ describe("captureAgentWorkspace: isolated tool candidate", () => {
     assert.equal(emitted.launches?.["1"]?.entries[0]?.seed, 4242);
   });
 
+  test("the Agent changes no plan by reading a game that has only Launches in it", () => {
+    const project = createStarterProject("starter");
+    const documents = authoredDocuments(project);
+    const launches = { "1": { entries: [{ id: "launch-1", name: "With the key" }] } };
+    documents["world"] = JSON.stringify({ launches });
+    const candidate = capture(project, documents).openToolState();
+    assert.equal(executeAgentTool(candidate.state, "read_plan", {}).success, true);
+    assert.deepEqual(candidate.finish("reading").changes(), []);
+  });
+
   test("an envelope sound document hydrates and survives finish untouched", () => {
     const project = createStarterProject("starter");
     const files = withSoundFiles(filesRecord(project), new Map([[5, TWO_TONE_PAYLOAD]]));
