@@ -695,6 +695,11 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **A room given number 255 takes its things to the player.** Nobody is known to have met it: 255 means
   "carried" in the list of items, so what lies in that room counts as carried, also after Undo.
   `src/authoring/projectRenumber.ts`.
+- **A tab that never heard of a test saved in another tab can pay for a room that it cannot save.**
+  Nobody is known to have met it: tabs of one browser hear of each other's saves, and the tab opened
+  last takes the game over. The check before a paid room compares the game, not its tests, and the
+  save then says that the project changed elsewhere. `app/src/authoring/useAuthoringController.ts`,
+  `turnBaseGuard`.
 - **An edit of two parts made while Undo runs can lose one of them.** Nobody is known to have met it,
   and a hand is hardly quick enough: after **Discard changes** and an Agent change, a door is moved in
   the picture before **Undo this** has ended. Its LOGIC waits for a choice, and the next Undo puts the

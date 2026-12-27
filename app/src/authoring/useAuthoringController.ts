@@ -505,9 +505,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   /** An open project as a paid room builds on it: saved, so nothing is spent while storage refuses. */
   async function refreshProjectTask(project: ProjectSession, author: AgentSession) {
     const { refreshProjectAgent } = await import("../agent/projectTurn.ts");
-    // An Update can go in between the save and the next line: then it is saved first.
-    do await project.flush(true);
-    while (project.saveStatus().state !== "saved");
+    // An Update that goes in during the save is saved too.
+    let saving: string;
+    do {
+      saving = project.model.capture().documentId;
+      await project.flush(true);
+    } while (saving !== project.model.capture().documentId);
     return refreshProjectAgent(project, author.state, author.state.profile.id);
   }
 
