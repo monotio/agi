@@ -19,6 +19,7 @@ export function forkAgentState(source: AgentSessionState): AgentSessionState {
   next.genesisComplete = source.genesisComplete;
   next.readCommittedTests = source.readCommittedTests;
   next.finishTestsBase = source.finishTestsBase;
+  next.handoverBase = source.handoverBase;
   next.finishTestsStatus = source.finishTestsStatus;
   next.finishTestsNotes = source.finishTestsNotes;
   // Session-scoped memory: forks share it, so a projected result stays retrievable

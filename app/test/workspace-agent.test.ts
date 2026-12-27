@@ -42,6 +42,7 @@ import { compileViewSource } from "../../src/view/viewSource.ts";
 import { SELECTION_TOOLS } from "../../src/agent/selectionTools.ts";
 import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { StaleProposalError } from "../../src/authoring/projectModel.ts";
+import { projectPlan } from "../../src/authoring/world.ts";
 import { useAutoApply } from "../src/settings/autoApply.ts";
 import { BRIDGE_SOURCE, ROBOT_VIEW } from "../../test/studioAgentFixtures.ts";
 
@@ -514,6 +515,60 @@ for (const cause of [
           }[cause],
         );
       assert.equal(agent.pending(), null);
+    } finally {
+      session.dispose();
+    }
+  });
+
+for (const mode of ["review", "auto"] as const)
+  test(`an exit that the creator planned to an unbuilt room stops no change of the Agent elsewhere: ${mode}`, async () => {
+    const { session } = fixture();
+    const rooms = {
+      1: { title: "Gate", description: "", exits: { north: 3 } },
+      2: { title: "Hall", description: "", exits: {} },
+      3: { title: "Attic", description: "", exits: {} },
+    };
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Rooms", [
+        { key: "world", content: JSON.stringify({ rooms }) },
+        { key: "logic:1", content: "return;" },
+        { key: "logic:2", content: "return;" },
+      ]),
+      label: "Rooms",
+      origin: "logic",
+      author: "creator",
+    });
+    const agent = createWorkspaceAgent({
+      session,
+      profileId: "2.936",
+      config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
+      conversation: () => ({
+        setAvailableTools() {},
+        getTranscript: () => [],
+        async sendUserMessage() {
+          return {
+            toolCalls: [
+              {
+                id: "edit",
+                name: "write_logic",
+                input: { room: 2, source: "reset(f90); return;" },
+              },
+              { id: "finish", name: "finish", input: { testReasons: null } },
+            ],
+          };
+        },
+        appendToolResults() {},
+        async complete() {
+          return { text: "Done", toolCalls: [] };
+        },
+      }),
+    });
+    agent.autoApprove = mode === "auto";
+    try {
+      await agent.send("Change the hall");
+      assert.equal(agent.error ?? "", "");
+      if (mode === "review") await agent.approve();
+      assert.match(String(session.model.capture().read("logic:2")!.content), /reset\(f90\)/);
     } finally {
       session.dispose();
     }
@@ -3063,8 +3118,6 @@ test("settings, recordings and successive plan edits retain the owned writer and
     agentTask: null,
     agentLog: [],
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
   };
   const config = { provider: "stub" as const, model: "first", apiKey: "" };
   const controller = useAuthoringController({
@@ -3120,31 +3173,27 @@ test("settings, recordings and successive plan edits retain the owned writer and
     files,
   );
   assert.deepEqual(exported.files["TESTS.JSON"], tests);
-  const { refreshProjectAgent } = await import("../src/agent/projectTurn.ts");
-  refreshProjectAgent(session, author.state, "2.936");
   holding = true;
-  const planned = structuredClone(author.state.authoring.world);
-  author.state.authoring.world.rooms["2"] = {
-    title: "The Gallery",
-    description: "A long hall with a locked door.",
-    exits: {},
-  };
-  const nameSaved = controller.persistSessionState(planned);
+  const plan = (edit: (rooms: ReturnType<typeof projectPlan>["rooms"]) => void) =>
+    session.editPlan("Updated plan", (current) => {
+      const next = projectPlan(current);
+      edit(next.rooms);
+      return JSON.stringify(next);
+    });
+  const room = (description: string) => ({ title: "The Gallery", description, exits: {} });
+  const nameSaved = plan((rooms) => void (rooms["2"] = room("A long hall with a locked door.")));
   // The plan is no part of the running game, so a busy game does not hold it up.
   await Promise.race([
     nameSaved,
     admission.then(() => assert.fail("A plan edit asked the running game")),
   ]);
-  const named = structuredClone(author.state.authoring.world);
-  author.state.authoring.world.rooms["2"]!.description = "A long gallery of portraits.";
-  const briefSaved = controller.persistSessionState(named);
-  refreshProjectAgent(session, author.state, "2.936");
+  await plan((rooms) => void (rooms["2"]!.description = "A long gallery of portraits."));
   release();
-  const saved = await Promise.all([nameSaved, briefSaved]);
+  await session.flush();
   const world = JSON.parse(String(session.model.capture().read("world")!.content));
   assert.equal(world.rooms["2"]?.title, "The Gallery");
   assert.equal(world.rooms["2"]?.description, "A long gallery of portraits.");
-  assert.equal(saved[1], true, "the latest plan edit is durable");
+  assert.equal(session.saveStatus().state, "saved");
   assert.equal(
     session.model.capture().read("logic:0")!.content,
     'print("Current typing"); return;',
