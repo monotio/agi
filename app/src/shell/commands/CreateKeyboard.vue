@@ -197,10 +197,10 @@ const offEscape = props.registry.register({
   },
 });
 
+// Browsers keep Mod+W to close the tab; closing an editor uses ×, Delete on a focused tab, or the command palette.
 const offClose = props.registry.register({
   id: "editor.close",
   title: VOCABULARY.closeEditor.label,
-  keys: [{ key: "Mod+W", textInput: true, game: true }],
   when: (c) => !c.dialogOpen && editor.selected.value !== undefined,
   run: () => {
     if (editor.selected.value) editor.close(editor.selected.value);

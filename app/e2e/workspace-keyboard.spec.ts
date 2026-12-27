@@ -272,3 +272,36 @@ test("focus zones isolate game input and Help lists registered shortcuts @webkit
   await page.keyboard.press(`${modifier}+Shift+P`);
   await expect(page.getByRole("combobox")).toHaveCount(0);
 });
+
+test("Close editor works from the command palette and never promises the browser's Mod+W", async ({
+  page,
+}) => {
+  await boot(page);
+  const modifier = await mod(page);
+  await page.getByTestId("part-room:1:logic").click();
+  await expect(page.getByTestId("project-tab-logic:1")).toHaveAttribute("aria-selected", "true");
+
+  // Help → Keyboard shortcuts lists Close editor without a Mod+W keycap.
+  await page.keyboard.press(`${modifier}+Shift+P`);
+  await page.keyboard.type("keyboard shortcuts");
+  await page.keyboard.press("Enter");
+  const shortcuts = page.getByRole("region", { name: "Keyboard shortcuts" });
+  await expect(shortcuts).toBeVisible();
+  const closeRow = shortcuts.getByRole("row", { name: /Close editor/ });
+  await expect(closeRow).toBeVisible();
+  await expect(closeRow.locator("td")).toHaveText("");
+  await page.keyboard.press("Escape");
+
+  // The LOGIC key sheet does not promise Mod+W either.
+  await page.getByTestId("workspace-keys").click();
+  const sheet = page.getByTestId("studio-key-sheet");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).not.toContainText("Close this editor");
+  await page.keyboard.press("Escape");
+
+  // Command palette still closes the open editor tab.
+  await page.keyboard.press(`${modifier}+Shift+P`);
+  await page.keyboard.type("close editor");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("project-tab-logic:1")).toHaveCount(0);
+});

@@ -318,6 +318,7 @@ registered command and key.
 | ⌘Enter        | Update the game                                         |
 | ⇧⌘Enter       | Update and restart the room                             |
 | ⌘K Z          | Focus; press Escape twice to return                     |
+| Delete        | Close the focused editor tab                            |
 | F6 / Shift+F6 | Move between focus zones; Shift+F6 also leaves the game |
 | Ctrl+backtick | Focus the game                                          |
 | Escape        | Close the chooser and return focus                      |
