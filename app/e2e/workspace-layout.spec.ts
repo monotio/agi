@@ -16,7 +16,12 @@ import {
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { testProjectId } from "../test/identity.ts";
-import { openParts, openStoredWorkspace, openWorkspaceLogic } from "./workspaceShared.ts";
+import {
+  openParts,
+  openStoredWorkspace,
+  openWorkspaceLogic,
+  withoutEditHandover,
+} from "./workspaceShared.ts";
 
 const sizes = [
   { width: 1063, height: 815 },
@@ -230,6 +235,7 @@ for (const size of sizes) {
           await expect(page.getByTestId("workspace-saved")).toContainText("Could not save");
         }
         const other = await context.newPage();
+        if (!removed) await withoutEditHandover(other);
         await other.goto("/");
         if (removed)
           await other.evaluate(async () => {
