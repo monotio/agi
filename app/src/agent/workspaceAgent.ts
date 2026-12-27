@@ -1672,8 +1672,10 @@ export function createWorkspaceAgent(options: Options) {
       notify();
       assertLive();
       const joined = reviews.get(chat.id);
-      // Where both changed one place the creator chooses between the versions in the review.
-      const waits = forceReview || !joined || joined.both.length > 0 || !!joined.problem;
+      // Where both changed one place the creator chooses between the versions in the review, and
+      // what the task adds later waits there too.
+      forceReview ||= !!joined?.both.length;
+      const waits = forceReview || !joined || !!joined.problem;
       if ((autoApply.enabled.value || automatic) && !waits) {
         try {
           await approve(undefined, { automatic: true, taskRuntime: capturedRuntime });

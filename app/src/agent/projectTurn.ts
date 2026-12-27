@@ -5,7 +5,10 @@ import {
   sameNonTestDocuments,
 } from "../../../src/authoring/projectTestsMerge.ts";
 import { PROFILES, type AgiProfile } from "../../../src/runtime/profile.ts";
-import { captureAgentWorkspace } from "../../../src/authoring/projectAgentCandidate.ts";
+import {
+  AgentCandidateError,
+  captureAgentWorkspace,
+} from "../../../src/authoring/projectAgentCandidate.ts";
 import {
   freeStateId,
   numbersInText,
@@ -299,6 +302,9 @@ export function agentStepOnto(
     if (!both.length) workspaceOf(now, profileId, allowMissingRooms).propose(label, merged);
   } catch (cause) {
     problem = cause instanceof Error ? cause.message : String(cause);
+    if (cause instanceof AgentCandidateError)
+      for (const { key, message } of cause.diagnostics)
+        problem += ` ${key ? `${documentLabel(key)}: ` : ""}${message}`;
   }
   return { proposal: model.propose(now, label, merged), both, problem };
 }

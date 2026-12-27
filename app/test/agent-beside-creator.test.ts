@@ -229,6 +229,27 @@ test("a question ends when the same task takes its step back", async (t) => {
   assert.equal(lines(session), SAME);
 });
 
+test("what waited beside a question still waits when the Agent takes that part back", async (t) => {
+  const { session, agent } = open(t, (creator) => [
+    creator({ key: "logic:1", content: SAME }),
+    propose({ key: "logic:1", content: AGENT }, { key: "logic:9", content: null }),
+    propose({ key: "logic:1", content: LOGIC }),
+    "LOGIC 9 is not used.",
+  ]);
+  await agent.send("Greet the player");
+  assert.deepEqual(
+    agent
+      .pending()
+      ?.changes()
+      .map(({ key }) => key),
+    ["logic:9"],
+    agent.error,
+  );
+  assert.ok(session.model.capture().read("logic:9"), "LOGIC 9 goes with Apply");
+  await agent.approve();
+  assert.equal(session.model.capture().read("logic:9"), undefined);
+});
+
 test("a step that met the creator's changes tells the Agent which parts to read again, and which number moved", async (t) => {
   const { session, agent, script } = open(t, (creator) => [
     creator({ key: "logic:9", content: LAMP }, flags({ lamp: 60 })),
@@ -331,6 +352,26 @@ test("the Agent takes another flag when the creator has its number, and the step
   await agent.send("Add a door");
   assert.equal(agent.pending(), null, agent.error);
   assert.match(lines(session), /^set\(f61\)/);
+});
+
+test("a step that waits for the creator's own mistake names the part and the mistake", async (t) => {
+  const { session, agent, script } = open(t, (creator) => [
+    creator({ key: "logic:9", content: "prnt(m1);\nreturn;\n" }),
+    propose({ key: "logic:1", content: AGENT }),
+    "Done.",
+  ]);
+  await agent.send("Greet the player");
+  assert.match(agent.pending()!.problem!, /named below, then try again\. LOGIC 9: .*prnt/);
+  assert.match(script.conversation(1), /LOGIC 9: .*prnt/, "the Agent hears it too");
+  await session.submit({
+    proposal: session.model.propose(session.model.capture(), "Mended", [
+      { key: "logic:9", content: "return;\n" },
+    ]),
+    label: "Mended",
+    origin: "logic",
+    author: "creator",
+  });
+  assert.equal(agent.pending()!.problem, undefined);
 });
 
 test("a step that calls a LOGIC which the creator deleted waits with the reason", async (t) => {

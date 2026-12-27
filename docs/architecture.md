@@ -661,8 +661,9 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   out of the start of every game, and the change waits there unharmed.
   `app/src/agent/AgentPanel.vue`, `changeWaits`.
 - **New words from both sides can leave a choice where neither version goes in.** A creator can meet
-  it: they add a command while the Agent adds another. The Words list is one part, and each LOGIC
-  needs its own new word, so Apply says that the change does not build. Nothing is lost: **Reject**,
+  it: they add a command while the Agent adds another, or an AI room and a chat task each add one.
+  The Words list is one part, and each LOGIC needs its own new word, so Apply says that the change
+  does not build. Nothing is lost: **Reject**,
   then ask again, and the Agent starts from the game as it is. Joining the lists needs new word
   numbers. `app/src/project/projectPartDraftRule.ts`, `partHasEditor`.
 - **The Agent's version that the creator picks can call a LOGIC that they deleted.** Nobody is known
