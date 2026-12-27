@@ -521,7 +521,7 @@ async function putVersionedRecord<S, T>(
       reject(
         contractError ??
           storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
+          new DOMException("Project storage transaction aborted.", "AbortError"),
       );
   });
 }
@@ -699,7 +699,7 @@ async function writeCurrentBody(
       reject(
         contractError ??
           storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
+          new DOMException("Project storage transaction aborted.", "AbortError"),
       );
   });
 }
@@ -2315,7 +2315,7 @@ async function removeProjectRecords(
       reject(
         contractError ??
           storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
+          new DOMException("Project storage transaction aborted.", "AbortError"),
       );
   }).catch((error: unknown) => {
     // Removing a game is how a person makes room, so a full browser gets one more try.
@@ -2412,7 +2412,7 @@ export async function listLegacyProgress(source?: string): Promise<LegacyProgres
       () => resolve(found),
     );
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery listing was aborted."));
+      reject(transaction.error ?? new DOMException("Recovery listing was aborted.", "AbortError"));
   });
 }
 
@@ -2430,7 +2430,7 @@ export async function loadLegacyProgressRecord(
     const request = transaction.objectStore("projects").get(recoveryId);
     request.onsuccess = () => resolve(readLegacyProgressRecord(request.result));
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery lookup was aborted."));
+      reject(transaction.error ?? new DOMException("Recovery lookup was aborted.", "AbortError"));
   });
 }
 
@@ -2467,7 +2467,7 @@ export async function listLegacyProgressRows(
       bounds,
     );
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery listing was aborted."));
+      reject(transaction.error ?? new DOMException("Recovery listing was aborted.", "AbortError"));
   });
 }
 
@@ -2500,7 +2500,7 @@ export async function readLegacyProgressRow(key: string): Promise<LegacyProgress
     };
     transaction.oncomplete = () => resolve(row ?? { key, state: "absent" });
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Recovery lookup was aborted."));
+      reject(transaction.error ?? new DOMException("Recovery lookup was aborted.", "AbortError"));
   });
 }
 
@@ -2557,7 +2557,9 @@ export async function readLegacySourceSnapshot(source: string): Promise<LegacySo
       resolve({ source, records });
     };
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Legacy source read was aborted."));
+      reject(
+        transaction.error ?? new DOMException("Legacy source read was aborted.", "AbortError"),
+      );
   });
 }
 
@@ -2610,7 +2612,7 @@ export async function scanLegacyHistoryKeys(
       },
     );
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("History key scan was aborted."));
+      reject(transaction.error ?? new DOMException("History key scan was aborted.", "AbortError"));
   });
 }
 
@@ -2664,7 +2666,10 @@ async function storedProjectRecords(): Promise<CapturedRecord[]> {
       };
       transaction.oncomplete = () => resolve(found);
       transaction.onabort = () =>
-        reject(transaction.error ?? new Error("Project storage transaction aborted."));
+        reject(
+          transaction.error ??
+            new DOMException("Project storage transaction aborted.", "AbortError"),
+        );
     });
   })();
 }
@@ -2778,7 +2783,7 @@ async function readRecoveryRecords(
     });
     transaction.oncomplete = () => resolve({ raw: body.result, records });
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Project download was aborted."));
+      reject(transaction.error ?? new DOMException("Project download was aborted.", "AbortError"));
   });
 }
 

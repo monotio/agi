@@ -95,7 +95,10 @@ export async function bodyTransaction<T>(
     const request = operation(transaction.objectStore("projects"));
     transaction.oncomplete = () => resolve(request.result);
     transaction.onabort = () =>
-      reject(storageError(transaction.error) ?? new Error("Project storage transaction aborted."));
+      reject(
+        storageError(transaction.error) ??
+          new DOMException("Project storage transaction aborted.", "AbortError"),
+      );
   });
 }
 
@@ -217,7 +220,7 @@ export async function updateBodyRecords<T>(
       reject(
         contractError ??
           storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
+          new DOMException("Project storage transaction aborted.", "AbortError"),
       );
   });
 }
@@ -301,7 +304,9 @@ export async function readBodyRecords(
     transaction.oncomplete = () => resolve({ head, records });
     transaction.onabort = () =>
       reject(
-        contractError ?? transaction.error ?? new Error("Project storage transaction aborted."),
+        contractError ??
+          transaction.error ??
+          new DOMException("Project storage transaction aborted.", "AbortError"),
       );
   });
 }
@@ -326,7 +331,9 @@ export async function readBodyRecordSet(keys: readonly string[]): Promise<Map<st
     }
     transaction.oncomplete = () => resolve(records);
     transaction.onabort = () =>
-      reject(transaction.error ?? new Error("Project storage transaction aborted."));
+      reject(
+        transaction.error ?? new DOMException("Project storage transaction aborted.", "AbortError"),
+      );
   });
 }
 export class ProjectDeletedError extends Error {

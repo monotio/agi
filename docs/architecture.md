@@ -712,6 +712,3 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **A half-typed name of a Launch is stored when the page goes to the back.** A creator can meet it on a
   phone. The page may never come back, so its field stores what it holds, and the cursor stays for
   the rest of the name. `app/src/App.vue`, `commitTypedText`.
-- **Undo rewind can leave a stopped game's last moment behind.** Nobody is known to have met it: the
-  browser fails to read the timeline without saying why. The project and saved games stay.
-  `app/src/history/useHistoryView.ts`.
