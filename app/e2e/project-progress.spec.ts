@@ -486,7 +486,8 @@ test("a reload resumes the parked window in an agent-authored room @webkit-deskt
     await surface;
     await route.continue();
   });
-  await page.reload();
+  // WebKit keeps `load` back while a file that the page asked for before it is still on its way.
+  await page.reload({ waitUntil: "domcontentloaded" });
 
   // The authored bytes persisted beside the image, so the continuation is
   // still keyed on identical logic: the same window is back up.
