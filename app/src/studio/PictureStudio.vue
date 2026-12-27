@@ -1298,7 +1298,12 @@ function onKeyup(event: KeyboardEvent): void {
         <span v-if="!model.trusted" data-testid="studio-source-kind"
           >Rebuilt <UiExplain v-bind="explain('rebuilt')"
         /></span>
-        <StudioZoom :zoom :fitted @zoom="(step) => (step === 'fit' ? zoomToFit() : zoomBy(step))" />
+        <StudioZoom
+          :zoom
+          :fitted
+          says="Pixels are 2:1, as the game shows them"
+          @zoom="(step) => (step === 'fit' ? zoomToFit() : zoomBy(step))"
+        />
       </footer>
     </Teleport>
     <p class="studio__sr" aria-live="polite" data-role="announce">{{ input.spoken.value }}</p>

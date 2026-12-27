@@ -2,16 +2,23 @@
 import UiIconButton from "../ui/UiIconButton.vue";
 
 /** The canvas's zoom, docked in the status bar: out, the level, in, and fit. */
-const { zoom, fitted } = defineProps<{ zoom: number; fitted: boolean }>();
+const {
+  zoom,
+  fitted,
+  says = undefined,
+} = defineProps<{
+  zoom: number;
+  fitted: boolean;
+  /** What the level says on hover. */
+  says?: string | undefined;
+}>();
 const emit = defineEmits<{ zoom: [step: 1 | -1 | "fit"] }>();
 </script>
 
 <template>
   <div class="studio-zoom" role="group" aria-label="Zoom">
     <UiIconButton icon="zoom-out" label="Zoom out" shortcut="-" @click="emit('zoom', -1)" />
-    <span class="studio-zoom__level" title="Pixels are 2:1, as the game shows them"
-      >{{ Math.round(zoom * 100) }}%</span
-    >
+    <span class="studio-zoom__level" :title="says">{{ Math.round(zoom * 100) }}%</span>
     <UiIconButton icon="zoom-in" label="Zoom in" shortcut="+" @click="emit('zoom', 1)" />
     <UiIconButton
       icon="fit"

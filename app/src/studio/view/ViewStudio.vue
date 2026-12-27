@@ -701,7 +701,12 @@ const status = computed(() => {
           >{{ VIEW_TOOL_HINTS[tools.tool.value] }}</span
         >
         <span class="view-studio__spacer"></span>
-        <StudioZoom :zoom :fitted @zoom="(to) => (to === 'fit' ? zoomToFit() : zoomBy(to))" />
+        <StudioZoom
+          :zoom
+          :fitted
+          says="Pixels are 2:1, as the game shows them"
+          @zoom="(to) => (to === 'fit' ? zoomToFit() : zoomBy(to))"
+        />
       </footer>
     </Teleport>
     <p class="view-studio__sr" aria-live="polite">{{ spoken }}</p>

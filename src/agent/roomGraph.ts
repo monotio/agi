@@ -40,8 +40,8 @@ export interface RoomGraphEdge {
   readonly provenance: EdgeProvenance;
   /** Exit name (planned) or edge side (observed) distinguishing same-pair exits. */
   readonly label?: string;
-  /** Observed traversal count. */
-  readonly count?: number;
+  /** LOGIC 0 leads there from every room, so it is no exit of this one. */
+  readonly everywhere?: boolean;
 }
 
 export interface RoomGraphNode {
@@ -49,23 +49,14 @@ export interface RoomGraphNode {
   readonly title?: string;
   /** Visited at least once by the journal or retained discovery. */
   readonly observed: boolean;
-  readonly visits: number;
-  /** A stored game test names this room — a definition, not a passing run. */
-  readonly referenced: boolean;
-  /** A stored walkthrough's recorded run reached this room. */
-  readonly playtested: boolean;
   /** The authoring world has a plan entry for this room. */
   readonly planned: boolean;
   /** A logic resource exists for this room. */
   readonly authored: boolean;
-  /** A picture resource exists for this room — separate fact from logic. */
-  readonly picture: boolean;
   /** A LOGIC names this room as a constant new.room target. */
   readonly staticTarget: boolean;
   /** The room's own logic exits through a computed (variable) target. */
   readonly variableExit: boolean;
-  /** Incoming transitions exist but their source room is unresolved. */
-  readonly unknownSource: boolean;
   /** The room's logic calls an unresolved logic; listed exits may be incomplete. */
   readonly unknownCalls: boolean;
 }
@@ -77,7 +68,7 @@ export interface RoomGraph {
 
 /**
  * The experience the graph is drawn for:
- * "create" is the authoring surface — plan intent and resource/coverage
+ * "create" is the authoring surface — plan intent and resource
  * status are shown beside the facts. "play" is the classic-play surface —
  * only discovered places and crossings the journal actually observed;
  * planned rooms, declared-but-uncrossed exits and technical status stay
@@ -109,9 +100,14 @@ export interface StaticRoomScan {
    * Known constant room targets. `edge` is
    * the screen edge a containing `v2 == code` guard names — the side of the
    * source room the exit leaves through — present only when the guard is an
-   * unambiguous top-level `equaln(v2, N)` clause.
+   * unambiguous top-level `equaln(v2, N)` clause. `everywhere` marks one that
+   * only LOGIC 0 names, by itself, so it leads there from every room.
    */
-  readonly targets: readonly { readonly to: number; readonly edge?: EdgeSide }[];
+  readonly targets: readonly {
+    readonly to: number;
+    readonly edge?: EdgeSide;
+    readonly everywhere?: boolean;
+  }[];
   /** Loads or draws a picture, or sets up ego under the room-entry flag. */
   readonly roomEvidence?: boolean;
   /** At least one new.room.v destination remains unknown. */
@@ -139,27 +135,13 @@ export function mergeRoomGraph(input: {
   readonly journal: readonly RoomObservation[];
   /** Durable discovery aggregate; survives journal eviction. */
   readonly discovered?: RoomMapDiscovery;
-  /**
-   * Coverage evidence, limited to what the stored data proves: `playtested`
-   * rooms are checkpoints a recorded walkthrough run actually reached;
-   * `referenced` rooms are merely named by a stored test definition — no run
-   * result is stored, so definitions assert intent, never a pass. Neither
-   * source records per-room transitions, so no edge coverage is claimed.
-   */
-  readonly coverage?: {
-    readonly playtested?: ReadonlySet<number>;
-    readonly referenced?: ReadonlySet<number>;
-  };
   readonly plan?: Readonly<
     Record<string, { title: string; description: string; exits: Record<string, number> }>
   >;
   readonly scans?: ReadonlyMap<number, StaticRoomScan>;
   /** Logic numbers reachable only through call/call.v — shared context. */
   readonly shared?: ReadonlySet<number>;
-  readonly resources?: {
-    readonly logic: ReadonlySet<number>;
-    readonly picture: ReadonlySet<number>;
-  };
+  readonly resources?: { readonly logic: ReadonlySet<number> };
   /** "create" adds plan intent and technical status. Omitting the option is
    * the safe "play" view — a caller that does not ask never discloses. */
   readonly experience?: MapExperience;
@@ -170,15 +152,10 @@ export function mergeRoomGraph(input: {
     {
       title?: string;
       observed: boolean;
-      visits: number;
-      referenced: boolean;
-      playtested: boolean;
       planned: boolean;
       authored: boolean;
-      picture: boolean;
       staticTarget: boolean;
       variableExit: boolean;
-      unknownSource: boolean;
       unknownCalls: boolean;
     }
   >();
@@ -187,15 +164,10 @@ export function mergeRoomGraph(input: {
     if (!n) {
       n = {
         observed: false,
-        visits: 0,
-        referenced: false,
-        playtested: false,
         planned: false,
         authored: false,
-        picture: false,
         staticTarget: false,
         variableExit: false,
-        unknownSource: false,
         unknownCalls: false,
       };
       nodes.set(room, n);
@@ -205,39 +177,22 @@ export function mergeRoomGraph(input: {
 
   // Walkable observations become edges keyed by (from, to, edge side); a
   // restore, restart, re-entry or jump is journal fact but never a walkable
-  // exit. The discovery aggregate already counts every traversal the journal
-  // records, so the two are merged with max — never summed.
-  const observed = new Map<string, { from: number; to: number; label?: string; count: number }>();
-  const putObserved = (from: number, to: number, label: string | undefined, count: number) => {
-    const key = `${from}->${to}:${label ?? ""}`;
-    const existing = observed.get(key);
-    if (existing) existing.count = Math.max(existing.count, count);
-    else observed.set(key, { from, to, ...(label !== undefined ? { label } : {}), count });
-  };
-  for (const e of input.discovered?.edges ?? []) putObserved(e.from, e.to, e.label, e.count);
-  const discoveredRooms = input.discovered?.rooms ?? {};
-  const journalVisits = new Map<number, number>();
-  const journalEdgeCounts = new Map<string, number>();
+  // exit. The discovery aggregate and the journal can both know one.
+  const observed = new Map<string, RoomGraphEdge>();
+  const putObserved = (from: number, to: number, label: string | undefined) =>
+    observed.set(`${from}->${to}:${label ?? ""}`, {
+      from,
+      to,
+      provenance: "observed",
+      ...(label !== undefined ? { label } : {}),
+    });
+  for (const e of input.discovered?.edges ?? []) putObserved(e.from, e.to, e.label);
+  for (const room of Object.keys(input.discovered?.rooms ?? {})) node(Number(room)).observed = true;
   for (const entry of input.journal) {
-    journalVisits.set(entry.to, (journalVisits.get(entry.to) ?? 0) + 1);
     node(entry.to).observed = true;
     if (entry.from !== null) node(entry.from).observed = true;
     if (entry.from === null || !["edge", "logic"].includes(entry.cause)) continue;
-    const label = entry.cause === "edge" && entry.edge ? entry.edge : undefined;
-    const key = `${entry.from}->${entry.to}:${label ?? ""}`;
-    const count = (journalEdgeCounts.get(key) ?? 0) + 1;
-    journalEdgeCounts.set(key, count);
-    putObserved(entry.from, entry.to, label, count);
-  }
-  for (const [room, visits] of Object.entries(discoveredRooms)) {
-    const n = node(Number(room));
-    n.observed = true;
-    n.visits = Math.max(n.visits, visits);
-  }
-  for (const [room, visits] of journalVisits) {
-    const n = node(room);
-    n.observed = true;
-    n.visits = Math.max(n.visits, visits);
+    putObserved(entry.from, entry.to, entry.cause === "edge" ? entry.edge : undefined);
   }
 
   const planned: RoomGraphEdge[] = [];
@@ -264,10 +219,7 @@ export function mergeRoomGraph(input: {
     if (input.shared?.has(num) === true) {
       // The logic runs under an unresolved caller: its targets exist but
       // attributing the exits to this logic's number would invent a route.
-      for (const t of scan.targets) {
-        node(t.to).staticTarget = true;
-        node(t.to).unknownSource = true;
-      }
+      for (const t of scan.targets) node(t.to).staticTarget = true;
       continue;
     }
     if (scan.roomEvidence) node(num);
@@ -278,11 +230,13 @@ export function mergeRoomGraph(input: {
       node(num);
       // The v2 guard on the new.room names the source room's departure edge —
       // an exit "left" means the target lies left of this room.
-      staticEdges.push(
-        t.edge === undefined
-          ? { from: num, to: t.to, provenance: "static" }
-          : { from: num, to: t.to, provenance: "static", label: t.edge },
-      );
+      staticEdges.push({
+        from: num,
+        to: t.to,
+        provenance: "static",
+        ...(t.edge === undefined ? {} : { label: t.edge }),
+        ...(t.everywhere ? { everywhere: true } : {}),
+      });
     }
   }
 
@@ -292,38 +246,11 @@ export function mergeRoomGraph(input: {
     const n = nodes.get(num);
     if (n) n.authored = true;
   }
-  for (const num of play ? [] : (input.resources?.picture ?? [])) {
-    const n = nodes.get(num);
-    if (n) n.picture = true;
-  }
-
-  // Coverage marks only what its evidence proves: `playtested` rooms are
-  // checkpoints a recorded run reached; `referenced` rooms are named by a
-  // stored test definition. Nodes without other evidence stay absent, and no
-  // edge is claimed — neither artifact records actual transitions.
-  for (const room of play ? [] : (input.coverage?.playtested ?? [])) {
-    const n = nodes.get(room);
-    if (n) n.playtested = true;
-  }
-  for (const room of play ? [] : (input.coverage?.referenced ?? [])) {
-    const n = nodes.get(room);
-    if (n) n.referenced = true;
-  }
 
   const ordered = [...nodes.entries()].sort((a, b) => a[0] - b[0]);
   return {
     nodes: ordered.map(([room, n]) => ({ room, ...n })),
-    edges: [
-      ...[...observed.values()].map((e) => ({
-        from: e.from,
-        to: e.to,
-        provenance: "observed" as const,
-        ...(e.label !== undefined ? { label: e.label } : {}),
-        count: e.count,
-      })),
-      ...planned,
-      ...staticEdges,
-    ],
+    edges: [...observed.values(), ...planned, ...staticEdges],
   };
 }
 

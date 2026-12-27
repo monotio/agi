@@ -116,9 +116,7 @@ test("a shared logic's transitions are not attributed to its number", () => {
     shared,
   });
   assert.deepEqual(graph.edges, [{ from: 1, to: 5, provenance: "static" }]);
-  const five = graph.nodes.find((n) => n.room === 5);
-  assert.equal(five?.staticTarget, true);
-  assert.equal(five?.unknownSource, true);
+  assert.equal(graph.nodes.find((n) => n.room === 5)?.staticTarget, true);
   // Without the call, the same logic attributes its exit to itself.
   const direct = mergeRoomGraph({
     experience: "create",
@@ -252,8 +250,8 @@ test("observed, planned and static exits between the same pair all survive", () 
     ]),
     shared: new Set(),
   });
-  // Two planned exits to room 2 keep their labels; the observed edge counts
-  // its traversals; the static candidate is its own edge; the self-loop and
+  // Two planned exits to room 2 keep their labels; a way that was
+  // walked twice is one edge; the static candidate is its own edge; the self-loop and
   // the restore are separated correctly.
   assert.deepEqual(
     graph.edges.filter((e) => e.provenance === "planned").map((e) => e.label),
@@ -261,17 +259,15 @@ test("observed, planned and static exits between the same pair all survive", () 
   );
   const walked = graph.edges.filter((e) => e.provenance === "observed");
   assert.deepEqual(walked, [
-    { from: 1, to: 2, provenance: "observed", label: "right", count: 2 },
-    { from: 2, to: 2, provenance: "observed", count: 1 },
-    { from: 2, to: 1, provenance: "observed", label: "left", count: 1 },
+    { from: 1, to: 2, provenance: "observed", label: "right" },
+    { from: 2, to: 2, provenance: "observed" },
+    { from: 2, to: 1, provenance: "observed", label: "left" },
   ]);
   assert.deepEqual(
     graph.edges.filter((e) => e.provenance === "static"),
     [{ from: 1, to: 2, provenance: "static" }],
   );
-  const two = graph.nodes.find((n) => n.room === 2);
-  assert.equal(two?.visits, 3);
-  assert.equal(two?.title, undefined);
+  assert.equal(graph.nodes.find((n) => n.room === 2)?.title, undefined);
 });
 
 test("a node exists with no observations, plan entry or resource", () => {
@@ -284,7 +280,6 @@ test("a node exists with no observations, plan entry or resource", () => {
   assert.equal(four.observed, false);
   assert.equal(four.planned, true);
   assert.equal(four.authored, false);
-  assert.equal(four.picture, false);
 });
 
 test("a resource alone is not room evidence — it annotates established nodes", () => {
@@ -292,19 +287,11 @@ test("a resource alone is not room evidence — it annotates established nodes",
     experience: "create",
     journal: [entry({ seq: 0, to: 1, cause: "boot" })],
     scans: new Map(),
-    resources: { logic: new Set([1, 42]), picture: new Set([99]) },
+    resources: { logic: new Set([1, 42]) },
   });
   const one = graph.nodes.find((n) => n.room === 1)!;
   assert.equal(one.authored, true, "logic 1 annotates the visited room");
-  // Logic 42 and picture 99 exist but nothing establishes them as rooms.
-  assert.equal(
-    graph.nodes.find((n) => n.room === 42),
-    undefined,
-  );
-  assert.equal(
-    graph.nodes.find((n) => n.room === 99),
-    undefined,
-  );
+  // Logic 42 exists but nothing establishes it as a room.
   assert.deepEqual(
     graph.nodes.map((n) => n.room),
     [1],
@@ -326,9 +313,7 @@ test("a debug jump is journal fact, never a traversable edge", () => {
     graph.edges.find((e) => e.from === 1 && e.to === 8),
     undefined,
   );
-  assert.deepEqual(graph.edges, [
-    { from: 8, to: 3, provenance: "observed", label: "left", count: 1 },
-  ]);
+  assert.deepEqual(graph.edges, [{ from: 8, to: 3, provenance: "observed", label: "left" }]);
 });
 
 test("call.v resolves through a literal binding; unresolved calls stay unknown", () => {
@@ -347,7 +332,7 @@ test("call.v resolves through a literal binding; unresolved calls stay unknown",
     scans,
     shared,
   });
-  assert.equal(graph.nodes.find((n) => n.room === 7)?.unknownSource, true);
+  assert.equal(graph.nodes.find((n) => n.room === 7)?.staticTarget, true);
   assert.equal(graph.nodes.find((n) => n.room === 3)?.unknownCalls, true);
   assert.deepEqual(graph.edges, []);
 });
@@ -393,11 +378,10 @@ test("the discovery aggregate preserves evicted journal facts", () => {
       edges: [{ from: 1, to: 8, label: "right", count: 3 }],
     },
   });
-  assert.equal(graph.nodes.find((n) => n.room === 1)?.visits, 4);
-  assert.deepEqual(graph.edges, [
-    { from: 1, to: 8, provenance: "observed", label: "right", count: 3 },
-  ]);
-  // Journal entries the aggregate already counts merge by max, never sum.
+  assert.equal(graph.nodes.find((n) => n.room === 1)?.observed, true);
+  const walked = [{ from: 1, to: 8, provenance: "observed", label: "right" }];
+  assert.deepEqual(graph.edges, walked);
+  // A way that the journal has too is still one way.
   const merged = mergeRoomGraph({
     experience: "create",
     journal: [
@@ -410,33 +394,7 @@ test("the discovery aggregate preserves evicted journal facts", () => {
       edges: [{ from: 1, to: 8, label: "right", count: 3 }],
     },
   });
-  assert.equal(merged.edges.find((e) => e.from === 1 && e.to === 8)?.count, 3);
-});
-
-test("coverage marks the rooms its evidence names, never a transition", () => {
-  const graph = mergeRoomGraph({
-    experience: "create",
-    journal: [
-      entry({ seq: 0, to: 1, cause: "boot" }),
-      entry({ seq: 1, from: 1, to: 3, cause: "edge", edge: "right" }),
-    ],
-    coverage: {
-      playtested: new Set([1, 3]),
-      referenced: new Set([1, 5]),
-    },
-  });
-  const one = graph.nodes.find((n) => n.room === 1)!;
-  assert.equal(one.playtested, true);
-  assert.equal(one.referenced, true);
-  assert.equal(graph.nodes.find((n) => n.room === 3)?.playtested, true);
-  // Coverage never invents a node: 5 has no other evidence.
-  assert.equal(
-    graph.nodes.find((n) => n.room === 5),
-    undefined,
-  );
-  // Neither artifact records transitions — no edge flag exists to set.
-  const edge = graph.edges.find((e) => e.from === 1 && e.to === 3)!;
-  assert.equal(Object.hasOwn(edge, "tested"), false);
+  assert.deepEqual(merged.edges, walked);
 });
 
 test("sidecar round-trips and rejects malformed or oversized data", () => {
@@ -508,8 +466,7 @@ test("the play experience shows discovered places and observed crossings only", 
       ],
     ]),
     shared: new Set<number>(),
-    resources: { logic: new Set([1, 2, 9]), picture: new Set([1, 2, 9]) },
-    coverage: { playtested: new Set([1, 9]), referenced: new Set([3]) },
+    resources: { logic: new Set([1, 2, 9]) },
   };
   // The creator map carries everything: the unvisited vault, its planned
   // route and its compiled-but-uncrossed transition.
@@ -517,7 +474,6 @@ test("the play experience shows discovered places and observed crossings only", 
   assert.ok(create.nodes.find((n) => n.room === 9)?.planned);
   assert.ok(create.edges.some((e) => e.provenance === "planned" && e.to === 9));
   assert.ok(create.edges.some((e) => e.provenance === "static" && e.to === 9));
-  assert.ok(create.nodes.find((n) => n.room === 9)?.playtested);
 
   const play = mergeRoomGraph({ ...input, experience: "play" });
   assert.deepEqual(
@@ -525,21 +481,15 @@ test("the play experience shows discovered places and observed crossings only", 
     [1, 2],
     "only visited rooms appear",
   );
-  assert.deepEqual(play.edges, [
-    { from: 1, to: 2, provenance: "observed", label: "right", count: 1 },
-  ]);
+  assert.deepEqual(play.edges, [{ from: 1, to: 2, provenance: "observed", label: "right" }]);
   const one = play.nodes.find((n) => n.room === 1)!;
   assert.equal(one.title, "The Clearing", "a visited room keeps its plan title");
   for (const flag of [
     "planned",
     "authored",
-    "picture",
     "staticTarget",
     "variableExit",
-    "unknownSource",
     "unknownCalls",
-    "referenced",
-    "playtested",
   ] as const)
     assert.equal(one[flag], false, `play mode withholds the '${flag}' status`);
   // A plan title for an unvisited room reveals nothing: room 9 is absent.
@@ -563,10 +513,7 @@ test("the play experience keeps durable discovery without journal detail", () =>
     play.nodes.map((n) => n.room),
     [1, 8],
   );
-  assert.equal(play.nodes.find((n) => n.room === 1)?.visits, 4);
-  assert.deepEqual(play.edges, [
-    { from: 1, to: 8, provenance: "observed", label: "right", count: 3 },
-  ]);
+  assert.deepEqual(play.edges, [{ from: 1, to: 8, provenance: "observed", label: "right" }]);
 });
 
 // ---- declared exits vs compiled transitions ---------------------------------

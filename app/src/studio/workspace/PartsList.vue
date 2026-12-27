@@ -45,6 +45,8 @@ const props = defineProps<{
   readOnly?: boolean;
   groups: readonly WorkspacePartGroup[];
   selected: string | undefined;
+  /** The room that is selected on the open map. */
+  mapRoom?: number | undefined;
   pending?: readonly string[];
   bindings?: string | undefined;
   thumbnails: Readonly<Record<string, string>>;
@@ -355,6 +357,10 @@ function openRow(row: WorkspacePartGroup["entries"][number]): void {
     ?.entries.find((part) => part.id.startsWith(`${row.id}:picture:`));
   emit("open", picture?.key ?? row.key, row.room);
 }
+/** On the map one room is open. Every planned room opens the same tab, so its key cannot tell. */
+function isSelected({ id, key }: { id: string; key?: string }): boolean {
+  return props.mapRoom === undefined ? key === props.selected : id === `room:${props.mapRoom}`;
+}
 function startRoomRename(room: number): void {
   roomTitle.value = roomLabel(room);
   editingRoomLocal.value = room;
@@ -522,7 +528,7 @@ const visibleRows = computed(() => {
 const roving = computed(
   () =>
     visibleRows.value.find((row) => row.id === focused.value)?.id ??
-    visibleRows.value.find((row) => row.key === props.selected)?.id ??
+    visibleRows.value.find(isSelected)?.id ??
     visibleRows.value[0]?.id,
 );
 let search = "";
@@ -690,9 +696,9 @@ function onKey(event: KeyboardEvent): void {
             v-else
             type="button"
             class="part"
-            :class="{ 'part--child': row.child, 'part--selected': row.key === selected }"
+            :class="{ 'part--child': row.child, 'part--selected': isSelected(row) }"
             :tabindex="roving === row.id ? 0 : -1"
-            :aria-current="row.key === selected ? 'true' : undefined"
+            :aria-current="isSelected(row) ? 'true' : undefined"
             :title="
               row.secondaryTitle ? `${rowDisplayLabel(row)} · ${row.secondaryTitle}` : undefined
             "
@@ -707,7 +713,8 @@ function onKey(event: KeyboardEvent): void {
                   startRename(`part:${row.id}`, resourceName(row.key)!.name)
             "
           >
-            <img v-if="thumbnails[row.id]" :src="thumbnails[row.id]" alt="" />
+            <i v-if="row.planned" class="part-planned" aria-hidden="true"></i>
+            <img v-else-if="thumbnails[row.id]" :src="thumbnails[row.id]" alt="" />
             <ViewThumbnail
               v-if="views?.[row.key] && profile"
               :bytes="views[row.key]!"
@@ -716,6 +723,7 @@ function onKey(event: KeyboardEvent): void {
             <span
               >{{ rowDisplayLabel(row)
               }}<small v-if="row.secondary"> · {{ row.secondary }}</small></span
+            ><small v-if="row.planned">Planned</small
             ><i v-if="pending?.includes(row.key)" class="draft-dot" aria-label="Pending change"></i
             ><i v-if="row.live" class="live-dot" aria-label="Hero here"></i>
           </button>
@@ -1166,11 +1174,23 @@ h2 {
 }
 .part img {
   width: 44px;
-  height: 32px;
-  object-fit: contain;
+  height: 28px;
   image-rendering: pixelated;
   background: var(--agi-0);
   border-radius: var(--radius-sm);
+}
+.part-planned {
+  flex: none;
+  box-sizing: border-box;
+  width: 44px;
+  height: 28px;
+  border: 1px dashed var(--ink-3);
+  border-radius: var(--radius-sm);
+}
+.part > small {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
 }
 .part > span:not(.view-thumbnail) {
   flex: 1;

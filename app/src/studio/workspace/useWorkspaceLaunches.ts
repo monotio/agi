@@ -176,6 +176,10 @@ export function useWorkspaceLaunches(input: {
   const selectedRoom = computed(() => {
     const key = editor.selected.value;
     if (!key) return undefined;
+    if (key === "map") {
+      const room = engine.roomMap.selected.value;
+      return room && snapshot.value?.keys.includes(`logic:${room}`) ? room : undefined;
+    }
     if (key.startsWith("launches:")) {
       const room = Number(key.slice(9));
       return Number.isFinite(room) ? room : undefined;
@@ -464,7 +468,8 @@ export function useWorkspaceLaunches(input: {
       if (!project.ownsConnection(active)) return;
       if (!result.ok) throw new Error(result.reason);
       returnRoom.value = visitingRoom.value = undefined;
-      if (openRoom) {
+      // The map shows every room already.
+      if (openRoom && editor.selected.value !== "map") {
         const picture = groups.value
           .flatMap((group) => group.entries)
           .find((row) => row.room === result.room && row.key.startsWith("picture:"));

@@ -149,7 +149,7 @@ provideEngine(engine);
 const labels = useProjectLabels(engine);
 provideInspector(createInspector(engine, presentation));
 
-// The map's graph code loads only when the player opens it — never on boot.
+// The map in Play. Its code loads when the player opens it, never on boot.
 const WorldMap = defineAsyncComponent(() => import("./world/WorldMap.vue"));
 const CreateWorkspace = defineAsyncComponent(
   () => import("./studio/workspace/CreateWorkspace.vue"),
@@ -335,7 +335,6 @@ watch(
 const { onDockKey } = useCreateMode({
   state,
   workspace,
-  roomMap: () => engine.roomMap,
   creating,
   phone,
   debugOpen,

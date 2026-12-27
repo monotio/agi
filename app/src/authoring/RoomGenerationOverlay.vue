@@ -5,17 +5,19 @@ import { useAiSettings } from "../settings/useAiSettings.ts";
 import { formatSpent } from "../agent/reportedSpend.ts";
 import { pauseActions } from "../agent/agentTaskPresentation.ts";
 import { agentActivity } from "./agentActivity.ts";
+import { stopRoomBuild } from "./stopRoomBuild.ts";
 import { useShellBridge } from "../shell/shellBridge.ts";
 import UiButton from "../ui/UiButton.vue";
 
 const engine = useEngineApi();
-const { state, stopAgent, stopRoomGeneration, retryRoomGeneration, continueAgent } = engine;
+const { state, stopRoomGeneration, retryRoomGeneration, continueAgent } = engine;
 const { taskBudget, openAiSettings } = useAiSettings();
 const bridge = useShellBridge();
 const generation = computed(() => state.roomGeneration);
 const visible = computed(
   () =>
     generation.value &&
+    !generation.value.waitsForGame &&
     (generation.value.busy ||
       generation.value.error ||
       engine.roomMap.currentRoom.value !== generation.value.room),
@@ -39,11 +41,6 @@ const spend = computed(() => {
     incomplete: task?.usageIncomplete ?? false,
   });
 });
-/** Stop keeps what the task made so far; before the task starts there is nothing to keep. */
-function stop() {
-  if (state.agentTask?.status === "running") stopAgent();
-  else stopRoomGeneration();
-}
 </script>
 
 <template>
@@ -103,7 +100,9 @@ function stop() {
           @click="stopRoomGeneration"
           >Discard</UiButton
         >
-        <UiButton v-else data-testid="room-generation-stop" @click="stop">Stop</UiButton>
+        <UiButton v-else data-testid="room-generation-stop" @click="stopRoomBuild(engine)"
+          >Stop</UiButton
+        >
       </div>
     </div>
   </section>

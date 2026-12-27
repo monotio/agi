@@ -1,8 +1,7 @@
-/** Create mode follows the room the player is in and owns the dock keys. */
+/** Create mode shows the Agent's tab and owns the dock keys. */
 import { watch, type ComputedRef, type Ref } from "vue";
 import type { CreateWorkspace } from "./useCreateWorkspace.ts";
 import type { EngineState } from "../engine/useEngineTypes.ts";
-import type { RoomMap } from "../world/useRoomMap.ts";
 
 /** Keys typed here are text, never dock shortcuts: the game's input line included. */
 function isTextEntry(target: EventTarget | null, gameInput: Element | null | undefined): boolean {
@@ -17,7 +16,6 @@ function isTextEntry(target: EventTarget | null, gameInput: Element | null | und
 export function useCreateMode(deps: {
   state: EngineState;
   workspace: CreateWorkspace;
-  roomMap: () => Pick<RoomMap, "followsPlayer"> | null;
   /** A game is running in Create mode. */
   creating: ComputedRef<boolean>;
   /** The phone's portrait touch layout: one view-only sheet instead of docks. */
@@ -26,12 +24,6 @@ export function useCreateMode(deps: {
   gameInput: () => Element | null | undefined;
 }) {
   const { state, workspace, creating, phone } = deps;
-
-  // Each entry to Create follows the room the player is in.
-  watch(creating, (inCreate) => {
-    const map = deps.roomMap();
-    if (inCreate && map) map.followsPlayer.value = true;
-  });
 
   // An agent turn that opens in Create shows its tab.
   watch(

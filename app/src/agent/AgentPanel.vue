@@ -708,8 +708,12 @@ const chip = computed(() => {
   const context = editor.agentContext.value;
   return context && context.label !== dismissedChip.value ? context : null;
 });
+/** On the map the creator looks at the selected room. */
+function contextPart(key: string): string {
+  return key === "map" ? `room:${engine.roomMap.selected.value ?? 0}` : key;
+}
 function contextName(key: string): string {
-  return documentLabel(key, labels.value);
+  return documentLabel(contextPart(key), labels.value);
 }
 const runningProfile = computed(
   () =>
@@ -831,7 +835,7 @@ async function send() {
     ...(engine.state.phase === "running"
       ? [`Current room ${engine.roomMap.currentRoom.value ?? 0}`]
       : []),
-    ...contexts.value,
+    ...contexts.value.map(contextPart),
     ...(chip.value ? [`Selection: ${chip.value.label}\n${chip.value.text}`] : []),
     ...(contexts.value.includes("Current problems")
       ? (session

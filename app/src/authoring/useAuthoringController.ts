@@ -83,6 +83,11 @@ export interface RoomGenerationUiState {
   /** What kind of request failure `error` is about; it picks the buttons beside Retry. */
   failure?: ProviderFailureKind | undefined;
   feedStartSeq?: number;
+  /**
+   * The build starts once a change is in that the game has not taken yet. The player may have to
+   * close a message first, so nothing covers the game meanwhile.
+   */
+  waitsForGame?: boolean;
 }
 
 /** Remix bubble state; the transcript slice is the live tool-call feed. */
@@ -1640,8 +1645,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * Every change on its way goes in first; then the room and its way in are
    * read from the plan, before anything is spent. `here` is the room to come
    * from when no planned exit leads there.
-   * The build holds its own pause: closing the map mid-build must not let
-   * play resume into a room whose authoring turn is still in flight.
+   * The build holds its own pause, so that play does not go on into a room
+   * whose authoring turn is still in flight.
    */
   async function buildRoomFromMap(room: number, here: number): Promise<void> {
     const game = getBootedGame();
@@ -1652,6 +1657,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       throw new Error("Wait for the current agent task to finish.");
     mapBuildActive.value = true;
     const progress = showRoomGeneration(room);
+    progress.waitsForGame = true;
     const discarded = () => state.roomGeneration !== progress;
     try {
       const config =
@@ -1676,6 +1682,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         }),
       ]);
       if (!base || discarded()) return;
+      progress.waitsForGame = false;
       recoverRoom = null;
       pauseEngine("mapBuild");
       const label = numberedLabel("room", room);

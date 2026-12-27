@@ -64,8 +64,10 @@ const partsVisible = computed(() =>
       (!workspace.collapsed.left || editor.partsOpen.value),
 );
 
+/** Beside the running game in Create, and over the paused game in Play. */
 function showMap(): void {
-  roomMap.openMap({ experience: shell.mode.value });
+  if (shell.mode.value === "create") editor.open("map");
+  else roomMap.openMap();
 }
 
 const game = computed(() => {
@@ -262,6 +264,7 @@ const shortcutsBlocked = computed(
         <UiIconButton
           icon="map"
           label="World map"
+          :pressed="mode === 'create' ? editor.selected.value === 'map' : undefined"
           data-testid="btn-world-map"
           :disabled="blank !== undefined"
           @click="showMap"

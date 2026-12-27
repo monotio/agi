@@ -70,6 +70,26 @@ test("LOGIC 0's room dispatch carries the room's exit variable back to shared co
     ],
   );
 });
+test("a room where LOGIC 0 starts the game is no exit of the others, unless their LOGIC leads there", () => {
+  const { graph } = analyze([
+    [0, "if(!isset(f200)){set(f200);assignn(v0,1);new.room.v(v0);}call.v(v0);return;"],
+    [1, "if(v2==2){new.room(2);}return;"],
+    [2, "if(v2==2){new.room(3);}if(v2==4){new.room(1);}return;"],
+    [3, "if(isset(f5)){new.room(1);}return;"],
+  ]);
+  const exits = graph.edges.filter(({ everywhere }) => !everywhere);
+  assert.deepEqual(
+    exits.map(({ from, to }) => [from, to]),
+    [
+      [1, 2],
+      [2, 3],
+      [2, 1],
+      [3, 1],
+    ],
+  );
+  // The map still knows that the game leads there.
+  assert.ok(graph.edges.some(({ from, to, everywhere }) => from === 2 && to === 1 && everywhere));
+});
 test("picture loads, entry ego setup and incoming exits detect rooms", () => {
   const { graph } = analyze([
     [1, "assignn(v60,4);load.pic(v60);return;"],

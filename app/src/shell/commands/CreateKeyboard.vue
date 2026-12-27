@@ -149,7 +149,7 @@ const offMap = props.registry.register({
   title: "Open map",
   category: "Game",
   when: (c) => !c.dialogOpen,
-  run: () => engine.roomMap.openMap({ experience: "create" }),
+  run: () => editor.open("map"),
 });
 const offHelp = props.registry.register({
   id: "help.shortcuts",

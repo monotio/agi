@@ -1905,7 +1905,9 @@ export function useEngine(
         await activeProjectSession(sessionMode)?.flush();
         await historyController?.drainHistoryCommits();
       },
-      highlightRoom: (room) => roomMap.value?.select(room),
+      highlightRoom: (room) => {
+        if (roomMap.value) roomMap.value.selected.value = room;
+      },
       getSession: () => authoringLoader.peek()?.getSession() ?? null,
       adoptSession: adoptHistorySession,
       logAgent,

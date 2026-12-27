@@ -9,6 +9,8 @@ interface WorkspacePart {
   readonly live: boolean;
   readonly room?: number;
   readonly title?: string;
+  /** In the plan, not in the game: its row opens the map. */
+  readonly planned?: boolean;
   readonly secondary?: string;
   readonly secondaryTitle?: string;
   /** The rooms that use this resource, pending edits included. */
@@ -40,6 +42,8 @@ export function workspaceParts(input: {
   }[];
   readonly names?: Readonly<Record<string, string>>;
   readonly currentRoom: number | null;
+  /** The rooms of the plan. One that the game does not have yet stands among the others. */
+  readonly planned?: readonly number[];
   /** While a debug session runs, its views join the data rows. */
   readonly debugging?: boolean;
 }): readonly WorkspacePartGroup[] {
@@ -60,7 +64,18 @@ export function workspaceParts(input: {
   });
   const roomRows: WorkspacePart[] = [];
   for (const room of [...input.rooms].sort((a, b) => a.room - b.room)) {
-    if (!keys.has(`logic:${room.room}`)) continue;
+    if (!keys.has(`logic:${room.room}`)) {
+      if (input.planned?.includes(room.room))
+        roomRows.push(
+          row("map", numberedLabel("room", room.room, { rooms: input.rooms }, "row"), {
+            id: `room:${room.room}`,
+            room: room.room,
+            planned: true,
+            ...(room.title ? { title: room.title } : {}),
+          }),
+        );
+      continue;
+    }
     rooms.add(room.room);
     roomRows.push(
       row(`logic:${room.room}`, numberedLabel("room", room.room, { rooms: input.rooms }, "row"), {
@@ -146,22 +161,22 @@ export function workspaceParts(input: {
   ];
 }
 
-/** A resource has one Quick open result; room results retain both searchable IDs. */
+/**
+ * A resource has one Quick open result; room results retain both searchable IDs. A planned room has
+ * no resource yet, so its own id tells it from the others on the map.
+ */
 export function workspaceOpenParts(
   groups: readonly WorkspacePartGroup[],
-): readonly { key: string; label: string }[] {
-  const seen = new Set<string>();
-  const result: { key: string; label: string }[] = [];
-  for (const row of groups.flatMap((group) => group.entries)) {
-    if (seen.has(row.key)) continue;
-    seen.add(row.key);
-    result.push({
-      key: row.key,
-      label:
-        row.room !== undefined && !row.child
-          ? `${row.label} · ${documentLabel(row.key)}`
-          : row.label,
-    });
+): readonly { id: string; key: string; label: string; room?: number }[] {
+  const results = new Map<string, { id: string; key: string; label: string; room?: number }>();
+  for (const { id, key, label, room, child, planned } of groups.flatMap((group) => group.entries)) {
+    if (planned) results.set(id, { id, key, label: `${label} · Planned`, room: room! });
+    else if (!results.has(key))
+      results.set(key, {
+        id: key,
+        key,
+        label: room !== undefined && !child ? `${label} · ${documentLabel(key)}` : label,
+      });
   }
-  return result;
+  return [...results.values()];
 }

@@ -39,6 +39,16 @@ export function addRoom(
   return num;
 }
 
+/** A room of the game that the plan does not have gets an entry without a text. */
+export function enterRoom(plan: WorldPlan, room: number): void {
+  plan.rooms[String(room)] ??= {
+    title: `Room ${room}`,
+    titleIsDefault: true,
+    description: "",
+    exits: {},
+  };
+}
+
 export function renameRoom(plan: WorldPlan, room: number, title: string): void {
   const entry = plannedRoom(plan, room);
   if (!title.trim()) throw new Error("A room needs a name.");

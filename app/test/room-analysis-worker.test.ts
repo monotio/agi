@@ -37,7 +37,7 @@ test("a pending room scan keeps positions and rejects cancelled revision answers
     },
   });
   assert.equal(requests.length, 0, "Play boot waits for a map or Create activity");
-  map.openMap({ experience: "create" });
+  map.showTab(true);
   void map.resources.value;
   assert.equal(requests.length, 1);
   const scan = {
@@ -51,7 +51,7 @@ test("a pending room scan keeps positions and rejects cancelled revision answers
   };
   requests[0]!.answer({ phase: "literal", scans: new Map([[1, scan]]), shared: new Set([0]) });
   await nextTick();
-  map.select(1);
+  map.selected.value = 1;
   const position = map.positionFor(1);
   requests[0]!.answer({
     phase: "resolved",
