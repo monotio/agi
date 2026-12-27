@@ -674,6 +674,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   says so; undoing the Launch and **Retry** lets the room in. In an imported game whose tests were
   never edited, a moved flag can also meet the number that such a test checks.
   `app/src/agent/projectTurn.ts`, `apartFromCreator`.
+- **The tutorial says "Depth" where the PICTURE editor says Priority.** A player who repairs the third
+  exhibit reads it. New text makes a new release of the tutorial, which would stand on Home as a second
+  game beside the one that a player has. Correct it with the next change to its resources.
+  `games/adventure-department/game.ts`, `STUDIO_LINE`.
 - **An edited message can delay saving your place in a Project file.** A creator who updates a
   message while it stays open in Play gets the last saved position that still loads, or none.
   Return to **Play**, close the message and download again. `app/src/worker/dispatch.ts`,
