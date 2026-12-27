@@ -47,6 +47,9 @@ beside it.
   for one, until you close the game.
 - The button with the room's name, in the top bar, enters the room using its selected Launch. An unused
   PICTURE opens with **Make it a room**.
+- **World map**, in the top bar, opens a tab with the rooms of the game and the rooms you have
+  planned. Click a room to read and change what happens there, and double-click it to open its
+  PICTURE. **Add a room** plans a new one.
 - **Game state** in the parts list names the game's flags and variables, with Rename.
 - **Explainers** sit beside resource headings and editor terms. Hover, focus or click the ⓘ for
   its help line; editor explainers link to their Help topic.

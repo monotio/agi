@@ -171,7 +171,7 @@ each folder holds one responsibility:
 | `authoring/`     | The agent's panels, the controller that runs AI turns, and recorded game tests             |
 | `agent/`         | Provider sessions, conversation transport and worker bridge; the stack loads on AI use     |
 | `references/`    | Reference art the player supplies for the agent to encode                                  |
-| `world/`         | The world map, its room graph and plan, and the editor launchers                           |
+| `world/`         | The World map: Create's tab, Play's window, the room graph and the room's card             |
 | `studio/`        | Workspace editors, loaded on first use in Create                                           |
 | `lessons/`       | Workspace lessons tied to catalog releases                                                 |
 | `ui/`, `styles/` | Base controls, design tokens and global stylesheets                                        |
@@ -678,10 +678,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   meets it when they reload while a change waits. The chats load with the Agent, which keeps them
   out of the start of every game, and the change waits there unharmed.
   `app/src/agent/AgentPanel.vue`, `changeWaits`.
-- **Build this room can wait for a message that the open map holds back.** A creator can meet it: they
-  press **Update** while a message is on screen, then open the map and build a room. The build waits
-  for that Update, and the Update waits for the message. The card says so. Closing the map lets the
-  message go, **Stop** ends the wait, and nothing is spent before it. `app/src/authoring/useAuthoringController.ts`, `buildRoomFromMap`.
+- **Undo after Add to What happens here leaves the Playing note empty.** A creator can meet it: they
+  move a note to the text and press Undo. The text goes back, and the words are in History, where
+  **Redo** brings them back. Playing notes are the player's own and are no part of History.
+  `app/src/world/useRoomMap.ts`, `addNoteToRoom`.
 - **An automatic change can wait for Apply after an unrelated edit.** A creator can meet it when
   their own edit to another part lands in the instant that the Agent's change goes in. Nothing is
   lost: **Apply** puts it in. `app/src/agent/workspaceAgent.ts`, `offer`.

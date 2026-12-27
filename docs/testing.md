@@ -995,23 +995,26 @@ its setup.
 
 ## World map
 
-The world map (the map button in the top bar) merges three provenances that must stay distinct:
+The World map (the map button in the top bar) is a tab in Create and a window over the paused
+game in Play. It merges three provenances that must stay distinct:
 **observed** transitions the live worker reported, **planned** rooms and exits
 from the authoring world, and **static** literal `new.room` targets found in
 logic resources. Restore, restart, re-entry and debug jumps are recorded in the
 journal and left off the exits; a variable target counts as an unknown exit.
+Play shows observed rooms and ways only. There is no "dead end" or "unreachable"
+label: in-degree is not reachability.
 
-Coverage vocabulary is factual: a room is "visited" only when the journal saw
-it, "playtested" when a walkthrough checkpoint names it, and "validated by
-tests" when a stored `TESTS.JSON` test names it; an edge is "tested" only when a
-stored run exercised that pair. There is no "dead end" or "unreachable" label:
-in-degree is not reachability.
+LOGIC 0 runs in every room, so its own start of the game would lead from every
+room to the first one. Those ways are marked `everywhere` and the map leaves
+them out, unless the room's own LOGIC leads there too.
 
-| Test                            | Covers                                                                                                                                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test/room-map.test.ts`         | The merge model: call-context, branch and variable-write conservatism, discovery surviving journal eviction                                                                              |
-| `app/test/use-room-map.test.ts` | The composable: pause ownership, current-room tracking, stored-test coverage, plan edits in the project                                                                                  |
-| `app/e2e/world-map.spec.ts`     | The browser contract: pause ownership, found rooms only in Play, imported static graphs, no provider request, phone layout, and measured open/select timings on a 256-room synthetic map |
+| Test                            | Covers                                                                                                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `test/room-map.test.ts`         | The merge model: call-context, branch and variable-write conservatism, discovery surviving journal eviction                                                                                      |
+| `app/test/use-room-map.test.ts` | The composable: pause ownership, current-room tracking, where rooms stand, Playing notes, plan edits in the project                                                                              |
+| `app/e2e/create-map.spec.ts`    | Create's tab: beside the running game, a room's card, its notes, planned rooms in the parts list                                                                                                 |
+| `app/e2e/plan-map.spec.ts`      | Plan edits and room builds from the map                                                                                                                                                          |
+| `app/e2e/world-map.spec.ts`     | The browser contract: pause ownership in Play, found rooms only in Play, imported static graphs, no provider request, phone layout, and measured open/select timings on a 256-room synthetic map |
 
 The sidecar (`MAP.JSON` in project archives, `monotio_agi.map.<key>` in storage)
 is validated by `app/src/world/roomMapStore.ts`; unsupported versions are retained and refused on read and replacement.
