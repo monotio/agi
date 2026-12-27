@@ -1,4 +1,5 @@
 /** Publish committed project documents while preserving the running game and its progress owner. */
+import { onScopeDispose, watch } from "vue";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { bindProgressTarget, resolveProgressTarget } from "../project/progressBinding.ts";
@@ -142,4 +143,16 @@ export function createProjectPublication(
       if (outcome?.status === "committed") ports.admitted(outcome);
     },
   };
+}
+
+function warnBeforeUnload(event: BeforeUnloadEvent): void {
+  event.preventDefault();
+  event.returnValue = "";
+}
+export function watchUnsavedBeforeUnload(unsaved: () => boolean): void {
+  if (typeof window === "undefined") return;
+  const set = (on: boolean) =>
+    window[on ? "addEventListener" : "removeEventListener"]("beforeunload", warnBeforeUnload);
+  watch(unsaved, set, { immediate: true, flush: "sync" });
+  onScopeDispose(() => set(false));
 }

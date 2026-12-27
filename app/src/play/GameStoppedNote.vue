@@ -45,7 +45,7 @@ async function startOver(): Promise<void> {
 async function leave(way: () => Promise<unknown>): Promise<void> {
   leaving.value = true;
   try {
-    await editor.flush.value?.();
+    await engine.flushProject();
     await way();
     shell.setMode("play");
   } catch (error) {

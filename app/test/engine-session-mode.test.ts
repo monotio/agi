@@ -404,6 +404,10 @@ function installBrowserGlobals(): FakeStorage {
     removeEventListener(type: string, listener: EventListener) {
       listeners.get(type)?.delete(listener);
     },
+    dispatchEvent(event: Event): boolean {
+      for (const listener of listeners.get(event.type) ?? []) listener(event);
+      return !event.defaultPrevented;
+    },
   };
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
   Object.defineProperty(globalThis, "window", { value: win, configurable: true });
@@ -429,7 +433,7 @@ function installBrowserGlobals(): FakeStorage {
 }
 
 installWebLocksFixture();
-installIndexedDbFixture();
+const idbRecords = installIndexedDbFixture();
 installBrowserGlobals();
 
 const { useEngine } = await import("../src/engine/useEngine.ts");
@@ -1882,6 +1886,128 @@ test("Minor 7: a circular queued log entry does not drop later queued entries or
       [1, 3, 4],
       "sequence numbers must stay strictly monotonic without restarting at 1",
     );
+  } finally {
+    scope.stop();
+  }
+});
+
+test("Play exposes refused project save state, Retry, Discard and beforeunload without Create mounted", async (t) => {
+  resetHooks();
+  const data = makeAuthoredData("play-save-engine");
+  await saveAuthoredGame(data.projectId, data);
+
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    let identity = makeIdentity();
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot")
+        worker.emit({
+          type: "booted",
+          profile: "2.936",
+          kind: "default",
+          projectAdmission: { runToken: "play-save-run", identity },
+        });
+      else if (msg.type === "previewUpdateStatus")
+        worker.emit({
+          type: "previewUpdateStatus",
+          id: msg.id,
+          runToken: "play-save-run",
+          current: identity,
+          transaction: null,
+        });
+      else if (msg.type === "previewUpdate") {
+        identity = {
+          epoch: msg.expected.epoch,
+          updateSerial: msg.expected.updateSerial + 1,
+          buildId: msg.candidate.buildId,
+          revision: msg.candidate.revision,
+          ...(msg.candidate.documentId !== undefined
+            ? { documentId: msg.candidate.documentId }
+            : {}),
+        };
+        worker.emit({
+          type: "previewUpdateResult",
+          id: msg.id,
+          runToken: "play-save-run",
+          status: "committed",
+          expected: msg.expected,
+          current: identity,
+          patchGeneration: identity.updateSerial,
+        });
+      }
+    };
+    await bootCached(engine, data);
+    await waitUntil(() => engine.getProjectSession() !== null, "project session opened");
+    const session = engine.getProjectSession()!;
+    await session.ready;
+
+    const asksBeforeLeaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    assert.equal(engine.projectSave.value.state, "saved");
+    assert.equal(asksBeforeLeaving(), false);
+
+    // Refuse IndexedDB project writes so the next project commit fails to store.
+    const storageRefuses = (refuses: boolean) => {
+      if (refuses)
+        idbRecords.set = () => {
+          throw new DOMException("Full storage", "QuotaExceededError");
+        };
+      else Reflect.deleteProperty(idbRecords, "set");
+    };
+    t.after(() => storageRefuses(false));
+    storageRefuses(true);
+
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Play agent change", [
+        { key: "notes", content: "Saved from Play Retry" },
+      ]),
+      label: "Play agent change",
+      origin: "agent",
+      author: "agent",
+    });
+    await assert.rejects(engine.flushProject(), /Could not save\. Retry/);
+
+    assert.equal(engine.projectSave.value.state, "failed");
+    assert.equal(asksBeforeLeaving(), true);
+
+    storageRefuses(false);
+    await engine.flushProject();
+
+    assert.equal(engine.projectSave.value.state, "saved");
+    assert.equal(asksBeforeLeaving(), false);
+
+    const stored = await loadAuthoredGameWithHistoryLifetime(data.projectId);
+    assert.ok(stored);
+    assert.equal(
+      JSON.stringify(stored.data.workspace).includes("Saved from Play Retry"),
+      true,
+      "Retry persisted the Play change to IndexedDB",
+    );
+
+    // Discard without Create mounted clears the session's recovery journal too.
+    storageRefuses(true);
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Discarded change", [
+        { key: "notes", content: "Never keep this" },
+      ]),
+      label: "Discarded change",
+      origin: "agent",
+      author: "agent",
+    });
+    await assert.rejects(engine.flushProject(), /Could not save\. Retry/);
+    assert.equal(asksBeforeLeaving(), true);
+    const journalKey = projectSaveJournalKey(data.projectId, "play-save-run");
+    assert.ok(localStorage.getItem(journalKey), "recovery journal exists before discard");
+    await engine.discardProject();
+    assert.equal(localStorage.getItem(journalKey), null, "discard removes the recovery journal");
+    assert.equal(engine.projectSave.value.pending, false);
+    assert.notEqual(engine.projectSave.value.state, "failed");
+    assert.equal(asksBeforeLeaving(), false);
   } finally {
     scope.stop();
   }
