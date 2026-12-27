@@ -17,6 +17,7 @@ import {
   diffProjectDocuments,
   type ProjectContent,
 } from "./projectContent.ts";
+import { readWorld } from "./world.ts";
 import type { AgiProfile } from "../runtime/profile.ts";
 import type { ResourceKind } from "../types.ts";
 
@@ -34,15 +35,9 @@ function json<T>(documents: Documents, key: string): T | undefined {
   if (content === undefined) return undefined;
   return JSON.parse(typeof content === "string" ? content : new TextDecoder().decode(content)) as T;
 }
-interface World {
-  rooms: Record<
-    string,
-    { title: string; description: string; exits: Record<string, number>; titleIsDefault?: true }
-  >;
-  launches?: Record<
-    string,
-    { entries: { cameFrom?: { room: number }; items?: Record<string, number> }[] }
-  >;
+function worldOf(documents: Documents) {
+  const content = documents["world"];
+  return typeof content === "string" ? readWorld(content) : undefined;
 }
 interface StoredTest {
   room: number;
@@ -82,7 +77,7 @@ export function occupiedProjectNumbers(
       for (const use of collectLogicResourceUses(expanded.prelude + source, profile))
         if (use.kind === kind && use.number !== undefined) used.add(use.number);
     }
-  const world = json<World>(documents, "world");
+  const world = worldOf(documents);
   if (kind === "logic" && world) {
     for (const [key, room] of Object.entries(world.rooms)) {
       used.add(Number(key));
@@ -226,7 +221,7 @@ export function prepareProjectRenumber(input: {
       delete record[from];
     }
   };
-  const world = json<World>(documents, "world");
+  const world = worldOf(documents);
   if (world && kind === "logic") {
     const movedRoom = world.rooms[String(old)];
     if (movedRoom?.titleIsDefault && movedRoom.title === `Room ${old}`)

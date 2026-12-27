@@ -1978,6 +1978,15 @@ test("a Project file follows your own copy while its saves stay with the origina
   const rest = await readGameZip(alone.file);
   assert.equal(rest.map?.notes["7"], "on the copy");
   assert.deepEqual(rest.progress?.saves ?? {}, {});
+
+  // A browser that cannot read its storage still hands over the game.
+  const unreadable = t.mock.method(records, "get", () => {
+    throw new DOMException("Injected read failure", "UnknownError");
+  });
+  const unread = await download(undefined, null);
+  unreadable.mock.restore();
+  assert.equal(downloads.length, 3, unread.said);
+  assert.equal((await readGameZip(unread.file)).map?.notes["7"], "on the copy");
 });
 
 test("an unbound live export ships the in-memory game and says what it could not carry", async (t) => {

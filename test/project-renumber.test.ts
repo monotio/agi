@@ -420,6 +420,16 @@ test("generated titles follow a move and an explicit Room N title stays named", 
   assert.ok(result.ok);
   assert.equal(JSON.parse(String(result.documents["world"])).rooms["7"].title, "Room 7");
 });
+test("a room of a game without a plan moves, and its Launch follows", () => {
+  const entries = [{ id: "launch-1", name: "With the key" }];
+  const documents = {
+    "logic:2": "return;",
+    world: JSON.stringify({ launches: { "2": { entries } } }),
+  };
+  const result = prepareProjectRenumber({ documents, key: "logic:2", number: 7, profile });
+  assert.ok(result.ok);
+  assert.deepEqual(JSON.parse(String(result.documents["world"])).launches, { "7": { entries } });
+});
 test("byte-only LOGIC references retain native bytes with the hand-computed changed operands", () => {
   const documents = {
     "logic:2": new Uint8Array([1, 0, 0, 0, 2, 0]),

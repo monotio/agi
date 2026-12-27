@@ -68,3 +68,9 @@ test("a World that was saved without its facts and quests still opens", () => {
   const { world } = validateAuthoringState({ version: 1, bindings: {}, world: { rooms } });
   assert.deepEqual(world, { rooms, facts: {}, quests: {} });
 });
+
+test("a game that came without a plan opens again after you add a Launch", () => {
+  const launches = { "1": { entries: [{ id: "launch-1", name: "With the key" }] } };
+  const { world } = validateAuthoringState({ version: 1, bindings: {}, world: { launches } });
+  assert.deepEqual(world, { rooms: {}, facts: {}, quests: {}, launches });
+});

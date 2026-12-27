@@ -2,6 +2,7 @@
 import { numberedLabel, documentLabel } from "../../../../src/logic/numberedLabels.ts";
 import { projectLabelContext, pictureRoomTitle } from "../../shell/projectLabelContext.ts";
 import type { AuthoringState } from "../../../../src/authoring/authoringState.ts";
+import { readWorld } from "../../../../src/authoring/world.ts";
 import { gameRoomMenu } from "../../play/roomActionMenu.ts";
 import type { PlacementLine } from "../../../../src/authoring/roomPlacements.ts";
 import { namesItem } from "../../../../src/authoring/guidedProject.ts";
@@ -270,7 +271,7 @@ export function useWorkspaceParts(input: {
     let plan: Record<string, { title?: string }> = {};
     try {
       const world = groupMetadata.value.world ?? snapshot.value?.read("world")?.content;
-      if (typeof world === "string") plan = (JSON.parse(world) as { rooms: typeof plan }).rooms;
+      if (typeof world === "string") plan = readWorld(world).rooms;
     } catch {
       /* Native room relationships remain available. */
     }
@@ -405,7 +406,7 @@ export function useWorkspaceParts(input: {
     let world: AuthoringState["world"] = { rooms: {}, facts: {}, quests: {} };
     if (typeof worldText === "string") {
       try {
-        world = JSON.parse(worldText);
+        world = readWorld(worldText);
       } catch {
         /* Stored world may be unparseable during edits. */
       }
