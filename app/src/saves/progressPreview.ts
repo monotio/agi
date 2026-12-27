@@ -1,5 +1,6 @@
 /** Authentic composed-frame thumbnails stored with resumable autosaves. */
 
+import { bytesToBase64 } from "../../../src/crypto.ts";
 import { encodePngPaletteRgb } from "../../../src/picture/png.ts";
 import {
   compositeFrame,
@@ -10,14 +11,6 @@ import {
 
 const PREVIEW_PREFIX = "data:image/png;base64,";
 const MAX_PROGRESS_PREVIEW_DATA_URL_LENGTH = 128 * 1024;
-
-function pngDataUrl(bytes: Uint8Array): string {
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return `${PREVIEW_PREFIX}${btoa(binary)}`;
-}
 
 /** Compose and losslessly encode the exact engine frame at an autosave boundary. */
 export function createProgressPreview(input: CompositeInput): string {
@@ -40,7 +33,7 @@ export function createProgressPreview(input: CompositeInput): string {
     rgb[pixel * 3 + 1] = rgba[pixel * 4 + 1]!;
     rgb[pixel * 3 + 2] = rgba[pixel * 4 + 2]!;
   }
-  const preview = pngDataUrl(encodePngPaletteRgb(FRAME_WIDTH, FRAME_HEIGHT, rgb));
+  const preview = `${PREVIEW_PREFIX}${bytesToBase64(encodePngPaletteRgb(FRAME_WIDTH, FRAME_HEIGHT, rgb))}`;
   if (preview.length > MAX_PROGRESS_PREVIEW_DATA_URL_LENGTH) {
     throw new RangeError(`progress preview exceeds ${MAX_PROGRESS_PREVIEW_DATA_URL_LENGTH} bytes`);
   }

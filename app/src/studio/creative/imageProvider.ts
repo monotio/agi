@@ -6,6 +6,7 @@
  * image offer. This module owns the shared contract, provider routing, and
  * response-text hygiene; endpoint mechanics stay in each vendor adapter.
  */
+import { base64ToBytes } from "../../../../src/crypto.ts";
 import {
   CREATIVE_LIMITS,
   type BlobRef,
@@ -300,13 +301,6 @@ export function boundedMessage(value: unknown, max: number, secret: string): str
   return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
 }
 
-/** The base64 alphabet index; -1 marks anything outside it. */
-const B64_VALUES = new Int16Array(128).fill(-1);
-{
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  for (let i = 0; i < alphabet.length; i++) B64_VALUES[alphabet.charCodeAt(i)] = i;
-}
-
 function invalidBase64(message: string, code: string): CreativeImageError {
   return new CreativeImageError("invalid-output", message, { code });
 }
@@ -324,40 +318,16 @@ export function decodeBase64Strict(
   const compact = options?.ignoreWhitespace === true ? text.replace(/\s+/g, "") : text;
   if (compact.length === 0 || compact.length % 4 !== 0)
     throw invalidBase64("The provider returned malformed base64.", "base64");
-  let padding = 0;
-  if (compact.endsWith("==")) padding = 2;
-  else if (compact.endsWith("=")) padding = 1;
+  const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
   const byteLength = (compact.length / 4) * 3 - padding;
   if (byteLength < 1 || byteLength > maxBytes)
     throw invalidBase64(
       `The provider's image decodes past the ${maxBytes / 1024 / 1024} MB output bound.`,
       "oversize",
     );
-  const out = new Uint8Array(byteLength);
-  const lastQuartet = compact.length - 4;
-  for (let i = 0; i < compact.length; i += 4) {
-    const last = i === lastQuartet;
-    let block = 0;
-    for (let j = 0; j < 4; j++) {
-      const code = compact.charCodeAt(i + j);
-      if (code === 0x3d) {
-        // '=' closes the result; it may sit only in the tail slots of the
-        // final quartet, exactly `padding` of them.
-        if (!last || j < 4 - padding)
-          throw invalidBase64("The provider returned malformed base64.", "base64");
-        block <<= 6;
-        continue;
-      }
-      if (code >= 128 || B64_VALUES[code]! < 0)
-        throw invalidBase64("The provider returned malformed base64.", "base64");
-      block = (block << 6) | B64_VALUES[code]!;
-    }
-    const offset = (i / 4) * 3;
-    if (offset < byteLength) out[offset] = (block >>> 16) & 0xff;
-    if (offset + 1 < byteLength) out[offset + 1] = (block >>> 8) & 0xff;
-    if (offset + 2 < byteLength) out[offset + 2] = block & 0xff;
-  }
-  return out;
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(compact))
+    throw invalidBase64("The provider returned malformed base64.", "base64");
+  return base64ToBytes(compact);
 }
 
 /**
