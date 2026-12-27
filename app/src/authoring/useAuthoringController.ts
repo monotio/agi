@@ -1232,6 +1232,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const booted = getBootedGame();
     const agent = await getConversationAgent();
     if (!agent || getBootedGame() !== booted) return;
+    agent.requirePick();
     const selectedIds =
       referenceIds ??
       pendingReferences

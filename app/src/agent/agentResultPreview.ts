@@ -45,10 +45,11 @@ export function capturedResourceDocuments(
   return snapshot ? readProjectWorkspace(snapshot) : {};
 }
 
-/** Game state and World are one line of JSON: a review shows each entry on a line of its own. */
+/** Parts that are one line of JSON: a review shows each entry on a line of its own. */
+const ONE_LINE = ["bindings", "world", "words", "inventory"];
 function entryLines(content: string): string {
   const lines = JSON.stringify(JSON.parse(content), null, 2);
-  return lines.replace(/\{[^{}[\]]*\}/g, (entry) => entry.replace(/\n\s*/g, " "));
+  return lines.replace(/[{[][^{}[\]]*[}\]]/g, (entry) => entry.replace(/\n\s*/g, " "));
 }
 
 /**
@@ -62,8 +63,7 @@ export function reviewText(
   documents: Readonly<Record<string, ProjectContent>>,
   profile: AgiProfile,
 ): string | undefined {
-  if (typeof content === "string")
-    return key === "bindings" || key === "world" ? entryLines(content) : content;
+  if (typeof content === "string") return ONE_LINE.includes(key) ? entryLines(content) : content;
   if (!(content instanceof Uint8Array) || !/^logic:\d+$/.test(key)) return undefined;
   const words = documents["words"];
   let dictionary: Map<string, number> | undefined;

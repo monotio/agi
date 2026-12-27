@@ -15,6 +15,15 @@
   outline-offset: 2px;
 }
 
+/* Something waits for the creator. */
+.draft-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--action);
+}
+
 /* Shared refusal/warning line used by App.vue and WalkthroughBar.vue. */
 .export-refusal {
   color: var(--warn);

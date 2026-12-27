@@ -25,6 +25,7 @@ import { gameShortcuts } from "../play/gameControls.ts";
 import { NEVER_SAVED_MESSAGE } from "../project/projectTransaction.ts";
 import { modalWaitsOnClock } from "../engine/useEngineTypes.ts";
 import { hasWalkthrough } from "../walkthrough/walkthrough.ts";
+import { useAiSettings } from "../settings/useAiSettings.ts";
 import { useShell, type ShellMode } from "./useShell.ts";
 import { useGameLibrary } from "../library/useGameLibrary.ts";
 
@@ -48,6 +49,7 @@ const labels = useProjectLabels();
 const { state, currentGame, getBootedGame, roomMap } = useEngineApi();
 const { identityTitle } = useGameLibrary();
 const shell = useShell();
+const { changeWaits } = useAiSettings();
 const commands = useOptionalCommands();
 const editor = useWorkspaceEditor();
 const workspace = useCreateWorkspace();
@@ -244,7 +246,8 @@ const shortcutsBlocked = computed(
             size="sm"
             variant="ghost"
             icon="sparkles"
-            aria-label="Agent"
+            :aria-label="changeWaits ? 'Agent, a change waits for you' : 'Agent'"
+            :dot="changeWaits"
             :aria-pressed="state.powerUp.open"
             data-testid="workspace-agent"
             :title="`Ask questions or describe changes to your game.${agentShortcut}`"

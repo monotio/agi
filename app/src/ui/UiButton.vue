@@ -15,6 +15,7 @@ const {
   trailingIcon = undefined,
   shortcut = undefined,
   block = false,
+  dot = false,
 } = defineProps<{
   variant?: "primary" | "secondary" | "ghost" | "danger";
   size?: "sm" | "md";
@@ -24,6 +25,8 @@ const {
   /** Shown as a quiet hint inside the button, e.g. "⌘K". */
   shortcut?: string | undefined;
   block?: boolean;
+  /** Something behind the button waits. Its name says so too. */
+  dot?: boolean;
 }>();
 </script>
 
@@ -35,6 +38,7 @@ const {
   >
     <UiIcon v-if="icon" :name="icon" :size="size === 'sm' ? 16 : 18" />
     <span class="ui-btn__label"><slot /></span>
+    <i v-if="dot" class="draft-dot" aria-hidden="true"></i>
     <kbd v-if="shortcut" class="ui-btn__kbd">{{ shortcut }}</kbd>
     <UiIcon v-if="trailingIcon" :name="trailingIcon" :size="16" />
   </button>

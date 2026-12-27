@@ -9,6 +9,7 @@ import { approveCapturedReview, captureReviewOwner } from "../src/agent/agentReq
 import {
   AgentTestReviewChanged,
   createWorkspaceAgent,
+  PickFirst,
   type WorkspaceAgentRuntime,
 } from "../src/agent/workspaceAgent.ts";
 import { useAuthoringController } from "../src/authoring/useAuthoringController.ts";
@@ -202,45 +203,19 @@ for (const auto of [true, false])
     });
 
 const TWO = AGENT.replace("Two", "Agent two");
-for (const [second, step] of [
-  ["changes another line", write(1, TWO)],
-  ["is about something else", propose({ key: "notes", content: "A lesson" })],
-] as const)
-  for (const reload of [false, true])
-    test(`the creator's line stays until they pick, over three messages, when the second ${second}${reload ? ", and after a reload" : ""}`, async (t) => {
-      const game = open(t, (creator) => [
-        write(1, AGENT),
-        creator({ key: "logic:1", content: SAME }),
-        "Done.",
-        step,
-        "Done.",
-        write(1, TWO.replace("Three", "Agent three")),
-        "Done.",
-      ]);
-      await game.agent.send("Greet the player");
-      assert.deepEqual(game.agent.pending()?.both, ["logic:1"], game.agent.error);
-      await game.agent.send("One more thing");
-      assert.deepEqual(game.agent.pending()?.both, ["logic:1"], game.agent.error);
-      const { session, agent } = reload ? await game.reopen() : game;
-      await agent.send("Also change line three");
-      assert.equal(lines(session), SAME);
-      assert.deepEqual(agent.pending()?.both, ["logic:1"], agent.error);
-      await applyBut(agent);
-      assert.match(lines(session), /Agent one[^]*Agent two[^]*Agent three/);
-    });
-
-test("a follow-up that keeps the creator's line answers the question in their favour", async (t) => {
+test("two steps of one task wait together when the first holds a question", async (t) => {
   const { session, agent } = open(t, (creator) => [
-    write(1, AGENT),
     creator({ key: "logic:1", content: SAME }),
-    "Done.",
-    write(1, SAME.replace("Four", "Agent four")),
+    propose({ key: "logic:1", content: AGENT }),
+    propose({ key: "notes", content: "A lesson" }),
     "Done.",
   ]);
-  await agent.send("Greet the player");
-  await agent.send("Keep my line, and change line four");
-  assert.equal(agent.pending(), null, agent.error);
-  assert.match(lines(session), /My one[^]*Agent four/);
+  await agent.send("Greet the player, and write that down");
+  assert.deepEqual(agent.pending()?.both, ["logic:1"]);
+  assert.equal(read(session, "notes"), undefined);
+  await applyBut(agent, "logic:1");
+  assert.equal(lines(session), SAME);
+  assert.equal(lines(session, "notes"), "A lesson");
 });
 
 test("a step that met the creator's changes tells the Agent which parts to read again, and which number moved", async (t) => {
@@ -333,6 +308,18 @@ test("a flag that both wrote by its number waits with the reason, until one of t
   assert.equal(agent.pending()!.problem, undefined);
   await agent.approve();
   assert.match(lines(session), /set\(f60\)/);
+});
+
+test("the Agent takes another flag when the creator has its number, and the step goes in", async (t) => {
+  const { session, agent } = open(t, (creator) => [
+    creator({ key: "logic:9", content: "set(f60);\nreturn;\n" }),
+    propose({ key: "logic:1", content: `set(f60);\n${LOGIC}` }),
+    propose({ key: "logic:1", content: `set(f61);\n${LOGIC}` }),
+    "Done.",
+  ]);
+  await agent.send("Add a door");
+  assert.equal(agent.pending(), null, agent.error);
+  assert.match(lines(session), /^set\(f61\)/);
 });
 
 test("a step that calls a LOGIC which the creator deleted waits with the reason", async (t) => {
@@ -733,6 +720,24 @@ for (const when of ["before the step is in", "after the step is in"])
     assert.equal(script.requests.length, 4, agent.error);
     assert.doesNotMatch(script.conversation(-1), /running game changed/);
   });
+
+test("a message waits for the pick only in the chat that has the question", async (t) => {
+  const { agent } = open(t, (creator) => [
+    write(1, AGENT),
+    creator({ key: "logic:1", content: SAME }),
+    "Done.",
+  ]);
+  agent.requirePick();
+  await agent.send("Greet the player");
+  assert.throws(() => agent.requirePick(), PickFirst);
+  const chat = agent.current().id;
+  agent.newChat();
+  agent.requirePick();
+  agent.resume(chat);
+  assert.throws(() => agent.requirePick(), PickFirst);
+  await applyBut(agent);
+  agent.requirePick();
+});
 
 test("after a reload the review asks the same question", async (t) => {
   const { session, options, agent } = open(t, (creator) => [

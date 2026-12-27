@@ -71,6 +71,8 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
   const aiSettingsContext = ref<AiSettingsContext>("header");
   /** Whether the Agent answers a request in a chat; its panel says so. */
   const chatRunning = ref(false);
+  /** Whether a change of the Agent waits for the creator; its button says so. */
+  const changeWaits = ref(false);
   const aiTaskRunning = computed(() => chatRunning.value || state.agentTask?.status === "running");
   let aiSettingsReturnFocus: HTMLElement | null = null;
   let aiSettingsOwnedPause = false;
@@ -260,6 +262,7 @@ export function createAiSettings(engine: EngineApi, deps: AiSettingsDeps) {
     aiSettingsContext,
     aiTaskRunning,
     chatRunning,
+    changeWaits,
     stopWithoutKey,
     openAiSettings,
     applyAiSettings,

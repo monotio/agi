@@ -441,13 +441,20 @@ const update = (page: Page, ...changes: Part[]) =>
     if (status !== "committed") throw new Error(`The Update went wrong: ${status}`);
   }, changes);
 
-/** Sends a message, which the Agent answers with these changes. Meanwhile I update the game. */
+/**
+ * Sends a message, which the Agent answers with these changes, once `after` allows it. Meanwhile I
+ * update the game. When it `hangs`, its next answer never comes.
+ */
 async function scriptedAgent(page: Page) {
-  let next: { mine?: Part[]; agents: Part[] } | undefined;
+  let next: { mine?: Part[]; agents: Part[]; after?: Promise<void>; hangs?: boolean } | undefined;
+  let hangs = false;
   let request = 0;
   await page.route("**/api/openai/v1/responses", async (route) => {
+    if (hangs) return;
     const turn = next;
     next = undefined;
+    hangs = turn?.hangs === true;
+    await turn?.after;
     if (turn?.mine) await update(page, ...turn.mine);
     const id = `r${++request}`;
     const said = { type: "output_text", text: "Done." };
@@ -467,6 +474,136 @@ async function scriptedAgent(page: Page) {
     await page.getByRole("button", { name: "Send", exact: true }).click();
   };
 }
+
+test("while I have a version to pick, my next message and Continue wait for that", async ({
+  page,
+}) => {
+  await page.setViewportSize(SIZES[1]!);
+  await starter(page, "Pick first", { asksFirst: false, scripted: true });
+  const logic = await runningWorkspaceDocument(page, "logic:1");
+  const line = (text: string): Part => ({ key: "logic:1", content: logic.replace(LOOK, text) });
+  const agents = line("The Agent's clearing.");
+  const ask = await scriptedAgent(page);
+  let requests = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/responses")) requests++;
+  });
+  await openAgent(page);
+  await ask("Make it a dark clearing", {
+    mine: [line("My own clearing.")],
+    agents: [agents],
+    hangs: true,
+  });
+  const panel = page.getByTestId("workspace-agent-panel");
+  const review = page.getByTestId("agent-review");
+  const mine = review.getByRole("radio", { name: "My version" });
+  const said = panel.getByRole("alert").filter({ hasText: "Pick a version first." });
+  await expect.poll(() => requests).toBe(2);
+  await panel.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(mine).toBeVisible();
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await panel.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(said).toBeVisible();
+  await expect(mine).toBeFocused();
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await page.getByTestId("agent-message").fill("Now add a pond");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(said).toBeVisible();
+  await expect(mine).toBeFocused();
+  await expect(page.getByTestId("agent-message")).toHaveValue("Now add a pond");
+  await page.screenshot({
+    path: test.info().outputPath("pick-first-390.png"),
+    animations: "disabled",
+  });
+  // Art for the Agent is a message too.
+  await panel.getByTestId("agent-attach-reference").click();
+  const upload = page.getByTestId("reference-upload");
+  const { encodePngRgb } = await import("../../src/picture/png.ts");
+  await upload.getByTestId("reference-room-file").setInputFiles({
+    name: "pond.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(encodePngRgb(1, 1, new Uint8Array([0, 0, 170]))),
+  });
+  await upload.getByTestId("reference-brief").fill("A pond like this");
+  await upload.getByTestId("reference-attach").click();
+  await upload.getByTestId("reference-send").click();
+  await expect(upload.getByTestId("reference-error")).toHaveText("Pick a version first.");
+  await upload.getByRole("button", { name: "Close", exact: true }).click();
+  expect(requests).toBe(2);
+
+  // After my pick both go on.
+  await review.getByRole("radio", { name: "The Agent's version" }).click();
+  await page.getByTestId("agent-approve").filter({ visible: true }).click();
+  await expect(review).toHaveCount(0);
+  await expect(said).toHaveCount(0);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByTestId("agent-message")).toHaveValue("");
+  await expect.poll(() => requests).toBe(3);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(agents.content);
+});
+
+test("a pick does not answer the question of a later review", async ({ page }) => {
+  await page.setViewportSize(SIZES[0]!);
+  await starter(page, "Later review", { scripted: true });
+  const logic = await runningWorkspaceDocument(page, "logic:1");
+  const line = (text: string): Part => ({ key: "logic:1", content: logic.replace(LOOK, text) });
+  const [mine, agents] = [line("My own clearing."), line("The Agent's clearing.")];
+  const ask = await scriptedAgent(page);
+  await openAgent(page);
+  await ask("Make it a dark clearing", { mine: [mine], agents: [agents] });
+  const review = page.getByTestId("agent-review");
+  await review.getByRole("radio", { name: "The Agent's version" }).click();
+  await page.getByTestId("agent-reject").filter({ visible: true }).click();
+  await expect(review).toHaveCount(0);
+  await update(page, { key: "logic:1", content: logic });
+  await ask("Make it a dark clearing again", { agents: [agents] });
+  await expect(review).toBeVisible();
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await update(page, mine);
+  await page.getByTestId("agent-approve").click();
+  await expect(review.getByRole("radio", { name: "My version" })).toBeFocused();
+  for (const radio of await review.getByRole("radio").all()) await expect(radio).not.toBeChecked();
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(mine.content);
+});
+
+for (const size of SIZES)
+  for (const mode of ["Create", "Play"])
+    test(`with the Agent closed its button says that a change waits for me, in ${mode} ${size.width}${size.tag}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      await starter(page, "Closed", { asksFirst: false, scripted: true });
+      const logic = await runningWorkspaceDocument(page, "logic:1");
+      const line = (text: string): Part => ({ key: "logic:1", content: logic.replace(LOOK, text) });
+      const ask = await scriptedAgent(page);
+      await openAgent(page);
+      let answer = () => {};
+      const closed = new Promise<void>((resolve) => (answer = resolve));
+      await ask("Make it a dark clearing", {
+        mine: [line("My own clearing.")],
+        agents: [line("The Agent's clearing.")],
+        after: closed,
+      });
+      await page.getByTestId("agent-panel-close").click();
+      if (mode === "Play") await page.getByRole("radio", { name: "Play", exact: true }).click();
+      const button = page.getByTestId(mode === "Play" ? "menu-agent" : "workspace-agent");
+      await expect(button).toHaveAccessibleName("Agent");
+      answer();
+      await expect(button).toHaveAccessibleName("Agent, a change waits for you");
+      await expect(button.locator(".draft-dot")).toBeVisible();
+      await page.screenshot({
+        path: test.info().outputPath(`waits-${mode}-${size.width}.png`),
+        animations: "disabled",
+      });
+      await button.click();
+      const review = page.getByTestId("agent-review");
+      await expect(review).toBeVisible();
+      if (mode === "Play") return;
+      await page.getByTestId("agent-reject").filter({ visible: true }).click();
+      await expect(review).toHaveCount(0);
+      if (size.tag) await page.getByTestId("agent-panel-close").click();
+      await expect(button).toHaveAccessibleName("Agent");
+    });
 
 test("when I kept my line and then ask for the Agent's after all, Apply puts it in", async ({
   page,

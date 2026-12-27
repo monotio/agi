@@ -26,6 +26,7 @@ import { keepDraft, takeDraft } from "./agentDraft.ts";
 import {
   AgentTestReviewChanged,
   borrowWorkspaceAgent,
+  PickFirst,
   type AgentTurnContext,
 } from "./workspaceAgent.ts";
 import { useReadingPosition } from "../shell/useReadingPosition.ts";
@@ -181,7 +182,7 @@ const VERSIONS = SIDE_NAMES.map((name) => ({ value: name, label: name }));
 const picks = ref<Record<string, string>>({});
 function versionsOf(key: string): string {
   const { base, documents } = review.value!.proposal;
-  return JSON.stringify([key, base.documents()[key], documents()[key]]);
+  return JSON.stringify([review.value!.messageId, key, base.documents()[key], documents()[key]]);
 }
 /** Apply waits for all of them. */
 const undecided = computed(() => review.value?.both.some((key) => !picks.value[versionsOf(key)]));
@@ -587,6 +588,7 @@ const waitingMessageId = computed(() => {
   return id === resultMessageId.value ? undefined : id;
 });
 watch(review, (value, before) => {
+  settings.changeWaits.value = !!value;
   // The same step on a later game leaves the panel as the creator has it.
   if (value && (!before || value.offered !== before.offered)) {
     resultMessageId.value = value.messageId;
@@ -730,7 +732,9 @@ const changedParts = computed(() => {
  */
 function showFailure(cause: unknown) {
   if (cause instanceof AgentCancelledError) return; // Discard has its own notice.
-  const waiting = agent.value?.task?.status === "paused" && !openElsewhere();
+  const pickFirst = cause instanceof PickFirst;
+  if (pickFirst) void choose();
+  const waiting = agent.value?.task?.status === "paused" && !openElsewhere() && !pickFirst;
   error.value = waiting ? "" : cause instanceof Error ? cause.message : String(cause);
   errorOffers.value =
     cause instanceof ProviderRequestError
@@ -768,6 +772,7 @@ async function openTurn(
   profileId = runningProfile.value,
 ): Promise<AgentTurnContext> {
   assertOpen();
+  agent.value?.requirePick();
   const owner = agent.value;
   const session = props.session ?? engine.getProjectSession();
   const game = engine.getBootedGame();
@@ -904,8 +909,7 @@ async function approve(chooseAfterwards = false) {
   if (!canManualApprove.value) return;
   const captured = currentReviewOwner();
   if (!captured?.writable || !captured.review) return;
-  const own = review.value!.both.filter((key) => picks.value[versionsOf(key)] === SIDE_NAMES[0]);
-  const keys = selected.value.filter((key) => !own.includes(key));
+  const keys = selected.value.filter((key) => picks.value[versionsOf(key)] !== SIDE_NAMES[0]);
   if (!keys.length) return reject();
   // Apply carries the Tests comparison on screen at the click. The chat banner
   // and a preview of another resource show none, so they carry none.
@@ -1062,7 +1066,7 @@ const offNewChat = commands?.register({
 });
 onBeforeUnmount(() => {
   retired = true;
-  settings.chatRunning.value = false;
+  settings.chatRunning.value = settings.changeWaits.value = false;
   keepDraft(draftProject, draft);
   off?.();
   offApprove?.();

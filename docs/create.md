@@ -74,7 +74,7 @@ With **Apply changes automatically** on, the change waits for the same answer.
 
 You can keep building while the Agent works. Its change goes in beside your updates. Where both of
 you changed the same lines or the same part, the review asks for **My version** or **The Agent's
-version**.
+version**. Pick one before you send the next message.
 
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. A game you made keeps **Edit** on its card there. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero

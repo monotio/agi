@@ -552,6 +552,32 @@ test("a part that changed meanwhile waits for review even when the Agent withdra
   session.dispose();
 });
 
+for (const joins of [false, true])
+  test(`after an Update the Agent is told to read again when a stopped task goes on${joins ? " with a message" : ""}`, async (t) => {
+    const { projectId, agent: first } = await newGame();
+    const read = { name: "read_document", input: { key: "logic:1" } };
+    const script = scriptProvider(t, "anthropic", [read, "WAIT", "Done."]);
+    void first.send("Describe the room").catch(() => {});
+    await waitUntil(() => script.requests.length === 2, "the second request never left");
+    await browser.crash();
+    const { session, agent } = await visit(projectId);
+    await waiting(agent);
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Typing", [
+        { key: "logic:1", content: 'print("Mine");\nreturn;' },
+      ]),
+      label: "Typing",
+      origin: "logic",
+      author: "creator",
+    });
+    await (joins ? agent.send("And make it dark") : agent.continue());
+    assert.match(
+      script.conversation(2),
+      /The game may have changed since this task began\. Read a part again before you change it\./,
+    );
+    session.dispose();
+  });
+
 test("the Agent can withdraw an edit it made before the page closed", async (t) => {
   const { projectId, script } = await crashAfterStep(t, [
     { name: "withdraw_changes", input: { reason: null } },

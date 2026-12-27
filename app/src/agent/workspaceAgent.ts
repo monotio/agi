@@ -142,6 +142,8 @@ const HANDOFF =
   "Summarize this task for a different model using the compaction summary pattern: objective, decisions, completed changes, unresolved work, resource identifiers, and next steps. Return only the summary. Preserve user constraints. Omit thinking blocks, credentials and protocol records.";
 const FOLLOWUP_ANSWER = "Follow-up answer:";
 const CONTINUE_TASK = "Continue the task from successful tool results.";
+const READ_AGAIN =
+  "The game may have changed since this task began. Read a part again before you change it.";
 
 function followupReply(turn: LlmTurnResult): string {
   const text = turn.text?.trim() ?? "";
@@ -158,6 +160,8 @@ function followupReply(turn: LlmTurnResult): string {
 }
 
 class CreatorTestReviewRequired extends Error {}
+/** The review holds a version for the creator to pick, so nothing new starts in its chat. */
+export class PickFirst extends Error {}
 export interface AgentReview extends AgentStep {
   /** The step as the Agent made it, to put on a later game; absent when its stored base is damaged. */
   readonly offered: ProjectProposal | undefined;
@@ -1601,26 +1605,8 @@ export function createWorkspaceAgent(options: Options) {
     let capturedRuntime: WorkspaceAgentRuntime = {};
     let failedSave: { cause: unknown } | undefined;
     let kept: WaitingTask | undefined;
-    /**
-     * A question stays open until the creator picks or rejects: what is still in `both` goes on,
-     * from its own base, in the review that the next step replaces it with.
-     */
-    function withOpenQuestion(step: ProjectProposal): ProjectProposal {
-      const { both = [], offered } = reviews.get(chat.id) ?? {};
-      if (!offered || !both.length || !step.changes().length) return step;
-      const open = (side: ReturnType<ProjectProposal["documents"]>) =>
-        both.map((key) => ({ key, content: side[key] ?? null }));
-      const was = withChanges(step.base.documents(), open(offered.base.documents()));
-      const made = withChanges(withChanges(was, open(offered.documents())), step.changes());
-      const model = new ProjectModel({ documents: was, digest: sha256Hex });
-      const base = model.capture();
-      const proposal = model.propose(base, step.label, diffProjectDocuments(was, made));
-      const { lastAdmissibleBuild } = step.base;
-      return { ...proposal, base: { ...base, lastAdmissibleBuild } };
-    }
-    async function offer(step: ProjectProposal, text: string) {
+    async function offer(proposal: ProjectProposal, text: string) {
       assertLive();
-      const proposal = withOpenQuestion(step);
       const changes = proposal.changes();
       if (!changes.length) return false;
       const current = session.model.capture();
@@ -1724,8 +1710,11 @@ export function createWorkspaceAgent(options: Options) {
           reviewHeld = from.review || restaged.changedSince.length > 0 || decided.length > 0;
           forceReview = reviewHeld;
           resent = goesOn && start.refused === true;
-          if (goesOn) initial = [...from.transcript!, ...decided];
-          else if (otherModel) {
+          if (goesOn) {
+            initial = [...from.transcript!, ...decided];
+            if (request.documentId !== base.documentId)
+              initial.push(syntheticUserEntry(config.provider, READ_AGAIN));
+          } else if (otherModel) {
             const earlier = { ...chat, transcript: from.transcript ?? chat.transcript };
             initial = [
               syntheticUserEntry(config.provider, `Task summary:\n${agentHandoffContext(earlier)}`),
@@ -2150,7 +2139,10 @@ export function createWorkspaceAgent(options: Options) {
                 acceptingSteps = false;
                 notify();
                 try {
-                  await offer(stagedProposal(), String(input["label"]));
+                  const proposal = stagedProposal();
+                  await offer(proposal, proposal.label);
+                  // The task's next step holds what waits too.
+                  if (review) openWorkspace(proposal.documents(), proposal.label);
                 } finally {
                   acceptingSteps = true;
                   notify();
@@ -2858,6 +2850,10 @@ export function createWorkspaceAgent(options: Options) {
         base: writeProjectWorkspace(documents(before)),
         candidate: writeProjectWorkspace(documents(after)),
       };
+    },
+    /** A message and Continue wait for the pick. */
+    requirePick(): void {
+      if (review?.both.length) throw new PickFirst("Pick a version first.");
     },
     submit(request: AgentSubmission) {
       return begin({
