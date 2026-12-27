@@ -19,7 +19,7 @@ import {
   workspaceUpdated,
 } from "./engineProbe.ts";
 import { expect, test } from "./test.ts";
-import { storedDocument } from "./workspaceShared.ts";
+import { openParts, storedDocument } from "./workspaceShared.ts";
 
 // One tab edits a game. A tab that opens it, or takes it back, asks the tab that has it to save
 // and close it first, so the tab in use starts with everything typed before and nothing that the
@@ -33,11 +33,20 @@ async function openNotes(page: Page) {
   await page.waitForFunction(
     () => (window as unknown as Probe).__AGI_PROJECT__.getSession() !== null,
   );
-  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await openParts(page);
   await page.getByTestId("part-notes").click();
   const notes = page.getByLabel("Game notes", { exact: true });
   await expect(notes).toBeVisible();
   return notes;
+}
+
+/** A phone shows either the editor or the game. */
+async function show(page: Page, view: "Edit" | "Game"): Promise<void> {
+  if (page.viewportSize()!.width > 600) return;
+  await page
+    .getByRole("group", { name: "Workspace view", exact: true })
+    .getByRole("button", { name: view, exact: true })
+    .click();
 }
 
 /** A new starter game, open in Create on its Notes. */
@@ -67,56 +76,78 @@ const takeBack = (page: Page) =>
 
 /** This tab edits: it takes a letter, and Update brings the text into the stored game. */
 async function editAndUpdate(page: Page, projectId: string, text: string): Promise<void> {
+  await show(page, "Edit");
   const notes = page.getByLabel("Game notes", { exact: true });
   await expect(notes).toHaveJSProperty("readOnly", false);
   await notes.fill(text);
+  await show(page, "Game");
   await workspaceUpdated(page);
+  await show(page, "Edit");
   await expect(notes).toHaveJSProperty("readOnly", false);
   expect(await storedDocument(page, projectId, "notes")).toBe(text);
 }
 
-test("a tab that cannot save keeps editing until Try again brings the latest text across", async ({
-  page,
-  context,
-}) => {
-  const { notes, projectId } = await starter(page);
-  await editAndUpdate(page, projectId, "A locked door.");
-  const second = await context.newPage();
-  const other = await openTab(second, page.url());
-  await expect(other).toHaveValue("A locked door.");
-  await expect(notice(page)).toBeVisible();
-  const put = await second.evaluateHandle(() => IDBObjectStore.prototype.put);
-  await refuseDraftWrites(second, "Storage is full");
-  await other.fill("A hidden key.");
-  const save = second.getByTestId("workspace-saved");
-  await expect(save).toBeVisible();
-  await expect(save).toHaveText("Could not save. Retry");
+for (const size of [
+  { width: 1280, height: 720, tag: "" },
+  { width: 390, height: 844, tag: " @phone" },
+])
+  test(`a tab that cannot save keeps editing until Try again brings the latest text across${size.width === 1280 ? "" : ` ${size.width}`}${size.tag}`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize(size);
+    const { notes, projectId } = await starter(page);
+    await editAndUpdate(page, projectId, "A locked door.");
+    const second = await context.newPage();
+    await second.setViewportSize(size);
+    const other = await openTab(second, page.url());
+    await expect(other).toHaveValue("A locked door.");
+    await expect(notice(page)).toBeVisible();
+    const put = await second.evaluateHandle(() => IDBObjectStore.prototype.put);
+    await refuseDraftWrites(second, "Storage is full");
+    await other.fill("A hidden key.");
+    const save = second.getByTestId("workspace-saved");
+    await expect(save).toBeVisible();
+    await expect(save).toHaveText("Could not save. Retry");
 
-  await takeBack(page);
-  await expect(notice(page)).toContainText(
-    "This game is open in another tab. Close that tab, then try again.",
-  );
-  await expect(notes).toHaveJSProperty("readOnly", true);
-  await expect(notice(second)).toHaveCount(0);
-  await expect(other).toBeEditable();
-  await expect(other).toHaveValue("A hidden key.");
-  await second.screenshot({ path: test.info().outputPath("kept-unsaved-note.png") });
+    await takeBack(page);
+    for (const view of size.width <= 600 ? (["Edit", "Game"] as const) : (["Edit"] as const)) {
+      await show(page, view);
+      await expect(notice(page)).toContainText(
+        "This game is open in another tab. Close that tab, then try again.",
+      );
+      await expect(notice(page)).toBeInViewport({ ratio: 1 });
+      if (size.width <= 600)
+        await page.screenshot({
+          path: test.info().outputPath(`kept-notice-${view}-${size.width}.png`),
+          animations: "disabled",
+        });
+    }
+    await show(page, "Edit");
+    await expect(notes).toHaveJSProperty("readOnly", true);
+    await expect(notice(second)).toHaveCount(0);
+    await expect(other).toBeEditable();
+    await expect(other).toHaveValue("A hidden key.");
+    await second.screenshot({
+      path: test.info().outputPath(`kept-unsaved-note-${size.width}.png`),
+      animations: "disabled",
+    });
 
-  await second.evaluate((original) => {
-    IDBObjectStore.prototype.put = original;
-  }, put);
-  await save.click();
-  await workspaceSaved(second);
-  await second.getByTestId("workspace-undo").click();
-  await expect(other).toHaveValue("A locked door.");
-  await other.fill("The key is under the mat.");
-  await workspaceSaved(second);
-  await notice(page).getByRole("button", { name: "Try again", exact: true }).click();
-  await expect(notice(page)).toBeHidden();
-  await expect(notes).toHaveValue("The key is under the mat.");
-  await expect(other).toHaveJSProperty("readOnly", true);
-  await editAndUpdate(page, projectId, "The key opens the door.");
-});
+    await second.evaluate((original) => {
+      IDBObjectStore.prototype.put = original;
+    }, put);
+    await save.click();
+    await workspaceSaved(second);
+    await second.getByTestId("workspace-undo").click();
+    await expect(other).toHaveValue("A locked door.");
+    await other.fill("The key is under the mat.");
+    await workspaceSaved(second);
+    await notice(page).getByRole("button", { name: "Try again", exact: true }).click();
+    await expect(notice(page)).toBeHidden();
+    await expect(notes).toHaveValue("The key is under the mat.");
+    await expect(other).toHaveJSProperty("readOnly", true);
+    await editAndUpdate(page, projectId, "The key opens the door.");
+  });
 
 test("the older tab's Agent cannot stop the tab in use from updating the game @webkit-desktop", async ({
   page,

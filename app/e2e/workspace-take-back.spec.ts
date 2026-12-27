@@ -2,7 +2,13 @@ import type { Page } from "@playwright/test";
 import type { ProjectSession } from "../src/project/projectSession.ts";
 import { test, expect } from "./test.ts";
 import { isolateStorage, waitForRoom, workspaceSaved, workspaceUpdated } from "./engineProbe.ts";
-import { heardFrom, openParts, projectOpen, storedDocument } from "./workspaceShared.ts";
+import {
+  heardFrom,
+  openParts,
+  projectOpen,
+  storedDocument,
+  withoutEditHandover,
+} from "./workspaceShared.ts";
 
 // Take back returns a game to this tab after another tab opened it. The other tab may have
 // typed meanwhile, so this tab first saves its own unsaved edits and then opens the project as
@@ -43,8 +49,9 @@ async function show(page: Page, view: "Edit" | "Game"): Promise<void> {
 }
 
 /** The same project in a second tab, which takes the game from the first. */
-async function secondTab(page: Page): Promise<Page> {
+async function secondTab(page: Page, options?: { withoutHandover?: boolean }): Promise<Page> {
   const other = await page.context().newPage();
+  if (options?.withoutHandover) await withoutEditHandover(other);
   await other.goto(page.url());
   await waitForRoom(other, 1, { coldBoot: true });
   await projectOpen(other);
@@ -136,17 +143,17 @@ for (const size of [
     const notes = page.getByLabel("Game notes", { exact: true });
     await notes.fill("Only in the first tab.");
     await workspaceSaved(page);
-    // Storage refuses this tab's next save of its unsaved edits, once each time it is armed: first
-    // the save that makes way for the other tab, then the one before Take back.
+    // An older-release tab opens without edit handover, so this tab keeps its unsaved edits and
+    // meets the save check on Take back. Storage refuses the next save each time it is armed.
     await page.evaluate(() => {
       const session = (window as unknown as Probe).__AGI_PROJECT__.getSession()!;
       const drafts = session.drafts();
       const flush = drafts.flush.bind(drafts);
-      const probe = Object.assign(window, { sameProject: session, refuseSaves: 1 });
+      const probe = Object.assign(window, { sameProject: session, refuseSaves: 0 });
       drafts.flush = () =>
         probe.refuseSaves-- > 0 ? Promise.reject(new Error("Storage refused the write")) : flush();
     });
-    await secondTab(page);
+    await secondTab(page, { withoutHandover: true });
     await page.evaluate(() => Object.assign(window, { refuseSaves: 1 }));
     const sameProject = () =>
       page.evaluate(

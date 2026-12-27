@@ -26,6 +26,7 @@ import {
   heardFrom,
   openWorkspaceLogic,
   openStoredWorkspace,
+  withoutEditHandover,
 } from "./workspaceShared.ts";
 import { readGameZip } from "../src/archive/gameZip.ts";
 
@@ -43,25 +44,25 @@ async function starter(page: Page): Promise<void> {
 }
 
 /**
- * Another tab opens the game, then updates or removes it. This tab offers only Take back, unless
- * its text could not be saved ("stale-tab-note") or the game is gone.
+ * Another tab updates or removes the game. Removing from Home needs no handover; updating while
+ * this tab cannot save happens when another tab has no edit handover (such as an older release).
  */
 async function moveStorage(
   page: Page,
   other: Page,
   notice: "other-tab-notice" | "stale-tab-note" | "removed-tab-note",
 ): Promise<void> {
+  if (notice === "stale-tab-note") await withoutEditHandover(other);
   await other.goto("/");
-  await openStoredWorkspace(other, "Recovery proof");
   if (notice === "removed-tab-note") {
     await other.evaluate(async () => {
-      const { clearCachedGame } = await import("/src/project/gameStorage.ts");
-      const { listCachedGames } = await import("/src/project/gameStorage.ts");
+      const { clearCachedGame, listCachedGames } = await import("/src/project/gameStorage.ts");
       await clearCachedGame(
         listCachedGames().find((game) => game.title === "Recovery proof")!.projectId,
       );
     });
   } else {
+    await openStoredWorkspace(other, "Recovery proof");
     await other.getByTestId("part-notes").click();
     await other.getByLabel("Game notes", { exact: true }).fill("From the other tab");
     await workspaceUpdated(other);
