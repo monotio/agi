@@ -699,16 +699,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **A room given number 255 takes its things to the player.** Nobody is known to have met it: 255 means
   "carried" in the list of items, so what lies in that room counts as carried, also after Undo.
   `src/authoring/projectRenumber.ts`.
-- **A room asked for on the World map can go to the next game.** Nobody is known to have met it: the
-  Agent's code is still loading, and another game is opened before it has loaded.
-  `app/src/engine/useEngine.ts`, `buildRoomFromMap`.
 - **An edit of two parts made while Undo runs can lose one of them.** Nobody is known to have met it,
   and a hand is hardly quick enough: after **Discard changes** and an Agent change, a door is moved in
   the picture before **Undo this** has ended. Its LOGIC waits for a choice, and the next Undo puts the
   discarded picture over the new one. `app/src/project/projectPartDrafts.ts`, `rebase`.
-- **A very early tap on Parts can be lost on a phone.** A creator can meet it who chooses **Edit** on a
-  game's card and taps **Parts** before the game's own part is open: that part then covers the list.
-  A second tap shows it. `app/src/studio/workspace/CreateWorkspace.vue`, the watch on `selected`.
 - **A picked colour can also reach a part of the picture beside the one that was clicked.** A creator can
   meet it where a later line cuts a filled area in two: a picture holds one colour for each drawing
   command, so both halves take it. One Undo takes it back. `src/studio/pictureQuery.ts`, `patchLines`.
