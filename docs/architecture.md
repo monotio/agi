@@ -683,6 +683,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   `reset(f60)` and have not pressed Update when the Agent's change starts to use flag 60. Only
   updated parts count, or every key would check the review again. Changing either number mends it.
   `app/src/agent/projectTurn.ts`, `agentStepOnto`.
+- **A copy's Project file can leave out the map after its original is removed.** Nobody is known to
+  have met it: a test recorded in a ready-made game makes the copy, another tab removes the original,
+  and the copy is downloaded before its first Update. The file says that it leaves the map out, and
+  the map stays in the browser. `app/src/library/useGameLibrary.ts`, `projectTarget`.
 - **Picking My version does not settle a flag that both took by number.** Nobody is known to have met
   it: the creator and the Agent change one line of a LOGIC, and both start to use the same free flag
   or variable there by its number instead of a name. Apply stays off and says which flag it is, also

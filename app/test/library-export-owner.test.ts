@@ -1929,29 +1929,23 @@ test("a live download survives a storage wall with its worker progress entry and
   );
 });
 
-test("a Project file holds the map notes of your own copy while its saves stay with the original", async (t) => {
+test("a Project file follows your own copy while its saves stay with the original", async (t) => {
   const cleanup = cleanupAfter(t);
   installLocalStorage(t);
   const { downloads } = installDownloads(t);
   const { container, files } = gameContainer();
   const { slot, autosaveImage } = playOnce(container);
-  const revision = computeResourceRevision(files);
-  const original = installedProgressTarget({ folder: "games/original" }, revision);
-  assert.ok(original !== null);
-  const copyId = testProjectId("copy-of-original");
-  assert.equal(
-    await saveAuthoredGame(copyId, {
-      title: "Your copy",
-      provider: "stub",
-      model: "offline-stub",
-      files,
-      words: [],
-    }),
-    true,
-  );
-  const copy = await bindSavedProgressTarget(copyId);
-  assert.ok(copy !== null);
-  cleanup.later(() => removeProjectWithProgress(copy, []));
+  const store = async (id: ReturnType<typeof testProjectId>, saves: number) => {
+    const saved = { title: "Game", provider: "stub", model: "offline-stub", files, words: [] };
+    for (let save = 0; save < saves; save++) assert.equal(await saveAuthoredGame(id, saved), true);
+    const target = await bindSavedProgressTarget(id);
+    assert.ok(target !== null);
+    cleanup.later(() => removeProjectWithProgress(target, []));
+    return target;
+  };
+  const original = await store(testProjectId("the-original"), 1);
+  // Recorded tests made the copy and were saved with it, and nothing in the game changed.
+  const copy = await store(testProjectId("the-copy"), 3);
   assert.equal(writeGameSave(localStorage, original.locator, 2, slot), true);
   assert.equal(writeMapSidecar(localStorage, original.locator, mapWith("before the copy")), true);
   assert.equal(writeMapSidecar(localStorage, copy.locator, mapWith("on the copy")), true);
@@ -1960,13 +1954,12 @@ test("a Project file holds the map notes of your own copy while its saves stay w
     files,
     image: autosaveImage,
     target: original,
-    projectId: copyId,
-    title: "Your copy",
+    projectId: copy.project,
+    generation: 3,
   });
-  // A chat made the copy: the game that runs is still the original.
   Object.assign(game.booted!, {
     historyLifetime: copy.bodyEpoch,
-    retainedProgressTarget: { target: original, lifetime: null },
+    retainedProgressTarget: { target: original, lifetime: original.bodyEpoch },
   });
   const lib = library(engine);
   await lib.onExportAgiZip(true, "project");

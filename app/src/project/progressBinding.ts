@@ -81,8 +81,8 @@ export function resolveProgressTarget(game: ProgressBindingSource): ProgressTarg
   return projectProgressTarget(game.projectId, game.revision, epoch);
 }
 
-/** A copy has its own map at once, while its saves stay with the original until it runs. */
-export function resolveMapTarget(game: ProgressBindingSource): ProgressTarget | null {
+/** The project a game belongs to: a copy at once, while its saves stay with the original until it runs. */
+export function resolveProjectTarget(game: ProgressBindingSource): ProgressTarget | null {
   return resolveProgressTarget({ ...game, retainedProgressTarget: undefined });
 }
 

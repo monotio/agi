@@ -50,7 +50,7 @@ import {
 import type { AgentSession } from "../agent/agentSession.ts";
 import type { AuthoringState } from "../../../src/agent/authoringState.ts";
 import type { BootedGame, Frame } from "../project/gameTypes.ts";
-import { resolveMapTarget } from "../project/progressBinding.ts";
+import { resolveProjectTarget } from "../project/progressBinding.ts";
 import type { ProgressTarget } from "../project/progressTarget.ts";
 import type { EngineState, TextHook } from "../engine/useEngineTypes.ts";
 import {
@@ -686,7 +686,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    * Null names no durable record — an unbound game has no write authority.
    */
   function mapTarget(game: BootedGame | null): ProgressTarget | null {
-    return game && resolveMapTarget(game);
+    return game && resolveProjectTarget(game);
   }
 
   function writeLoaded(): boolean {
