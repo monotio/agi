@@ -95,3 +95,20 @@ export function sha256Hex(bytes: Uint8Array): string {
   const hexWord = (n: number) => n.toString(16).padStart(8, "0");
   return `${hexWord(h0)}${hexWord(h1)}${hexWord(h2)}${hexWord(h3)}${hexWord(h4)}${hexWord(h5)}${hexWord(h6)}${hexWord(h7)}`;
 }
+
+/** Standard padded base64: worker messages, saved games and AI requests carry bytes as text. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  // Chunked so a large image never overflows the argument list.
+  for (let at = 0; at < bytes.length; at += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}

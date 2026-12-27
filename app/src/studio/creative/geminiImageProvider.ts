@@ -13,7 +13,7 @@
  * validated through the shared creative image header inspector before handoff
  * to canonical intake.
  */
-import { sha256Hex } from "../../../../src/crypto.ts";
+import { bytesToBase64, sha256Hex } from "../../../../src/crypto.ts";
 import {
   CREATIVE_IMAGE_MIME,
   inspectCreativeImageHeader,
@@ -199,15 +199,6 @@ function invalidOutput(message: string, code?: string): CreativeImageError {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-  let out = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    out += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(out);
 }
 
 function captureMaterial(
@@ -764,14 +755,14 @@ export function createGeminiImageProvider(
         parts.push({
           inlineData: {
             mimeType: base.summary.mime,
-            data: encodeBase64(base.bytes),
+            data: bytesToBase64(base.bytes),
           },
           imageMetadata: { referenceType: "BASE_IMAGE" },
         });
         parts.push({
           inlineData: {
             mimeType: "image/png",
-            data: encodeBase64(captured.mask.bytes),
+            data: bytesToBase64(captured.mask.bytes),
           },
           imageMetadata: { referenceType: "MASK" },
         });
@@ -779,7 +770,7 @@ export function createGeminiImageProvider(
           parts.push({
             inlineData: {
               mimeType: image.summary.mime,
-              data: encodeBase64(image.bytes),
+              data: bytesToBase64(image.bytes),
             },
           });
         }
@@ -788,7 +779,7 @@ export function createGeminiImageProvider(
           parts.push({
             inlineData: {
               mimeType: image.summary.mime,
-              data: encodeBase64(image.bytes),
+              data: bytesToBase64(image.bytes),
             },
           });
         }

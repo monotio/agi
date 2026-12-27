@@ -9,7 +9,7 @@ import { toolDescription, parameterDescriptions } from "../../../src/vocabulary.
  * `workspace.propose`; a refused change set issues nothing and preserves any
  * previously issued proposal. Nothing here applies, saves or installs.
  */
-import { sha256Hex } from "../../../src/crypto.ts";
+import { bytesToBase64, sha256Hex } from "../../../src/crypto.ts";
 import { AUTHORING_GUIDE_TOOL, readAuthoringGuide } from "../../../src/agent/authoringGuide.ts";
 import {
   COMMAND_REFERENCE_TOOL,
@@ -153,20 +153,6 @@ export interface ProjectAgentDriver {
 
 const UTF8 = new TextEncoder();
 
-function base64(bytes: Uint8Array): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let out = "";
-  for (let index = 0; index < bytes.length; index += 3) {
-    const bits = (bytes[index]! << 16) | ((bytes[index + 1] ?? 0) << 8) | (bytes[index + 2] ?? 0);
-    out +=
-      alphabet[(bits >>> 18) & 63]! +
-      alphabet[(bits >>> 12) & 63]! +
-      (index + 1 < bytes.length ? alphabet[(bits >>> 6) & 63]! : "=") +
-      (index + 2 < bytes.length ? alphabet[bits & 63]! : "=");
-  }
-  return out;
-}
-
 function sameContent(a: DocumentContent | undefined, b: DocumentContent | null): boolean {
   if (a === undefined || b === null) return a === undefined && b === null;
   if (typeof a === "string" || typeof b === "string") return a === b;
@@ -288,7 +274,7 @@ export function createProjectAgentDriver(
       success: true,
       message:
         `${key}: ${content.byteLength} bytes, sha256 ${sha256Hex(content)}. ` +
-        `base64 window at offset ${offset} (${window.length} bytes${next === null ? "" : `, continues at ${next}`}): ${base64(window)}`,
+        `base64 window at offset ${offset} (${window.length} bytes${next === null ? "" : `, continues at ${next}`}): ${bytesToBase64(window)}`,
       details: {
         key,
         kind: "bytes",
@@ -296,7 +282,7 @@ export function createProjectAgentDriver(
         offset,
         nextOffset: next,
         sha256: sha256Hex(content),
-        base64: base64(window),
+        base64: bytesToBase64(window),
       },
     };
   }

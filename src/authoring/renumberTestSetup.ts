@@ -1,4 +1,5 @@
 /** Resource identities inside recorded tests use the same native save and host codecs. */
+import { bytesToBase64 } from "../crypto.ts";
 import { decodeBase64, type GameTestSetup } from "../agent/gameTestSteps.ts";
 import { decodeRecordedReplay } from "../agent/recordedReplay.ts";
 import {
@@ -23,19 +24,6 @@ const REPLAY_KINDS: Record<ResourceKind, readonly number[]> = {
   picture: [2, 4, 6, 8],
   sound: [3, 9],
 };
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-function base64(bytes: Uint8Array): string {
-  let text = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const value = (bytes[i]! << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    text +=
-      BASE64[(value >>> 18) & 63]! +
-      BASE64[(value >>> 12) & 63]! +
-      (i + 1 < bytes.length ? BASE64[(value >>> 6) & 63]! : "=") +
-      (i + 2 < bytes.length ? BASE64[value & 63]! : "=");
-  }
-  return text;
-}
 /**
  * Where a LOGIC that waits after an action goes on, once the same statements have
  * other code: a move compiles a LOGIC of an earlier release anew. Undefined for a
@@ -166,7 +154,7 @@ export function renumberTestSetup(input: {
     host.screen === null
       ? image
       : encodeHostImage(image, host.screen, host.presentation, host.continuation, host.amigaRegion);
-  return { image: base64(wrapped), ...(replay === undefined ? {} : { replay }) };
+  return { image: bytesToBase64(wrapped), ...(replay === undefined ? {} : { replay }) };
 }
 
 /** Definite resource identities carried by a recorded setup, independent of arbitrary variables. */
