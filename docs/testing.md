@@ -508,8 +508,9 @@ choose the run count (one by default), or repeat a specific local spec with
 To reproduce a load race in local Chromium, set `AGI_E2E_CPU_RATE` (for example `4`)
 to slow the page's own work, or `AGI_E2E_LATENCY_MS` (for example `70`) to delay every
 request as a busy dev server does. The first open of a lazily loaded editor fetches
-its modules one by one, so latency slows it and CPU throttling barely does (the suite's
-`expect` default is `DEADLINES.ui`, 15 s, in `app/e2e/deadlines.ts`, above Playwright's 5 s default).
+its modules one by one, so latency slows it and CPU throttling barely does: 70 ms
+makes the PICTURE editor's first open take longer than 5 s. A check waits 15 s by default
+(`DEADLINES.ui` in `app/e2e/deadlines.ts`).
 The diagnostic workflow has no schedule. It retains browser reports and updates
 a diagnostic flake issue when a test has both passing and failing attempts.
 Consistent failures remain failures. Only that report job has `issues: write`.
@@ -775,30 +776,11 @@ on the route loads them.
 Routes carry continuous motion through verified waypoint chains and use observed
 game events in place of unnecessary fixed waits. Published checkpoints name
 story highlights; finer room, score and inventory assertions remain in the
-route even when they do not need a timeline marker. The narrated tapes have
-these costs:
-
-| Route                | Host polls | Logic cycles | Highlights |
-| -------------------- | ---------: | -----------: | ---------: |
-| KQ1                  |    109,531 |       15,811 |         24 |
-| KQ2                  |    126,171 |       17,921 |         23 |
-| KQ3                  |    259,402 |       34,037 |         26 |
-| SQ1                  |    142,517 |       19,000 |         31 |
-| SQ2                  |    144,630 |       18,812 |         31 |
-| PQ1                  |    448,820 |       39,667 |         26 |
-| LSL1                 |    142,188 |       15,505 |         21 |
-| Black Cauldron       |    105,714 |       12,266 |         24 |
-| Mother Goose         |     58,852 |       21,680 |         23 |
-| Donald Duck          |     10,269 |        2,319 |         15 |
-| MH1                  |    141,960 |       29,847 |         30 |
-| MH2                  |    148,362 |       27,590 |         27 |
-| Gold Rush            |    106,315 |       42,082 |         29 |
-| KQ4                  |    151,683 |       70,674 |         23 |
-| Adventure Department |      1,622 |          169 |          4 |
+route even when they do not need a timeline marker.
 
 The inexpensive [artifact quality check](../app/test/walkthrough-quality.test.ts)
-guards poll, cycle and action ceilings, duplicate/debug markers, and long gaps
-between highlights. It supplements cold replay and browser seek checks; it does
+holds the most polls, cycles and actions that each route may take, and guards against
+duplicate/debug markers and long gaps between highlights. It supplements cold replay and browser seek checks; it does
 not establish completion by counting inputs. KQ1 preserves its verified
 159-point ending, while the game declares a display maximum of 158; no new
 maximum-score claim is inferred from that discrepancy.
