@@ -292,7 +292,7 @@ export function agentStepOnto(
     const { state } = workspaceOf(own, profileId, allowMissingRooms).openToolState();
     const apart = apartFromCreator(base, now, state, changes, false, [], "Agent");
     merged = mergeAgentTestChanges(base.documents(), now.documents(), apart, state.profile);
-    // With a choice open, Apply checks what the creator picks.
+    // With a choice open it depends on the pick, which Apply builds.
     if (!both.length) workspaceOf(now, profileId, allowMissingRooms).propose(label, merged);
   } catch (cause) {
     problem = cause instanceof Error ? cause.message : String(cause);

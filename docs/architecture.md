@@ -651,6 +651,10 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   needs its own new word, so Apply says that the change does not build. Nothing is lost: **Reject**,
   or ask again, and the Agent starts from the game as it is. Joining the lists needs new word
   numbers. `app/src/project/projectPartDraftRule.ts`, `partHasEditor`.
+- **The Agent's version that the creator picks can call a LOGIC that they deleted.** Nobody is known
+  to have met it: both changed one line, and the Agent's line calls that LOGIC. Apply puts it in,
+  says that the change left errors, and shows Undo beside it. Without a choice open the change waits
+  and says why. `app/src/agent/projectTurn.ts`, `agentStepOnto`.
 - **An Agent change can use a flag that only an unsaved edit uses.** A creator can meet it: they type
   `reset(f60)` and have not pressed Update when the Agent's change starts to use flag 60. Only
   updated parts count, or every key would check the review again. Changing either number mends it.
