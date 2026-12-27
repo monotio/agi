@@ -71,14 +71,16 @@ function restoreChecker(
  * The progress an archive carries under `root`, checked against the game it
  * arrived with: every slot image and the autosave's image must decode as a
  * save file for the game's interpreter profile. Other names under SAVES/ are
- * ignored; a slot that is not a save file is an error, since a player moving
- * between machines would otherwise lose it without a word.
+ * ignored. A position that does not fit the game is an error, or with `leftOut`
+ * its name goes there and the rest is read, so that the file still opens and
+ * the player hears what is missing.
  */
 export function readProgressEntries(
   entries: ReadonlyMap<string, Uint8Array>,
   root: string,
   files: Record<string, Uint8Array>,
   override?: ProfileId,
+  leftOut?: string[],
 ): GameProgress | undefined {
   const saves: Record<string, Uint8Array> = {};
   let amigaRegions: Record<string, "ntsc" | "pal"> = {};
@@ -100,21 +102,36 @@ export function readProgressEntries(
   // Saves decode under the interpreter the game boots under.
   const profile = detectProfile(new Map(Object.entries(files)), override);
   const restores = restoreChecker(files, override);
-  for (const [slot, image] of Object.entries(saves)) {
-    if (image.length > MAX_SAVE_IMAGE_BYTES)
-      throw new Error(`SAVES/SG.${slot} is too large to be a save file.`);
+  const fits = (name: string, check: () => void) => {
     try {
-      decodeSave(image, profile);
-    } catch {
-      throw new Error(`SAVES/SG.${slot} is not a save file for this game.`);
+      check();
+      return true;
+    } catch (error) {
+      if (!leftOut) throw error;
+      leftOut.push(name);
+      return false;
     }
-    restores(`SAVES/SG.${slot}`, image);
+  };
+  for (const [slot, image] of Object.entries(saves)) {
+    const kept = fits(`save slot ${slot}`, () => {
+      if (image.length > MAX_SAVE_IMAGE_BYTES)
+        throw new Error(`SAVES/SG.${slot} is too large to be a save file.`);
+      try {
+        decodeSave(image, profile);
+      } catch {
+        throw new Error(`SAVES/SG.${slot} is not a save file for this game.`);
+      }
+      restores(`SAVES/SG.${slot}`, image);
+    });
+    if (kept) continue;
+    delete saves[slot];
+    delete amigaRegions[slot];
   }
   let autosave: AutosaveRecord | null = null;
-  if (autosaveBytes) {
-    if (autosaveBytes.length > MAX_AUTOSAVE_RECORD_BYTES)
+  const readAutosave = (bytes: Uint8Array) => {
+    if (bytes.length > MAX_AUTOSAVE_RECORD_BYTES)
       throw new Error("SAVES/AUTOSAVE.JSON is too large to be an autosave record.");
-    const parsed = parseAutosaveRecord(new TextDecoder().decode(autosaveBytes));
+    const parsed = parseAutosaveRecord(new TextDecoder().decode(bytes));
     if (!parsed)
       throw new Error("SAVES/AUTOSAVE.JSON is not an autosave record this app understands.");
     let hostImage: Uint8Array;
@@ -126,6 +143,8 @@ export function readProgressEntries(
     }
     restores("SAVES/AUTOSAVE.JSON", hostImage);
     autosave = parsed;
-  }
+  };
+  if (autosaveBytes) fits("saved progress", () => readAutosave(autosaveBytes));
+  if (!autosave && Object.keys(saves).length === 0) return undefined;
   return { saves, autosave, ...(Object.keys(amigaRegions).length ? { amigaRegions } : {}) };
 }

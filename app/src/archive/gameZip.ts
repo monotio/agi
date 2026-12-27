@@ -52,6 +52,8 @@ export interface OpenedGame {
   backupWarning?: string;
   /** A MAP.JSON this app could not read; the import goes on without the map. */
   mapWarning?: string;
+  /** Saved positions this game cannot open; the import goes on without them. */
+  savesWarning?: string;
 }
 
 export async function readGameZip(bytes: Uint8Array): Promise<OpenedGame> {
@@ -354,9 +356,14 @@ export function readGameFiles(input: ReadonlyMap<string, Uint8Array>): OpenedGam
         nativeSound: (num) => container.getResource("sound", num),
       })
     : undefined;
+  const leftOut: string[] = [];
   const progress = project
-    ? readProgressEntries(entries, root, files, gameMetadata.profile)
+    ? readProgressEntries(entries, root, files, gameMetadata.profile, leftOut)
     : undefined;
+  const savesWarning =
+    leftOut.length > 0
+      ? `Left out, because this game cannot open them: ${leftOut.join(", ")}. Keep the original ZIP to keep them.`
+      : undefined;
   // A corrupt or newer map must not sink the import: it is derived UI data,
   // so the import goes on without it — and says so, because the next export
   // will not carry it either.
@@ -421,5 +428,6 @@ export function readGameFiles(input: ReadonlyMap<string, Uint8Array>): OpenedGam
     ...(history ? { history } : {}),
     ...(backupWarning ? { backupWarning } : {}),
     ...(mapWarning ? { mapWarning } : {}),
+    ...(savesWarning ? { savesWarning } : {}),
   };
 }

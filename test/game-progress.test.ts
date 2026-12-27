@@ -177,7 +177,7 @@ test("the project archive carries the slots and the autosave; the game export ca
   assert.equal(empty.progress, undefined);
 });
 
-test("SAVES/ counts only beside PROJECT.JSON, ignores other names, and refuses what is not a save", async () => {
+test("SAVES/ counts only beside PROJECT.JSON, ignores other names, and leaves out what is not a save", async () => {
   const { files, progress } = played();
   const slot: ZipFileInput = { name: "SAVES/SG.1", data: progress.saves["1"]! };
   const published = await readGameZip(buildZip([...archiveEntries(files, false), slot]));
@@ -195,21 +195,18 @@ test("SAVES/ counts only beside PROJECT.JSON, ignores other names, and refuses w
     ]),
   );
   assert.deepEqual(Object.keys(extras.progress!.saves), ["1"], "SG.13 and notes are not slots");
-  await assert.rejects(
-    readGameZip(buildZip([...project, { name: "SAVES/SG.3", data: Uint8Array.of(1, 2, 3) }])),
-    /SAVES\/SG\.3 is not a save file/,
-  );
-  await assert.rejects(
-    readGameZip(buildZip([...project, { name: "SAVES/AUTOSAVE.JSON", data: "{}" }])),
-    /SAVES\/AUTOSAVE\.JSON is not an autosave record/,
-  );
   const foreign = { ...progress.autosave!, image: toBase64(Uint8Array.of(9, 9, 9)) };
-  await assert.rejects(
-    readGameZip(
-      buildZip([...project, { name: "SAVES/AUTOSAVE.JSON", data: JSON.stringify(foreign) }]),
-    ),
-    /does not hold a save image/,
-  );
+  const malformed = { ...progress.autosave!, image: "%%%" };
+  for (const [name, data, said] of [
+    ["SAVES/SG.3", Uint8Array.of(1, 2, 3), "save slot 3"],
+    ["SAVES/AUTOSAVE.JSON", "{}", "saved progress"],
+    ["SAVES/AUTOSAVE.JSON", JSON.stringify(foreign), "saved progress"],
+    ["SAVES/AUTOSAVE.JSON", JSON.stringify(malformed), "saved progress"],
+  ] as const) {
+    const opened = await readGameZip(buildZip([...project, slot, { name, data }]));
+    assert.deepEqual(opened.progress, { saves: { "1": progress.saves["1"] }, autosave: null });
+    assert.ok(opened.savesWarning?.includes(`cannot open them: ${said}.`), said);
+  }
 });
 
 test("the project archive round-trips the recorded tape; a corrupt one rejects", async () => {
@@ -289,17 +286,6 @@ test("the project archive round-trips the recorded tape; a corrupt one rejects",
   assert.equal(stray.history, undefined);
 });
 
-test("a malformed-base64 autosave image fails with the SAVES/AUTOSAVE.JSON import error", async () => {
-  const { files, progress } = played();
-  const malformed = { ...progress.autosave!, image: "%%%" };
-  const entries = archiveEntries(files, true);
-  entries.push({ name: "SAVES/AUTOSAVE.JSON", data: JSON.stringify(malformed) });
-  await assert.rejects(
-    readGameZip(buildZip(entries)),
-    /SAVES\/AUTOSAVE\.JSON does not hold a save image for this game/,
-  );
-});
-
 test("imported progress is stored under the library game ID and re-addressed to it", () => {
   const { progress } = played();
   const backing = new Map<string, string>();
@@ -345,7 +331,7 @@ test("imported progress is stored under the library game ID and re-addressed to 
   assert.equal(parseAutosaveRecord({ format: "monotio.agi.autosave", version: 2 }), null);
 });
 
-test("import rejects progress whose resource replay does not execute against the imported game", async () => {
+test("a Project file opens without a saved position that no longer fits the game, and names it", async () => {
   const { files, progress } = played();
   const project = archiveEntries(files, true);
   const profile = detectProfile(new Map(Object.entries(files)));
@@ -357,16 +343,25 @@ test("import rejects progress whose resource replay does not execute against the
   missing.replay[0] = { kind: 2, value: 99 }; // load.pic of a picture the game does not carry
   const missingBytes = encodeSave(missing, profile);
   decodeSave(missingBytes, profile);
-  await assert.rejects(
-    readGameZip(buildZip([...project, { name: "SAVES/SG.4", data: missingBytes }])),
-    /SAVES\/SG\.4 cannot be restored into this game/,
+  const opened = await readGameZip(
+    buildZip([
+      ...project,
+      { name: "SAVES/SG.1", data: progress.saves["1"]! },
+      { name: "SAVES/SG.4", data: missingBytes },
+    ]),
+  );
+  assert.deepEqual(Object.keys(opened.progress!.saves), ["1"]);
+  assert.equal(
+    opened.savesWarning,
+    "Left out, because this game cannot open them: save slot 4. Keep the original ZIP to keep them.",
   );
   const alien = decodeSave(progress.saves["1"]!, profile);
   alien.replay[0] = { kind: 42, value: 0 }; // a replay pair kind the interpreter does not know
-  await assert.rejects(
-    readGameZip(buildZip([...project, { name: "SAVES/SG.4", data: encodeSave(alien, profile) }])),
-    /SAVES\/SG\.4 cannot be restored into this game: unknown replay pair kind 42/,
+  const none = await readGameZip(
+    buildZip([...project, { name: "SAVES/SG.4", data: encodeSave(alien, profile) }]),
   );
+  assert.equal(none.progress, undefined);
+  assert.match(none.savesWarning!, /cannot open them: save slot 4\./);
   // The autosave record decodes and its save image is intact, but the screen
   // sequence it resumes from references a resource the archive does not carry.
   const hostImage = decodeHostImage(fromBase64(progress.autosave!.image));
@@ -377,12 +372,16 @@ test("import rejects progress whose resource replay does not execute against the
   );
   const record = { ...progress.autosave!, image: toBase64(badScreen) };
   decodeSave(decodeHostImage(fromBase64(record.image)).image, profile);
-  await assert.rejects(
-    readGameZip(
-      buildZip([...project, { name: "SAVES/AUTOSAVE.JSON", data: JSON.stringify(record) }]),
-    ),
-    /SAVES\/AUTOSAVE\.JSON cannot be restored into this game/,
+  const screenless = await readGameZip(
+    buildZip([
+      ...project,
+      { name: "SAVES/SG.1", data: progress.saves["1"]! },
+      { name: "SAVES/AUTOSAVE.JSON", data: JSON.stringify(record) },
+    ]),
   );
+  assert.deepEqual(Object.keys(screenless.progress!.saves), ["1"]);
+  assert.equal(screenless.progress!.autosave, null);
+  assert.match(screenless.savesWarning!, /cannot open them: saved progress\./);
 });
 
 test("a store that fails mid-import is reported entry by entry; nothing claims to be complete", () => {
