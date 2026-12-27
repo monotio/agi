@@ -1846,14 +1846,15 @@ export function createGameLibrary(
       // The one physical owner every stored sidecar reads under: the live
       // binding captured at entry, or the stored body's epoch target. No
       // bare legacy spelling or derived key ever reaches storage here.
+      const liveLost = liveRemoved === true || liveBehindStorage === true || liveStale;
       const ownerTarget: ProgressTarget | undefined = live
-        ? liveRemoved === true || liveBehindStorage === true || liveStale
+        ? liveLost
           ? undefined
           : (storedTarget ?? liveTarget)
         : (storedTarget ?? undefined);
       // Its map, drafts and generation belong to the project, also while the saves do not yet.
       const projectTarget =
-        ownerTarget && game?.retainedProgressTarget ? resolveProjectTarget(game) : ownerTarget;
+        !liveLost && game?.retainedProgressTarget ? resolveProjectTarget(game) : ownerTarget;
       if (running && project) await engine.drainHistoryCommits();
       let recovery: Awaited<ReturnType<EngineApi["recoverHistory"]>> | null = null;
       const backupReader = project ? await import("../archive/historyBackup.ts") : null;
@@ -1906,7 +1907,9 @@ export function createGameLibrary(
             ? game?.historyLifetime === null
               ? "This ZIP leaves out the map of visited rooms and its notes."
               : "Saved play positions, the map and saved play history were removed with the project."
-            : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
+            : projectTarget
+              ? "Saved play positions and play history were removed with the original game."
+              : "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
         );
       // The reply owns a current checkpoint independently of browser storage.
       const snapshot = recovery as Awaited<ReturnType<EngineApi["recoverHistory"]>> | null;

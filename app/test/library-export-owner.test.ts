@@ -1950,23 +1950,34 @@ test("a Project file follows your own copy while its saves stay with the origina
   assert.equal(writeMapSidecar(localStorage, original.locator, mapWith("before the copy")), true);
   assert.equal(writeMapSidecar(localStorage, copy.locator, mapWith("on the copy")), true);
 
-  const { engine, game } = liveEngine({
-    files,
-    image: autosaveImage,
-    target: original,
-    projectId: copy.project,
-    generation: 3,
-  });
-  Object.assign(game.booted!, {
-    historyLifetime: copy.bodyEpoch,
-    retainedProgressTarget: { target: original, lifetime: original.bodyEpoch },
-  });
-  const lib = library(engine);
-  await lib.onExportAgiZip(true, "project");
-  assert.equal(lib.exportRefusal.value, "");
-  const opened = await readGameZip(await downloads[0]!.bytes());
+  const download = async (target: ProgressTarget | undefined, lifetime: string | null) => {
+    const { engine, game } = liveEngine({
+      files,
+      image: autosaveImage,
+      target,
+      projectId: copy.project,
+      generation: 3,
+    });
+    Object.assign(game.booted!, {
+      historyLifetime: copy.bodyEpoch,
+      retainedProgressTarget: { target: target ?? null, lifetime },
+    });
+    const lib = library(engine);
+    await lib.onExportAgiZip(true, "project");
+    return { said: lib.exportRefusal.value, file: await downloads.at(-1)!.bytes() };
+  };
+  const running = await download(original, original.bodyEpoch);
+  assert.equal(running.said, "");
+  const opened = await readGameZip(running.file);
   assert.equal(opened.map?.notes["7"], "on the copy");
   assert.ok(opened.progress?.saves["2"], "the saves of the game that runs");
+
+  // Another tab removes the original: its saves go with it, and the copy stays whole.
+  const alone = await download(undefined, null);
+  assert.match(alone.said, /were removed with the original game/);
+  const rest = await readGameZip(alone.file);
+  assert.equal(rest.map?.notes["7"], "on the copy");
+  assert.deepEqual(rest.progress?.saves ?? {}, {});
 });
 
 test("an unbound live export ships the in-memory game and says what it could not carry", async (t) => {

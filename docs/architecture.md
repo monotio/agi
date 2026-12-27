@@ -683,10 +683,16 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   `reset(f60)` and have not pressed Update when the Agent's change starts to use flag 60. Only
   updated parts count, or every key would check the review again. Changing either number mends it.
   `app/src/agent/projectTurn.ts`, `agentStepOnto`.
-- **A copy's Project file can leave out the map after its original is removed.** Nobody is known to
-  have met it: a test recorded in a ready-made game makes the copy, another tab removes the original,
-  and the copy is downloaded before its first Update. The file says that it leaves the map out, and
-  the map stays in the browser. `app/src/library/useGameLibrary.ts`, `projectTarget`.
+- **A Project file does not open when one of its saved positions no longer fits the game.** A creator
+  can meet it: they save in a slot, then delete a PICTURE, VIEW or SOUND of that room or change its
+  number, and open the file later. The message names the position, such as `SAVES/SG.1`. Saving in
+  that slot again before the download avoids it, and removing that entry from the ZIP opens the file.
+  It is to open without the position and say so, as with a map that cannot be read.
+  `app/src/saves/gameProgressImport.ts`, `readProgressEntries`.
+- **The copy of a remix in a local `games/` folder names the remix's parent as its own.** Nobody is
+  known to have met it: only a development server has such a folder, a recorded test makes the copy,
+  and it is downloaded before it opens again. Only the line about its origin is wrong.
+  `app/src/library/useGameLibrary.ts`, `onExportAgiZip`.
 - **Picking My version does not settle a flag that both took by number.** Nobody is known to have met
   it: the creator and the Agent change one line of a LOGIC, and both start to use the same free flag
   or variable there by its number instead of a name. Apply stays off and says which flag it is, also
