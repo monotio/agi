@@ -319,13 +319,15 @@ watch(phoneFrame, () => {
   editor.partsOpen.value = false;
 });
 // With no part open, a phone shows the parts to choose from. A new room's name keeps the list open,
-// and a game that stopped has a note under it.
+// and a game that stopped has a note under it. The first call may open the list, never close it,
+// so a tap on Parts before the workspace arrives stays open.
 watch(
   [() => props.creating && editor.selected.value === undefined, engine.gameStop],
   ([choosing, stop], [chose]) => {
     if (!phoneFrame.value || renamingRoom.value !== undefined) return;
     if (stop) editor.partsOpen.value = false;
-    else if (choosing !== chose) editor.partsOpen.value = choosing;
+    else if (choosing !== chose && (choosing || chose !== undefined))
+      editor.partsOpen.value = choosing;
   },
   { immediate: true },
 );
