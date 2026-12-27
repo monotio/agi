@@ -271,7 +271,7 @@ export function zlibDeflate(raw: Uint8Array): Uint8Array {
   return buf.subarray(0, outLen);
 }
 
-export function chunk(type: string, data: Uint8Array): Uint8Array {
+export function pngChunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, data.length);
@@ -303,9 +303,9 @@ export function encodePngRgb(width: number, height: number, rgb: Uint8Array): Ui
   ihdr[9] = 2; // colour type: truecolour RGB
   const parts = [
     new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", zlibDeflate(raw)),
-    chunk("IEND", new Uint8Array(0)),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", zlibDeflate(raw)),
+    pngChunk("IEND", new Uint8Array(0)),
   ];
   const png = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let off = 0;
@@ -376,10 +376,10 @@ function indexedPng(width: number, height: number, palette: Uint8Array, zlib: Ui
   ihdr[9] = 3; // indexed color
   const parts = [
     new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("PLTE", palette),
-    chunk("IDAT", zlib),
-    chunk("IEND", new Uint8Array(0)),
+    pngChunk("IHDR", ihdr),
+    pngChunk("PLTE", palette),
+    pngChunk("IDAT", zlib),
+    pngChunk("IEND", new Uint8Array(0)),
   ];
   const png = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
   let offset = 0;
@@ -437,9 +437,9 @@ export function encodePngGrayscale1(width: number, height: number, bits: Uint8Ar
   ihdr[9] = 0; // colour type: grayscale
   const parts = [
     new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", zlibDeflate(raw)),
-    chunk("IEND", new Uint8Array(0)),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", zlibDeflate(raw)),
+    pngChunk("IEND", new Uint8Array(0)),
   ];
   const png = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let off = 0;

@@ -9,7 +9,7 @@
  * encoded original is produced by `encodePngRgba`, a deterministic RGBA
  * PNG writer (filter 0, stored deflate blocks, sRGB chunk).
  */
-import { chunk, zlibStored } from "../picture/png.ts";
+import { pngChunk, zlibStored } from "../picture/png.ts";
 import { CREATIVE_LIMITS, CreativeCatalogError, type Rect } from "./catalog.ts";
 
 export interface CreativeRaster {
@@ -134,7 +134,7 @@ function ihdrChunk(width: number, height: number): Uint8Array {
   view.setUint32(4, height);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 6; // colour type: truecolour with alpha
-  return chunk("IHDR", ihdr);
+  return pngChunk("IHDR", ihdr);
 }
 
 /**
@@ -157,9 +157,9 @@ export function encodePngRgba(width: number, height: number, rgba: Uint8Array): 
   const parts = [
     new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     ihdrChunk(width, height),
-    chunk("sRGB", new Uint8Array([0])), // perceptual rendering intent
-    chunk("IDAT", zlibStored(raw)),
-    chunk("IEND", new Uint8Array(0)),
+    pngChunk("sRGB", new Uint8Array([0])), // perceptual rendering intent
+    pngChunk("IDAT", zlibStored(raw)),
+    pngChunk("IEND", new Uint8Array(0)),
   ];
   const png = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
   let offset = 0;

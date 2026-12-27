@@ -4,7 +4,7 @@ import { readAgentChats } from "../../../src/agent/chats.ts";
 import { externalizeImageAttachments, preflightChatWorkspaces } from "./projectImageArchive.ts";
 import { MAX_GAME_ZIP_ENTRIES } from "./gameZipLimits.ts";
 import { sha256Hex as sha256HexSync } from "../../../src/crypto.ts";
-import { adler32, chunk, crc32, zlibDeflate } from "../../../src/picture/png.ts";
+import { adler32, crc32, pngChunk, zlibDeflate } from "../../../src/picture/png.ts";
 import {
   readProjectHistory,
   writeProjectHistory,
@@ -540,7 +540,7 @@ async function repackStoredPng(bytes: Uint8Array): Promise<Uint8Array> {
   const flg = deflated[1]!;
   if ((cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0) return bytes;
 
-  const repackedIdat = chunk("IDAT", deflated);
+  const repackedIdat = pngChunk("IDAT", deflated);
   const parts = [PNG_SIGNATURE, ...beforeIdat, repackedIdat, ...afterIdat];
   const totalLength = parts.reduce((sum, part) => sum + part.length, 0);
   if (totalLength >= bytes.length) return bytes;
