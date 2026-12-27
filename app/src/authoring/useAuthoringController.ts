@@ -1509,6 +1509,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       setSession(author);
     }
     if (!current()) return "";
+    // An open project first saves what it holds, so nothing is spent while storage refuses it.
+    await projectRoom?.flush(true);
+    if (!current()) return "";
     const completed = author;
     const tools = projectRoom ? await import("../agent/projectTurn.ts") : null;
     const sessionState = game?.projectId ? await import("../agent/sessionState.ts") : null;
@@ -1521,13 +1524,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     let previous: AgentSession["state"] | undefined;
     async function beforeAdopt() {
       if (!current()) throw new Error("This room request was cancelled.");
-      // An open project takes the room beside newer changes, so only the start checks storage.
+      // An open project takes the room beside newer changes, and saved its own at the start.
       if (!projectRoom) await turnBase();
       if (!current()) throw new Error("This room request was cancelled.");
       previous = sessionState?.forkAgentState(completed.state);
     }
-    // Check the stored base before spending and again before adopting the room.
-    if (projectRoom) await turnBase();
+    // Without a project, storage must hold the base before spending and before adopting the room.
     await beforeAdopt();
     if (!current()) return "";
     let staged = completed.state;
@@ -1670,11 +1672,13 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const author = await getOrCreateSession(game, config);
       attachSessionRuntime(author, game);
       const project = options.getProjectSession?.();
+      // An open project first saves what it holds, so nothing is spent while storage refuses it.
+      await project?.flush(true);
       const base = await refreshProjectTask(author);
-      // The same stored-project gate a remix turn commits through: refuse
+      // Without one, the same stored-project gate a remix turn commits through: refuse
       // before the turn spends, and again before its staged room lands.
       const turnBase = turnBaseGuard(game, base);
-      await turnBase();
+      if (!base) await turnBase();
       const { adoptTurnState, forkAgentState } = await import("../agent/sessionState.ts");
       if (discarded()) return;
       let previous: AgentSession["state"] | undefined;
@@ -1695,7 +1699,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           },
         },
         async () => {
-          // An open project takes the room beside newer changes, so only the start checks storage.
+          // An open project takes the room beside newer changes, and saved its own at the start.
           if (!base) await turnBase();
           previous = forkAgentState(author.state);
         },

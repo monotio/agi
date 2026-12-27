@@ -630,10 +630,14 @@ function createSession(
         journal.captureSave(model.capture());
       });
     },
-    async flush() {
+    /**
+     * Save all changes. With `acceptedOnly` a change that the project has not accepted yet is not
+     * waited for: Re-enter room can wait for a game that itself waits at the door for this save.
+     */
+    async flush(acceptedOnly = false) {
       if (!current() || journal.writeBlock !== undefined)
         throw new Error(session.saveStatus().message || "Project session was closed.");
-      if (journal.sourceClaimsNeedCapture && journal.automaticWritesAllowed())
+      if (!acceptedOnly && journal.sourceClaimsNeedCapture && journal.automaticWritesAllowed())
         await schedule(async () => {
           if (!journal.sourceClaimsNeedCapture) return;
           journal.recordOperation({ kind: "capture" });
@@ -642,12 +646,12 @@ function createSession(
       let scheduled: Promise<unknown>;
       do {
         scheduled = documentTail;
-        await scheduled;
+        if (!acceptedOnly) await scheduled;
         await journal.flush();
         const status = journal.status();
         if (status.state !== "saved")
           throw new Error(status.message || "Project save is pending. Retry the save.");
-      } while (scheduled !== documentTail);
+      } while (!acceptedOnly && scheduled !== documentTail);
     },
     async prepareCheckpoint(revision?: string) {
       const status = session.saveStatus();
