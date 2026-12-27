@@ -5,6 +5,8 @@ import {
   restoreReleasedRestart,
 } from "./released-history.ts";
 import { buildObjectFile } from "../../src/authoring/inventory.ts";
+import { createWorkerQueries } from "../src/engine/workerQueries.ts";
+import { claimProgressWriter } from "../src/saves/progressWriter.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { enterCreateRun, followRooms, returnToPlay } from "../src/worker/resumePoint.ts";
 import { detachedEngine } from "../src/worker/roomLaunch.ts";
@@ -2302,7 +2304,19 @@ async function downloadWorker(t: TestContext, live: WorkerHarness, name: string,
   const target = emergency ? undefined : (await bindSavedProgressTarget(id))!;
   if (target) {
     cleanup.later(() => removeProjectWithProgress(target, []));
-    if (stored) assert.ok(writeAutosave(localStorage, target, autosaveFor(target, 0, stored)));
+    if (stored) {
+      const record = autosaveFor(target, 0, stored);
+      if (name === "new-writer") {
+        const first = claimProgressWriter(localStorage, target, "first");
+        onWorkerMessage(live.ctx, {
+          type: "playOwner",
+          active: true,
+          generation: first.generation,
+        });
+        record.writerGeneration = claimProgressWriter(localStorage, target, "second").generation;
+      }
+      assert.ok(writeAutosave(localStorage, target, record));
+    }
   }
   const { engine, game } = liveEngine({
     files,
@@ -2321,6 +2335,7 @@ async function downloadWorker(t: TestContext, live: WorkerHarness, name: string,
       },
     };
     assert.equal(writeAutosave(denied, target, autosaveFor(target, 0, save.image)), null);
+    engine.flushAutosave = async () => false;
   }
   if (emergency) markRemoved(game.booted as BootedGame);
   else
@@ -2335,10 +2350,29 @@ async function downloadWorker(t: TestContext, live: WorkerHarness, name: string,
     onWorkerMessage(live.ctx, { type: "historyRecover", id: 20 });
     const recovery = live.control.findLast((m) => m.type === "historyRecovery");
     assert.ok(recovery);
+    if (name === "mismatch" && recovery.boot) delete recovery.boot.files["VOL.0"];
     return recovery;
   };
+  if (name === "stale") engine.state.staleTab = true;
+  if (name.startsWith("ahead")) {
+    const offer = engine.exportCurrentGame;
+    engine.exportCurrentGame = async () => ({ ...(await offer(true)), savedAhead: true });
+  }
+  if (name === "timeout")
+    engine.recoverHistory = () => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const queries = createWorkerQueries();
+      const waiting = queries.query<Awaited<ReturnType<EngineApi["recoverHistory"]>>>(
+        () => ({ postMessage() {} }) as unknown as Worker,
+        "historyRecover",
+      );
+      t.mock.timers.tick(5000);
+      t.mock.timers.reset();
+      return waiting;
+    };
   const lib = library(engine);
-  await lib.onExportAgiZip(true, "project");
+  if (name === "home") await lib.onExportLibraryGame(getCachedGameMeta(id)!, "project");
+  else await lib.onExportAgiZip(true, "project");
   assert.equal(downloads.length, 1, lib.exportRefusal.value);
   return {
     opened: await readGameZip(await downloads[0]!.bytes()),
@@ -2346,38 +2380,21 @@ async function downloadWorker(t: TestContext, live: WorkerHarness, name: string,
   };
 }
 
-for (const name of ["cold-create", "first-save", "undrawn"]) {
-  test(`Project file from Create with ${name}`, async (t) => {
-    const { container, files } = gameContainer(name === "undrawn" ? "return;" : undefined);
-    const live = workerHarness(container);
-    const { ctx } = live;
-    onWorkerMessage(ctx, {
-      type: "boot",
-      files,
-      words: [],
-      progressMode: name === "undrawn" ? "play" : "create",
-    });
-    ctx.fns.stopTimers();
-    ctx.fns.tickEngine();
-    if (name === "undrawn") enterCreateRun(ctx);
-    ctx.run.engine!.vars[80] = 75;
-    const { opened, notice } = await downloadWorker(t, live, name);
-    if (name === "first-save") {
-      const checkpoint = opened.progress?.autosave;
-      assert.ok(checkpoint);
-      const restored = new Engine(openContainer(new Map(Object.entries(opened.files))), HOST);
-      restored.restoreImage(Buffer.from(checkpoint.image, "base64"));
-      assert.equal(restored.vars[80], 75);
-      assert.match(notice, /leaves out the map/);
-    } else {
-      assert.equal(opened.progress?.autosave?.room, undefined, notice);
-      if (name === "undrawn") {
-        assert.match(notice, /play position could not be matched/);
-        assert.match(notice, /download again to include the newest one/);
-      } else assert.equal(notice, "");
-    }
-  });
-}
+test("Project file from Create after a failed first save keeps the running checkpoint", async (t) => {
+  const { container, files } = gameContainer();
+  const live = workerHarness(container);
+  onWorkerMessage(live.ctx, { type: "boot", files, words: [], progressMode: "create" });
+  live.ctx.fns.stopTimers();
+  live.ctx.fns.tickEngine();
+  live.ctx.run.engine!.vars[80] = 75;
+  const { opened, notice } = await downloadWorker(t, live, "first-save");
+  const checkpoint = opened.progress?.autosave;
+  assert.ok(checkpoint);
+  const restored = new Engine(openContainer(new Map(Object.entries(opened.files))), HOST);
+  restored.restoreImage(Buffer.from(checkpoint.image, "base64"));
+  assert.equal(restored.vars[80], 75);
+  assert.match(notice, /leaves out the map/);
+});
 
 for (const change of ["arrival", "renumber"]) {
   test(`Project file restores paused Play after a room restart for ${change}`, async (t) => {
@@ -2473,54 +2490,100 @@ for (const change of ["arrival", "renumber"]) {
   });
 }
 
-for (const name of ["cold-stored", "incompatible", "changed-profile", "rejected-write"]) {
-  test(`Project file chooses a restorable Play position with ${name}`, async (t) => {
-    const { container, files } = gameContainer();
+const storedNotice =
+  "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one.";
+const outdatedNotice =
+  "Your play position is from before the last update, so this ZIP leaves it out.";
+const unmatchedNotice =
+  "This play position could not be matched to the game. Keep this tab open and try downloading again.";
+const historyNotice =
+  "Recent play history could not be downloaded. Keep this tab open and try downloading again.";
+
+// v80 distinguishes the stored place (10), Play (72) and the visit (99).
+for (const [name, mode, storage, expected, note] of [
+  ["cold-create", "create", "none", null, ""],
+  ["cold-stored", "create", "saved", 10, ""],
+  ["cold-undrawn", "create", "none", null, ""],
+  ["cold-stop", "create", "none", null, ""],
+  ["cold-question", "create", "saved", 10, ""],
+  ["undrawn", "play", "none", null, unmatchedNotice],
+  ["question", "play", "none", null, unmatchedNotice],
+  ["question-saved", "play", "saved", 10, storedNotice],
+  ["rejected-write", "play", "saved", 72, "Your newest play position could not be saved first."],
+  ["new-writer", "play", "saved", 10, ""],
+  ["mismatch", "play", "saved", 10, storedNotice],
+  ["changed-profile", "play", "saved", 10, storedNotice],
+  ["incompatible-profile", "play", "saved", null, outdatedNotice],
+  ["incompatible", "create", "bad", null, outdatedNotice],
+  ["home", "create", "bad", null, outdatedNotice],
+  ["ahead-bad", "create", "bad", null, outdatedNotice],
+  ["ahead-empty", "create", "none", null, outdatedNotice],
+  [
+    "stale",
+    "create",
+    "none",
+    null,
+    "This ZIP leaves out saved play positions, the map and play history. Download them from the tab with the latest game.",
+  ],
+  ["timeout", "play", "saved", 10, historyNotice + " " + storedNotice],
+] as const) {
+  test(`Project file notice for ${name}`, async (t) => {
+    const source =
+      name.includes("undrawn") || name === "stale"
+        ? "return;"
+        : name === "cold-stop"
+          ? "v200=77;load.pic(v200);return;"
+          : name.includes("question")
+            ? 'load.pic(v0);draw.pic(v0);show.pic();if(isset(f81)){get.num("Door?",v90);}return;'
+            : undefined;
+    const { container, files } = gameContainer(source);
     const live = workerHarness(container);
     const { ctx } = live;
-    const cold = name === "cold-stored" || name === "incompatible";
-    onWorkerMessage(ctx, {
-      type: "boot",
-      files,
-      words: [],
-      progressMode: cold ? "create" : "play",
-    });
+    onWorkerMessage(ctx, { type: "boot", files, words: [], progressMode: mode });
     ctx.fns.stopTimers();
     ctx.fns.poll(true);
-    const previous = checkpointImage(files);
-    if (!cold) {
-      ctx.run.engine!.vars[80] = 72;
-      enterCreateRun(ctx);
-      if (name === "changed-profile") {
-        installProjectRestart(
-          ctx,
-          detachedEngine(ctx.run.engine!, container.files, PROFILES["2.917"], ctx.host),
-        );
-        ctx.fns.tickEngine();
-      }
+    if (name === "cold-stop") assert.ok(ctx.run.cycle.stopped);
+    ctx.run.engine!.vars[80] = 10;
+    const previous =
+      storage === "saved"
+        ? bytesToB64(ctx.run.engine!.autosaveImage()!)
+        : storage === "bad"
+          ? "YmFk"
+          : undefined;
+    ctx.run.engine!.vars[80] = 72;
+    if (name.includes("question")) {
+      ctx.run.engine!.flags[81] = 1;
+      ctx.fns.tickEngine();
+      assert.ok(ctx.run.engine!.hostInteractionPending);
+    } else if (mode === "play") enterCreateRun(ctx);
+    const profile =
+      name === "changed-profile" ? "2.917" : name === "incompatible-profile" ? "2.411" : undefined;
+    if (profile) {
+      installProjectRestart(
+        ctx,
+        detachedEngine(ctx.run.engine!, container.files, PROFILES[profile], ctx.host),
+      );
+      ctx.fns.tickEngine();
     }
     ctx.run.engine!.vars[80] = 99;
-    const { opened, notice } = await downloadWorker(
-      t,
-      live,
-      name,
-      name === "incompatible" ? "YmFk" : previous,
-    );
+    const { opened, notice } = await downloadWorker(t, live, name, previous);
+    if (profile) assert.equal(opened.profile, profile);
     const checkpoint = opened.progress?.autosave;
-    if (name === "incompatible") {
-      assert.equal(checkpoint, undefined);
-      assert.match(notice, /play position could not be matched/);
-    } else if (name === "rejected-write") {
+    if (expected === null) assert.ok(!checkpoint, "no playable position");
+    else {
       assert.ok(checkpoint);
-      const restored = new Engine(openContainer(new Map(Object.entries(opened.files))), HOST);
+      const restored = new Engine(
+        openContainer(new Map(Object.entries(opened.files))),
+        HOST,
+        undefined,
+        { profile: opened.profile! },
+      );
       restored.restoreImage(Buffer.from(checkpoint.image, "base64"));
-      assert.equal(restored.vars[80], 72);
-    } else {
-      if (name === "changed-profile") {
-        assert.equal(opened.profile, "2.917");
-        assert.match(notice, /last saved play position/);
-      } else assert.equal(notice, "");
-      assert.ok(checkpoint?.image === previous);
+      assert.equal(restored.vars[80], expected);
+      if (expected === 10) assert.ok(checkpoint.image === previous);
     }
+    assert.equal(notice, note ? "Downloaded the game. " + note : "");
+    // Without a stored position the backup of the saved version itself is complete.
+    assert.equal(!!opened.backupWarning, note !== "" && name !== "ahead-empty");
   });
 }

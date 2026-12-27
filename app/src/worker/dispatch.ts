@@ -29,7 +29,7 @@ function projectCheckpoint(ctx: WorkerContext) {
   let play = ctx;
   try {
     if (progress.mode === "create") {
-      if (progress.stuck) return null;
+      if (progress.stuck || progress.stopped) return null;
       if (progress.returnPoint.image !== undefined) {
         play = createWorkerContext({ control() {}, presentation() {}, now: ctx.ports.now });
         play.host = createEngineHost(play);
@@ -50,13 +50,10 @@ function projectCheckpoint(ctx: WorkerContext) {
       play.run.engine!.readLeanState().terminated
     )
       return null;
-    const boot = play.fns.historySnapshot();
-    if (!boot) return null;
     return {
-      boot,
+      boot: play.fns.historySnapshot(),
       cycle: cycle.cycleCount,
       room: play.run.engine!.vars[0]!,
-      temporary: play.run.progress.mode === "create",
     };
   } catch {
     // The stored position and every outstanding history batch can still travel.
@@ -299,11 +296,14 @@ export function onWorkerMessage(ctx: WorkerContext, msg: WorkerInbound): void {
       return;
     }
     if (msg.type === "historyRecover") {
+      const { progress, owner, engine } = ctx.run;
       control({
+        writerGeneration: owner.generation,
+        noPlayPosition: progress.mode === "create" && !progress.returnPoint.image,
         type: "historyRecovery",
         id: msg.id,
         batches: [...ctx.history.sent, ...ctx.history.queue.map((entry) => entry.batch)],
-        profile: ctx.run.engine?.profile.id,
+        profile: engine?.profile.id,
         ...(projectCheckpoint(ctx) ?? { boot: null, cycle: 0, room: 0 }),
       });
       return;

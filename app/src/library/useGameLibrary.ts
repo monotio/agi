@@ -1915,12 +1915,11 @@ export function createGameLibrary(
       const effectiveProfile = data.library?.profile ?? bootProfile;
       const storedPosition = progress?.autosave;
       // Only a new game whose first save failed needs the temporary Create run.
-      const temporary = snapshot?.temporary && !(liveRemoved && game?.historyLifetime === null);
-      if (progress && !temporary && snapshot?.boot?.image) {
+      const useStored =
+        (snapshot?.noPlayPosition && !(liveRemoved && game?.historyLifetime === null)) ||
+        (storedPosition?.writerGeneration ?? 0) > (snapshot?.writerGeneration ?? Infinity);
+      if (progress && !useStored && snapshot?.boot?.image) {
         const boot = snapshot.boot;
-        // The checkpoint embeds the physical target's own identity — the
-        // logical project and the full native revision — never a locator
-        // re-derived through projectId(), which cannot spell one.
         const identity = ownerTarget?.identity ?? {
           project: data.projectId,
           revision: computeResourceRevision(data.files),
@@ -1945,25 +1944,28 @@ export function createGameLibrary(
           progress.autosave = record;
         }
       }
+      const downloadOnly: string[] = [];
       if (progress && progress.autosave === storedPosition) {
         if (
           storedPosition &&
           !(await autosaveRecordRestores(storedPosition, data.files, effectiveProfile))
         )
           progress.autosave = null;
-        if (running && !temporary && !snapshot?.boot?.image) {
-          notes.push(
-            (progress.autosave
-              ? "The ZIP has your last saved play position. "
-              : "This play position could not be matched to the game. ") +
-              "Keep this tab open and download again to include the newest one.",
-          );
-        } else if (
-          (storedPosition && !progress.autosave) ||
-          (!temporary && snapshot?.boot?.image)
+        if (
+          !progress.autosave &&
+          (storedPosition ||
+            savedAhead ||
+            (ownerTarget?.kind === "project" && projectCheckpoint(ownerTarget)))
         ) {
+          // A different revision's position was never part of this version's backup.
+          (storedPosition ? notes : downloadOnly).push(
+            "Your play position is from before the last update, so this ZIP leaves it out.",
+          );
+        } else if (running && !useStored) {
           notes.push(
-            "This play position could not be matched to the game. Keep this tab open and try downloading again.",
+            progress.autosave
+              ? "The ZIP has your last saved play position. Keep this tab open and download again to include the newest one."
+              : "This play position could not be matched to the game. Keep this tab open and try downloading again.",
           );
         }
       }
@@ -2086,14 +2088,10 @@ export function createGameLibrary(
       }
       // The ZIP can contain a draft whose browser write failed. The failure
       // belongs to this tab's save status, so report it in the UI.
-      const downloadNotes = [...(backup?.report.notes ?? notes)];
+      const downloadNotes = [...(backup?.report.notes ?? notes), ...downloadOnly];
       if (exportResult?.hasFailedDraftSave?.())
         downloadNotes.push(
           "Browser storage did not save your draft edits. Use Retry to save them in this browser.",
-        );
-      if (savedAhead && ownerTarget && progress && !progress.autosave)
-        downloadNotes.push(
-          "Your play position is from before the last update, so this ZIP leaves it out.",
         );
       const url = URL.createObjectURL(new Blob([zipBytes], { type: "application/zip" }));
       const a = document.createElement("a");
