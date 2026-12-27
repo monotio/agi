@@ -4,7 +4,7 @@ import {
   type ProjectContent,
 } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
-import { sameWorldGameContent } from "../../project/projectWorld.ts";
+import { sameWorldGameContent } from "../../project/projectDocumentMerge.ts";
 import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
 
 /**

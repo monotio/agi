@@ -1,7 +1,6 @@
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import { mergePart } from "./projectPartMerge.ts";
 import { partBaseOf } from "./projectPartDraftRule.ts";
-export { sameWorldGameContent } from "./projectDocumentMerge.ts";
 
 function world(content: ProjectContent | null | undefined): Record<string, unknown> {
   const value: unknown = JSON.parse(content == null ? "{}" : String(content));

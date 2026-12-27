@@ -50,7 +50,7 @@ import {
   type PortableProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId, diffProjectDocuments } from "../../../src/authoring/projectContent.ts";
-import { sameWorldGameContent } from "../project/projectWorld.ts";
+import { sameWorldGameContent } from "../project/projectDocumentMerge.ts";
 import {
   compileProjectDocuments,
   readProjectDocuments,
