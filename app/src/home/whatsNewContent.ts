@@ -50,6 +50,38 @@ interface ReleaseHighlight {
 
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
   {
+    version: "1.3.8",
+    tag: "v1.3.8",
+    date: "2026-12-27",
+    title: "Release 1.3.8",
+    intro:
+      "Version 1.3.8 puts the World map beside your running game, so you can plan it room by room.",
+    releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.8",
+    items: [
+      {
+        id: "map-tab",
+        title: "Plan on the World map",
+        body: "In Create, World map opens a tab beside the game. Add a room, name it, and say where its exits lead. Undo takes every step back.",
+        action: { kind: "create", label: "Make a new game" },
+      },
+      {
+        id: "what-happens-here",
+        title: "Say what happens in a room",
+        body: "Write it in the room's card. It is the first thing the Agent reads when it builds that room.",
+      },
+      {
+        id: "planned-rooms",
+        title: "See what is still to build",
+        body: "Rooms that you have planned stand in the parts list, marked Planned, until they are built.",
+      },
+      {
+        id: "playing-notes",
+        title: "Keep notes for yourself",
+        body: "Playing notes on the World map are only for you. The Agent does not read them.",
+      },
+    ],
+  },
+  {
     version: "1.3.7",
     tag: "v1.3.7",
     date: "2026-12-27",
