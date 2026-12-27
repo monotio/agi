@@ -1162,6 +1162,33 @@ test("a new room never gets the text that was typed for a deleted room with its 
   assert.equal(map.beginPlanEdit(castle)!.brief.draft, "Dark.");
 });
 
+test("a room of the game keeps what is typed for it when Undo takes its entry out of the plan", async (t) => {
+  const { map, project, plan } = await planHarness(
+    t,
+    { 2: { title: "Vault" } },
+    {
+      logics: {
+        1: "if (isset(f5)) { assignn(v60, 1); load.pic(v60); draw.pic(v60); show.pic(); } return;",
+      },
+    },
+  );
+  map.showTab(true);
+  await nextTick();
+  const edit = map.beginPlanEdit(1)!;
+  edit.brief.draft = "A quiet hall.";
+  await map.commitPlanField(edit, "brief");
+  assert.equal(plan()["1"]!.description, "A quiet hall.");
+  await project.undo();
+  await nextTick();
+  // The card is still on screen, and its field follows Undo.
+  map.syncPlanEdit(edit);
+  assert.equal(plan()["1"], undefined);
+  assert.equal(edit.brief.draft, "");
+  edit.brief.draft = "A loud hall.";
+  await map.commitPlanField(edit, "brief");
+  assert.equal(plan()["1"]!.description, "A loud hall.");
+});
+
 test("a Playing note that is on its way is not added a second time", async (t) => {
   const { map, project, plan } = await planHarness(t, { 2: { title: "Vault" } });
   map.showTab(true);

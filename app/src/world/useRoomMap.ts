@@ -1413,11 +1413,14 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       })?.room ?? unsavedNote.value,
   );
 
-  /** What was typed for a room goes with it. In Play the Agent's plan says nothing about that. */
+  /**
+   * What was typed for a room goes with it. A room of the game stays when Undo takes its entry out
+   * of the plan. In Play the Agent's plan says nothing about that.
+   */
   watch(plan, (now, before) => {
     if (!now || !deps.getProjectSession()) return;
     for (const [room, edit] of planEdits) {
-      if (!before?.rooms[String(room)] || now.rooms[String(room)]) continue;
+      if (!before?.rooms[String(room)] || planTexts(room)) continue;
       edit.gone = true;
       planEdits.delete(room);
     }

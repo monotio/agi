@@ -290,7 +290,7 @@ defineExpose({
               {{ building ? "Building…" : "Build this room" }}
             </UiButton>
             <UiButton
-              v-if="building && !map.buildWaits.value"
+              v-if="building && !map.buildWaits.value && !engine.state.roomGeneration?.finished"
               class="room-card__stop"
               size="sm"
               data-testid="map-build-stop"

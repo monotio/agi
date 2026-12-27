@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import UiIconButton from "../ui/UiIconButton.vue";
+import UiIconButton from "./UiIconButton.vue";
 
-/** The canvas's zoom, docked in the status bar: out, the level, in, and fit. */
+/** The zoom of a canvas: out, the level, in, and fit. */
 const {
   zoom,
   fitted,
@@ -16,9 +16,9 @@ const emit = defineEmits<{ zoom: [step: 1 | -1 | "fit"] }>();
 </script>
 
 <template>
-  <div class="studio-zoom" role="group" aria-label="Zoom">
+  <div class="ui-zoom" role="group" aria-label="Zoom">
     <UiIconButton icon="zoom-out" label="Zoom out" shortcut="-" @click="emit('zoom', -1)" />
-    <span class="studio-zoom__level" :title="says">{{ Math.round(zoom * 100) }}%</span>
+    <span class="ui-zoom__level" :title="says">{{ Math.round(zoom * 100) }}%</span>
     <UiIconButton icon="zoom-in" label="Zoom in" shortcut="+" @click="emit('zoom', 1)" />
     <UiIconButton
       icon="fit"
@@ -31,12 +31,12 @@ const emit = defineEmits<{ zoom: [step: 1 | -1 | "fit"] }>();
 </template>
 
 <style scoped>
-.studio-zoom {
+.ui-zoom {
   display: flex;
   align-items: center;
   flex: none;
 }
-.studio-zoom__level {
+.ui-zoom__level {
   min-width: 3.5em;
   color: var(--ink-2);
   font: var(--text-2xs) var(--font-mono);

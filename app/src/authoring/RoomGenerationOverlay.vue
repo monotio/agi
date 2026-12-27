@@ -99,7 +99,10 @@ const spend = computed(() => {
           @click="stopRoomGeneration"
           >Discard</UiButton
         >
-        <UiButton v-else data-testid="room-generation-stop" @click="stopRoomBuild(engine)"
+        <UiButton
+          v-else-if="!generation?.finished"
+          data-testid="room-generation-stop"
+          @click="stopRoomBuild(engine)"
           >Stop</UiButton
         >
       </div>

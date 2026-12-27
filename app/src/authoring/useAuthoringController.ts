@@ -79,6 +79,8 @@ export interface RoomGenerationUiState {
   error: string;
   /** What kind of request failure `error` is about; it picks the buttons beside Retry. */
   failure?: ProviderFailureKind | undefined;
+  /** The room is made and goes in now. Stop would throw it away, so only Discard ends it. */
+  finished?: boolean;
   feedStartSeq?: number;
 }
 
@@ -1228,6 +1230,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           );
           if (typeof made === "string") return made;
           saveRoom = made;
+          progress.finished = true;
         }
         return saveRoom();
       });
@@ -1571,6 +1574,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const staged = { ...author.state };
       if (previous) Object.assign(author.state, previous);
       const changes = checkRoom(staged);
+      progress.finished = true;
       // The project's own admission brings the running game along.
       const finish = await untilRoomLands(
         progress,

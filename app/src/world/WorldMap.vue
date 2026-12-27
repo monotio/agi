@@ -5,7 +5,7 @@
  */
 import { ref, useTemplateRef, watch } from "vue";
 import UiDialog from "../ui/UiDialog.vue";
-import StudioZoom from "../studio/StudioZoom.vue";
+import UiZoom from "../ui/UiZoom.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import MapRoomCard from "./MapRoomCard.vue";
 import WorldGraph from "./WorldGraph.vue";
@@ -36,7 +36,7 @@ const node = useSelectedNode(map, () => shown.value);
   >
     <div class="world-map__body">
       <WorldGraph ref="graph">
-        <StudioZoom
+        <UiZoom
           v-if="graph"
           :zoom="graph.zoom"
           :fitted="graph.fitted"

@@ -597,7 +597,7 @@ test("Walk edits a door box and an edge exit and shows drawing errors beside the
 }) => {
   const studio = await picture(page);
   // The zoom control rides the shared status bar.
-  const level = page.locator(".studio-zoom__level");
+  const level = page.locator(".ui-zoom__level");
   await expect(level).toBeVisible();
   await page.getByRole("button", { name: "Zoom out", exact: true }).click();
   await expect(level).toHaveText("100%");

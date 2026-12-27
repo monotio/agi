@@ -60,7 +60,7 @@ import StudioViewsPanel from "./StudioViewsPanel.vue";
 import { viewOverlayOpacity } from "./viewOverlay.ts";
 import StudioWalkOverlay from "./StudioWalkOverlay.vue";
 import StudioWalkPanel from "./StudioWalkPanel.vue";
-import StudioZoom from "./StudioZoom.vue";
+import UiZoom from "../ui/UiZoom.vue";
 import UiExplain from "../ui/UiExplain.vue";
 import { fillNotice } from "./fillAdvice.ts";
 import {
@@ -1298,7 +1298,7 @@ function onKeyup(event: KeyboardEvent): void {
         <span v-if="!model.trusted" data-testid="studio-source-kind"
           >Rebuilt <UiExplain v-bind="explain('rebuilt')"
         /></span>
-        <StudioZoom
+        <UiZoom
           :zoom
           :fitted
           says="Pixels are 2:1, as the game shows them"

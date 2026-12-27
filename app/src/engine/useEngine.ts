@@ -471,6 +471,8 @@ export function useEngine(
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const session = activeProjectSession(sessionMode);
       if (session && !(await session.handOver(flushProject))) return "kept";
+      // Play without an open project can still hold a Playing note that storage refused.
+      if (!session && roomMap.value?.unsavedText.value !== undefined) return "kept";
       syncProjectSave();
       if (lifecycle.getBootedGame()?.projectId !== projectId) return;
       // The session has closed. A cleanup error must not keep the lock on a closed game.

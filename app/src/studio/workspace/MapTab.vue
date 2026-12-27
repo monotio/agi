@@ -2,7 +2,7 @@
 /** The map as a tab in Create: the rooms, and the selected room's card beside or below them. */
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import UiButton from "../../ui/UiButton.vue";
-import StudioZoom from "../StudioZoom.vue";
+import UiZoom from "../../ui/UiZoom.vue";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import MapRoomCard from "../../world/MapRoomCard.vue";
@@ -168,7 +168,7 @@ function onKeydown(ev: KeyboardEvent): void {
     <Teleport :disabled="!active" defer to="#workspace-status-left">
       <div v-show="active" class="map-tab__status">
         <span class="map-tab__hint">Drag moves a room. Double-click opens its PICTURE.</span>
-        <StudioZoom
+        <UiZoom
           v-if="graph"
           :zoom="graph.zoom"
           :fitted="graph.fitted"

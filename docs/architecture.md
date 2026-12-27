@@ -778,6 +778,16 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **The World map leaves out a way back to the first room that LOGIC 0 works out.** A creator can meet
   it in an older game: LOGIC 0 runs in every room, so its exits would lead from every room to the same
   few. The way appears once the hero has walked it. `src/agent/roomMap.ts`, `everywhere`.
+- **A room from the World map can go in although its way in, or its place in the plan, is gone.** Nobody is
+  known to have met it: an exit is removed while AI builds the room behind it, or an older version is
+  restored in the moment the finished room goes in. The map shows what the room's LOGIC does, and one
+  Undo takes the room out. `app/src/authoring/useAuthoringController.ts`, `buildRoomFromMap`.
+- **A new room can take a number that LOGIC leads to.** A creator can meet it in a large game: they add a
+  room before the World map has read every LOGIC, so the exit leads to the new room.
+  `app/src/world/useRoomMap.ts`, `addPlannedRoom`.
+- **Leaving asks about a Playing note that was erased again.** Nobody is known to have met it: the
+  browser has no space left, and a note is typed and erased. **Discard and exit** leaves the game.
+  `app/src/world/useRoomMap.ts`, `persistNote`.
 - **An edit of two parts made while Undo runs can lose one of them.** Nobody is known to have met it,
   and a hand is hardly quick enough: after **Discard changes** and an Agent change, a door is moved in
   the picture before **Undo this** has ended. Its LOGIC waits for a choice, and the next Undo puts the

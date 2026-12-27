@@ -18,6 +18,7 @@ import UiSheet from "./UiSheet.vue";
 import UiSwitch from "./UiSwitch.vue";
 import UiTabs from "./UiTabs.vue";
 import UiToast from "./UiToast.vue";
+import UiZoom from "./UiZoom.vue";
 import BootCard from "./BootCard.vue";
 import BrandMark from "./BrandMark.vue";
 import { componentPurpose } from "./componentPurpose.ts";
@@ -226,6 +227,7 @@ const inks = ["ink", "ink-2", "ink-3", "ink-disabled", "action", "ok", "warn", "
         <span
           >Press <UiKbd>{{ keyLabel("Mod") }}</UiKbd> <UiKbd>K</UiKbd> for commands</span
         >
+        <UiZoom :zoom="1.25" fitted />
       </div>
     </section>
 

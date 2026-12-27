@@ -221,7 +221,7 @@ test("room names on the World map stay readable when it gets smaller", async ({ 
   expect(await height()).toBeGreaterThanOrEqual(11);
   const out = page.getByTestId("workspace-status").getByRole("button", { name: "Zoom out" });
   for (let i = 0; i < 3; i++) await out.click();
-  await expect(page.locator(".studio-zoom__level:visible")).toHaveText(/^[4-7]\d%$/);
+  await expect(page.locator(".ui-zoom__level:visible")).toHaveText(/^[4-7]\d%$/);
   expect(await height()).toBeGreaterThanOrEqual(11);
 });
 

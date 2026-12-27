@@ -32,7 +32,7 @@ async function openGallery(page: Page, fixedZoom = false): Promise<Locator> {
   await expect(studio).toBeVisible();
   await expect(studio.locator('[data-row="frame"]')).toHaveCount(1);
   if (fixedZoom) {
-    const level = page.locator(".workspace-status").locator(".studio-zoom__level");
+    const level = page.locator(".workspace-status").locator(".ui-zoom__level");
     await expect(level).toBeVisible();
     // The picture opens as large as it fits, so 100%, the smallest, can be some steps away.
     await expect(async () => {
