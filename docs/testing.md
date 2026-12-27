@@ -333,7 +333,7 @@ npm run gate -- test:app chromium         # only these stages, while you fix som
 ```
 
 - `--workers` says how many processes may be busy at once. Without it the gate takes every
-  processor, or three quarters of them if other commands are in
+  processor, or leaves a quarter (at least two) for other commands in
   [the queue](agent-lanes.md#share-the-computer) when it starts.
 - Each stage writes `.local/gate/<commit>/<stage>.log`, and the result goes to
   `.local/gate/<commit>.json`. The last line says that the gate passed, or names the first
@@ -341,7 +341,8 @@ npm run gate -- test:app chromium         # only these stages, while you fix som
   belongs to your folder and not to the commit. An edit during the run fails it.
 - Every run starts afresh. A run of chosen stages is recorded as partial.
 - Each browser suite has its own port, 5201 to 5207, and keeps its screenshots and traces in
-  `app/test-results/<port>`. `AGI_E2E_PORT` moves the first and the others with it.
+  `app/test-results/<port>` (or `app/test-results/production-<port>` for the production stages).
+  `AGI_E2E_PORT` moves the first and the others with it.
 - Before the last line the gate names product files that were fixed again and again on the
   branch: three or more commits rewrote lines that the same branch had written. That is a
   sign to question the design. `npm run rework` prints the list by itself.
@@ -407,7 +408,8 @@ The required contexts stay `Typecheck, lint, unit tests, build`,
 The first two aggregate their jobs and fail if an applicable job fails. Changes
 confined to root Markdown files or `docs/` prose and images/PDFs use formatting and consistency
 checks. Covered CI Python helpers and duration weights use helper tests and
-formatting. Both skip browsers and development branch builds. Workflows, browser
+formatting. Both skip browsers and development branch builds. Classification uses the whole PR diff,
+so a later documentation push cannot hide an earlier code change. Workflows, browser
 images, dependencies, tests, capture code and unknown paths retain full coverage.
 PR suites run once with zero retries; manual diagnostics provide explicit
 repetitions. Main builds and publishes each checked commit. CodeQL keeps its repository-managed policy.
@@ -506,8 +508,8 @@ choose the run count (one by default), or repeat a specific local spec with
 To reproduce a load race in local Chromium, set `AGI_E2E_CPU_RATE` (for example `4`)
 to slow the page's own work, or `AGI_E2E_LATENCY_MS` (for example `70`) to delay every
 request as a busy dev server does. The first open of a lazily loaded editor fetches
-its modules one by one, so latency slows it and CPU throttling barely does: 70 ms
-makes the PICTURE editor's first open take longer than the 5 s expect default.
+its modules one by one, so latency slows it and CPU throttling barely does (the suite's
+`expect` default is `DEADLINES.ui`, 15 s, in `app/e2e/deadlines.ts`, above Playwright's 5 s default).
 The diagnostic workflow has no schedule. It retains browser reports and updates
 a diagnostic flake issue when a test has both passing and failing attempts.
 Consistent failures remain failures. Only that report job has `issues: write`.
@@ -515,16 +517,6 @@ Consistent failures remain failures. Only that report job has `issues: write`.
 Performance and storage diagnostics run alone on one worker. Selection and reporting
 helpers have their own regression tests:
 `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/ci -p 'test_*.py'`.
-
-Root Markdown files and `docs/` prose and images/PDFs use formatting and consistency checks;
-they skip the full unit/eval gate, browsers and development branch builds.
-Changes confined to the explicitly covered CI Python helpers and duration weights
-use their helper tests and formatting. Mixed changes, workflows, browser images,
-dependencies, tests, documentation capture code and unknown paths use the full
-gate. Classification uses the whole PR diff, so a later documentation push cannot
-hide an earlier code change. Required CI contexts still verify every applicable
-job. Main builds and publishes each checked commit. See
-[CI job coverage](#ci-verification) for the complete gate.
 
 ### Input and phone checks
 
@@ -699,9 +691,10 @@ parallel. The routes reach these endpoints:
 | Manhunter 2              | All four days through the cursor interface, to the digger's surfacing and the closing card.                                                                                                                                                                      |
 | Donald Duck's Playground | A chapter, since the game has no story ending: the beginner arch, a produce-market shift, a purchase and the item placed in the playground.                                                                                                                      |
 
-Every game module under `test/speedrun/` owns its catalog entry; the catalog in
-`test/speedrun/walkthroughs.ts` only lists them, and
-`npm run walkthrough:generate` (`scripts/generate-walkthroughs.ts`) ships one tape per entry. Each entry defines
+Every commercial game module under `test/speedrun/` owns its catalog entry; the catalog in
+`test/speedrun/walkthroughs.ts` lists them alongside the inline `adventure-department` and
+`synthetic` entries, and `npm run walkthrough:generate` (`scripts/generate-walkthroughs.ts`) ships
+one tape per entry. Each entry defines
 its coverage, route and observable endpoint once for Node, CLI and browser
 checks, and the same catalog includes KQ1's completion proof.
 `scripts/walkthrough.ts` writes a replay for any catalog entry; for example,
@@ -787,21 +780,21 @@ these costs:
 
 | Route                | Host polls | Logic cycles | Highlights |
 | -------------------- | ---------: | -----------: | ---------: |
-| KQ1                  |    109,408 |       15,811 |         24 |
+| KQ1                  |    109,531 |       15,811 |         24 |
 | KQ2                  |    126,171 |       17,921 |         23 |
-| KQ3                  |    259,462 |       34,074 |         26 |
-| SQ1                  |    142,268 |       18,999 |         31 |
-| SQ2                  |    143,943 |       18,801 |         31 |
-| PQ1                  |    400,160 |       38,642 |         25 |
-| LSL1                 |    145,011 |       15,882 |         21 |
-| Black Cauldron       |    105,204 |       12,266 |         24 |
+| KQ3                  |    259,402 |       34,037 |         26 |
+| SQ1                  |    142,517 |       19,000 |         31 |
+| SQ2                  |    144,630 |       18,812 |         31 |
+| PQ1                  |    448,820 |       39,667 |         26 |
+| LSL1                 |    142,188 |       15,505 |         21 |
+| Black Cauldron       |    105,714 |       12,266 |         24 |
 | Mother Goose         |     58,852 |       21,680 |         23 |
 | Donald Duck          |     10,269 |        2,319 |         15 |
 | MH1                  |    141,960 |       29,847 |         30 |
 | MH2                  |    148,362 |       27,590 |         27 |
-| Gold Rush            |    106,125 |       42,082 |         29 |
-| KQ4                  |    151,260 |       70,672 |         23 |
-| Adventure Department |      1,421 |          102 |          4 |
+| Gold Rush            |    106,315 |       42,082 |         29 |
+| KQ4                  |    151,683 |       70,674 |         23 |
+| Adventure Department |      1,622 |          169 |          4 |
 
 The inexpensive [artifact quality check](../app/test/walkthrough-quality.test.ts)
 guards poll, cycle and action ceilings, duplicate/debug markers, and long gaps
