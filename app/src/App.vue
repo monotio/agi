@@ -1245,7 +1245,7 @@ watch(
               :class="{ 'agent-button--away': state.powerUp.open }"
               data-testid="menu-agent"
               :aria-label="ai.changeWaits.value ? 'Agent, a change waits for you' : 'Agent'"
-              :dot="ai.changeWaits.value"
+              :data-waits="ai.changeWaits.value"
               :aria-expanded="state.powerUp.open"
               title="Ask questions or get hints about this game."
               :disabled="

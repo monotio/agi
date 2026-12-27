@@ -587,10 +587,12 @@ for (const size of SIZES)
       await page.getByTestId("agent-panel-close").click();
       if (mode === "Play") await page.getByRole("radio", { name: "Play", exact: true }).click();
       const button = page.getByTestId(mode === "Play" ? "menu-agent" : "workspace-agent");
+      const dot = () => button.evaluate((node) => getComputedStyle(node, "::after").width);
       await expect(button).toHaveAccessibleName("Agent");
+      expect(await dot()).toBe("auto");
       answer();
       await expect(button).toHaveAccessibleName("Agent, a change waits for you");
-      await expect(button.locator(".draft-dot")).toBeVisible();
+      expect(await dot()).toBe("6px");
       await page.screenshot({
         path: test.info().outputPath(`waits-${mode}-${size.width}.png`),
         animations: "disabled",
@@ -603,6 +605,7 @@ for (const size of SIZES)
       await expect(review).toHaveCount(0);
       if (size.tag) await page.getByTestId("agent-panel-close").click();
       await expect(button).toHaveAccessibleName("Agent");
+      expect(await dot()).toBe("auto");
     });
 
 test("when I kept my line and then ask for the Agent's after all, Apply puts it in", async ({

@@ -16,7 +16,9 @@
 }
 
 /* Something waits for the creator. */
-.draft-dot {
+.draft-dot,
+[data-waits="true"]::after {
+  content: "";
   width: 6px;
   height: 6px;
   flex: none;
