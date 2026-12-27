@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { testProjectId, testRevision } from "./identity.ts";
-import { computed, nextTick, reactive } from "vue";
+import { computed, nextTick, reactive, watch } from "vue";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { AgentCandidateError } from "../../src/authoring/projectAgentCandidate.ts";
@@ -839,7 +839,7 @@ test("a map edit is one step in the project, saved with it, and Undo takes it ba
   assert.equal((await stored())["1"]!.title, "Parlor");
   assert.equal(edit.title.draft, "Parlor");
   await map.commitPlanField(edit, "title");
-  assert.equal(await map.removePlannedExit(1, "none"), true);
+  assert.equal(await map.removePlannedExit(1, "none", 2), true);
   assert.equal(steps(), before + 1, "what changes nothing is no step");
   await project.undo();
   assert.equal(plan()["1"]!.title, "Hall");
@@ -936,6 +936,97 @@ test("text typed while the one before is on its way stays, and goes in after it"
   assert.equal(edit.brief.conflict, null);
   await map.commitPlanField(edit, "brief");
   assert.equal(plan()["2"]!.description, "A troll sleeps here.");
+});
+
+test("a text that is changed and changed back while another change waits ends as it was typed last", async (t) => {
+  const { map, plan, elsewhere } = await planHarness(t, {
+    2: { title: "Vault", description: "Dark." },
+  });
+  map.openMap({ experience: "create" });
+  const edit = map.beginPlanEdit(2)!;
+  // The card follows the plan while its own changes are still on their way.
+  t.after(
+    watch(
+      () => map.plannedEntry(2),
+      () => map.syncPlanEdit(edit),
+      { flush: "sync" },
+    ),
+  );
+  const waiting = elsewhere((rooms) => void (rooms["2"]!.exits["up"] = 2));
+  const writes: Promise<void>[] = [];
+  for (const typed of ["Lit by torches.", "Dark."]) {
+    edit.brief.draft = typed;
+    writes.push(map.commitPlanField(edit, "brief"));
+  }
+  await Promise.all([waiting, ...writes]);
+  assert.equal(plan()["2"]!.description, "Dark.");
+  assert.deepEqual([edit.brief.draft, edit.brief.conflict], ["Dark.", null]);
+});
+
+test("a typed text that the project does not have counts as unsaved until the creator settles it", async (t) => {
+  const { map, plan, elsewhere } = await planHarness(t, {
+    2: { title: "Vault", description: "Dark." },
+  });
+  map.openMap({ experience: "create" });
+  assert.equal(map.unsavedText.value, undefined);
+  const edit = map.beginPlanEdit(2)!;
+  edit.brief.draft = "Lit by torches.";
+  assert.equal(map.unsavedText.value, 2);
+  await elsewhere((rooms) => void (rooms["2"]!.description = "Flooded."));
+  await map.commitPlanField(edit, "brief");
+  map.closeMap();
+  assert.equal(map.unsavedText.value, 2, "a clash that nobody settled waits, map open or not");
+  await map.resolvePlanField(edit, "brief", "mine");
+  assert.equal(map.unsavedText.value, undefined);
+  // An emptied name is no change, and a text of a room that is gone has no place to go.
+  edit.title.draft = " ";
+  assert.equal(map.unsavedText.value, undefined);
+  edit.brief.draft = "Sealed.";
+  await elsewhere((rooms) => void delete rooms["2"]);
+  assert.equal(plan()["2"], undefined);
+  assert.equal(map.unsavedText.value, undefined);
+});
+
+test("an exit that leads to another room by now is not removed", async (t) => {
+  const { map, plan, elsewhere } = await planHarness(t, {
+    1: { title: "Hall", exits: { north: 2 } },
+    2: { title: "Vault" },
+    3: { title: "Attic" },
+  });
+  map.openMap({ experience: "create" });
+  const theirs = elsewhere((rooms) => void (rooms["1"]!.exits["north"] = 3));
+  const mine = map.removePlannedExit(1, "north", 2);
+  await theirs;
+  assert.equal(await mine, false);
+  assert.deepEqual(plan()["1"]!.exits, { north: 3 });
+  assert.equal(map.planError.value, "Exit “north” leads to room 3 now. It is still there.");
+  assert.equal(await map.removePlannedExit(1, "north", 3), true);
+  assert.deepEqual(plan()["1"]!.exits, {});
+});
+
+test("a room that is being built stays in the plan, and no other room gets its number", async (t) => {
+  const built = Promise.withResolvers<void>();
+  const { map, plan, elsewhere } = await planHarness(
+    t,
+    { 1: { title: "Hall", exits: { east: 200 } }, 200: { title: "Castle" } },
+    { buildRoomFromMap: () => built.promise },
+  );
+  map.openMap({ experience: "create" });
+  const castle = (await map.addPlannedRoom(null, "Castle", "", ""))!;
+  const building = map.buildPlannedRoom(castle);
+  assert.equal(await map.removePlannedRoom(castle), false);
+  assert.equal(
+    map.planError.value,
+    `Room ${castle} is being built. Stop that first, then delete the room.`,
+  );
+  assert.equal(plan()[castle]?.title, "Castle");
+  // Undo or the Agent can still take it out of the plan.
+  await elsewhere((rooms) => void delete rooms[castle]);
+  const cavern = await map.addPlannedRoom(null, "Cavern", "", "");
+  assert.notEqual(cavern, castle);
+  built.resolve();
+  await building;
+  assert.equal(await map.addPlannedRoom(null, "Cellar", "", ""), castle);
 });
 
 test("a plan edit goes in while the game stands still, and after an Update that waits for the game", async (t) => {

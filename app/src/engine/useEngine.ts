@@ -1,3 +1,4 @@
+import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import type { PcDisplay } from "../../../src/runtime/display.ts";
 import { requireProjectId } from "../../../src/gameIdentity.ts";
 import type { createExecutionDebugLink } from "./executionDebugLink.ts";
@@ -161,6 +162,7 @@ export function useEngine(
     pending: false,
   });
   const workspacePending = shallowRef(false);
+  const roomMap = shallowRef<ReturnType<typeof useRoomMap> | null>(null);
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
@@ -495,7 +497,9 @@ export function useEngine(
   const observeOwner = (event: StorageEvent) => progressOwnership.observe(event.key);
   window.addEventListener("storage", observeOwner);
   if (getCurrentScope()) {
-    watchUnsavedBeforeUnload(() => unsavedProject.value);
+    watchUnsavedBeforeUnload(
+      () => unsavedProject.value || roomMap.value?.unsavedText.value !== undefined,
+    );
     onScopeDispose(() => {
       engineDisposed = true;
       audioLoader.reset();
@@ -652,6 +656,11 @@ export function useEngine(
     if (session === null || session.closed) return;
     await session.flush();
     if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+    const typed = roomMap.value?.unsavedText.value;
+    if (typed !== undefined)
+      throw new Error(
+        `What you typed for ${numberedLabel("room", typed)} on the map is not saved. Open that room and try again.`,
+      );
   }
   async function discardProject(): Promise<void> {
     const workspace = engineOptions?.discardWorkspace?.();
@@ -1863,7 +1872,6 @@ export function useEngine(
   });
   walkthroughAbort = walkthrough.abort;
 
-  const roomMap = shallowRef<ReturnType<typeof useRoomMap> | null>(null);
   const mapScope = effectScope();
   let historyView: ReturnType<typeof useHistoryView> | undefined;
   const runPreparationLoader = createLazySingleton<void>(async () => {

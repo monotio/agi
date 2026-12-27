@@ -74,6 +74,10 @@ export function addExit(plan: WorldPlan, from: number, name: string, to: number)
   entry.exits[label] = to;
 }
 
-export function removeExit(plan: WorldPlan, from: number, name: string): void {
-  delete plannedRoom(plan, from).exits[name];
+/** Remove the exit that led to `to`. One that leads elsewhere by now stays. */
+export function removeExit(plan: WorldPlan, from: number, name: string, to: number): void {
+  const { exits } = plannedRoom(plan, from);
+  if (exits[name] !== undefined && exits[name] !== to)
+    throw new Error(`Exit “${name}” leads to room ${exits[name]} now. It is still there.`);
+  delete exits[name];
 }

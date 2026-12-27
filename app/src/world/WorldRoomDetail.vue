@@ -292,7 +292,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() });
               size="sm"
               label="Remove planned exit"
               :data-testid="`edge-remove-${e.from}-${e.to}-${e.label ?? ''}`"
-              @click="map.removePlannedExit(e.from, e.label!)"
+              @click="map.removePlannedExit(e.from, e.label!, e.to)"
             />
           </span>
           <input

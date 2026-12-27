@@ -78,7 +78,8 @@ test("an exit joins two rooms of the plan and never takes the place of another e
   assert.throws(() => addExit(plan, 9, "east", 2), /Room 9 is not in the plan/);
   assert.throws(() => addExit(plan, 1, "  ", 2), /needs a name/);
   assert.deepEqual(plan.rooms["1"]!.exits, { east: 2 });
-  removeExit(plan, 1, "east");
+  assert.throws(() => removeExit(plan, 1, "east", 3), /leads to room 2 now/);
+  removeExit(plan, 1, "east", 2);
   assert.deepEqual(plan.rooms["1"]!.exits, {});
 });
 

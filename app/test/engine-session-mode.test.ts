@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { scheduler } from "node:timers/promises";
-import { computed, effectScope, watch } from "vue";
+import { computed, effectScope, ref, watch, type Ref } from "vue";
 import { waitUntil } from "./async.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
@@ -66,6 +66,8 @@ interface TestFaultHooks {
   audioImportStarted: boolean;
   audioConstructed: number;
   roomMapThrow: Error | null;
+  /** The room of a text on the map that the project does not have. */
+  unsavedText: Ref<number | undefined>;
   projectSessionGate: PromiseWithResolvers<void> | null;
   projectSessionImports: number;
   caseSeq: number;
@@ -89,6 +91,7 @@ const hooks: TestFaultHooks = {
   audioImportStarted: false,
   audioConstructed: 0,
   roomMapThrow: null,
+  unsavedText: ref(),
   projectSessionGate: null,
   projectSessionImports: 0,
   caseSeq: 0,
@@ -297,6 +300,7 @@ registerHooks({
             return {
               select() {},
               observeFrame() {},
+              unsavedText: hooks.unsavedText,
               projectImageAdmitted() {},
               resources: { value: { profile: { id: "2.936" } } },
             };
@@ -481,6 +485,7 @@ function resetHooks(): void {
   hooks.audioImportStarted = false;
   hooks.audioConstructed = 0;
   hooks.roomMapThrow = null;
+  hooks.unsavedText.value = undefined;
   hooks.projectSessionGate = null;
   hooks.projectSessionImports = 0;
   workers.length = 0;
@@ -2014,6 +2019,17 @@ test("Play exposes refused project save state, Retry, Discard and beforeunload w
       true,
       "Retry persisted the Play change to IndexedDB",
     );
+
+    // A text on the map that clashes with another change is work that leaving would lose.
+    hooks.unsavedText.value = 2;
+    assert.equal(asksBeforeLeaving(), true);
+    await assert.rejects(
+      engine.flushProject(),
+      /What you typed for Room 2 on the map is not saved\. Open that room and try again\./,
+    );
+    hooks.unsavedText.value = undefined;
+    assert.equal(asksBeforeLeaving(), false);
+    await engine.flushProject();
 
     // Discard without Create mounted clears the session's recovery journal too.
     storageRefuses(true);

@@ -92,6 +92,8 @@ interface PlanFieldEdit {
   draft: string;
   base: string;
   conflict: string | null;
+  /** Texts of this field that are on their way into the plan, first to last. */
+  sent: string[];
 }
 
 /** The detail pane's edit session for one room's plan entry. */
@@ -250,6 +252,8 @@ export interface RoomMap {
    * written: `conflict` then holds the plan's text, and the typed text stays.
    */
   commitPlanField(edit: PlanRoomEdit | null, field: "title" | "brief"): Promise<void>;
+  /** A room with a typed text that is not in the project: refused, or in a clash nobody settled. */
+  readonly unsavedText: ComputedRef<number | undefined>;
   /** Settle a flagged field — keep the user's text or take the plan's. */
   resolvePlanField(
     edit: PlanRoomEdit | null,
@@ -265,7 +269,8 @@ export interface RoomMap {
   ): Promise<number | undefined>;
   removePlannedRoom(room: number): Promise<boolean>;
   addPlannedExit(from: number, name: string, to: number): Promise<boolean>;
-  removePlannedExit(from: number, name: string): Promise<boolean>;
+  /** `to` is the room that the exit led to when the person removed it. */
+  removePlannedExit(from: number, name: string, to: number): Promise<boolean>;
 }
 
 export function useRoomMap(deps: RoomMapDeps): RoomMap {
@@ -1225,6 +1230,10 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     return plan.value?.rooms[String(room)] ?? null;
   }
 
+  /** A room whose parts AI is making, for the map or for the hero at its door. */
+  const isBeingBuilt = (room: number) =>
+    room === buildingRoom.value || room === state.roomGeneration?.room;
+
   /** Whether the player was in the room: the map keeps such rooms. */
   const visited = (room: number) =>
     discovered.rooms.has(room) || journal.some((entry) => entry.to === room || entry.from === room);
@@ -1247,6 +1256,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
         ...keys.flatMap((key) => /^(?:logic|picture):(\d+)$/.exec(key)?.[1] ?? []).map(Number),
         ...discovered.rooms.keys(),
         ...journal.map(({ to }) => to),
+        ...[buildingRoom.value, state.roomGeneration?.room].filter((room) => room !== undefined),
       ]);
       created = addRoom(plan, { title, description: brief }, taken);
       const from = fromRoom !== null && plan.rooms[String(fromRoom)];
@@ -1274,6 +1284,10 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
         throw new Error(
           `${numberedLabel("room", room)} is on the record: the map keeps visited rooms.`,
         );
+      if (isBeingBuilt(room))
+        throw new Error(
+          `${numberedLabel("room", room)} is being built. Stop that first, then delete the room.`,
+        );
       removeRoom(plan, room);
     });
   }
@@ -1282,8 +1296,8 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     return editPlan((plan) => addExit(plan, from, name, to));
   }
 
-  function removePlannedExit(from: number, name: string): Promise<boolean> {
-    return editPlan((plan) => removeExit(plan, from, name));
+  function removePlannedExit(from: number, name: string, to: number): Promise<boolean> {
+    return editPlan((plan) => removeExit(plan, from, name, to));
   }
 
   // ---- displayed field edits ---------------------------------------------
@@ -1294,7 +1308,19 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   // that nobody typed in follow the plan.
 
   /** The last edit of each room. What was typed and is not in the plan is there again. */
-  const planEdits = new Map<number, PlanRoomEdit>();
+  const planEdits = reactive(new Map<number, PlanRoomEdit>());
+  const unsavedText = computed(
+    () =>
+      [...planEdits.values()].find(({ room, title, brief }) => {
+        const entry = plan.value?.rooms[String(room)];
+        const waits = ({ draft, base }: PlanFieldEdit, now: string) =>
+          draft !== base && draft.trim() !== now;
+        return (
+          entry !== undefined &&
+          ((!!title.draft.trim() && waits(title, entry.title)) || waits(brief, entry.description))
+        );
+      })?.room,
+  );
 
   function beginPlanEdit(room: number): PlanRoomEdit | null {
     const entry = plannedEntry(room);
@@ -1302,9 +1328,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     let edit = planEdits.get(room);
     if (edit) syncPlanEdit(edit);
     else {
-      const field = (text: string) => ({ draft: text, base: text, conflict: null });
-      edit = { room, title: field(entry.title), brief: field(entry.description) };
-      planEdits.set(room, edit);
+      const field = (text: string) => ({ draft: text, base: text, conflict: null, sent: [] });
+      planEdits.set(room, {
+        room,
+        title: field(entry.title),
+        brief: field(entry.description),
+      });
+      edit = planEdits.get(room)!;
     }
     return edit;
   }
@@ -1314,13 +1344,14 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     if (!entry) return;
     for (const field of ["title", "brief"] as const) {
       const f = edit[field];
+      if (f.sent.length) continue; // the last one that lands brings the field up to date
       const current = field === "title" ? entry.title : entry.description;
       if (f.draft === f.base || f.draft === current) f.draft = f.base = current;
       f.conflict = current === f.base ? null : current;
     }
   }
 
-  /** Put the typed text into the plan, if the plan still has the text that `expect` says. */
+  /** Put the typed text into the plan, if the plan still has `expect` or what was sent after it. */
   async function writePlanField(
     edit: PlanRoomEdit,
     field: "title" | "brief",
@@ -1328,29 +1359,35 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   ): Promise<void> {
     const f = edit[field];
     const typed = f.draft.trim();
+    const mine = [expect, ...f.sent, typed];
+    f.sent.push(typed);
     let taken: string | null = null;
     const landed = await editPlan((plan) => {
       const entry = plan.rooms[String(edit.room)];
       const now = field === "title" ? entry?.title : entry?.description;
-      if (now !== undefined && now !== expect && now !== typed) taken = now;
+      if (now !== undefined && !mine.includes(now)) taken = now;
       else if (field === "title") renameRoom(plan, edit.room, typed);
       else describeRoom(plan, edit.room, typed);
     });
-    if (!landed) return;
-    f.conflict = taken;
-    if (taken !== null) return;
-    f.base = typed;
-    // Text typed meanwhile stays.
-    if (f.draft.trim() === typed) f.draft = typed;
+    f.sent.shift();
+    if (landed) f.conflict = taken;
+    if (landed && taken === null) {
+      f.base = typed;
+      // Text typed meanwhile stays.
+      if (f.draft.trim() === typed) f.draft = typed;
+    }
+    syncPlanEdit(edit);
   }
 
   async function commitPlanField(
     edit: PlanRoomEdit | null,
     field: "title" | "brief",
   ): Promise<void> {
-    if (!edit || edit[field].draft === edit[field].base) return;
-    if (field === "title" && !edit.title.draft.trim()) return; // an emptied blur is not an edit
-    await writePlanField(edit, field, edit[field].base);
+    if (!edit) return;
+    const { draft, base, sent } = edit[field];
+    if (draft === (sent.at(-1) ?? base)) return;
+    if (field === "title" && !draft.trim()) return; // an emptied blur is not an edit
+    await writePlanField(edit, field, base);
   }
 
   async function resolvePlanField(
@@ -1415,6 +1452,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     plannedEntry,
     beginPlanEdit,
     syncPlanEdit,
+    unsavedText,
     commitPlanField,
     resolvePlanField,
     addPlannedRoom,
