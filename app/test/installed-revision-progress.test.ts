@@ -29,20 +29,12 @@ import {
 import { emptyMapSidecar, readMapSidecar, writeMapSidecar } from "../src/world/roomMapStore.ts";
 import { appendHistoryBatch, loadGameHistory } from "../src/history/historyStorage.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 
 installIndexedDbFixture();
 
 /** A memory Storage standing in for browser localStorage. */
-const raw = new Map<string, string>();
-const storage = {
-  getItem: (key: string) => raw.get(key) ?? null,
-  setItem: (key: string, value: string) => {
-    raw.set(key, value);
-  },
-  removeItem: (key: string) => {
-    raw.delete(key);
-  },
-};
+const storage = memoryStorage();
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
 
 /**

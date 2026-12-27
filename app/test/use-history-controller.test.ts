@@ -12,6 +12,7 @@ import { useHistoryController } from "../src/history/useHistoryController.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import type { HistoryBatch, HistoryBoot } from "../../src/agent/history.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { bindProgressTarget, resolveProgressTarget } from "../src/project/progressBinding.ts";
 import { installedProgressTarget, type ProgressTarget } from "../src/project/progressTarget.ts";
@@ -324,14 +325,9 @@ test("an old boot resend cannot steal renewal from the current paused segment", 
 
 test("a delayed first batch from a deleted game cannot join a recreated project", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: memoryStorage(),
   });
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -517,14 +513,9 @@ test("a queued boot batch cannot enter a recreated project's timeline after relo
 
 test("a removed game's timeline is not owed: nothing is retried or listed unsaved", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: memoryStorage(),
   });
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);

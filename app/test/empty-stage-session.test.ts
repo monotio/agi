@@ -15,18 +15,14 @@ import type { EngineApi } from "../src/engine/engineContext.ts";
 import type { GameLibrary } from "../src/library/useGameLibrary.ts";
 import type { Shell } from "../src/shell/useShell.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 installIndexedDbFixture();
 installWebLocksFixture();
-const values = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-  },
+  value: memoryStorage(),
 });
 
 for (const outcome of ["refused", "accepted", "superseded"] as const) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { testProjectId } from "./identity.ts";
 import { newSavedGame, openSavedGame, storedGame } from "./savedGameSession.ts";
@@ -45,21 +46,8 @@ import { projectAdmissionIdentity } from "../src/worker/projectAdmission.ts";
 const records = installIndexedDbFixture();
 installWebLocksFixture();
 
-const storageValues = new Map<string, string>();
-const memoryStorage = {
-  get length() {
-    return storageValues.size;
-  },
-  key: (index: number) => [...storageValues.keys()][index] ?? null,
-  getItem: (key: string) => storageValues.get(key) ?? null,
-  setItem: (key: string, value: string) => {
-    storageValues.set(key, value);
-  },
-  removeItem: (key: string) => {
-    storageValues.delete(key);
-  },
-} as Storage;
-Object.defineProperty(globalThis, "localStorage", { configurable: true, value: memoryStorage });
+const storageValues = memoryStorage();
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storageValues });
 
 function makeCandidate(
   compiled: ReturnType<typeof compileProjectDocuments>,

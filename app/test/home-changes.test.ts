@@ -11,20 +11,16 @@ import type * as ProjectOwner from "../src/project/projectOwner.ts";
 import { waitUntil } from "./async.ts";
 import { testProjectId } from "./identity.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 // Home can rename a game and change its computer profile and its room setting. A tab that edits the
 // game saves over what it opened, so Home leaves the game alone until that tab closes it.
 installIndexedDbFixture();
 installWebLocksFixture();
-const values = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-  },
+  value: memoryStorage(),
 });
 
 /** Open the game in another tab, which shares locks with this one and no memory. */

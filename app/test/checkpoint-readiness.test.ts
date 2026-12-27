@@ -18,19 +18,15 @@ import { writeAutosave } from "../src/saves/gameProgress.ts";
 import { resolveProgressTarget } from "../src/project/progressBinding.ts";
 import { readAutosave, useAutosaveController } from "../src/saves/useAutosaveController.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { testProjectId } from "./identity.ts";
 
 installIndexedDbFixture();
 installWebLocksFixture();
-const values = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-  },
+  value: memoryStorage(),
 });
 const host = {
   print() {},

@@ -16,6 +16,7 @@ import {
   type AutosaveRecord,
 } from "../src/engine/useEngine.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import {
   appendHistoryBatch,
   importGameHistory,
@@ -42,19 +43,15 @@ async function savedTarget(projectId: ProjectId): Promise<ProjectProgressTarget>
 const indexedDbRecords = installIndexedDbFixture();
 
 test("renaming preserves game resources, conversation and save identity", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   await storage.saveAuthoredGame(testProjectId("custom"), {
     title: "Custom Adventure",
@@ -81,21 +78,17 @@ test("renaming preserves game resources, conversation and save identity", async 
 });
 
 test("an unrecognised localStorage project record is refused and left untouched", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
-  values.set(
+  values.setItem(
     storage.getStorageKey(testProjectId("old-project")),
     JSON.stringify({
       projectId: testProjectId("old-project"),
@@ -109,23 +102,19 @@ test("an unrecognised localStorage project record is refused and left untouched"
   );
   await assert.rejects(storage.loadAuthoredGame(testProjectId("old-project")), /version/);
   assert.equal(storage.getCachedGameMeta(testProjectId("old-project")), null);
-  assert.match(values.get(storage.getStorageKey(testProjectId("old-project")))!, /filesBase64/);
+  assert.match(values.getItem(storage.getStorageKey(testProjectId("old-project")))!, /filesBase64/);
 });
 
 test("future project bodies and indexes are rejected without being overwritten", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const key = storage.getStorageKey(testProjectId("future-index"));
   const futureIndex = JSON.stringify({
@@ -133,10 +122,10 @@ test("future project bodies and indexes are rejected without being overwritten",
     version: 999,
     storage: "indexeddb",
   });
-  values.set(key, futureIndex);
+  values.setItem(key, futureIndex);
   await assert.rejects(storage.loadAuthoredGame(testProjectId("future-index")), /version/);
   assert.equal(await storage.renameAuthoredGame(testProjectId("future-index"), "Changed"), false);
-  assert.equal(values.get(key), futureIndex);
+  assert.equal(values.getItem(key), futureIndex);
 
   await storage.saveAuthoredGame(testProjectId("future-body"), {
     title: "Current",
@@ -155,19 +144,15 @@ test("future project bodies and indexes are rejected without being overwritten",
 });
 
 test("reconciliation and conversation writes preserve future-version records", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   await storage.saveAuthoredGame(testProjectId("future-reconcile"), {
     title: "Current",
@@ -183,7 +168,7 @@ test("reconciliation and conversation writes preserve future-version records", a
     storage: "indexeddb",
     privateFutureField: true,
   });
-  values.set(indexKey, futureIndex);
+  values.setItem(indexKey, futureIndex);
   const bodyBeforeSave = structuredClone(indexedDbRecords.get("future-reconcile"));
   assert.equal(
     await storage.saveAuthoredGame(testProjectId("future-reconcile"), {
@@ -195,10 +180,10 @@ test("reconciliation and conversation writes preserve future-version records", a
     }),
     false,
   );
-  assert.equal(values.get(indexKey), futureIndex);
+  assert.equal(values.getItem(indexKey), futureIndex);
   assert.deepEqual(indexedDbRecords.get("future-reconcile"), bodyBeforeSave);
   await storage.reconcileGameIndex();
-  assert.equal(values.get(indexKey), futureIndex);
+  assert.equal(values.getItem(indexKey), futureIndex);
 
   const conversationKey = "conversation/future";
   const futureConversation = {
@@ -221,7 +206,6 @@ test("reconciliation and conversation writes preserve future-version records", a
 });
 
 test("unavailable IndexedDB fails clearly without creating a localStorage body", async (t) => {
-  const values = new Map<string, string>();
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const databaseDescriptor = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
   const errors: string[] = [];
@@ -233,13 +217,10 @@ test("unavailable IndexedDB fails clearly without creating a localStorage body",
     if (databaseDescriptor) Object.defineProperty(globalThis, "indexedDB", databaseDescriptor);
   });
   console.error = (...values: unknown[]) => errors.push(values.map(String).join(" "));
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   Reflect.deleteProperty(globalThis, "indexedDB");
   assert.equal(
@@ -252,7 +233,7 @@ test("unavailable IndexedDB fails clearly without creating a localStorage body",
     }),
     false,
   );
-  assert.equal(values.size, 0);
+  assert.equal(values.length, 0);
   assert.match(errors.join("\n"), /Browser project storage is unavailable/);
 });
 
@@ -285,19 +266,15 @@ test("a new game save reports failure when its shelf entry cannot be written", a
 });
 
 test("previews survive metadata-only saves and invalidate when resource bytes change", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const preview = "data:image/png;base64,iVBORw0KGgo=";
   await storage.saveAuthoredGame(testProjectId("preview"), {
@@ -370,7 +347,6 @@ test("previews survive metadata-only saves and invalidate when resource bytes ch
 });
 
 test("preview updates serialize revision verification with writes to the same game", async (t) => {
-  const values = new Map<string, string>();
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
   t.after(() => {
@@ -378,13 +354,10 @@ test("preview updates serialize revision verification with writes to the same ga
     else Reflect.deleteProperty(globalThis, "localStorage");
     if (cryptoDescriptor) Object.defineProperty(globalThis, "crypto", cryptoDescriptor);
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   await storage.saveAuthoredGame(testProjectId("race"), {
     title: "Before",
@@ -441,19 +414,15 @@ test("preview updates serialize revision verification with writes to the same ga
 });
 
 test("released bodies load with normalized library text; identity checks re-hash", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   await storage.saveAuthoredGame(testProjectId("bounded"), {
     title: "Bounded",
@@ -508,19 +477,15 @@ test("released bodies load with normalized library text; identity checks re-hash
 
 test("a record this release does not recognise is never overwritten", async (t) => {
   t.mock.method(console, "error", () => {});
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   indexedDbRecords.set("formatless", {
     projectId: testProjectId("formatless"),
@@ -560,19 +525,15 @@ test("a record this release does not recognise is never overwritten", async (t) 
 });
 
 test("removing a library game clears its conversation, progress entry, save slots and resume pointer", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   await storage.saveAuthoredGame(testProjectId("gone"), {
     title: "Gone",
@@ -716,20 +677,16 @@ for (const { state, error, answer } of [
   });
 
 test("concurrency conflict compare-and-swap preserves losing edits in stashedConflicts", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
     storage.stashedConflicts.delete(testProjectId("concurrent-project"));
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
 
   // 1. Initial save produces generation 1
@@ -785,20 +742,16 @@ test("concurrency conflict compare-and-swap preserves losing edits in stashedCon
 });
 
 test("delete-vs-write conflict preserves write in stashedConflicts", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
     storage.stashedConflicts.delete(testProjectId("deleted-project"));
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
 
   t.mock.method(console, "error", () => {});
@@ -816,19 +769,15 @@ test("delete-vs-write conflict preserves write in stashedConflicts", async (t) =
 });
 
 test("templateId and generation are stored and read in metadata", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
 
   await storage.saveAuthoredGame(testProjectId("template-proj-1"), {
@@ -852,19 +801,15 @@ test("templateId and generation are stored and read in metadata", async (t) => {
 });
 
 test("reference writes persist under the generation check and leave files untouched", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const projectId = testProjectId("ref-project");
   await storage.saveAuthoredGame(projectId, {
@@ -920,19 +865,15 @@ test("reference writes persist under the generation check and leave files untouc
 });
 
 test("reference mutators merge concurrent attachments instead of losing one", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const projectId = testProjectId("ref-race");
   await storage.saveAuthoredGame(projectId, {
@@ -985,19 +926,15 @@ test("reference mutators merge concurrent attachments instead of losing one", as
 });
 
 test("removing a library game deletes its history records and blobs too", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const projectId = testProjectId("gone-with-tape");
   await storage.saveAuthoredGame(projectId, {
@@ -1092,19 +1029,15 @@ test("removing a library game deletes its history records and blobs too", async 
 });
 
 test("reconciling the index with history records present reads only project bodies", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const projectId = testProjectId("reconcile-taped");
   await storage.saveAuthoredGame(projectId, {
@@ -1135,7 +1068,7 @@ test("reconciling the index with history records present reads only project bodi
   // Drop the index entry — reconcile must rebuild it from the body alone,
   // while the tape records stay exactly as they were.
   const indexKey = storage.getStorageKey(projectId);
-  values.delete(indexKey);
+  values.removeItem(indexKey);
   assert.equal(storage.getCachedGameMeta(projectId), null);
 
   await storage.reconcileGameIndex();
@@ -1150,19 +1083,15 @@ test("reconciling the index with history records present reads only project bodi
 });
 
 test("an autosave judges a record whose stamp drifted from its files by the files", async (t) => {
-  const values = new Map<string, string>();
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
+  const values = memoryStorage();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-    },
+    value: values,
   });
   const id = testProjectId("drifted-stamp");
   await storage.saveAuthoredGame(id, {

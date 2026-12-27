@@ -23,6 +23,7 @@ import * as authoringStack from "../src/agent/authoringStack.ts";
 import { AUTHORING_LOAD_FAILED, type AuthoringLoader } from "../src/agent/authoringLoader.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 
 import { testProjectId, testRevision } from "./identity.ts";
@@ -659,8 +660,7 @@ test("resetSession cancels the session's waiting task", async () => {
   assert.equal(controller.getSession(), null);
 });
 
-function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<string, string> {
-  const values = new Map<string, string>();
+function installLocalStorageMock(t: { after: (fn: () => void) => void }): void {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -668,28 +668,8 @@ function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<st
   });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      get length() {
-        return values.size;
-      },
-      key(index: number): string | null {
-        return [...values.keys()][index] ?? null;
-      },
-      getItem(key: string): string | null {
-        return values.get(key) ?? null;
-      },
-      setItem(key: string, value: string): void {
-        values.set(key, value);
-      },
-      removeItem(key: string): void {
-        values.delete(key);
-      },
-      clear(): void {
-        values.clear();
-      },
-    },
+    value: memoryStorage(),
   });
-  return values;
 }
 
 function createTestFiles(): Record<string, Uint8Array> {

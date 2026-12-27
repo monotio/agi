@@ -16,6 +16,7 @@ import { resolveProgressTarget } from "../src/project/progressBinding.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { requireResourceRevision, type ResourceRevision } from "../../src/gameIdentity.ts";
 import { Engine } from "../../src/runtime/engine.ts";
@@ -147,8 +148,7 @@ test("installed autosaves are folder-scoped so same-hash editions keep separate 
   assert.equal(autosaveMatches(legacy, "gr1-second-edition"), false);
 });
 
-function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<string, string> {
-  const values = new Map<string, string>();
+function installLocalStorageMock(t: { after: (fn: () => void) => void }): void {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -156,22 +156,8 @@ function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<st
   });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem(key: string): string | null {
-        return values.get(key) ?? null;
-      },
-      setItem(key: string, value: string): void {
-        values.set(key, value);
-      },
-      removeItem(key: string): void {
-        values.delete(key);
-      },
-      clear(): void {
-        values.clear();
-      },
-    },
+    value: memoryStorage(),
   });
-  return values;
 }
 
 test("readAutosave, clearAutosave, and lastGameKey manage localStorage entries", async (t) => {

@@ -24,6 +24,7 @@ import {
 } from "../src/project/gameStorage.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { createProgressPreview } from "../src/saves/progressPreview.ts";
 import { bytesToBase64 } from "../src/project/bytes.ts";
@@ -78,8 +79,7 @@ function starterCheckpoint(rig: Rig, extraTicks = 0): Uint8Array {
   return image;
 }
 
-function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<string, string> {
-  const values = new Map<string, string>();
+function installLocalStorageMock(t: { after: (fn: () => void) => void }): void {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
@@ -87,22 +87,8 @@ function installLocalStorageMock(t: { after: (fn: () => void) => void }): Map<st
   });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: {
-      getItem(key: string): string | null {
-        return values.get(key) ?? null;
-      },
-      setItem(key: string, value: string): void {
-        values.set(key, value);
-      },
-      removeItem(key: string): void {
-        values.delete(key);
-      },
-      clear(): void {
-        values.clear();
-      },
-    },
+    value: memoryStorage(),
   });
-  return values;
 }
 
 const STUB_CONFIG = { provider: "stub" as const, apiKey: "", model: "offline-stub" };

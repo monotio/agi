@@ -34,6 +34,7 @@ import {
   type ProjectProgressTarget,
 } from "../src/project/progressTarget.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { memoryStorage } from "./storageFixture.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
@@ -44,18 +45,9 @@ import {
 } from "../src/project/projectSaveJournal.ts";
 
 const RECORDS = installIndexedDbFixture();
-const localValues = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: {
-    get length() {
-      return localValues.size;
-    },
-    key: (index: number) => [...localValues.keys()][index] ?? null,
-    getItem: (key: string) => localValues.get(key) ?? null,
-    setItem: (key: string, value: string) => localValues.set(key, value),
-    removeItem: (key: string) => localValues.delete(key),
-  },
+  value: memoryStorage(),
 });
 
 const BOOT: HistoryBoot = stampBoot({
