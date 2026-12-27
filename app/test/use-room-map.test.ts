@@ -9,6 +9,7 @@ import { commitWorldDraft, worldRevision, type WorldDraft } from "../../src/agen
 import { scanContainerExits } from "../../src/agent/roomMap.ts";
 import { useRoomMap } from "../src/world/useRoomMap.ts";
 import { installedProgressLocator } from "../src/project/progressTarget.ts";
+import { resolveProgressTarget } from "../src/project/progressBinding.ts";
 import { roomPictureUse } from "../../src/agent/roomPictures.ts";
 import { studioPictureSource } from "../src/world/studioSource.ts";
 import type { AgentSession } from "../src/agent/agentSession.ts";
@@ -27,6 +28,7 @@ function makeHarness(
   whenRead: (answer: (failed?: true) => void) => void = (answer) => answer(),
 ): {
   map: ReturnType<typeof useRoomMap>;
+  game: BootedGame;
   state: EngineState;
   hook: TextHook;
   pauses: number;
@@ -104,6 +106,7 @@ function makeHarness(
   });
   return {
     map,
+    game,
     state,
     hook,
     get pauses() {
@@ -1317,6 +1320,43 @@ for (const [way, wake] of Object.entries({
     assert.equal(fresh.map.edgeNoteFor(1, 2, "east"), "Watch for the guard");
     assert.deepEqual(fresh.map.positionFor(2), { x: 300, y: 400 });
   });
+
+test("the map goes on in the creator's copy of a ready-made game", async () => {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+  };
+  const first = makeHarness(storage);
+  await first.boot();
+  first.map.setNote(1, "Gate");
+  const copy = {
+    installed: false,
+    projectId: testProjectId("own-copy"),
+    historyLifetime: "initial",
+    // Saves stay with the ready-made game until the changed game runs.
+    retainedProgressTarget: { target: resolveProgressTarget(first.game), lifetime: undefined },
+  };
+  Object.assign(first.game, copy);
+  first.map.followCopy();
+  first.map.setNote(2, "My cellar");
+  first.map.moveNode(2, 300, 400);
+  delete first.game.retainedProgressTarget;
+  first.map.setNote(3, "My attic");
+
+  const again = makeHarness(storage);
+  Object.assign(again.game, copy, { retainedProgressTarget: undefined });
+  await again.boot();
+  assert.deepEqual([1, 2, 3].map(again.map.noteFor), ["Gate", "My cellar", "My attic"]);
+  assert.deepEqual(again.map.positionFor(2), { x: 300, y: 400 });
+  const original = makeHarness(storage);
+  await original.boot();
+  assert.deepEqual(
+    [1, 2, 3].map(original.map.noteFor),
+    ["Gate", "", ""],
+    "the original keeps its own",
+  );
+});
 
 test("a tab that is alone still stores its last visit when it gives the game up", async () => {
   const stored = new Map<string, string>();

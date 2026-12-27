@@ -62,9 +62,11 @@ import {
   type StoredReference,
 } from "../references/referenceArt.ts";
 import type { CharacterSheetSpec, SheetFacing } from "../../../src/view/characterSheet.ts";
+import { createAuthoringState } from "../../../src/agent/authoringState.ts";
 import { worldRevision, type WorldPlan } from "../../../src/agent/worldPlan.ts";
 import { StaleProposalError } from "../../../src/authoring/projectModel.ts";
-import { rebaseWorldDraft } from "../project/projectWorld.ts";
+import { partBaseOf } from "../project/projectPartDraftRule.ts";
+import { mergePart } from "../project/projectPartMerge.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { bindProgressTarget } from "../project/progressBinding.ts";
 import { projectProgressTarget } from "../project/progressTarget.ts";
@@ -260,8 +262,9 @@ export interface AuthoringController {
   buildRoomFromMap(room: number, from: number, notes: string[], exitName?: string): Promise<void>;
   /** Persist the session's authoring state; false when storage refused or
    *  there is no project to write to. A map edit gives the plan it changed,
-   *  and only that change goes into the project. Rejects as stale (STALE_SAVE_MESSAGE)
-   *  when the project moved past the running game. */
+   *  and only that change goes into an open project; without one, a Retry
+   *  finishes the saves that are on their way. Rejects as stale
+   *  (STALE_SAVE_MESSAGE) when the project moved past the running game. */
   persistSessionState(before?: WorldPlan): Promise<boolean>;
   /** Post the session's authoring state as a tape checkpoint. */
   postSessionSnapshot(author?: AgentSession | null): void;
@@ -1863,11 +1866,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return worldRevision(author.state.authoring.world);
   }
 
+  /** The plan in the project. A game without one has an empty plan. */
+  const planOf = (snapshot: ProjectSnapshot) =>
+    String(snapshot.read("world")?.content ?? JSON.stringify(createAuthoringState().world));
+
   /** The map's plan is the project's: what the Agent, an editor or Undo changed shows there too. */
   function followPlan(): void {
-    const content = options.getProjectSession?.()?.model.capture().read("world")?.content;
-    if (!session || planSaves || !content || session.task.snapshot().status !== "idle") return;
-    const world = JSON.parse(String(content)) as WorldPlan;
+    const project = options.getProjectSession?.();
+    if (!session || !project || planSaves || session.task.snapshot().status !== "idle") return;
+    const world = JSON.parse(planOf(project.model.capture())) as WorldPlan;
     const rev = worldRevision(world);
     if (rev === planRevisionOf(session)) return;
     session.state.authoring = { ...session.state.authoring, world };
@@ -1888,15 +1895,22 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const writtenRev = planRevisionOf(author);
     const project = options.getProjectSession?.();
     const world = JSON.stringify(author.state.authoring.world);
+    const typed = before && JSON.stringify(before);
     const saving = project
       ? planSaveTail.then(async () => {
           if (options.getProjectSession?.() !== project || session !== author) return false;
           const submit = () => {
             const base = project.model.capture();
-            const now = base.read("world")?.content;
-            const content = before
-              ? rebaseWorldDraft(JSON.stringify(before), now ?? undefined, world, true)
-              : world;
+            const { content, overlap } = mergePart({
+              key: "world",
+              base: partBaseOf(typed),
+              typed,
+              theirs: planOf(base),
+              mine: world,
+              saved: true,
+            });
+            if (overlap)
+              throw new Error("The plan changed while you were editing. Make your change again.");
             return project.submit({
               proposal: project.model.propose(base, "Updated plan", [{ key: "world", content }]),
               label: "Updated plan",
@@ -1905,10 +1919,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
             });
           };
           // Another change can land in the same moment.
-          await submit().catch((error: unknown) => {
-            if (error instanceof StaleProposalError) return submit();
-            throw error;
-          });
+          if (typed !== undefined)
+            await submit().catch((error: unknown) => {
+              if (error instanceof StaleProposalError) return submit();
+              throw error;
+            });
           try {
             await project.flush();
           } catch (error) {
@@ -1919,9 +1934,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         })
       : saveSessionRecord(game, author);
     if (project) {
-      const settled = () => void planSaves--;
       planSaves++;
-      planSaveTail = saving.then(settled, settled);
+      planSaveTail = saving.then(
+        () => void planSaves--,
+        () => {
+          planSaves--;
+          // The map shows the plan of the game again, without the edit that could not go in.
+          state.worldTick++;
+        },
+      );
       await planSaveTail;
     }
     const saved = await saving;

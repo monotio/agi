@@ -1680,6 +1680,8 @@ export function createWorkspaceAgent(options: Options) {
         try {
           await approve(undefined, { automatic: true, taskRuntime: capturedRuntime });
         } catch (cause) {
+          // It waits after all, for example because the creator changed its line just now.
+          forceReview = true;
           error = cause instanceof Error ? cause.message : String(cause);
           notify();
           return true;

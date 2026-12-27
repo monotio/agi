@@ -250,6 +250,33 @@ test("what waited beside a question still waits when the Agent takes that part b
   assert.equal(session.model.capture().read("logic:9"), undefined);
 });
 
+test("what is left of a step waits when the creator's change to its line lands during automatic Apply", async (t) => {
+  const { session, agent, update } = open(t, () => [
+    propose({ key: "logic:1", content: AGENT }, { key: "logic:9", content: null }),
+    propose({ key: "logic:1", content: LOGIC }),
+    "LOGIC 9 is not used.",
+  ]);
+  const submit = session.submit;
+  let landed = false;
+  t.mock.method(session, "submit", async (input: Parameters<typeof submit>[0]) => {
+    if (input.author === "agent" && !landed) {
+      landed = true;
+      await update({ key: "logic:1", content: SAME });
+    }
+    return submit(input);
+  });
+  await agent.send("Greet the player");
+  assert.equal(lines(session), SAME);
+  assert.ok(read(session, "logic:9"), "LOGIC 9 goes with Apply");
+  assert.deepEqual(
+    agent
+      .pending()
+      ?.changes()
+      .map(({ key }) => key),
+    ["logic:9"],
+  );
+});
+
 test("a step that met the creator's changes tells the Agent which parts to read again, and which number moved", async (t) => {
   const { session, agent, script } = open(t, (creator) => [
     creator({ key: "logic:9", content: LAMP }, flags({ lamp: 60 })),

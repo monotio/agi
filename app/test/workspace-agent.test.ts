@@ -3124,18 +3124,20 @@ test("settings, recordings and successive plan edits retain the owned writer and
   const { refreshProjectAgent } = await import("../src/agent/projectTurn.ts");
   refreshProjectAgent(session, author.state, "2.936");
   holding = true;
+  const planned = structuredClone(author.state.authoring.world);
   author.state.authoring.world.rooms["2"] = {
     title: "The Gallery",
     description: "A long hall with a locked door.",
     exits: {},
   };
-  const nameSaved = controller.persistSessionState();
+  const nameSaved = controller.persistSessionState(planned);
   await Promise.race([
     admission,
     nameSaved.then(() => assert.fail("Plan edit waits for admission")),
   ]);
+  const named = structuredClone(author.state.authoring.world);
   author.state.authoring.world.rooms["2"]!.description = "A long gallery of portraits.";
-  const briefSaved = controller.persistSessionState();
+  const briefSaved = controller.persistSessionState(named);
   refreshProjectAgent(session, author.state, "2.936");
   release();
   const saved = await Promise.all([nameSaved, briefSaved]);

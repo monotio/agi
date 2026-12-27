@@ -489,6 +489,7 @@ export function useEngine(
   /** The first change of a built-in game made a copy, which this tab has open from then on. */
   function copyOpened(projectId: ProjectId): void {
     openedProject = projectId;
+    roomMap.value?.followCopy();
     void projectOwner.take(projectId);
   }
   const gaveProjectUp = () =>

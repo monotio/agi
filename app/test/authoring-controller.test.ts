@@ -3119,13 +3119,14 @@ test("the plan's boolean save contract reports a refused project flush and Retry
     awaitPatched: ackPatch,
   });
   const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
+  const before = structuredClone(author.state.authoring.world);
   author.state.authoring.world.rooms["2"] = {
     title: "Gallery",
     description: "Portraits",
     exits: {},
   };
   controller.setSession(author);
-  assert.equal(await controller.persistSessionState(), false);
+  assert.equal(await controller.persistSessionState(before), false);
   assert.equal(project.saveStatus().state, "failed");
   assert.equal(ui.planDurableRev, "");
   fail = false;
@@ -3251,6 +3252,42 @@ test("a map edit keeps what the Agent and the Launch editor changed in the proje
   assert.equal(launches?.["1"]?.entries[0]?.name, "Practice");
   assert.deepEqual(author.state.authoring.world, world(), "the map shows the plan of the game");
   assert.equal(ui.planDurableRev, worldRevision(world()));
+
+  // The Agent and the map take the same number for a new room in the same moment.
+  const both = await Promise.allSettled([
+    inProject((next) => void (next.rooms["5"] = { ...room("Studio"), exits: { west: 1 } })),
+    onMap((next) => void (next.rooms["5"] = room("Greenhouse"))),
+  ]);
+  assert.match(
+    String(both[1].status === "rejected" && both[1].reason),
+    /The plan changed while you were editing\. Make your change again\./,
+  );
+  assert.deepEqual(world().rooms["5"], { ...room("Studio"), exits: { west: 1 } });
+  assert.deepEqual(author.state.authoring.world, world(), "the map shows the room that is there");
+
+  // Retry while a map edit is still on its way finishes that save, and writes no older plan.
+  await Promise.all([
+    inProject((next) => void (next.rooms["6"] = room("Tower"))),
+    onMap((next) => void (next.rooms["2"]!.title = "Long gallery")),
+    controller.persistSessionState(),
+  ]);
+  assert.deepEqual(
+    [world().rooms["6"]?.title, world().rooms["2"]?.title],
+    ["Tower", "Long gallery"],
+  );
+
+  // A game without a plan has an empty one, on the map and for the next edit.
+  await project.submit({
+    proposal: project.model.propose(project.model.capture(), "No plan", [
+      { key: "world", content: null },
+    ]),
+    label: "No plan",
+    origin: "guided",
+    author: "creator",
+  });
+  assert.deepEqual(author.state.authoring.world.rooms, {});
+  await onMap((next) => void (next.rooms["2"] = room("Porch")));
+  assert.deepEqual(world().rooms, { 2: room("Porch") });
 });
 
 for (const outcome of ["ready", "disposed", "retired"] as const) {
