@@ -475,7 +475,7 @@ async function scriptedAgent(page: Page) {
   };
 }
 
-test("while I have a version to pick, my next message and Continue wait for that", async ({
+test("while I have a version to pick, my next message and Continue wait for that 390 @phone", async ({
   page,
 }) => {
   await page.setViewportSize(SIZES[1]!);
