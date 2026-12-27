@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readGameSaves, writeGameSave } from "../src/saves/gameSaves.ts";
+import { readGameSaveRecord, readGameSaves, writeGameSave } from "../src/saves/gameSaves.ts";
 
 test("version-1 numbered saves round trip and isolate games", () => {
   const values = new Map<string, string>([["monotio_agi.save", "legacy"]]);
@@ -53,7 +53,6 @@ test("future save versions are retained and never overwritten", () => {
 });
 
 test("PAL save timing is optional version-1 metadata and survives another slot write", async () => {
-  const { readGameSaveRecord } = await import("../src/saves/gameSaves.ts");
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,

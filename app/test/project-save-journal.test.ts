@@ -12,6 +12,9 @@ import {
   type ProjectCommitRequest,
 } from "../src/project/gameStorage.ts";
 import {
+  claimProjectSaveJournal,
+  discardProjectSaveRecoveries,
+  markProjectSaveRecovery,
   observeProjectSaveJournals,
   projectSaveJournalKey,
   readProjectSaveRecoveries,
@@ -238,7 +241,6 @@ test("a recovery marker failure still opens the project and exposes retained edi
     await resumeProjectSaveJournals(cache, input.projectId, async () => {
       throw Object.assign(new Error("Project changed"), { name: "ConcurrencyConflictError" });
     });
-    const { readProjectSaveRecoveries } = await import("../src/project/projectSaveJournal.ts");
     assert.equal(readProjectSaveRecoveries(cache, input.projectId)[0]?.raw, raw);
     assert.equal(cache.getItem(key), raw);
   } finally {
@@ -247,8 +249,6 @@ test("a recovery marker failure still opens the project and exposes retained edi
 });
 
 test("discard removes only the observed recovery bytes and removal clears both journal namespaces", async () => {
-  const { discardProjectSaveRecoveries, markProjectSaveRecovery } =
-    await import("../src/project/projectSaveJournal.ts");
   const values = new Map<string, string>();
   const storage = {
     clear: () => values.clear(),
@@ -353,7 +353,6 @@ test("removal retires only the exact project namespace, including dotted IDs", a
 });
 
 test("journal ownership is ready only inside the acquired lock callback", async () => {
-  const { claimProjectSaveJournal } = await import("../src/project/projectSaveJournal.ts");
   const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
   let acquire!: () => Promise<void>;
   Object.defineProperty(globalThis, "navigator", {
@@ -524,8 +523,6 @@ test("an unsupported commit receipt keeps the last save readable and marks its p
 });
 
 test("readProjectSaveRecoveries and discardProjectSaveRecoveries never expose or delete a newer journal after marking", async () => {
-  const { markProjectSaveRecovery, discardProjectSaveRecoveries } =
-    await import("../src/project/projectSaveJournal.ts");
   const project = testProjectId("journal-recovery-toctou");
   const key = projectSaveJournalKey(project, "owner");
   const backing = new Map<string, string>();
@@ -593,8 +590,6 @@ test("readProjectSaveRecoveries and discardProjectSaveRecoveries never expose or
 });
 
 test("readProjectSaveRecoveries and discardProjectSaveRecoveries find source-keyed journals targeting a forked remix", async () => {
-  const { discardProjectSaveRecoveries, markProjectSaveRecovery } =
-    await import("../src/project/projectSaveJournal.ts");
   const data = new Map<string, string>();
   const storage = {
     get length() {

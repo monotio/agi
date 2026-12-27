@@ -5,7 +5,7 @@ import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts
 import { prepareProjectEdit } from "../../src/authoring/projectEdit.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
 import { sha256Hex } from "../../src/crypto.ts";
-import { createContainer } from "../../src/container/container.ts";
+import { createContainer, openContainer } from "../../src/container/container.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { createSoundDocument } from "../../src/sound/document.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
@@ -214,7 +214,6 @@ test("Tests never block game edits: deleting a shared LOGIC keeps every test", (
 for (const continuationSource of ["image", "replay"] as const)
   test(`Tests never block game edits: a shared LOGIC call in the ${continuationSource} does not make a test enter that room`, async () => {
     const { Engine } = await import("../../src/runtime/engine.ts");
-    const { openContainer } = await import("../../src/container/container.ts");
     const model = project({
       "logic:0": "if (!isset(f200)) { set(f200); new.room(1); } call.v(v0); return;",
       "logic:1":

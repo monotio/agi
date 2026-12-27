@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { frameTask } from "../src/ui/frameTask.ts";
+import { frameTask, pointerFrame, throttleTask } from "../src/ui/frameTask.ts";
 
 test("a gesture applies its latest position once per frame and flushes its final position", () => {
   let callback: FrameRequestCallback | undefined;
@@ -31,7 +31,6 @@ test("a gesture applies its latest position once per frame and flushes its final
 });
 
 test("live previews publish at most every 150 ms and include the settled value", async (t) => {
-  const { throttleTask } = await import("../src/ui/frameTask.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let now = 0;
   t.mock.method(performance, "now", () => now);
@@ -56,7 +55,6 @@ test("live previews publish at most every 150 ms and include the settled value",
 });
 
 test("a stopped preview restarts immediately", async (t) => {
-  const { throttleTask } = await import("../src/ui/frameTask.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(performance, "now", () => 0);
   const task = throttleTask(150);
@@ -68,7 +66,6 @@ test("a stopped preview restarts immediately", async (t) => {
 });
 
 test("captured gestures ignore other pointers and discard queued work when the handle disappears", async () => {
-  const { pointerFrame } = await import("../src/ui/frameTask.ts");
   let callback: FrameRequestCallback | undefined;
   let cancelled = 0;
   const task = pointerFrame(
