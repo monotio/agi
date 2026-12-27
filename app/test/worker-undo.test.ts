@@ -1716,3 +1716,24 @@ for (const [kind, create, orders] of [
       page.session.dispose();
     }
   });
+
+test("Update carries out a restart that waits, also when only the plan changed since", async (t) => {
+  const page = await open(await originalGame("waiting-restart-plan"));
+  const { session } = page;
+  t.after(() => session.dispose());
+  session.drafts().stage([{ key: "logic:10", content: ORIGINAL["logic:1"] }]);
+  await page.update(10);
+  page.tick();
+  page.tick();
+  assert.equal((await session.undo())?.status, "restartRequired");
+  assert.equal((await session.stage([launch])).status, "committed");
+  assert.notEqual(session.pendingRestart, null, "a Launch leaves the restart waiting");
+  const second = JSON.stringify({ launches: { "1": { entries: [{ id: "b", name: "Later" }] } } });
+  const result = await session.update([{ key: "world", content: second }], false, {
+    room: 1,
+    beginning: false,
+  });
+  assert.equal(result.status, "committed");
+  assert.equal(session.pendingRestart, null);
+  assert.ok(page.follows());
+});

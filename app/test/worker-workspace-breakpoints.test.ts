@@ -644,10 +644,8 @@ test("breakpoints work again after the Agent rewrote their LOGIC", async (t) => 
   await h.settle();
   const next = h.compileWith({ "logic:1": "assignn(v40, 7);\nreturn;" });
   const payload = openContainer(new Map(next.files())).getResource("logic", 1)!;
-  onWorkerMessage(h.ctx, {
-    type: "patch",
-    resources: [{ kind: "logic", num: 1, payload }],
-  } as WorkerInbound);
+  h.ctx.run.engine!.patchResources([{ kind: "logic", num: 1, payload }]);
+  h.ctx.fns.debugSessionReplaced();
   await h.settle();
   void h.toggle(2, 1);
   await h.settle();

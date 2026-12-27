@@ -490,7 +490,8 @@ export class AgentSession implements AgentHandler {
 
   forgetBackgroundChats(saved: readonly AgentChat[]): void {
     const ids = new Set(saved.map(({ id }) => id));
-    this.backgroundChats = this.backgroundChats.filter(({ id }) => !ids.has(id));
+    const kept = this.backgroundChats.filter(({ id }) => !ids.has(id));
+    this.backgroundChats.splice(0, Infinity, ...kept);
   }
 
   getTranscript(): unknown[] {
@@ -627,7 +628,8 @@ export class AgentSession implements AgentHandler {
       sameProtocol ? this.getSessionId() : undefined,
     );
     replacement.messages = this.getMessages();
-    replacement.backgroundChats = this.getBackgroundChats();
+    // Shared: a room that waits still saves its chat through the session that built it.
+    replacement.backgroundChats = this.backgroundChats;
     replacement.runtime = this.runtime;
     // A mid-swap credential change must not unlock authoring against bytes
     // the session has not adopted — the hold belongs to the shared state.

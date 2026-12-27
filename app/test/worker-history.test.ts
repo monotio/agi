@@ -19,7 +19,10 @@ import {
   readProjectWorkspace,
   writeProjectWorkspace,
 } from "../../src/authoring/projectWorkspace.ts";
+import { captureProjectBuild } from "../../src/authoring/projectBuild.ts";
+import { readProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
+import { openContainer } from "../../src/container/container.ts";
 import { sha256Hex } from "../../src/crypto.ts";
 import { resourceSetHint } from "../../src/agent/authoringState.ts";
 import { rngDraw } from "../../src/runtime/rng.ts";
@@ -839,11 +842,11 @@ test("replay from a later anchor reaches the same observed state", () => {
  * The plan's §1.3 matrix: same-tick key order, prompts (string/number), a
  * pause while a prompt is suspended, the save selector's cancel and write
  * failure paths, a write whose image a restore consumes, restart,
- * missing-room authoring declined and accepted, a live patch plus a
- * metadata patch plus a re-enter — all replayed offline to the same
+ * missing-room authoring declined and accepted, a live project update
+ * plus a re-enter — all replayed offline to the same
  * observed state.
  */
-test("the full boundary matrix replays to the same observed state", () => {
+test("the full boundary matrix replays to the same observed state", async () => {
   const h = historyHarness(historyGame(), { rngSeed: 0xc0ffee, authorRooms: true });
   const { ctx, send, tick } = h;
   tick(4);
@@ -945,22 +948,48 @@ test("the full boundary matrix replays to the same observed state", () => {
   assert.equal(ctx.run.engine!.vars[0], 0, "the saved image restored its room");
   assert.equal(ctx.run.engine!.vars[70], 0, "state written after the save rewound with it");
 
-  // A live logic patch, a metadata patch and a re-enter — each a recorded
-  // boundary that moves patchGeneration onto the marks.
-  send({
-    type: "patch",
-    resources: [
-      {
-        kind: "logic",
-        num: 12,
-        payload: assembleLogic("assignn(v63,42);return;", { dictionary: new Map() }).payload,
-      },
-    ],
+  // A live project update (logic 12 and TESTS.JSON) and a re-enter — each a
+  // recorded boundary that moves patchGeneration onto the marks.
+  send({ type: "projectCreate", id: 20 });
+  await ctx.projectLoader.loading;
+  const created = h.control.findLast((m) => m.type === "projectCreated");
+  assert.ok(created?.type === "projectCreated" && created.grant);
+  const updated = openContainer(ctx.run.engine!.containerFiles);
+  updated.putResource(
+    "logic",
+    12,
+    assembleLogic("assignn(v63,42);return;", { dictionary: new Map() }).payload,
+  );
+  updated.putFile("TESTS.JSON", new Uint8Array([123, 125]));
+  const updatedFiles = Object.fromEntries(updated.files);
+  const updatedDocs = readProjectDocuments({ files: updatedFiles, profileId: "2.936" }).documents;
+  const updatedBuild = captureProjectBuild({
+    files: updatedFiles,
+    sources: {},
+    bindings: {},
+    profileId: "2.936",
   });
+  send({
+    type: "previewUpdate",
+    id: 21,
+    runToken: created.grant.runToken,
+    expected: created.grant.identity,
+    candidate: {
+      files: updatedFiles,
+      sources: {},
+      sourceBindings: {},
+      buildId: updatedBuild.identity.buildId,
+      revision: updatedBuild.identity.revision,
+      origins: [],
+      documents: writeProjectWorkspace(updatedDocs),
+      documentId: projectDocumentId(updatedDocs, sha256Hex),
+    },
+  });
+  const admitted = h.control.findLast((m) => m.type === "previewUpdateResult");
+  assert.ok(admitted?.type === "previewUpdateResult" && admitted.status === "committed");
   send({ type: "debugWrite", id: 9, flags: [[214, 1]] });
   tick(3);
-  assert.equal(ctx.run.engine!.vars[63], 42, "the patched logic ran");
-  send({ type: "patchMetadata", files: { "TESTS.JSON": new Uint8Array([123, 125]) } });
+  assert.equal(ctx.run.engine!.vars[63], 42, "the updated logic ran");
   send({ type: "reenter" });
   tick(3);
 
@@ -1015,8 +1044,7 @@ test("the full boundary matrix replays to the same observed state", () => {
     "dismiss",
     "answer",
     "pause",
-    "patch",
-    "patchMeta",
+    "projectImage",
     "reenter",
     "restart",
     "debugWrite",

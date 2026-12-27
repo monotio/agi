@@ -36,7 +36,6 @@ import type { AgiAudio } from "../src/audio/AgiAudio.ts";
 import type { WorkerInbound, WorkerPresentation } from "../src/worker/workerProtocol.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 import type { AgentHandler } from "../src/agent/hostRequests.ts";
-import { resourceCacheHint } from "../../src/agent/authoringState.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
@@ -251,10 +250,7 @@ async function rig(
    * the autosave carries its container, handed to the autosave controller.
    */
   async function oldEngineAutosave(): Promise<void> {
-    onWorkerMessage(ctx, {
-      type: "patch",
-      resources: [{ kind: "logic", num: 3, payload: logic("return;") }],
-    });
+    ctx.run.engine!.patchResources([{ kind: "logic", num: 3, payload: logic("return;") }]);
     onWorkerMessage(ctx, { type: "flush", id: 99 });
     const message = presentation.findLast((m) => m.type === "autosave");
     assert.ok(message?.type === "autosave" && message.files, "the old engine autosaved its files");
@@ -277,54 +273,6 @@ async function rig(
     oldEngineAutosave,
   };
 }
-
-test("a patch is acked with the hint of the bytes the engine now holds", async (t) => {
-  const r = await rig(t, "ai-install-ack");
-  const red = picture(4);
-  const before = r.ctx.run.engine!.patchGeneration;
-  const post = () =>
-    r.link.getWorker()!.postMessage({
-      type: "patch",
-      resources: [{ kind: "picture", num: 1, payload: red }],
-    } satisfies WorkerInbound);
-  const expected = [{ kind: "picture" as const, num: 1, hint: resourceCacheHint(red) }];
-  const acked = r.link.awaitPatched(expected, 500);
-  post();
-  assert.deepEqual(await acked, { resources: expected, patchGen: before + 1 });
-  // An ack naming other bytes never confirms a waiter's install.
-  const wrong = r.link.awaitPatched(
-    [{ kind: "picture", num: 1, hint: resourceCacheHint(picture(1)) }],
-    500,
-  );
-  post();
-  await assert.rejects(wrong, /different picture 1 bytes/);
-});
-
-test("a patch whose second resource is refused leaves every resource on its old bytes", async (t) => {
-  const r = await rig(t, "ai-install-batch-refused");
-  const engine = r.ctx.run.engine!;
-  const before = engine.patchGeneration;
-  const files = () => Object.fromEntries(engine.containerFiles);
-  const old = files();
-  const acked = r.link.awaitPatched(
-    [
-      { kind: "picture", num: 1, hint: resourceCacheHint(picture(4)) },
-      { kind: "logic", num: 1, hint: "" },
-    ],
-    500,
-  );
-  r.link.getWorker()!.postMessage({
-    type: "patch",
-    resources: [
-      { kind: "picture", num: 1, payload: picture(4) },
-      // Over the u16 record length: the container refuses it.
-      { kind: "logic", num: 1, payload: new Uint8Array(0x10000) },
-    ],
-  } satisfies WorkerInbound);
-  await assert.rejects(acked, /exceeds the u16le record length limit/);
-  assert.deepEqual(files(), old);
-  assert.equal(engine.patchGeneration, before, "a refused patch is not a patch");
-});
 
 test("an autosave carrying files never writes over another tab's newer save, and says so once", async (t) => {
   const r = await rig(t, "ai-install-autosave-behind");

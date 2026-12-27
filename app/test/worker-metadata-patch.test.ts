@@ -1,18 +1,23 @@
 /**
- * A remix turn that adds a word and an object reaches the running
- * game and its export: the metadata patch carries the vocabulary and the
- * object file, so a typed command works at once and a download keeps both.
+ * A turn that adds a word and an object reaches the running game and its
+ * export through project admission: a typed command works at once, live
+ * inventory pickup stays carried, and a download keeps both.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAgentSessionState } from "../../src/agent/agentState.ts";
 import { executeAgentTool } from "../../src/agent/tools.ts";
+import { captureProjectBuild } from "../../src/authoring/projectBuild.ts";
+import { projectDocumentId } from "../../src/authoring/projectContent.ts";
+import { readProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import { sha256Hex } from "../../src/crypto.ts";
 import { parseWordsTok } from "../../src/logic/words.ts";
-import { changedResources } from "../src/agent/sessionState.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { hostTicker } from "./worker-ctx.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
+import { projectAdmissionIdentity } from "../src/worker/projectAdmission.ts";
 import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
 
 type Call = readonly [string, Record<string, unknown>];
@@ -79,22 +84,45 @@ test("power-up vocabulary and inventory reach the live worker and exported game"
     assert.ok(reply?.type === "engineState" && reply.state);
     return reply.state.vars;
   };
+  const initialFiles = Object.fromEntries(
+    [...before.getFiles()].map(([name, bytes]) => [name, bytes.slice()]),
+  );
   send({
     type: "boot",
-    files: Object.fromEntries([...before.getFiles()].map(([name, bytes]) => [name, bytes.slice()])),
+    files: initialFiles,
     words: [...before.sources.words],
+    projectMode: "create",
+    projectDocuments: writeProjectWorkspace(
+      readProjectDocuments({ files: initialFiles, profileId: "2.936" }).documents,
+    ),
   });
   await ctx.projectLoader.loading;
   ctx.fns.stopTimers();
   tick(5);
-  send({ type: "patch", resources: changedResources(before, after) });
-  // The old transport: logic arrives without the vocabulary, so sparkle cannot fire.
-  send({ type: "input", text: "sparkle" });
-  tick(5);
-  assert.equal(vars()[200], 0, "logic alone leaves the new word unknown");
-  const files = Object.fromEntries(after.getFiles());
-  send({ type: "patchMetadata", files });
-  assert.ok(control.some((message) => message.type === "metadataPatched"));
+  const files = Object.fromEntries(
+    [...after.getFiles()].map(([name, bytes]) => [name, bytes.slice()]),
+  );
+  const documents = readProjectDocuments({ files, profileId: "2.936" }).documents;
+  const build = captureProjectBuild({ files, sources: {}, bindings: {}, profileId: "2.936" });
+  const lane = ctx.run.projectAdmission!;
+  send({
+    type: "previewUpdate",
+    id: ++queryId,
+    runToken: lane.runToken,
+    expected: projectAdmissionIdentity(ctx, lane)!,
+    candidate: {
+      files,
+      sources: {},
+      sourceBindings: {},
+      buildId: build.identity.buildId,
+      revision: build.identity.revision,
+      origins: [],
+      documents: writeProjectWorkspace(documents),
+      documentId: projectDocumentId(documents, sha256Hex),
+    },
+  });
+  const admitted = control.findLast((message) => message.type === "previewUpdateResult");
+  assert.ok(admitted?.type === "previewUpdateResult" && admitted.status === "committed");
   send({ type: "input", text: "sparkle" });
   tick(5);
   assert.equal(vars()[200], 77, "the new word reaches the running game");

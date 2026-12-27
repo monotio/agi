@@ -18,8 +18,7 @@ import { resolveProgressTarget } from "../project/progressBinding.ts";
 import type { EngineState, ModalKind, TextHook } from "./useEngineTypes.ts";
 import type { LogAgentFn } from "../play/useInputController.ts";
 import { gameStoppedText } from "./gameStopped.ts";
-import { createPatchWaiters, createWorkerQueries } from "./workerQueries.ts";
-import { markBehindStorage } from "../project/projectTransaction.ts";
+import { createWorkerQueries } from "./workerQueries.ts";
 import type {
   GameStop,
   WorkerInbound,
@@ -108,8 +107,6 @@ export interface WorkerLinkOptions {
   readonly getBootedGame: () => BootedGame | null;
   readonly getActiveWalkthroughSession: () => number;
   readonly observationListeners: Set<(obs: ReplayObservation) => void>;
-  /** A refused install nobody awaited put the running game behind storage. */
-  readonly onBehindStorage?: (() => void) | undefined;
 }
 
 export function useWorkerLink(options: WorkerLinkOptions) {
@@ -180,12 +177,7 @@ export function useWorkerLink(options: WorkerLinkOptions) {
   }
   let latestFrame: Frame | null = null;
   const workerQueries = createWorkerQueries();
-  const patchWaiters = createPatchWaiters();
-  // A replaced worker answers neither its queries nor its patch acks.
-  const drainPendingQueries = (err?: Error) => {
-    workerQueries.drainPendingQueries(err);
-    patchWaiters.drainPatchWaiters(err);
-  };
+  const drainPendingQueries = workerQueries.drainPendingQueries;
 
   /** Every worker's host requests follow the current idle-boundary session replacement. */
   const currentSessionAgent: AgentHandler = {
@@ -239,7 +231,6 @@ export function useWorkerLink(options: WorkerLinkOptions) {
     // A dead worker holds no audio pause.
     setWorkerAudioPause(false);
     setDebugAudioPause(false);
-    patchWaiters.drainPatchWaiters(new Error("engine worker stopped"));
   }
 
   /** End any shake on screen; lifecycle's screen reset calls this. */
@@ -511,21 +502,6 @@ export function useWorkerLink(options: WorkerLinkOptions) {
       },
       flushed: (msg) => deps.handleFlushed(msg),
       restored: (msg) => deps.handleRestored(msg),
-      // The patch flow resynchronizes through the following reenter + frame;
-      // this tick just invalidates scans of the booted resources (the map).
-      metadataPatched: () => {
-        state.patchTick++;
-      },
-      // A patch's install acknowledgement: settles the transaction awaiting
-      // it. Every install is awaited; should a refusal ever arrive for none,
-      // the running game still lacks bytes storage may hold, so nothing may
-      // write its files back until it reloads.
-      patched: (msg) => {
-        if (patchWaiters.settlePatched(msg)) return;
-        const game = options.getBootedGame();
-        const refused = msg.error !== undefined || msg.resources.some(({ hint }) => hint === null);
-        if (refused && game && markBehindStorage(game)) options.onBehindStorage?.();
-      },
       log: (msg) => logAgent("log", msg.text),
       quit: () => deps.gameQuit(),
       replay: (msg) => {
@@ -735,7 +711,6 @@ export function useWorkerLink(options: WorkerLinkOptions) {
     terminateWorker,
     wireWorker,
     query,
-    awaitPatched: patchWaiters.awaitPatched,
     drainPendingQueries,
     publishText,
     publishHook,

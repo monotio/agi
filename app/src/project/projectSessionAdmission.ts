@@ -244,6 +244,8 @@ export function createProjectSessionAdmission(input: {
     const returning = action ? "version" : metadata.origin === "history" ? "change" : undefined;
     const documentsOnly =
       updateMode !== "reenter" &&
+      // Update also carries out a restart that waits.
+      (updateMode === undefined || pendingRestart === null) &&
       (documentChanges.length > 0 || (!preparedRoom && updateMode === undefined)) &&
       documentChanges.every(({ key }) => key === "world" || key === "tests");
     // A discarded draft or a change to AI rooms can make an earlier edit playable.

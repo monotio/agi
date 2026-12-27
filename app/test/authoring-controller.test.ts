@@ -11,7 +11,7 @@ import {
   type RoomGenerationUiState,
 } from "../src/authoring/useAuthoringController.ts";
 import { ResourceCommitError, advanceAuthoring } from "../src/project/projectTransaction.ts";
-import { openProjectSession } from "../src/project/projectSession.ts";
+import { openProjectSession, type ProjectSession } from "../src/project/projectSession.ts";
 import { projectPlan } from "../../src/authoring/world.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
@@ -1621,6 +1621,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     profile: "2.936",
   };
   const running = openContainer(new Map(Object.entries(files)));
+  let project: ProjectSession | null = null;
   const worker = { postMessage() {} } as unknown as Worker;
   const controller = useAuthoringController({
     state: ui,
@@ -1644,6 +1645,7 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => mockConfig,
+    getProjectSession: () => project,
   });
   const author = await controller.getOrCreateSession(game, mockConfig);
   const handle = author.handle.bind(author);
@@ -1681,6 +1683,15 @@ async function gameWithRefusingStorage(t: TestContext, name: string) {
     waits,
     game: () => game,
     asked: () => asked,
+    openProject: async () => {
+      project = openProjectSession({
+        data: (await loadAuthoredGame(projectId))!,
+        lifetime: (await readHistoryLifetime(projectId))!,
+        admission: { runToken: "opened", admit: async () => assert.fail("nothing to admit") },
+      });
+      await project.ready;
+      return project;
+    },
   };
 }
 
@@ -2232,18 +2243,58 @@ for (const end of ["Retry", "Discard"] as const)
     assert.equal(chats?.active, mine.id);
   });
 
-test("Exit leaves a deleted World map chat out of the game", async (t) => {
-  const open = await openProjectWithRefusingStorage(t, "delete-map-chat");
-  const { project, controller, author } = open;
-  await controller.buildRoomFromMap(2, 1);
-  const agent = (await controller.getConversationAgent())!;
-  const room = agent.chats().find(({ background }) => background);
-  assert.ok(room);
-  agent.deleteChat(room.id);
-  await waitUntil(() => !project.chats().chats.some(({ id }) => id === room.id), "chat deleted");
+for (const settings of ["kept", "changed while the room waited"])
+  test(`Exit leaves a deleted World map chat out of the game, AI settings ${settings}`, async (t) => {
+    const open = await openProjectWithRefusingStorage(t, `delete-map-chat-${settings.length}`);
+    const { project, controller, ui } = open;
+    if (settings !== "kept") open.gameAnswers("silent");
+    const built = controller.buildRoomFromMap(2, 1);
+    if (settings !== "kept") {
+      await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
+      await controller.updateAiConfig({ ...mockConfig, model: "second-model" });
+      open.gameAnswers("committed");
+      controller.retryRoomGeneration();
+    }
+    await built;
+    const agent = (await controller.getConversationAgent())!;
+    const room = agent.chats().find(({ background }) => background);
+    assert.ok(room);
+    agent.deleteChat(room.id);
+    await waitUntil(() => !project.chats().chats.some(({ id }) => id === room.id), "chat deleted");
+    await project.flush();
+    await controller.persistRemix(open.game(), controller.getSession()!, open.game().files!);
+    const saved = (await loadAuthoredGame(open.projectId()))!;
+    assert.ok(!saved.chats!.chats.some(({ id }) => id === room.id));
+  });
+
+test("Exit leaves the deleted chat of a room that the hero walked into out of the game", async (t) => {
+  const open = await gameWithRefusingStorage(t, "delete-door-chat");
+  const { projectId, controller, author, running } = open;
+  const answer = await controller.handleRoomAuthoring(
+    { op: "room", context: { room: 2, from: 1 } },
+    author,
+    () => {},
+  );
+  const { resources } = JSON.parse(answer) as {
+    resources: { kind: "logic" | "picture"; num: number; data: number[] }[];
+  };
+  for (const { kind, num, data } of resources)
+    running.putResource(kind, num, Uint8Array.from(data));
+  controller.roomAnswered();
+  const room = (await loadAuthoredGame(projectId))!.chats!.chats.find(
+    ({ background }) => background,
+  );
+  assert.ok(room, "the room's chat is saved with it");
+  // Opening the Agent opens the project.
+  const project = await open.openProject();
+  t.after(() => project.dispose());
+  await project.saveChats((chats) => ({
+    ...chats,
+    chats: chats.chats.filter(({ id }) => id !== room.id),
+  }));
   await project.flush();
   await controller.persistRemix(open.game(), author, open.game().files!);
-  const saved = (await loadAuthoredGame(open.projectId()))!;
+  const saved = (await loadAuthoredGame(projectId))!;
   assert.ok(!saved.chats!.chats.some(({ id }) => id === room.id));
 });
 

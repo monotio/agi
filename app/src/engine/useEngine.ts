@@ -427,7 +427,6 @@ export function useEngine(
     getBootedGame: () => lifecycle.getBootedGame(),
     getActiveWalkthroughSession: () => activeWalkthroughSession,
     observationListeners,
-    onBehindStorage: tellBehindStorage,
   });
   const { pauseEngine, resumeEngine, resetPauseOwners, pauseOwners } = createPauseHolds({
     post: (paused, owner) =>
