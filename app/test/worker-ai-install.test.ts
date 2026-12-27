@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId } from "./identity.ts";
-import { gameContainer } from "./worker-ctx.ts";
+import { gameContainer, hostTicker } from "./worker-ctx.ts";
 import {
   useAuthoringController,
   type PowerUpUiState,
@@ -131,7 +131,7 @@ async function rig(
     historyLifetime: await readHistoryLifetime(projectId),
   };
   const presentation: WorkerPresentation[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const worker = {
     onmessage: null as ((ev: { data: unknown }) => void) | null,
     postMessage(msg: WorkerInbound) {
@@ -142,7 +142,7 @@ async function rig(
   const ctx = createWorkerContext({
     control: (message) => queueMicrotask(() => worker.onmessage?.({ data: message })),
     presentation: (message) => void presentation.push(message),
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const linkState = {
@@ -250,12 +250,7 @@ async function rig(
     authorRooms: hooks.agent !== undefined,
   });
   ctx.fns.stopTimers();
-  const tick = (n = 1): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   tick(hooks.initialTicks ?? 6);
   t.after(() => ctx.fns.stopTimers());
   const settle = () => testScheduler.yield();

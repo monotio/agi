@@ -19,6 +19,7 @@ import {
 import { addLibraryGame } from "../src/library/gameLibrary.ts";
 import { loadAuthoredGame } from "../src/project/gameStorage.ts";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
+import { installLocalStorage } from "./storageFixture.ts";
 
 installIndexedDbFixture();
 
@@ -242,36 +243,6 @@ for (const targetHash of [KNOWN_GAME_HASH.MH1, KNOWN_GAME_HASH.KQ1, KNOWN_GAME_H
       assert.equal(hasWalkthrough(detected.alias), true);
     },
   );
-}
-
-function installLocalStorage(t: { after(callback: () => void): void }): void {
-  const values = new Map<string, string>();
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  t.after(() => {
-    if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  });
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem(key: string): string | null {
-        return values.get(key) ?? null;
-      },
-      setItem(key: string, value: string): void {
-        values.set(key, value);
-        Object.defineProperty(this, key, {
-          configurable: true,
-          enumerable: true,
-          writable: true,
-          value,
-        });
-      },
-      removeItem(key: string): void {
-        values.delete(key);
-        Reflect.deleteProperty(this, key);
-      },
-    },
-  });
 }
 
 test(

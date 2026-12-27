@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gameContainer, replayHistorySegment, workerHarness } from "./worker-ctx.ts";
+import { gameContainer, hostTicker, replayHistorySegment, workerHarness } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerPorts } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -118,11 +118,11 @@ function overrideSession() {
     (c) => c.putResource("picture", 1, PICTURE),
   );
   const control: WorkerControl[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx = createWorkerContext({
     control: (msg) => control.push(msg),
     presentation: () => {},
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   let acked = 0;
@@ -141,12 +141,7 @@ function overrideSession() {
     words: [],
   });
   ctx.fns.stopTimers();
-  const tick = (n: number): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   return { ctx, control, send, tick };
 }
 

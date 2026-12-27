@@ -12,7 +12,7 @@ import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildView } from "../../src/view/view.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { stampAnchor, type HistoryAnchor } from "../../src/agent/history.ts";
-import { collectSegments, replayHistorySegment } from "./worker-ctx.ts";
+import { collectSegments, hostTicker, replayHistorySegment } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -44,22 +44,17 @@ function session() {
     ).payload,
   );
   const control: WorkerControl[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => control.push(message),
     presentation: () => {},
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const send = (msg: WorkerInbound): void => onWorkerMessage(ctx, msg);
   send({ type: "boot", profile: "2.230", files: Object.fromEntries(container.files), words: [] });
   ctx.fns.stopTimers();
-  const tick = (n: number): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   return { ctx, control, send, tick };
 }
 

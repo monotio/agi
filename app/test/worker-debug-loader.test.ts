@@ -6,6 +6,7 @@ import {
   type WorkerPorts,
 } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
+import { hostTicker } from "./worker-ctx.ts";
 import { createDebugController } from "../src/worker/debugController.ts";
 import { ensureDebugController } from "../src/worker/debugLoader.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -34,11 +35,11 @@ interface Harness {
 
 function harness(): Harness {
   const control: WorkerControl[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ports: WorkerPorts = {
     control: (msg) => control.push(msg),
     presentation: () => {},
-    now: () => now,
+    now: () => clock.now,
     seedWord: () => 0x1234,
   };
   const ctx = createWorkerContext(ports);
@@ -47,10 +48,7 @@ function harness(): Harness {
     onWorkerMessage(ctx, msg);
     ctx.fns.stopTimers();
   };
-  const tick = (): void => {
-    now += 1000 / 60;
-    ctx.fns.hostTick();
-  };
+  const tick = hostTicker(ctx, clock);
   return { ctx, control, send, tick };
 }
 

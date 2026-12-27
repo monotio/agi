@@ -14,7 +14,7 @@ await Promise.all(["amiga-2.082", "amiga-2.202", "amiga-2.310"].map((id) => load
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ProfileId } from "../../src/runtime/profile.ts";
-import { collectSegments, gameContainer, replayHistorySegment } from "./worker-ctx.ts";
+import { collectSegments, gameContainer, hostTicker, replayHistorySegment } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -58,22 +58,17 @@ function confirmSession(profile: ProfileId) {
   const container = gameContainer([CONFIRM_LOGIC]);
   const control: WorkerControl[] = [];
   const presentation: WorkerPresentation[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => control.push(message),
     presentation: (message) => presentation.push(message),
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const send = (msg: WorkerInbound): void => onWorkerMessage(ctx, msg);
   send({ type: "boot", profile, files: Object.fromEntries(container.files), words: [] });
   ctx.fns.stopTimers();
-  const tick = (n = 1): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   const engine = () => ctx.run.engine!;
   /** Type a command, then open the confirmation and park on its wait. */
   const open = (action: 1 | 2, typed = "look"): void => {
@@ -251,22 +246,17 @@ test("2.936: a timed restart prompt accepts when its time runs out, live and in 
   ]);
   const control: WorkerControl[] = [];
   const presentation: WorkerPresentation[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => control.push(message),
     presentation: (message) => presentation.push(message),
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const send = (msg: WorkerInbound): void => onWorkerMessage(ctx, msg);
   send({ type: "boot", profile: "2.936", files: Object.fromEntries(container.files), words: [] });
   ctx.fns.stopTimers();
-  const tick = (n: number): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   const engine = () => ctx.run.engine!;
   tick(1);
   send({ type: "key", code: F1 });
