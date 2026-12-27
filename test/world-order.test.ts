@@ -489,6 +489,22 @@ test("a change connects the exits it adds or turns, and those of a room whose LO
   assert.equal(edited.finish().success, true);
 });
 
+test("a change that takes away a way between two rooms is refused, also through a shared LOGIC", () => {
+  const { state, write, finish } = plannedAhead(true);
+  write(1, "call(7); return;");
+  write(7, "new.room(2); return;");
+  state.authoring.world.rooms[1]!.exits = { right: 2, up: 9 };
+  const { rooms } = structuredClone(state.authoring.world);
+  const logics = readableResources(state.container, "logic");
+  state.handoverBase = () => ({ rooms, logics, allowMissingRooms: true });
+  write(2, "assignn(v40, 1); return;");
+  assert.equal(finish().success, true, finish().error);
+  write(7, "return;");
+  assert.match(finish().error ?? "", /room 1 declares exit "right" to room 2/);
+  state.authoring.world.rooms[1]!.exits = { up: 9 };
+  assert.equal(finish().success, true, "the plan may give the way up");
+});
+
 test("a change that builds a room connects the planned ways into it", () => {
   const { write, finish } = plannedAhead(true);
   write(9, "return;");

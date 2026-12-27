@@ -1679,8 +1679,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       recoverRoom = null;
       pauseEngine("mapBuild");
       const label = numberedLabel("room", room);
-      if (!projectPlan(base).rooms[room]) throw new Error(`${label} is not in the plan.`);
-      if (base.read(`logic:${room}`)) throw new Error(`${label} is already built.`);
+      const requirePlanned = (now: ProjectSnapshot) => {
+        if (!projectPlan(now).rooms[room]) throw new Error(`${label} is not in the plan.`);
+        if (now.read(`logic:${room}`)) throw new Error(`${label} is already built.`);
+      };
+      requirePlanned(base);
       const [from, exitName] = plannedWayIn(base, room) ?? [here];
       // Another tab may have saved the project unheard: refuse before the turn spends.
       // The first save of a built-in game makes a copy, which goes on as another game.
@@ -1689,6 +1692,10 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const checkRoom = (built: AgentSessionState) =>
         validateAgentState(base, built, built.profile.id, project.allowMissingRooms);
       let previous: AgentSessionState | undefined;
+      const [running, objects] = [await query("state"), await query("objects")];
+      if (discarded()) return;
+      // Another change can have come in since; the next step is paid for.
+      requirePlanned(project.model.capture());
       logAgent("request", `[Map build] room ${room} from room ${from}`, { room, from });
       const response = await author.handle(
         {
@@ -1696,8 +1703,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           context: {
             room,
             from,
-            state: await query("state"),
-            objects: await query("objects"),
+            state: running,
+            objects,
             ...(game.authoredGame?.workspace
               ? { gameNotes: readProjectWorkspace(game.authoredGame.workspace)["notes"] }
               : {}),
