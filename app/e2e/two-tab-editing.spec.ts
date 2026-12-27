@@ -303,18 +303,15 @@ test("the tab that opens a game gets what is still being typed in a field of the
   await second.getByTestId("part-inventory").click();
   await expect(object(second)).toHaveValue("golden key");
 
-  // In Create, choosing a room opens its PICTURE.
   await enterPlayMode(second);
-  await openWorldMap(second);
-  await openWorldRoom(second.getByTestId("world-map"), 1);
+  await openWorldRoom(await openWorldMap(second), 1);
   await second.getByTestId("map-note").fill("The gardener hides the key here.");
   await expect(second.getByTestId("map-note")).toBeFocused();
   await takeBack(page);
   await expect(notice(page)).toBeHidden();
   await workspaceSaved(page);
   await enterPlayMode(page);
-  await openWorldMap(page);
-  await openWorldRoom(page.getByTestId("world-map"), 1);
+  await openWorldRoom(await openWorldMap(page), 1);
   await expect(page.getByTestId("map-note")).toHaveValue("The gardener hides the key here.");
 });
 

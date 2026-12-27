@@ -12,6 +12,7 @@ import {
   waitForRoom,
   canvasColors,
   cacheGame,
+  openWorldMap,
 } from "./engineProbe.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
@@ -418,7 +419,7 @@ for (const size of sizes) {
 for (const size of sizes) {
   test.describe(`${size.width} Create geometry`, () => {
     test.use({ hasTouch: size.width === 390 });
-    test(`Create tools and Map heading fit ${size.width}${suites(size.width)}`, async ({
+    test(`Create tools and the Map tab fit ${size.width}${suites(size.width)}`, async ({
       page,
     }) => {
       await page.setViewportSize(size);
@@ -431,29 +432,11 @@ for (const size of sizes) {
       await shot(page, `tools-editor-${size.width}`);
       for (const control of await page.locator(".play-bar__actions button:visible").all())
         await inside(page, control);
-      await page.getByTestId("btn-world-map").click();
-      const map = page.getByTestId("world-map");
-      await expect(map).toBeVisible();
-      const title = map.getByRole("heading", { name: "Map", exact: true });
-      const status = map.getByTestId("map-paused");
-      await expect(title).toBeVisible();
-      await expect(status).toBeVisible();
-      await expect(status).toHaveText("Game paused");
-      await shot(page, `map-heading-${size.width}`);
-      const headingBox = (await title.boundingBox())!;
-      const statusBox = (await status.boundingBox())!;
-      expect
-        .soft(
-          headingBox.x + headingBox.width <= statusBox.x ||
-            statusBox.x + statusBox.width <= headingBox.x ||
-            headingBox.y + headingBox.height <= statusBox.y ||
-            statusBox.y + statusBox.height <= headingBox.y,
-        )
-        .toBe(true);
-      await inside(page, status);
-      await inside(page, map.getByTestId("map-close"));
-      await map.getByTestId("map-close").click();
-      await expect(map).toBeHidden();
+      const map = await openWorldMap(page);
+      await shot(page, `map-tab-${size.width}`);
+      await inside(page, map.getByTestId("map-node-1"));
+      await inside(page, map.getByTestId("map-add-room"));
+      await inside(page, map.getByTestId("map-detail"));
     });
   });
 }
@@ -461,7 +444,9 @@ for (const size of sizes) {
 for (const size of sizes) {
   test.describe(`${size.width} imported Map geometry`, () => {
     test.use({ hasTouch: size.width === 390 });
-    test(`Imported Map heading fits ${size.width}${suites(size.width)}`, async ({ page }) => {
+    test(`The World map of an imported game fits ${size.width}${suites(size.width)}`, async ({
+      page,
+    }) => {
       await page.setViewportSize(size);
       await isolateStorage(page);
       await page.goto("/");
@@ -483,28 +468,19 @@ for (const size of sizes) {
       await page.reload();
       await page.getByTestId("btn-resume-cached").click();
       await expect(page.getByTestId("input-line")).toBeEnabled();
+      const window = await openWorldMap(page);
+      await shot(page, `imported-map-play-${size.width}`);
+      const title = window.getByRole("heading", { name: "Map", exact: true });
+      const close = window.getByTestId("map-close");
+      await inside(page, title);
+      await inside(page, close);
+      await inside(page, window.getByTestId("map-detail"));
+      await close.click();
       await page.getByRole("radio", { name: "Create", exact: true }).click();
-      await page.getByTestId("btn-world-map").click();
-      const map = page.getByTestId("world-map");
-      await expect(map).toBeVisible();
-      await expect(map.getByTestId("btn-world-plan")).toBeVisible();
-      await expect(map.getByTestId("btn-world-plan")).toHaveText("Full map");
-      const title = map.getByRole("heading", { name: "Map", exact: true });
-      const status = map.getByTestId("map-paused");
-      await expect(title).toBeVisible();
-      await expect(status).toBeVisible();
-      await shot(page, `imported-map-${size.width}`);
-      const titleBox = await title.evaluate((node) => {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const box = range.getBoundingClientRect();
-        return { x: box.x, y: box.y, width: box.width, height: box.height };
-      });
-      const statusBox = (await status.boundingBox())!;
-      expect(
-        titleBox.x + titleBox.width + 8 <= statusBox.x ||
-          titleBox.y + titleBox.height <= statusBox.y,
-      ).toBe(true);
+      const tab = await openWorldMap(page);
+      await shot(page, `imported-map-create-${size.width}`);
+      await inside(page, tab.getByTestId("map-node-0"));
+      await inside(page, tab.getByTestId("map-detail"));
     });
   });
 }

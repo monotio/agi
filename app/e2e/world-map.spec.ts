@@ -111,25 +111,30 @@ async function bootMapGame(page: Page): Promise<void> {
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 }
 
-test("Create's map lists observed, planned and logic-named rooms", async ({ page }) => {
+test("Create's map shows the rooms of the game and the planned ones, which look different", async ({
+  page,
+}) => {
   await bootMapGame(page);
   await enterCreateMode(page);
-  await openWorldMap(page);
+  const map = await openWorldMap(page);
+  await expect(map).toHaveAttribute("data-analysis", "resolved");
 
-  // Observed (room 1), logic-only (room 9), planned-only (room 4).
-  await expect(page.getByTestId("map-room-1")).toContainText("visited");
-  await expect(page.getByTestId("map-room-9")).toContainText("logic");
-  await expect(page.getByTestId("map-room-9")).toContainText("computed exit");
-  await expect(page.getByTestId("map-room-4")).toContainText("planned");
-  await expect(page.getByTestId("map-room-4")).toContainText("Attic");
+  // The game has rooms 1, 2 and 9. Only the plan has room 4.
+  for (const room of [1, 2, 9])
+    await expect(map.getByTestId(`map-node-${room}`)).not.toContainText("Planned");
+  const attic = map.getByTestId("map-node-4");
+  await expect(attic).toHaveAccessibleName("Attic (Room 4)");
+  await expect(attic).toHaveAccessibleDescription("Planned");
+  await expect(map.getByTestId("map-node-1")).toHaveAccessibleDescription("The hero is here");
 
-  // Select the planned room: never visited, but the plan names it.
-  await openWorldRoom(page.getByTestId("world-map"), 4);
-  const detail = page.getByTestId("map-detail");
-  await expect(detail).toContainText("Room 4");
-  await expect(detail).toContainText("Attic");
-  await expect(detail).toContainText("Not visited");
-  await expect(detail).toContainText("planned");
+  const card = await openWorldRoom(map, 4);
+  await expect(card.getByRole("textbox", { name: "Room name" })).toHaveValue("Attic");
+  await expect(card.getByRole("textbox", { name: "What happens here" })).toHaveValue(
+    "Dusty storage.",
+  );
+  await expect(card.getByTestId("map-runtime-exits")).toHaveCount(0);
+  await openWorldRoom(map, 9);
+  await expect(card.getByTestId("map-runtime-exits")).toContainText("worked out while you play");
   await page.screenshot({ path: test.info().outputPath("world-map-desktop.png") });
 });
 
@@ -142,43 +147,24 @@ test("Play's map shows the found rooms and their notes, and closing it preserves
   const input = page.getByTestId("input-line");
   await input.fill("lo");
 
-  await openWorldMap(page);
-  const mapDialog = page.getByTestId("world-map");
+  const mapDialog = await openWorldMap(page);
   await expect.poll(async () => (await textHook(page)).paused).toBe(true);
   // The plan and the LOGIC name rooms 2, 4 and 9 too. The player has found one.
-  await expect(page.locator(".map-list-item")).toHaveCount(1);
-  await expect(page.getByTestId("map-room-1")).toContainText("visited");
+  await expect(mapDialog.locator(".map-node")).toHaveCount(1);
   await expect(mapDialog.getByRole("radio")).toHaveCount(0);
-  await expect(page.getByTestId("map-add-room")).toHaveCount(0);
+  await expect(mapDialog.getByTestId("map-add-room")).toHaveCount(0);
 
-  // Keyboard: arrows move between rows, Enter opens a room's details in the
-  // list's place with focus on its heading, and Esc returns to the row.
-  await page.getByTestId("map-room-list").focus();
-  await page.keyboard.press("ArrowDown");
-  const firstRow = page.locator(".map-list-item").first().getByRole("button");
-  await expect(firstRow).toBeFocused();
-  await page.keyboard.press("Enter");
-  const detail = page.getByTestId("map-detail");
-  await expect(detail.getByRole("heading", { level: 3 })).toBeFocused();
-  await expect(detail).toContainText(/Room \d/);
-  await page.keyboard.press("Escape");
-  await expect(detail).toHaveCount(0);
-  await expect(firstRow).toBeFocused();
-  await expect(mapDialog).toBeVisible();
-
-  await openWorldRoom(mapDialog, 1);
-  await expect(page.getByTestId("map-plan-editor")).toHaveCount(0);
-  await expect(page.getByTestId("map-build-room")).toHaveCount(0);
-  await expect(detail.getByRole("button", { name: /Watch from here|Travel/ })).toHaveCount(0);
-  const note = page.getByTestId("map-note");
+  // The hero's room shows its card at once: a picture and the player's own words, nothing to build.
+  const card = mapDialog.getByTestId("map-detail");
+  await expect(card).toHaveAttribute("data-room", "1");
+  await expect(card.getByRole("heading", { name: "Lobby" })).toBeVisible();
+  await expect(card.getByTestId("map-picture")).toBeVisible();
+  await expect(card.getByRole("textbox")).toHaveCount(1);
+  await expect(card.getByRole("button")).toHaveCount(0);
+  const note = card.getByRole("textbox", { name: "Playing notes" });
   await note.fill("The ladder creaks");
-  await note.press("Tab");
-  await detail.getByRole("heading", { level: 3 }).focus();
 
-  // Escape leaves the details, then closes only the map; the game resumes
-  // where it was.
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("map-room-list")).toBeVisible();
+  // Escape closes the map. What was typed is kept, and the game goes on where it was.
   await page.keyboard.press("Escape");
   await expect(mapDialog).not.toBeVisible();
   await expect.poll(async () => (await textHook(page)).paused).toBe(false);
@@ -186,62 +172,65 @@ test("Play's map shows the found rooms and their notes, and closing it preserves
   const before = await textHook(page);
   await waitForCycles(page, 2);
   expect((await textHook(page)).cycle).toBeGreaterThan(before.cycle);
+  await openWorldMap(page);
+  await expect(note).toHaveValue("The ladder creaks");
 });
 
-test("phone layout puts the room list first and the graph one tap away", async ({ page }) => {
+test("a phone shows the World map above the room's card, and nothing is wider than the screen @phone", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await bootMapGame(page);
   await enterCreateMode(page);
-  const openedAt = Date.now();
-  await openWorldMap(page);
-  const openMs = Date.now() - openedAt;
-  await expect(page.getByTestId("map-room-list")).toBeVisible();
-  // The graph folds closed on small screens; the list stays usable.
-  const pane = page.getByTestId("map-graph-pane");
-  if (await pane.evaluate((el) => el.classList.contains("closed"))) {
-    await page.getByTestId("map-graph-fold").click();
+  const map = await openWorldMap(page);
+  const card = await openWorldRoom(map, 4);
+  const graph = (await map.getByTestId("map-graph-pane").boundingBox())!;
+  const below = (await card.boundingBox())!;
+  expect(graph.y + graph.height).toBeLessThanOrEqual(below.y + 1);
+  for (const { x, width } of [graph, below]) {
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x + width).toBeLessThanOrEqual(390);
   }
-  await expect(page.getByTestId("map-graph")).toBeVisible();
-  await openWorldRoom(page.getByTestId("world-map"), 4);
-  await expect(page.getByTestId("map-detail")).toContainText("Attic");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await card.getByRole("textbox", { name: "Room name" }).fill("The Loft");
+  await card.getByRole("textbox", { name: "What happens here" }).fill("Bats sleep here.");
+  await expect(map.getByTestId("map-node-4")).toHaveAccessibleName("The Loft (Room 4)");
   await page.screenshot({ path: test.info().outputPath("world-map-phone.png") });
-  test.info().annotations.push({ type: "world-map open (ms)", description: String(openMs) });
 });
 
-test("the map records a live transition and matches it against plan and logic", async ({
-  page,
-}) => {
+test("the World map follows the hero, and a walked way is there in Play", async ({ page }) => {
   await bootMapGame(page);
   // Read the live marker before the transition: reopening must update a
   // previously evaluated current-room subscription, not retain its first room.
-  await page.getByTestId("btn-world-map").click();
-  await expect(page.getByTestId("map-room-1")).toHaveClass(/current/);
+  const hero = (room: number) => page.getByTestId(`map-node-${room}`).getByTestId("map-hero");
+  await openWorldMap(page);
+  await expect(hero(1)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("world-map")).not.toBeVisible();
-  // Visit room 2 through the inspector's flag write: logic 1's literal
-  // new.room(2) fires, so the journal edge joins the planned and static ones.
+  // Visit room 2 through the inspector's flag write: logic 1's literal new.room(2) fires.
   await enterCreateMode(page);
   await openInspector(page);
   await page.getByTestId("dbg-tab-state").click();
   await page.getByTestId("dbg-flags").locator("button").nth(6).click();
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
 
-  // The map combines the plan and live room evidence.
-  await enterCreateMode(page);
-  await openWorldMap(page);
-  await expect(page.getByTestId("map-room-2")).toContainText("visited");
-  await expect(page.getByTestId("map-room-2")).toHaveClass(/current/);
-  await expect(page.getByTestId("map-node-2")).toBeInViewport();
+  const found = await openWorldMap(page);
+  await expect(hero(2)).toBeVisible();
+  await expect(found.getByTestId("map-node-1").getByTestId("map-hero")).toHaveCount(0);
+  await expect(found.locator(".way")).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath("world-map-transition.png") });
-  // Select the visited room to inspect its three sources of evidence.
-  await page.getByTestId("map-node-2").click();
-  const detail = page.getByTestId("map-detail");
-  await expect(detail).toHaveAttribute("data-room", "2");
-  await expect(detail).toContainText("Visited 1×");
-  // Three provenances on one pair stay distinct: walked, planned (east), logic.
-  await expect(detail).toContainText(/Walked|walked/);
-  await expect(detail).toContainText("via east");
-  await expect(detail).toContainText("you are here");
+  await page.keyboard.press("Escape");
+
+  // In Create the same pair has its name from the plan and is no longer only planned.
+  await enterCreateMode(page);
+  const map = await openWorldMap(page);
+  await expect(map.getByTestId("map-node-2").getByTestId("map-hero")).toBeVisible();
+  const card = await openWorldRoom(map, 1);
+  const exits = card.getByTestId("map-exit");
+  await expect(exits.filter({ hasText: "east" })).toContainText("Room 2");
+  await expect(exits.filter({ hasText: "east" })).not.toContainText("planned");
+  await expect(exits.filter({ hasText: "ladder" })).toContainText("planned");
+  await expect(exits).toHaveCount(2);
 });
 
 const kq1Missing = fixtureSkip(KNOWN_GAME_HASH.KQ1, ["AGIDATA.OVL"]);
@@ -256,16 +245,13 @@ test("an imported game shows its static graph before any visit", async ({ page }
   await expect(page.getByTestId("input-line")).toBeVisible({ timeout: 15_000 });
 
   await enterCreateMode(page);
-  await openWorldMap(page);
-  // The scroll canvas opens on the live room, not the world's empty corner.
+  const map = await openWorldMap(page);
+  // The map opens on the live room, not on the world's empty corner.
   await expect(page.getByTestId("map-node-83")).toBeInViewport();
 
-  // Nothing walked yet: only the boot room is observed; every other row is a
-  // logic-named candidate, never a claimed route.
-  const items = page.locator(".map-list-item");
-  await expect.poll(() => items.count(), { timeout: 15_000 }).toBeGreaterThan(10);
-  const unvisited = items.filter({ hasNotText: "visited" });
-  await expect(unvisited.first()).toContainText("logic");
+  await expect
+    .poll(() => map.locator(".map-node").count(), { timeout: 15_000 })
+    .toBeGreaterThan(10);
 
   // KQ1's courtyard logic encodes the geography: room 2 lies off room 1's
   // left edge (v2==4), room 8 off its right (v2==2), room 16 off its top
@@ -282,23 +268,9 @@ test("an imported game shows its static graph before any visit", async ({ page }
   expect(p8.x, "room 8 right of room 1").toBeGreaterThan(p1.x);
   expect(p16.y, "room 16 above room 1").toBeLessThan(p1.y);
 
-  // Edge groups carry native tooltips on a wide invisible hit-path — a
-  // labeled static edge spells out which side its logic exits on.
-  expect(
-    await page
-      .locator(".edge-static > title")
-      .filter({ hasText: "logic exits off the left edge" })
-      .count(),
-  ).toBeGreaterThan(0);
-
-  // No two labels share a spot: opposite-direction siblings fan to opposite
-  // sides (a reversed edge's perpendicular must not collapse onto its twin),
-  // a duplicated fact renders once, and coincident midpoints get a per-pair
-  // jitter. On this fixture the result is exact — every label sits alone.
-  const labelPos = await page
-    .locator(".edge-label")
-    .evaluateAll((els) => els.map((e) => `${e.getAttribute("x")},${e.getAttribute("y")}`));
-  expect(new Set(labelPos).size).toBe(labelPos.length);
+  // The card names the side that each exit is on.
+  const exits = (await openWorldRoom(map, 1)).getByTestId("map-exit");
+  await expect(exits.filter({ hasText: "west" })).toContainText("Room 2");
   await page.screenshot({ path: test.info().outputPath("world-map-imported.png") });
 });
 
@@ -374,26 +346,20 @@ test("opening and using the map makes no provider request", async ({ page }) => 
   const before = await traceCount();
 
   await enterCreateMode(page);
-  await openWorldMap(page);
-  const mapDialog = page.getByTestId("world-map");
+  const map = await openWorldMap(page);
 
-  // Use the map: select a room, edit a note, drag a node, reset layout.
-  await openWorldRoom(page.getByTestId("world-map"), 4);
-  await expect(page.getByTestId("map-detail")).toContainText("Attic");
-  const note = page.getByTestId("map-note");
-  if (await note.count()) await note.fill("check the ladder");
-  const node = page.getByTestId("map-node-4");
-  if (await node.count()) {
-    const box = await node.boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + 10, box.y + 10);
-      await page.mouse.down();
-      await page.mouse.move(box.x + 60, box.y + 40, { steps: 4 });
-      await page.mouse.up();
-    }
-  }
-  await page.keyboard.press("Escape");
-  await expect(mapDialog).not.toBeVisible();
+  // Use the map: select a room, write a note, drag a room, tidy the rooms.
+  const card = await openWorldRoom(map, 4);
+  await card.getByTestId("map-note").fill("check the ladder");
+  const box = (await map.getByTestId("map-node-4").boundingBox())!;
+  await page.mouse.move(box.x + 10, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 40, { steps: 4 });
+  await page.mouse.up();
+  await page.getByTestId("workspace-more").click();
+  await page.getByTestId("map-reset-layout").click();
+  await page.getByRole("button", { name: "Close Map" }).click();
+  await expect(map).toHaveCount(0);
 
   expect(providerCalls, "no /api/ request may leave the map").toEqual([]);
   expect(await traceCount()).toBe(before);
@@ -488,14 +454,20 @@ test("long labels and a dense planned graph stay navigable", async ({ page }) =>
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 
   await enterCreateMode(page);
-  await openWorldMap(page);
-  await expect(page.getByTestId("map-room-4")).toContainText("northern gallery");
-  await openWorldRoom(page.getByTestId("world-map"), 4);
-  await expect(page.getByTestId("map-detail")).toContainText("northern gallery");
+  const map = await openWorldMap(page);
+  const long = map.getByTestId("map-node-4");
+  await expect(long).toHaveAccessibleName(/northern gallery and the stair \(Room 4\)$/);
+  // The name is cut to its room, and the card has it whole.
+  await expect(long.locator(".node-label")).toHaveText(/^The remarkably.*…$/);
+  const name = (await long.locator(".node-label").boundingBox())!;
+  const face = (await long.locator(".node-box").boundingBox())!;
+  expect(name.x + name.width).toBeLessThanOrEqual(face.x + face.width);
+  await openWorldRoom(map, 4);
+  await expect(page.getByTestId("plan-room-title")).toHaveValue(/northern gallery/);
   await page.screenshot({ path: test.info().outputPath("world-map-dense.png") });
 });
 
-test("an unexplored game lists only the observed room", async ({ page }) => {
+test("an unexplored game shows only the room the player is in", async ({ page }) => {
   const game = createContainer();
   game.putResource(
     "logic",
@@ -519,11 +491,9 @@ test("an unexplored game lists only the observed room", async ({ page }) => {
   await page.getByTestId("btn-resume-cached").click();
   await expect.poll(async () => (await textHook(page)).room).toBe(0);
 
-  await page.getByTestId("btn-world-map").click();
-  await expect(page.getByTestId("world-map")).toBeVisible();
-  const items = page.locator(".map-list-item");
-  await expect(items).toHaveCount(1);
-  await expect(items.first()).toContainText("visited");
+  const map = await openWorldMap(page);
+  await expect(map.locator(".map-node")).toHaveCount(1);
+  await expect(map.getByTestId("map-node-0")).toHaveAccessibleDescription("The hero is here");
   await page.screenshot({ path: test.info().outputPath("world-map-empty.png") });
 });
 
@@ -532,8 +502,7 @@ test("reduced motion renders the same map without animation", async ({ page }) =
   await bootMapGame(page);
   await page.getByTestId("btn-world-map").click();
   await expect(page.getByTestId("world-map")).toBeVisible();
-  await expect(page.getByTestId("map-room-1")).toContainText("visited");
-  // The marker is a static ▶, not a pulse: nothing animates under reduced motion.
+  await expect(page.getByTestId("map-node-1")).toBeVisible();
   const animating = await page
     .getByTestId("world-map")
     .evaluate((el) =>
@@ -545,7 +514,7 @@ test("reduced motion renders the same map without animation", async ({ page }) =
   await page.screenshot({ path: test.info().outputPath("world-map-reduced-motion.png") });
 });
 
-test("the graph pans in both axes, zooms, and the detail pane dismisses @webkit-desktop", async ({
+test("the World map pans in both axes, zooms, and a dragged room stays where it was put @webkit-desktop", async ({
   page,
 }) => {
   // The 18-room dense plan spreads wide enough to scroll on both axes.
@@ -561,15 +530,16 @@ test("the graph pans in both axes, zooms, and the detail pane dismisses @webkit-
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
 
   await enterCreateMode(page);
-  await openWorldMap(page);
-  const scroll = page.getByTestId("map-graph-scroll");
+  const map = await openWorldMap(page);
+  const status = page.getByTestId("workspace-status");
+  const zoom = (name: string) => status.getByRole("button", { name, exact: true }).click();
+  const scroll = map.getByTestId("map-graph-scroll");
   await expect(scroll).toBeVisible();
 
   // Zooming in makes the world larger than the pane in both axes.
   const svg = page.getByTestId("map-graph");
   const width0 = Number(await svg.getAttribute("width"));
-  await page.getByTestId("map-zoom-in").click();
-  await page.getByTestId("map-zoom-in").click();
+  for (let i = 0; i < 4; i++) await zoom("Zoom in");
   await expect.poll(async () => Number(await svg.getAttribute("width"))).toBeGreaterThan(width0);
   const range = await scroll.evaluate((el) => ({
     x: el.scrollWidth - el.clientWidth,
@@ -579,24 +549,26 @@ test("the graph pans in both axes, zooms, and the detail pane dismisses @webkit-
   expect(range.y, "vertical scroll range").toBeGreaterThan(0);
 
   // A background drag pans the view on both axes. The press starts on the
-  // world's top-left margin — guaranteed empty at any zoom — and moves
+  // world's top-left margin, which has no room at any zoom, and moves
   // toward the corner so the scroll offset grows.
+  await scroll.evaluate((el) => el.scrollTo({ left: 0, top: 0, behavior: "instant" }));
   const box = (await scroll.boundingBox())!;
-  await page.mouse.move(box.x + 30, box.y + 30);
+  await page.mouse.move(box.x + 8, box.y + 8);
   await page.mouse.down();
-  await page.mouse.move(box.x + 5, box.y + 5, { steps: 4 });
+  await page.mouse.move(box.x - 40, box.y - 40, { steps: 4 });
   await page.mouse.up();
-  const after = await scroll.evaluate((el) => ({ x: el.scrollLeft, y: el.scrollTop }));
-  expect(after.x).toBeGreaterThan(0);
-  expect(after.y).toBeGreaterThan(0);
+  await expect
+    .poll(() => scroll.evaluate((el) => Math.min(el.scrollLeft, el.scrollTop)))
+    .toBeGreaterThan(0);
 
   // A pan released outside the window must not stay latched: the browser may
   // never deliver the captured pointerup, so a pointermove arriving with no
   // buttons held must end the pan. Simulate exactly that (a real mouse.up
   // would reach the captured element and mask the defect).
-  await page.mouse.move(box.x + 60, box.y + 60);
+  await scroll.evaluate((el) => el.scrollTo({ left: 0, top: 0, behavior: "instant" }));
+  await page.mouse.move(box.x + 8, box.y + 8);
   await page.mouse.down();
-  await page.mouse.move(box.x + 100, box.y + 100, { steps: 2 });
+  await page.mouse.move(box.x + 40, box.y + 40, { steps: 2 });
   await expect(scroll).toHaveClass(/panning/);
   await page.evaluate(() => {
     document.querySelector("[data-testid=map-graph]")!.dispatchEvent(
@@ -612,23 +584,18 @@ test("the graph pans in both axes, zooms, and the detail pane dismisses @webkit-
   await expect(scroll).not.toHaveClass(/panning/);
   await page.mouse.up();
 
-  // Fit returns the whole graph to the pane: both scroll ranges collapse
-  // (≤2px slack for integer rounding of the svg size).
-  await page.getByTestId("map-zoom-fit").click();
-  await expect
-    .poll(async () =>
-      scroll.evaluate((el) =>
-        Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight),
-      ),
-    )
-    .toBeLessThanOrEqual(2);
+  // Fit shows every room again, or as many as stay readable around the selected one.
+  await zoom("Zoom to fit");
+  await expect(status.getByRole("button", { name: "Zoom to fit", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(map.getByTestId("map-node-1")).toBeInViewport();
 
-  // The details give way to the list via All rooms and via a background click.
-  // Picking a room from the list centres the graph on its node.
-  await openWorldRoom(page.getByTestId("world-map"), 4);
-  await expect(page.getByTestId("map-detail")).toBeVisible();
-  // List selection scrolls the node into view (centred when the scroll range
-  // allows it — a node at the world edge clamps to the nearest reach).
+  // A room that is picked in the parts list comes into the pane.
+  for (let i = 0; i < 4; i++) await zoom("Zoom in");
+  await page.getByTestId("part-room:4").click();
+  await expect(page.getByTestId("map-detail")).toHaveAttribute("data-room", "4");
   await expect
     .poll(async () => {
       const nb = await page.getByTestId("map-node-4").boundingBox();
@@ -654,11 +621,10 @@ test("the graph pans in both axes, zooms, and the detail pane dismisses @webkit-
         ).layout ?? {}) as Record<string, unknown>,
     );
   const node = page.getByTestId("map-node-4");
-  const nb = (await node.boundingBox())!;
-  await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
-  expect(await sidecarLayout()).not.toHaveProperty("4");
-  // The click opened the detail pane, which reshaped the viewport — re-measure.
+  await zoom("Zoom to fit");
   await node.scrollIntoViewIfNeeded();
+  await node.click();
+  expect(await sidecarLayout()).not.toHaveProperty("4");
   const originalTransform = await node.getAttribute("transform");
   const cancelBox = (await node.boundingBox())!;
   await page.mouse.move(cancelBox.x + cancelBox.width / 2, cancelBox.y + cancelBox.height / 2);
@@ -679,23 +645,14 @@ test("the graph pans in both axes, zooms, and the detail pane dismisses @webkit-
   await page.mouse.move(nb2.x + nb2.width / 2 + 60, nb2.y + nb2.height / 2 + 30, { steps: 4 });
   await page.mouse.up();
   await expect.poll(async () => Object.keys(await sidecarLayout())).toContain("4");
+  const moved = await node.getAttribute("transform");
+  expect(moved).not.toBe(originalTransform);
 
-  await page.getByTestId("world-all-rooms").click();
-  await expect(page.getByTestId("map-detail")).not.toBeVisible();
-  await expect(page.getByTestId("map-room-4").getByRole("button")).toBeFocused();
-
-  // A click on empty graph space (no drag) deselects too. Centering scrolled
-  // the view; reset to the top-left world margin, which is guaranteed empty.
-  await node.click();
-  await expect(page.getByTestId("map-detail")).toBeVisible();
-  await scroll.evaluate((el) => {
-    el.scrollLeft = 0;
-    el.scrollTop = 0;
-  });
-  await page.mouse.move(box.x + 3, box.y + 3);
-  await page.mouse.down();
-  await page.mouse.up();
-  await expect(page.getByTestId("map-detail")).not.toBeVisible();
+  // Tidy puts it back.
+  await page.getByTestId("workspace-more").click();
+  await page.getByTestId("map-reset-layout").click();
+  await expect(node).not.toHaveAttribute("transform", moved!);
+  await expect.poll(async () => Object.keys(await sidecarLayout())).toEqual([]);
 });
 
 test("cold open, warm open and select stay fast on the largest synthetic map", async ({ page }) => {
@@ -747,20 +704,18 @@ test("cold open, warm open and select stay fast on the largest synthetic map", a
   await enterCreateMode(page);
   const openMap = async () => {
     await openWorldMap(page);
-    await expect(page.locator(".map-list-item").nth(200)).toBeVisible({
-      timeout: DEADLINES.analysis,
-    });
+    await expect(page.locator(".map-node").nth(200)).toBeAttached({ timeout: DEADLINES.analysis });
   };
 
   const coldMs = await timed(openMap);
   const coldRenders = await renders();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("world-map")).not.toBeVisible();
+  await page.getByRole("button", { name: "Close Map" }).click();
+  await expect(page.getByTestId("map-tab")).toBeHidden();
   const warmMs = await timed(openMap);
   expect(await renders(), "warm map reuses every prepared picture").toBe(coldRenders);
   const selectMs = await timed(async () => {
-    await page.getByTestId("map-room-140").click();
-    await expect(page.getByTestId("map-detail")).toContainText("Room 140");
+    await page.getByTestId("map-node-140").click();
+    await expect(page.getByTestId("map-detail")).toHaveAttribute("data-room", "140");
   });
 
   const info = test.info();
@@ -839,8 +794,8 @@ test("a pictured map past the old static cache stays responsive", async ({ page 
 
   const coldMs = await timed(openMap);
   const coldRenders = await renders();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("world-map")).not.toBeVisible();
+  await page.getByRole("button", { name: "Close Map" }).click();
+  await expect(page.getByTestId("map-tab")).toBeHidden();
   const warmMs = await timed(openMap);
   expect(await renders(), "warm map reuses every prepared picture").toBe(coldRenders);
 

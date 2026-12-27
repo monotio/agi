@@ -207,8 +207,7 @@ test("a test recorded in a ready-made game leaves its Project file whole", async
   await expect(page.getByTestId("copy-created-note")).toBeVisible();
 
   await enterPlayMode(page);
-  await openWorldMap(page);
-  const map = page.getByTestId("world-map");
+  const map = await openWorldMap(page);
   await openWorldRoom(map, 1);
   await page.getByTestId("map-note").fill("Ask about the elevator");
   await page.getByTestId("map-note").press("Tab");

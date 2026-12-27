@@ -2,6 +2,8 @@ import { test, expect } from "./test.ts";
 import { start, open, viewsSlider } from "./pictureWorkspaceShared.ts";
 import {
   enterCreateMode,
+  openWorldMap,
+  openWorldRoom,
   textHook,
   waitForRoom,
   workspaceUpdated,
@@ -462,14 +464,10 @@ test("Undo takes back a room that a computed jump may reach, after the latest dr
   await open(page, "part-room:2:picture:9");
   await page.getByTestId("workspace-update").click();
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
-  await page.getByTestId("btn-world-map").click();
-  const map = page.getByTestId("world-map");
-  await expect(map).toBeVisible();
-  await expect(map.getByTestId("map-runtime-exits")).toBeVisible();
-  await expect(map.getByTestId("map-runtime-exits")).toContainText(
+  const card = await openWorldRoom(await openWorldMap(page), 99);
+  await expect(card.getByTestId("map-runtime-exits")).toContainText(
     "A computed room jump can reach a missing room.",
   );
-  await page.keyboard.press("Escape");
   await page.evaluate(() =>
     (window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }).__AGI_PROJECT__
       .getSession()

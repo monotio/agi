@@ -55,17 +55,17 @@ test("the full map and ROOMS include shared and picture-free rooms @webkit-deskt
   await page.getByTestId("btn-resume-cached").click();
   await expect(page.getByTestId("input-line")).toBeEnabled();
   await enterCreateMode(page);
-  await openWorldMap(page);
+  const map = await openWorldMap(page);
   for (const [width, height] of [
     [1063, 815],
     [1440, 900],
     [390, 844],
   ] as const) {
     await page.setViewportSize({ width, height });
-    await expect(page.getByTestId("world-map")).toBeVisible();
+    await expect(map).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`room-map-${width}.png`) });
   }
-  await openWorldRoom(page.getByTestId("world-map"), 4);
+  await openWorldRoom(map, 4);
   for (const [width, height] of [
     [1063, 815],
     [1440, 900],
@@ -75,17 +75,13 @@ test("the full map and ROOMS include shared and picture-free rooms @webkit-deskt
     await expect(page.getByTestId("map-detail")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`room-detail-${width}.png`) });
   }
-  await expect(page.getByTestId("map-computed-exit")).toBeVisible();
-  await expect(page.getByTestId("map-computed-exit")).toContainText("Computed at runtime");
-  await page.getByTestId("world-all-rooms").click();
-  await expect(page.getByTestId("map-room-2")).toBeVisible();
-  await expect(page.getByTestId("map-room-3")).toBeVisible();
-  await expect(page.getByTestId("map-room-4")).toBeVisible();
+  await expect(page.getByTestId("map-node-2")).toBeVisible();
+  await expect(page.getByTestId("map-node-3")).toBeVisible();
+  await expect(page.getByTestId("map-node-4")).toBeVisible();
   await expect(page.getByTestId("map-runtime-exits")).toBeVisible();
   await expect(page.getByTestId("map-runtime-exits")).toHaveText(
     "Some exits are worked out while you play. A computed room jump can reach a missing room.",
   );
-  await page.getByTestId("map-close").click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await enterCreateMode(page);
   for (const room of [1, 2, 3, 4]) {
@@ -147,9 +143,9 @@ test("a staged room answer preserves the selected room and graph viewport", asyn
   await page.getByTestId("btn-resume-cached").click();
   await expect(page.getByTestId("input-line")).toBeEnabled();
   await enterCreateMode(page);
-  await openWorldMap(page);
-  await expect(page.getByTestId("world-map")).toHaveAttribute("data-analysis", "literal");
-  await openWorldRoom(page.getByTestId("world-map"), 3);
+  const map = await openWorldMap(page);
+  await expect(map).toHaveAttribute("data-analysis", "literal");
+  await openWorldRoom(map, 3);
   const node = page.getByTestId("map-node-3");
   await expect(node).toBeVisible();
   const before = await node.boundingBox();
@@ -164,7 +160,7 @@ test("a staged room answer preserves the selected room and graph viewport", asyn
   await page.evaluate(() =>
     (window as unknown as { releaseRoomScan: () => void }).releaseRoomScan(),
   );
-  await expect(page.getByTestId("world-map")).toHaveAttribute("data-analysis", "resolved");
+  await expect(map).toHaveAttribute("data-analysis", "resolved");
   await expect(page.getByTestId("map-runtime-exits")).not.toBeVisible();
   await expect(page.getByTestId("map-detail")).toBeVisible();
   await expect(page.getByTestId("map-detail")).toContainText("Room 3");

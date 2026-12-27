@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { providerReply } from "../../test/provider-stream.ts";
 import {
   enterCreateMode,
+  openWorldMap,
   openWorldRoom,
   savedGameCard,
   textHook,
@@ -173,10 +174,7 @@ test("a room built from the World map keeps the game in its tab too, also while 
   await openGame(page, "Create");
   const rooms = await answerRooms(context);
   const storage = await refuseSaves(page);
-  await page.getByTestId("btn-world-map").click();
-  const map = page.getByTestId("world-map");
-  if (await map.getByTestId("world-all-rooms").isVisible())
-    await map.getByTestId("world-all-rooms").click();
+  const map = await openWorldMap(page);
   await openWorldRoom(map, 2);
   await page.getByTestId("map-build-room").click();
   await expect.poll(() => rooms.requests.length).toBe(2);
@@ -188,7 +186,6 @@ test("a room built from the World map keeps the game in its tab too, also while 
   await expect(map.getByTestId("map-plan-error")).toHaveText("Could not save. Retry");
   await expectKept(await openAgain(page));
   await expect(page.getByTestId("other-tab-notice")).toHaveCount(0);
-  await page.getByTestId("map-close").click();
   await storage.makeSpace();
   await page.getByTestId("workspace-saved").click();
   await workspaceSaved(page);

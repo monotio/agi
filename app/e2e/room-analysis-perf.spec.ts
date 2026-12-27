@@ -105,7 +105,7 @@ for (const activity of ["map", "Create"] as const) {
         `[room-scan] ${activity} literal=${probe.events[1]!.elapsed.toFixed(1)}ms resolved=${probe.events[2]!.elapsed.toFixed(1)}ms scanLongTasks=${scanTasks.length}`,
       );
       if (activity === "map") {
-        await expect(page.locator(".map-list-item").first()).toBeVisible();
+        await expect(page.locator(".map-node").first()).toBeVisible();
       } else {
         await expect(page.getByTestId("part-room:119")).toBeVisible();
       }
@@ -116,8 +116,7 @@ for (const activity of ["map", "Create"] as const) {
       ] as const) {
         await page.setViewportSize({ width, height });
         if (width === 390 && activity === "Create") {
-          await page.getByTestId("btn-world-map").click();
-          await expect(page.getByTestId("world-map")).toBeVisible();
+          await openWorldMap(page);
         } else await expect(surface).toBeVisible();
         await page.screenshot({ path: test.info().outputPath(`pq1-${activity}-${width}.png`) });
       }
