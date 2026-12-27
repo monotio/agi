@@ -22,14 +22,14 @@ for (let n = 0; n < 256; n++) {
   CRC_TABLE[n] = c >>> 0;
 }
 
-function crc32(bytes: Uint8Array): number {
+export function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
 
 /** Adler-32 over the uncompressed data, as the zlib trailer requires. */
-function adler32(bytes: Uint8Array): number {
+export function adler32(bytes: Uint8Array): number {
   let a = 1;
   let b = 0;
   for (let i = 0; i < bytes.length; i++) {
@@ -43,7 +43,7 @@ function adler32(bytes: Uint8Array): number {
 const STORED_BLOCK_MAX = 0xffff;
 
 /** zlib stream (CMF/FLG + stored deflate blocks + Adler-32) over `raw`. */
-function zlibStored(raw: Uint8Array): Uint8Array {
+export function zlibStored(raw: Uint8Array): Uint8Array {
   const blocks = Math.max(1, Math.ceil(raw.length / STORED_BLOCK_MAX));
   const out = new Uint8Array(2 + blocks * 5 + raw.length + 4);
   let p = 0;
@@ -271,7 +271,7 @@ export function zlibDeflate(raw: Uint8Array): Uint8Array {
   return buf.subarray(0, outLen);
 }
 
-function chunk(type: string, data: Uint8Array): Uint8Array {
+export function chunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, data.length);
