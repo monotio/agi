@@ -637,10 +637,11 @@ onMounted(() => {
 watch(
   () => props.source,
   (source) => {
-    if (showRunning.value || !model) return;
-    if (model.getValue() === source)
-      return void monaco.editor.colorizeModelLine(model, editor?.getPosition()?.lineNumber ?? 1);
+    if (showRunning.value) return;
     syncSource(source);
+    if (!model) return;
+    // A typed `}` moves out one step only on a line that Monaco has read.
+    monaco.editor.colorizeModelLine(model, editor?.getPosition()?.lineNumber ?? 1);
     client.changeDocument(props.documentKey, model.getVersionId(), model.getValue());
   },
 );

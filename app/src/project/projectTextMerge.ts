@@ -119,7 +119,8 @@ export function mergeText(base: string, game: string, draft: string): string | u
   for (let line = at; line < original.length; line++) merged.push(original[line]!);
   return merged.join("");
 }
-/** Minimal non-overlapping edits turning `before` into `after`, using the line comparison. */
+
+/** The changes from `before` to `after`, so that an editor keeps its cursor where it was. */
 export function textChanges(before: string, after: string): TextEdit[] {
   const from = splitLines(before);
   const hunks = changes(from, splitLines(after));
