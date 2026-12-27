@@ -39,7 +39,7 @@ import {
   readProjectDocuments,
   type ProjectDocumentsCompile,
 } from "./projectDocuments.ts";
-import { copyProjectDocuments } from "./projectContent.ts";
+import { copyProjectDocuments, sameBytes } from "./projectContent.ts";
 import { checkProjectDocumentKey } from "./projectDocumentKey.ts";
 import { inspectProjectReferences } from "./projectReferences.ts";
 
@@ -231,10 +231,6 @@ const AUXILIARY_FILES: Readonly<Record<string, string>> = {
 const WORLD_FIELDS = ["rooms", "facts", "quests", "launches"];
 const UTF8_ENCODE = new TextEncoder();
 const UTF8_DECODE = new TextDecoder("utf-8", { fatal: true });
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
-}
 
 function copyDocumentMap(
   documents: Readonly<Record<string, DocumentContent>>,
