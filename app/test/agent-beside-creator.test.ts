@@ -202,7 +202,6 @@ for (const auto of [true, false])
       assert.deepEqual([lines(session), read(session, "notes")], [SAME, undefined]);
     });
 
-const TWO = AGENT.replace("Two", "Agent two");
 test("two steps of one task wait together when the first holds a question", async (t) => {
   const { session, agent } = open(t, (creator) => [
     creator({ key: "logic:1", content: SAME }),
