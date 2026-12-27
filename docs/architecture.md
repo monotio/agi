@@ -628,10 +628,6 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   free, and the Add forms take the highest that no LOGIC names, as does a finished AI room whose flag
   has to move. One Undo takes it back. The Agent's tools refuse instead.
   `src/authoring/resourceAllocation.ts`, `freeStateId`.
-- **`+` beside PICTURES, VIEWS or SOUNDS can take the number of a damaged part.** Nobody is known to
-  have met it. An imported game can list a part whose file is missing, and `+` takes the lowest number
-  that shows no part. One Undo takes it back, and the forms avoid such numbers.
-  `app/src/studio/workspace/useWorkspaceParts.ts`, `add`.
 - **A deleted room and a new LOGIC in one Update count as a new number.** A creator can meet it:
   the hero, and what lies in the deleted room, move to the new LOGIC in the running game. The bytes
   alone cannot tell the two apart, and Undo and the timeline hold nothing more. The project and its
@@ -709,14 +705,6 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
 - **Undo can put the cursor at the other of two equal lines.** A creator can meet it after deleting one of
   them: the text alone does not tell which one went. The text itself is right.
   `app/src/project/projectTextMerge.ts`, `changeEnd`.
-- **A Launch edited in the moment a finished room goes in can remove the Launch that the room brings.**
-  A creator can meet it who edits any Launch while the game takes a room from the Agent: the edit waits
-  its turn and then stores all Launches as they were when it was made. One Undo shows the room's Launch
-  again, without the edit, and a Launch is quickly made again. The same goes for any Agent change that
-  brings a Launch. `app/src/project/projectSessionCore.ts`, `stage`.
 - **A half-typed name of a Launch is stored when the page goes to the back.** A creator can meet it on a
   phone. The page may never come back, so its field stores what it holds, and the cursor stays for
   the rest of the name. `app/src/App.vue`, `commitTypedText`.
-- **Undo rewind can leave a stopped game's last moment behind.** Nobody is known to have met it: the
-  browser fails to read the timeline without saying why. The project and saved games stay.
-  `app/src/history/useHistoryView.ts`.

@@ -9,7 +9,7 @@ import { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
 import { readProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import { migrateScriptSize } from "../../../src/authoring/scriptSizeMigration.ts";
 import { sameWorldGameContent } from "./projectDocumentMerge.ts";
-import { copyWorldLaunches } from "./projectWorld.ts";
+import { mergeWorldLaunches } from "./projectWorld.ts";
 import { compileWorkingProjectImage, partSourceCompiles } from "./projectWorkingImage.ts";
 import {
   prepareProjectEdit,
@@ -501,23 +501,23 @@ function createSession(
         typeof world.content === "string" &&
         sameWorldGameContent(session.workingSnapshot().read("world")?.content, world.content)
       ) {
+        const before = model.capture().read("world")?.content;
         const edited = world.content;
-        const result = await admission.schedule(() =>
-          admission.apply({
-            proposal: model.propose(model.capture(), "Edit launches", [
-              {
-                key: "world",
-                content: copyWorldLaunches(model.capture().read("world")?.content, edited),
-              },
-            ]),
+        const result = await admission.schedule(() => {
+          const saved = model.capture().read("world")?.content;
+          const content = mergeWorldLaunches(before, saved, edited);
+          if (content === saved)
+            return Promise.resolve({ status: "committed" as const, diagnostics });
+          return admission.apply({
+            proposal: model.propose(model.capture(), "Edit launches", [{ key: "world", content }]),
             metadata: {
               label: "Edit launches",
               origin: "logic",
               author: "creator",
               time: Date.now(),
             },
-          }),
-        );
+          });
+        });
         if (result.status !== "committed")
           throw new Error("Launch changes could not be saved. Try again.");
         const remaining = changes.filter((change) => change.key !== "world");

@@ -1753,3 +1753,60 @@ test("disposing the workspace scope clears editor ownership and session subscrip
   assert.equal(h.editor.unsavedEdits.value, undefined);
   assert.equal(h.editor.pendingChanges.value, false);
 });
+
+test("+ beside PICTURES, VIEWS and SOUNDS skips an imported unreadable slot and still reuses a deleted one", async () => {
+  const damaged = createContainer();
+  const base = compileProjectDocuments({
+    files: Object.fromEntries(damaged.files),
+    documents: {
+      "logic:0": originalLogic,
+      "logic:1": originalLogic,
+      "picture:2": "end\n",
+      "view:2": buildView({
+        loops: [
+          { cels: [{ width: 1, height: 1, transparentColor: 15, pixels: Uint8Array.of(15) }] },
+        ],
+      }),
+      "sound:2": createSoundDocument({ profileId: "2.936" }).encode(),
+    },
+    profileId: "2.936",
+  });
+  const damagedFiles = Object.fromEntries(base.files());
+  for (const dir of ["PICDIR", "VIEWDIR", "SNDDIR"]) {
+    const bytes = new Uint8Array(damagedFiles[dir]!);
+    // Directory slot 1 points to missing VOL.9, making it an indexed unreadable part.
+    bytes.set([0x90, 0x00, 0x00], 3);
+    damagedFiles[dir] = bytes;
+  }
+  const imported: CachedGameData = {
+    projectId: requireProjectId("workspace-damaged-slot"),
+    title: "Imported",
+    authoredAt: "",
+    files: damagedFiles,
+    words: [],
+  };
+  const owner = openSession("workspace-damaged-slot", "workspace-damaged-slot", originalLogic, {
+    data: imported,
+  });
+  const h = harness(owner);
+  try {
+    await owner.ready;
+    await owner.drafts().ready;
+    const parts = mountParts(h);
+    for (const [group, kind] of [
+      ["PICTURES", "picture"],
+      ["VIEWS", "view"],
+      ["SOUNDS", "sound"],
+    ] as const) {
+      await parts.add(group);
+      assert.equal(h.editor.selected.value, `${kind}:3`, `${group} skips damaged slot 1`);
+      // A committed readable part the creator deletes gives its number back, even before Update.
+      owner.drafts().stage([{ key: `${kind}:2`, content: null }]);
+      await parts.add(group);
+      assert.equal(h.editor.selected.value, `${kind}:2`, `${group} reuses creator-deleted slot 2`);
+    }
+  } finally {
+    h.scope.stop();
+    owner.dispose();
+  }
+});

@@ -21,6 +21,17 @@ export function copyWorldLaunches(
   return JSON.stringify(before);
 }
 
+/** Merge a creator's saved Launch edit with the World as it is now. */
+export function mergeWorldLaunches(
+  before: ProjectContent | null | undefined,
+  after: ProjectContent | null | undefined,
+  edited: ProjectContent,
+): string {
+  const base = copyWorldLaunches(after, before ?? "{}");
+  const mine = copyWorldLaunches(after, edited);
+  return String(rebaseWorldDraft(base, after ?? undefined, mine, true) ?? mine);
+}
+
 /**
  * Carry untouched world fields forward while retaining every local edit.
  * Launches are saved metadata, never drafts, so they always follow the saved world.
@@ -29,7 +40,9 @@ export function rebaseWorldDraft(
   before: ProjectContent | undefined,
   after: ProjectContent | undefined,
   draft: ProjectContent | null,
+  saved = false,
 ): ProjectContent | null {
   const base = partBaseOf(before);
-  return mergePart({ key: "world", base, typed: before, theirs: after, mine: draft }).content;
+  return mergePart({ key: "world", base, typed: before, theirs: after, mine: draft, saved })
+    .content;
 }

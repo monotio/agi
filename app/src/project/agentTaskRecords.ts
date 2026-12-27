@@ -103,7 +103,7 @@ async function taskTransaction(
       reject(
         failure ??
           storageError(transaction.error) ??
-          new Error("Project storage transaction aborted."),
+          new DOMException("Project storage transaction aborted.", "AbortError"),
       );
     try {
       work(transaction.objectStore("projects"), fail);
