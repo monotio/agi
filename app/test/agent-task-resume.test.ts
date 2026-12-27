@@ -206,6 +206,38 @@ test("a second tab leaves a running task alone, and shows it once the first tab 
   third.session.dispose();
 });
 
+test("a refused draft save leaves the Agent working until the next tab can take the game", async (t) => {
+  const { projectId, session, agent } = await newGame();
+  t.after(() => session.dispose());
+  const script = scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish]);
+  void agent.send("Describe the room").catch(() => {});
+  await waitUntil(() => script.requests.length === 2, "the second request never left");
+  const drafts = session.drafts();
+  await drafts.ready;
+  const set = browser.records.set.bind(browser.records);
+  const refusal = t.mock.method(browser.records, "set", (key: IDBValidKey, value: unknown) => {
+    if (key === `part-drafts/${projectId}/notes`)
+      throw new DOMException("Full", "QuotaExceededError");
+    return set(key, value);
+  });
+  drafts.stage([{ key: "notes", content: "Typed here" }]);
+  assert.equal(await session.handOver(), false);
+  assert.equal(agent.busy, true);
+  assert.equal(agent.canSteer, true);
+  assert.deepEqual(drafts.changes(), [{ key: "notes", content: "Typed here" }]);
+  refusal.mock.restore();
+  drafts.stage([{ key: "notes", content: "Typed later" }]);
+  assert.equal(await session.handOver(), true);
+  const next = await browser.openTab(projectId);
+  t.after(() => next.dispose());
+  await next.drafts().ready;
+  assert.deepEqual(next.drafts().changes(), [{ key: "notes", content: "Typed later" }]);
+  const other = agentOf(next);
+  await waiting(other);
+  await other.continue();
+  assert.deepEqual(changed(other), ["logic:1"]);
+});
+
 test("a game that another tab opens takes a running task along, and Continue finishes it there", async (t) => {
   const { projectId, session: first, agent } = await newGame();
   scriptProvider(t, "anthropic", [write(1, LOOK), "WAIT", finish]);
