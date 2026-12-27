@@ -1027,6 +1027,47 @@ function timed(t: TestContext, ctx: Awaited<ReturnType<typeof fixture>>["ctx"]) 
   };
 }
 
+test("catching up with a plan and tests leaves a stopped game alone until an explicit Launch", async (t) => {
+  const f = await fixture(
+    "stopped-plan",
+    {
+      "logic:0": "if (equaln(v0,0)) { new.room(1); } call.v(v0); return;",
+      "logic:1": "return;",
+      "logic:2": "assignn(v80,42); return;",
+    },
+    false,
+    { progressMode: "create" },
+  );
+  t.after(() => {
+    f.session.dispose();
+    f.ctx.fns.stopTimers();
+  });
+  const play = timed(t, f.ctx);
+  await f.edit("logic:1", "if (isset(f5)) { random(77,77,v201); load.pic(v201); } return;");
+  play();
+  const stopped = f.ctx.run.cycle.stopped;
+  assert.ok(stopped);
+  const changes = [
+    {
+      key: "world",
+      content: JSON.stringify({ rooms: {}, facts: { key: "On the desk" }, quests: {} }),
+    },
+    { key: "tests", content: JSON.stringify({ format: "monotio.agi.tests.v2", tests: [] }) },
+  ];
+  await f.session.update(changes);
+  await f.session.update([]);
+  assert.equal(f.ctx.run.cycle.stopped, stopped);
+  assert.equal(f.messages.filter((message) => message.type === "error").length, 1);
+  const result = await f.session.update(
+    [{ key: "world", content: changes[0]!.content.replace("desk", "shelf") }],
+    true,
+    { room: 2, state: {} },
+  );
+  assert.equal(result.status, "committed");
+  play();
+  assert.equal(f.ctx.run.engine!.vars[80], 42);
+});
+
 test("an Update whose room stops at its first command has still updated the game", async (t) => {
   const f = await fixture(
     "stops-at-entry",

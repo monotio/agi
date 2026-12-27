@@ -124,7 +124,7 @@ function mountWorkspace(t: TestContext, first: ProjectSession) {
   );
 }
 
-function holdStages(t: TestContext, owner: ProjectSession) {
+function holdStages(t: TestContext, owner: ProjectSession, count?: number) {
   const stage = owner.stage.bind(owner);
   const gate = () => ({
     entered: Promise.withResolvers<void>(),
@@ -136,18 +136,24 @@ function holdStages(t: TestContext, owner: ProjectSession) {
     for (const { release } of gates) release.resolve();
   });
   let calls = 0;
-  t.mock.method(owner, "stage", async (changes: Parameters<ProjectSession["stage"]>[0]) => {
-    const gate = gates[calls++];
-    assert.ok(gate, "Expected a held Launch edit");
-    gate.entered.resolve();
-    try {
-      await gate.release.promise;
-      return await stage(changes);
-    } finally {
-      gate.finished.resolve();
-    }
-  });
-  return { gates, calls: () => calls };
+  const held = t.mock.method(
+    owner,
+    "stage",
+    async (changes: Parameters<ProjectSession["stage"]>[0]) => {
+      const index = calls++;
+      if (count !== undefined && index >= count) return stage(changes);
+      const gate = gates[index];
+      assert.ok(gate, "Expected a held Launch edit");
+      gate.entered.resolve();
+      try {
+        await gate.release.promise;
+        return await stage(changes);
+      } finally {
+        gate.finished.resolve();
+      }
+    },
+  );
+  return { gates, calls: () => calls, stage: held };
 }
 
 function editFirst(launches: ReturnType<typeof useWorkspaceLaunches>, fields: Partial<Launch>) {
@@ -158,6 +164,25 @@ function editFirst(launches: ReturnType<typeof useWorkspaceLaunches>, fields: Pa
     entries: [{ ...first!, ...fields }, ...others],
   });
 }
+
+test("Walk offers newly planned rooms while a LOGIC still has errors", async (t) => {
+  const owner = await openOwner(t, "walk-plan-logic");
+  await submitLifecycleLogic(owner, "if (");
+  const plan = { rooms: { "3": { title: "Garden", description: "", exits: {} } } };
+  await owner.submit({
+    proposal: owner.model.propose(owner.model.capture(), "Plan", [
+      { key: "world", content: JSON.stringify(plan) },
+    ]),
+    label: "Plan",
+    origin: "guided",
+    author: "creator",
+  });
+  const { editor, launches } = mountWorkspace(t, owner);
+  const key = "picture:1";
+  editor.studioRequests.value = { [key]: { key, room: 1 } };
+  editor.open(key);
+  assert.deepEqual(launches.pictureWalks.value[key]?.rooms, [{ room: 3, title: "Garden" }]);
+});
 
 test("an unused PICTURE can become a room, and an unused VIEW is drawn as a thing", async (t) => {
   const owner = await openOwner(t, "unused-art-actions");
@@ -259,15 +284,10 @@ test("a rejected Launch edit reports its error and cancels the waiting run", asy
 });
 
 test("queued Launch and room name edits survive an earlier Launch refusal", async (t) => {
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  t.after(() => release.resolve());
-  let admissions = 0;
-  const owner = await openOwner(t, "retry-queued-launch-edit", async () => {
-    if (++admissions !== 1) return;
-    entered.resolve();
-    await release.promise;
-  });
+  const owner = await openOwner(t, "retry-queued-launch-edit");
+  const {
+    gates: [{ entered, release }],
+  } = holdStages(t, owner, 1);
   const { editor, launches, launched, parts, project } = mountWorkspace(t, owner);
   await launches.selectRoomLaunch(1, initial.id);
   editFirst(launches, { flags: { "70": true } });
@@ -295,13 +315,10 @@ test("queued Launch and room name edits survive an earlier Launch refusal", asyn
 });
 
 test("a room renamed back to its saved name while a Launch waits stays at that name", async (t) => {
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  t.after(() => release.resolve());
-  const owner = await openOwner(t, "reverse-queued-room-rename", async () => {
-    entered.resolve();
-    await release.promise;
-  });
+  const owner = await openOwner(t, "reverse-queued-room-rename");
+  const {
+    gates: [{ entered, release }],
+  } = holdStages(t, owner, 1);
   const { editor, launches, parts, project } = mountWorkspace(t, owner);
   editFirst(launches, { name: "Changed Launch" });
   await entered.promise;
@@ -323,15 +340,12 @@ test("a room renamed back to its saved name while a Launch waits stays at that n
 
 for (const conflict of [false, true]) {
   test(`a queued Launch edit stops when ${conflict ? "the project loses its write lock" : "another tab takes play ownership"}`, async (t) => {
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    t.after(() => release.resolve());
-    const owner = await openOwner(t, `read-only-queued-launch-edit-${conflict}`, async () => {
-      entered.resolve();
-      await release.promise;
-    });
+    const owner = await openOwner(t, `read-only-queued-launch-edit-${conflict}`);
+    const {
+      gates: [{ entered, release }],
+      stage,
+    } = holdStages(t, owner, 1);
     const { editor, launches, launched, state } = mountWorkspace(t, owner);
-    const stage = t.mock.method(owner, "stage");
     editFirst(launches, { name: "First edit" });
     await entered.promise;
     editFirst(launches, { name: "Queued edit" });

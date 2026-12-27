@@ -1,4 +1,5 @@
 /** Save-journal persistence, Web Locks ownership and catalog-fork handoff for one session. */
+import { createAuthoringState } from "../../../src/authoring/authoringState.ts";
 import {
   AUTHORING_CONVENTIONS_VERSION,
   type projectConventions,
@@ -95,6 +96,7 @@ export function createProjectSessionJournal(input: {
         documentOnly?: boolean,
       ) => void)
     | undefined;
+  readonly planChanged?: ((snapshot: Record<string, unknown>) => void) | undefined;
   readonly forked?:
     | ((data: CachedGameData, lifetime: string, documentOnly?: boolean) => void | Promise<void>)
     | undefined;
@@ -141,6 +143,7 @@ export function createProjectSessionJournal(input: {
     adoptPartDraftsOnFork,
   } = input;
   const initialBuild = input.initialSnapshot.lastAdmissibleBuild!;
+  let planVersion = input.initialSnapshot.version("world");
   let expected: NonNullable<ProjectCommitRequest["expected"]> = {
     projectId: data.projectId,
     lifetime: input.lifetime,
@@ -712,13 +715,25 @@ export function createProjectSessionJournal(input: {
     automatic = false,
   ) {
     const image = snapshot.lastAdmissibleBuild!;
+    const documents = image.documents();
+    // The plan can move on while errors keep the last playable LOGIC and bindings.
+    const world = snapshot.read("world")?.content;
     const acceptedState = updateAcceptedSourceClaims(
       data.authoringState,
       sourceClaimBase,
-      image.documents(),
+      documents,
       inspection.profileId,
     );
-    const authoringState = acceptedState === undefined ? undefined : { ...acceptedState };
+    let authoringState = acceptedState === undefined ? undefined : { ...acceptedState };
+    if (typeof world === "string" || authoringState?.["authoring"]) {
+      authoringState ??= {};
+      authoringState["authoring"] = {
+        ...(authoringState["authoring"] as Record<string, unknown> | undefined),
+        version: 1,
+        bindings: JSON.parse((documents["bindings"] as string | undefined) ?? "{}"),
+        world: typeof world === "string" ? JSON.parse(world) : createAuthoringState().world,
+      };
+    }
     if (authoringState !== undefined) delete authoringState["pendingViewRebuilds"];
     // Pending sources travel beside the native-byte workspace, which must still
     // match its History cursor. Only the applied update activates these sources.
@@ -750,19 +765,6 @@ export function createProjectSessionJournal(input: {
       }),
       workspace: writeProjectWorkspace(snapshot.documents()),
       projectHistory: history.capturePortable(),
-      ...(typeof image.documents()["world"] === "string"
-        ? {
-            authoringState: {
-              ...savedAuthoringState,
-              authoring: {
-                ...(data.authoringState?.["authoring"] as Record<string, unknown> | undefined),
-                version: 1,
-                bindings: JSON.parse((image.documents()["bindings"] as string | undefined) ?? "{}"),
-                world: JSON.parse(image.documents()["world"] as string),
-              },
-            },
-          }
-        : {}),
     };
     const tests = snapshot.read("tests")?.content;
     delete next.files["TESTS.JSON"];
@@ -772,6 +774,13 @@ export function createProjectSessionJournal(input: {
     if (next.files["WORDS.TOK"] !== undefined)
       next.words = parseWordsTok(next.files["WORDS.TOK"]).map(({ word, id }) => [word, id]);
     input.publish?.(snapshot, next, outcome, nativeInstalled, documentOnly);
+    if (snapshot.version("world") !== planVersion) {
+      planVersion = snapshot.version("world");
+      input.planChanged?.({
+        authoring: authoringState?.["authoring"] ?? createAuthoringState(),
+        sources: authoringState?.["sources"],
+      });
+    }
     if (!save) return;
     sourceClaimsNeedCapture = false;
     autosave.enqueue({

@@ -1878,6 +1878,63 @@ test("Minor 7: a circular queued log entry does not drop later queued entries or
   }
 });
 
+test("the tape receives the plan at publication, Undo and Redo without an Agent or a storage receipt", async (t) => {
+  resetHooks();
+  const data = makeAuthoredData("plan-tape");
+  await saveAuthoredGame(data.projectId, data);
+  const scope = effectScope();
+  t.after(() => scope.stop());
+  const engine = scope.run(() => useEngine(() => {}))!;
+  onWorkerMessage = (worker, message) => {
+    if (message.type === "boot")
+      worker.emit({
+        type: "booted",
+        profile: "2.936",
+        kind: "default",
+        projectAdmission: { runToken: "plan", identity: makeIdentity() },
+      });
+    if (message.type === "previewUpdateStatus")
+      worker.emit({
+        type: "previewUpdateStatus",
+        id: message.id,
+        runToken: "plan",
+        current: makeIdentity(),
+        transaction: null,
+      });
+    if (message.type === "previewUpdate")
+      worker.emit({
+        type: "previewUpdateResult",
+        id: message.id,
+        runToken: "plan",
+        expected: message.expected,
+        current: makeIdentity(),
+        status: "refused",
+        patchGeneration: 0,
+      });
+  };
+  await bootCached(engine, data);
+  await waitUntil(() => engine.getProjectSession() !== null, "project session opened");
+  const session = engine.getProjectSession()!;
+  await session.ready;
+  const posted = workers.at(-1)!.posted;
+  const start = posted.length;
+  const before = String(session.model.capture().read("world")!.content);
+  const after = before.replace("Home", "Garden");
+  await session.update([{ key: "world", content: after }]);
+  await session.undo();
+  await session.redo();
+  const checkpoints = posted.slice(start).filter((message) => message.type === "authoring");
+  assert.deepEqual(
+    checkpoints.map(({ snapshot }) => {
+      assert.ok(!("chat" in snapshot));
+      return (snapshot["authoring"] as { world: unknown }).world;
+    }),
+    [JSON.parse(after), JSON.parse(before), JSON.parse(after)],
+  );
+  assert.equal(session.saveStatus().state, "pending");
+  await session.flush();
+});
+
 test("Play exposes refused project save state, Retry, Discard and beforeunload without Create mounted", async (t) => {
   resetHooks();
   const data = makeAuthoredData("play-save-engine");

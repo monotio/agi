@@ -555,6 +555,50 @@ test("saving tests leaves Play, the timeline and recording intact; the next reso
   assert.equal(readProjectWorkspace(update.candidate.documents!)["tests"], tests);
 });
 
+test("a plan and its tests save and undo together without waking the game", async (t) => {
+  const name = "plan-with-tests";
+  const { session, sent } = await openNativeTestsProject(t, name, {
+    "logic:0": "return;",
+    "logic:1": "return;",
+    bindings: "{}",
+  });
+  const world = JSON.stringify({ rooms: {}, facts: { key: "Under the bridge" }, quests: {} });
+  const tests = JSON.stringify({ format: "monotio.agi.tests.v2", tests: [] });
+  const changes = [
+    { key: "world", content: world },
+    { key: "tests", content: tests },
+  ];
+  const before = session.history.capture().cursor;
+  await session.update(changes);
+  await session.flush();
+  session.dispose();
+  const data = (await storage.loadAuthoredGame(requireProjectId(name)))!;
+  assert.equal(readProjectWorkspace(data.workspace!)["world"], world);
+  assert.equal(new TextDecoder().decode(data.files["TESTS.JSON"]), tests);
+  assert.deepEqual(
+    sent.map((message) => message.type),
+    [],
+  );
+  const reopened = openProjectSession({
+    data,
+    lifetime: (await storage.loadAuthoredGameWithHistoryLifetime(data.projectId))!.lifetime!,
+    admission: {
+      runToken: "undo-plan",
+      admit: async () => assert.fail("Undo should not ask the game"),
+    },
+  });
+  t.after(() => reopened.dispose());
+  await reopened.undo();
+  await reopened.flush();
+  assert.equal(reopened.history.capture().cursor, before);
+  const undone = (await storage.loadAuthoredGame(data.projectId))!;
+  assert.equal(readProjectWorkspace(undone.workspace!)["world"], undefined);
+  assert.equal(undone.files["TESTS.JSON"], undefined);
+  assert.doesNotMatch(JSON.stringify(undone.authoringState ?? {}), /Under the bridge/);
+  await reopened.redo();
+  assert.equal(reopened.model.capture().lastAdmissibleBuild?.documents()["world"], world);
+});
+
 test("Failed saves retain causes and recordings: rejected storage keeps a recorded test available for Retry", async (t) => {
   const documents = {
     bindings: "{}",

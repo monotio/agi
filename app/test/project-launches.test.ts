@@ -92,6 +92,18 @@ test("a Launch is saved with the game, leaves the playable files alone and can b
   assert.deepEqual(await savedLaunches(projectId), launches);
 });
 
+test("Undo pressed as a Launch is added takes back that Launch and leaves the plan", async (t) => {
+  const { session } = await openNew(t, "Launch then Undo");
+  const plan = { ...readWorld(session), facts: { key: "Under the bridge" } };
+  await session.update([{ key: "world", content: JSON.stringify(plan) }]);
+  const adding = editLaunches(session, (world) => addLaunch(world, 1, VACUUM_DEATH));
+  const undo = session.undo();
+  await Promise.all([adding, undo]);
+  assert.deepEqual(readWorld(session), plan);
+  await session.redo();
+  assert.deepEqual(readWorld(session), addLaunch(plan, 1, VACUUM_DEATH));
+});
+
 test("a refused save leaves the saved Launches as they were, and Retry saves the new one", async (t) => {
   const { projectId, session } = await openNew(t, "Refused Launch");
   await editLaunches(session, (world) => addLaunch(world, 1, VACUUM_DEATH));

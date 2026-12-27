@@ -93,6 +93,7 @@ function createSession(
       nativeInstalled?: boolean,
       documentOnly?: boolean,
     ) => void;
+    readonly planChanged?: (snapshot: Record<string, unknown>) => void;
     readonly roomGenerationChanged?: (enabled: boolean) => void;
     readonly changed?: () => void;
     readonly checkpointReady?: () => void;
@@ -195,6 +196,7 @@ function createSession(
     forkParent: input.forkParent,
     write: input.write,
     publish: input.publish,
+    planChanged: input.planChanged,
     forked: input.forked,
     saved: input.saved,
     history,
@@ -490,9 +492,22 @@ function createSession(
         },
       };
     },
+    /** Run the edit on the plan the project has when its turn arrives. */
+    editPlan(label: string, edit: (current: ProjectSnapshot) => string) {
+      return admission.schedule(async () => {
+        const base = model.capture();
+        const content = edit(base);
+        if (content === base.read("world")?.content)
+          return { status: "committed" as const, diagnostics };
+        return admission.apply({
+          proposal: model.propose(base, label, [{ key: "world", content }]),
+          metadata: { label, origin: "logic", author: "creator", time: Date.now() },
+        });
+      });
+    },
     async stage(changes: readonly ProjectChange[]) {
       const drafts = session.drafts();
-      await drafts.ready;
+      if (!drafts.isReady()) await drafts.ready;
       if (!current() || journal.writeBlock !== undefined)
         throw new Error(session.saveStatus().message || "Reopen this game before editing.");
       const world = changes.find((change) => change.key === "world");
@@ -503,21 +518,9 @@ function createSession(
       ) {
         const before = model.capture().read("world")?.content;
         const edited = world.content;
-        const result = await admission.schedule(() => {
-          const saved = model.capture().read("world")?.content;
-          const content = mergeWorldLaunches(before, saved, edited);
-          if (content === saved)
-            return Promise.resolve({ status: "committed" as const, diagnostics });
-          return admission.apply({
-            proposal: model.propose(model.capture(), "Edit launches", [{ key: "world", content }]),
-            metadata: {
-              label: "Edit launches",
-              origin: "logic",
-              author: "creator",
-              time: Date.now(),
-            },
-          });
-        });
+        const result = await session.editPlan("Edit launches", (current) =>
+          mergeWorldLaunches(before, current.read("world")?.content, edited),
+        );
         if (result.status !== "committed")
           throw new Error("Launch changes could not be saved. Try again.");
         const remaining = changes.filter((change) => change.key !== "world");

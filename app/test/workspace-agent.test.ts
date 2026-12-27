@@ -3130,9 +3130,10 @@ test("settings, recordings and successive plan edits retain the owned writer and
     exits: {},
   };
   const nameSaved = controller.persistSessionState(planned);
+  // The plan is no part of the running game, so a busy game does not hold it up.
   await Promise.race([
-    admission,
-    nameSaved.then(() => assert.fail("Plan edit waits for admission")),
+    nameSaved,
+    admission.then(() => assert.fail("A plan edit asked the running game")),
   ]);
   const named = structuredClone(author.state.authoring.world);
   author.state.authoring.world.rooms["2"]!.description = "A long gallery of portraits.";

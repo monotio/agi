@@ -231,6 +231,51 @@ test("closing before a reference attachment commits recovers it from the journal
   assert.equal(reopened.generation, baseData.generation! + 1);
   assert.equal(journals().length, 0);
 });
+test("the saved plan and tape follow a plan edit while a LOGIC still has errors", async (t) => {
+  const checkpoints: unknown[] = [];
+  const owner = await session("compact-plan-logic", false, false, false, {
+    planChanged: (snapshot) => checkpoints.push(snapshot["authoring"]),
+  });
+  t.after(() => owner.dispose());
+  await edit(owner, "if (");
+  const world = { rooms: {}, facts: { key: "Under the bridge" }, quests: {} };
+  await edit(owner, JSON.stringify(world), "world");
+  await owner.flush();
+  const saved = (await loadAuthoredGame(baseData.projectId))!;
+  const authoring = { version: 1, bindings: {}, world };
+  assert.deepEqual(checkpoints, [authoring]);
+  assert.deepEqual(saved.authoringState?.["authoring"], authoring);
+});
+test("the plan recovers before its save commits with the exact image kept by 1.3.7, without asking the game", async () => {
+  let admissions = 0;
+  const owner = await session("compact-plan", false, false, false, {
+    admission: {
+      runToken: "plan",
+      async admit() {
+        admissions++;
+        return { status: "unchanged", expected: null, current: null, patchGeneration: 0 };
+      },
+    },
+  });
+  const world = { rooms: {}, facts: { key: "Under the bridge" }, quests: {} };
+  await edit(owner, JSON.stringify(world), "world");
+  const image = owner.model.capture().documentId;
+  paint();
+  const capture = captured();
+  owner.dispose();
+  // 1.3.7 kept the full document identity of the compiled plan, even when no bytes changed.
+  assert.equal(capture.image, image);
+  const request = await rebuildProjectJournal(
+    baseData,
+    { ...capture, image },
+    {
+      commit: commitProject,
+      fingerprint: authoringFingerprint,
+    },
+  );
+  assert.deepEqual(request.data.authoringState?.["authoring"], { version: 1, bindings: {}, world });
+  assert.equal(admissions, 0);
+});
 test("closing before an Undo that removes a room commits recovers the accepted Undo", async () => {
   const owner = await session("compact-undone-room");
   await edit(owner, 'get.num("Room",v20);new.room.v(v20);return;', "logic:99");

@@ -142,6 +142,16 @@ async function open(projectId: ProjectId, library?: CachedGameData["library"]) {
       await new Promise((resolve) => setImmediate(resolve));
     },
   });
+  // A plan or Launch reaches publication without a worker query. Type just before
+  // the project takes it, at the same point in the order of Undo steps.
+  const apply = session.model.apply.bind(session.model);
+  session.model.apply = (application) => {
+    if (during && application.proposal.changes().some(({ key }) => key === "world")) {
+      during();
+      during = undefined;
+    }
+    return apply(application);
+  };
   await session.drafts().ready;
   const running = () => Object.fromEntries(ctx.run.engine!.containerFiles);
   /** Update as Create does: every edit that shows goes into the game as one version. */
@@ -169,7 +179,7 @@ async function open(projectId: ProjectId, library?: CachedGameData["library"]) {
     running,
     tick,
     update,
-    /** Do something once, while the running game takes the next change. */
+    /** Do something once, while the project takes the next change. */
     during: (action: (() => void) | undefined) => (during = action),
     /** The running game holds the project's playable bytes, or waits for a moment or a restart. */
     follows: () =>

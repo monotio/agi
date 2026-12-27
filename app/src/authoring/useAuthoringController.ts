@@ -1875,9 +1875,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const saved = await saving;
     if (!saved) logAgent("error", "Browser storage could not save the updated world plan.");
     else reportPlanSaved(writtenRev);
-    // The committed world plan is a tape checkpoint too: a Resume here
-    // adoption installs the snapshot that belongs to the adopted bytes.
-    postSessionSnapshot();
+    // The project already posted its checkpoint. Let the map follow the saved plan.
+    if (project) state.worldTick++;
+    else postSessionSnapshot();
     return saved;
   }
 

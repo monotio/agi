@@ -49,7 +49,6 @@ import {
   type PortableProjectWorkspace,
 } from "../../../src/authoring/projectWorkspace.ts";
 import { projectDocumentId, diffProjectDocuments } from "../../../src/authoring/projectContent.ts";
-import { sameWorldGameContent } from "../project/projectDocumentMerge.ts";
 import {
   compileProjectDocuments,
   readProjectDocuments,
@@ -631,14 +630,12 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
       documentId !== lane.documentId ||
       captured.identity.buildId !== lane.buildId ||
       !sameSourceBindings(lane.sourceBindings, candidate.sourceBindings);
-    const launchMetadataOnly =
+    const metadataOnly =
       previousDocuments !== undefined &&
       captured.identity.buildId === lane.buildId &&
       captured.identity.revision === prior.revision &&
       diffProjectDocuments(previousDocuments, readProjectWorkspace(admittedDocuments!)).every(
-        (change) =>
-          change.key === "world" &&
-          sameWorldGameContent(previousDocuments["world"], change.content),
+        ({ key }) => key === "world" || key === "tests",
       );
 
     // The complete candidate's cross-resource truth, checked detached
@@ -733,9 +730,9 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
     const stopped = ctx.run.cycle.stopped !== null && ctx.run.projectAdmission === lane;
     const asked = engine.hostInteractionPending && !engine.awaitingKey;
     const keeping =
-      ordinary && !launchMetadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
+      ordinary && !metadataOnly ? engine.preparePreviewUpdate(image, { refit: true }) : null;
     const startsAgain = stopped
-      ? roomStays && !launchMetadataOnly
+      ? roomStays && !metadataOnly
       : // LOGIC 0 can run a room that has no LOGIC of its own: nothing there can start again.
         (roomStays || removedCurrentRoom) &&
         keeping !== null &&
@@ -965,7 +962,7 @@ export function createProjectAdmission(ctx: WorkerContext, options: ProjectAdmis
           )
         : engine.commitPreviewUpdate(plan, {
             // Adoption publishes sources for bytes the room answer installed.
-            sourceAuthorityChanged: sourceAuthorityChanged && !adoptingRoom && !launchMetadataOnly,
+            sourceAuthorityChanged: sourceAuthorityChanged && !adoptingRoom && !metadataOnly,
             messageWaiting: ordinary || recorded !== null,
           });
     const result = options.commitAtBoundary ? options.commitAtBoundary(commit) : commit();

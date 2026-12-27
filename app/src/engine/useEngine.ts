@@ -924,6 +924,10 @@ export function useEngine(
         checkpointReady() {
           if (current() && !game.installed) void autosaveController.flushAutosave();
         },
+        planChanged(snapshot) {
+          if (!current()) return;
+          link.getWorker()?.postMessage({ type: "authoring", snapshot } satisfies WorkerInbound);
+        },
         roomGenerationChanged(enabled) {
           if (!current()) return;
           link.getWorker()?.postMessage({ type: "authorRooms", enabled } satisfies WorkerInbound);

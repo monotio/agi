@@ -109,7 +109,10 @@ export function useWorkspaceLaunches(input: {
   let studioContextKey = "";
   let admittedStudioContext: ReturnType<typeof workspaceStudioContext>;
   const studioContext = computed(() => {
-    const documents = snapshot.value?.lastAdmissibleBuild?.documents() ?? {};
+    const documents = { ...snapshot.value?.lastAdmissibleBuild?.documents() };
+    const world = snapshot.value?.read("world")?.content;
+    if (world === undefined) delete documents["world"];
+    else documents["world"] = world;
     const rooms = engine.roomMap.graph.value.nodes.map((node) => ({
       room: node.room,
       title: node.title ?? "",
@@ -119,12 +122,9 @@ export function useWorkspaceLaunches(input: {
     studioContextKey = key;
     return (admittedStudioContext = workspaceStudioContext(
       files.value,
-      snapshot.value?.lastAdmissibleBuild?.documents() ?? {},
+      documents,
       profile.value,
-      engine.roomMap.graph.value.nodes.map((node) => ({
-        room: node.room,
-        title: node.title ?? "",
-      })),
+      rooms,
     ));
   });
   const pictureWalks = computed(() =>
