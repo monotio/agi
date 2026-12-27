@@ -10,13 +10,23 @@ import { testProjectId } from "../test/identity.ts";
 import {
   cacheGame,
   enterCreateMode,
+  enterPlayMode,
+  isolateStorage,
   observe,
   openCardMenu,
   openInspector,
+  openWorldMap,
   openWorldRoom,
   textHook,
   waitForCycles,
+  waitForRoom,
+  workspaceSaved,
 } from "./engineProbe.ts";
+import {
+  focusWorkspaceLogic,
+  openWorkspaceLogic,
+  workspaceDocumentEnd,
+} from "./workspaceShared.ts";
 
 test.use({ headless: true });
 
@@ -417,6 +427,42 @@ test("opening and using the map makes no provider request", async ({ page }) => 
 
   expect(providerCalls, "no /api/ request may leave the map").toEqual([]);
   expect(await traceCount()).toBe(before);
+});
+
+test("map notes stay with your own copy of a ready-made game", async ({ page }) => {
+  await isolateStorage(page);
+  await page.goto("/");
+  await page.getByTestId("catalog-play-adventure-department").click();
+  await waitForRoom(page, 1, { coldBoot: true });
+  const map = page.getByTestId("world-map");
+  const note = page.getByTestId("map-note");
+  await openWorldMap(page, "create");
+  await openWorldRoom(map, 1);
+  await note.fill("From before the copy");
+  await note.press("Tab");
+  await map.getByTestId("map-close").click();
+
+  await openWorkspaceLogic(page);
+  await focusWorkspaceLogic(page);
+  await workspaceDocumentEnd(page);
+  await page.keyboard.type(" // Mine.");
+  await workspaceSaved(page);
+  await page.getByTestId("workspace-update").click();
+  await expect(page.getByTestId("play-origin")).toHaveText("Your copy of Adventure Department");
+  await workspaceSaved(page);
+  await enterPlayMode(page);
+  await openWorldMap(page, "create");
+  await openWorldRoom(map, 2);
+  await note.fill("The key is under the desk");
+  await note.press("Tab");
+
+  await page.reload();
+  await expect(page.getByTestId("play-origin")).toHaveText("Your copy of Adventure Department");
+  await openWorldMap(page, "create");
+  await openWorldRoom(map, 2);
+  await expect(note).toHaveValue("The key is under the desk");
+  await openWorldRoom(map, 1);
+  await expect(note).toHaveValue("From before the copy");
 });
 
 /** A planned world with a long title and a denser exit web. */

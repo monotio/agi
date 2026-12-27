@@ -41,6 +41,8 @@ when the browser cannot save it.
   added meanwhile stays, and the map shows changes to the plan at once.
 - An older tab that wakes up or closes no longer writes over World map notes and places
   that you changed in a newer tab.
+- World map notes and places stay with your own copy when your first change to a
+  ready-made game makes one.
 - The cursor stays on its line in LOGIC and Notes when a change goes in above it, such as
   one from the Agent.
 - Undo still goes back one step at a time when a VIEW, a SOUND, Words or Objects changed
