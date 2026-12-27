@@ -62,7 +62,9 @@ import {
   type StoredReference,
 } from "../references/referenceArt.ts";
 import type { CharacterSheetSpec, SheetFacing } from "../../../src/view/characterSheet.ts";
-import { worldRevision } from "../../../src/agent/worldPlan.ts";
+import { worldRevision, type WorldPlan } from "../../../src/agent/worldPlan.ts";
+import { StaleProposalError } from "../../../src/authoring/projectModel.ts";
+import { rebaseWorldDraft } from "../project/projectWorld.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
 import { bindProgressTarget } from "../project/progressBinding.ts";
 import { projectProgressTarget } from "../project/progressTarget.ts";
@@ -257,9 +259,10 @@ export interface AuthoringController {
   /** Author one planned room's resources into the running game (map build). */
   buildRoomFromMap(room: number, from: number, notes: string[], exitName?: string): Promise<void>;
   /** Persist the session's authoring state; false when storage refused or
-   *  there is no project to write to. Rejects as stale (STALE_SAVE_MESSAGE)
+   *  there is no project to write to. A map edit gives the plan it changed,
+   *  and only that change goes into the project. Rejects as stale (STALE_SAVE_MESSAGE)
    *  when the project moved past the running game. */
-  persistSessionState(): Promise<boolean>;
+  persistSessionState(before?: WorldPlan): Promise<boolean>;
   /** Post the session's authoring state as a tape checkpoint. */
   postSessionSnapshot(author?: AgentSession | null): void;
   /**
@@ -359,6 +362,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
   let cancelRoomAuthoring: (() => void) | null = null;
   let recoverRoom: ((retry: boolean) => void) | null = null;
   let planSaveTail: Promise<void> = Promise.resolve();
+  /** Map edits on their way into the project. */
+  let planSaves = 0;
   /** The room request whose saved room waits for the link to post its answer. */
   let roomDelivery: { resolve: () => void; reject: (error: Error) => void } | null = null;
   let publishAnsweredRoom: (() => Promise<void>) | null = null;
@@ -1858,13 +1863,25 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return worldRevision(author.state.authoring.world);
   }
 
+  /** The map's plan is the project's: what the Agent, an editor or Undo changed shows there too. */
+  function followPlan(): void {
+    const content = options.getProjectSession?.()?.model.capture().read("world")?.content;
+    if (!session || planSaves || !content || session.task.snapshot().status !== "idle") return;
+    const world = JSON.parse(String(content)) as WorldPlan;
+    const rev = worldRevision(world);
+    if (rev === planRevisionOf(session)) return;
+    session.state.authoring = { ...session.state.authoring, world };
+    reportPlanSaved(rev);
+  }
+  watch(() => state.worldTick, followPlan, { flush: "sync" });
+
   /**
    * Store the session's authoring state — plan edits the map committed.
    * The boolean is the durable outcome the map's dirty tracking needs:
    * false for a refused write and for a game with no project to write to
    * (installed/imported), so a newer edit is never labeled saved.
    */
-  async function persistSessionState(): Promise<boolean> {
+  async function persistSessionState(before?: WorldPlan): Promise<boolean> {
     const game = getBootedGame();
     const author = session;
     if (!game || game.installed || !game.projectId || !author) return false;
@@ -1874,14 +1891,23 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const saving = project
       ? planSaveTail.then(async () => {
           if (options.getProjectSession?.() !== project || session !== author) return false;
-          const base = project.model.capture();
-          await project.submit({
-            proposal: project.model.propose(base, "Updated plan", [
-              { key: "world", content: world },
-            ]),
-            label: "Updated plan",
-            origin: "guided",
-            author: "creator",
+          const submit = () => {
+            const base = project.model.capture();
+            const now = base.read("world")?.content;
+            const content = before
+              ? rebaseWorldDraft(JSON.stringify(before), now ?? undefined, world, true)
+              : world;
+            return project.submit({
+              proposal: project.model.propose(base, "Updated plan", [{ key: "world", content }]),
+              label: "Updated plan",
+              origin: "guided",
+              author: "creator",
+            });
+          };
+          // Another change can land in the same moment.
+          await submit().catch((error: unknown) => {
+            if (error instanceof StaleProposalError) return submit();
+            throw error;
           });
           try {
             await project.flush();
@@ -1892,11 +1918,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
           return project.saveStatus().state === "saved";
         })
       : saveSessionRecord(game, author);
-    if (project)
-      planSaveTail = saving.then(
-        () => {},
-        () => {},
-      );
+    if (project) {
+      const settled = () => void planSaves--;
+      planSaves++;
+      planSaveTail = saving.then(settled, settled);
+      await planSaveTail;
+    }
     const saved = await saving;
     if (!saved) logAgent("error", "Browser storage could not save the updated world plan.");
     else reportPlanSaved(writtenRev);

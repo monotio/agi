@@ -1927,9 +1927,9 @@ export function useEngine(
           resumeEngine,
           pauseWalkthrough: walkthrough.pauseWalkthrough,
           resumeWalkthrough: walkthrough.resumeWalkthrough,
-          onWorldEdited: async () => {
+          onWorldEdited: async (before) => {
             const controller = await loadAuthoringForGame();
-            return controller ? controller.persistSessionState() : false;
+            return controller ? controller.persistSessionState(before) : false;
           },
           buildRoomFromMap: async (room, from, notes, exitName) => {
             const game = lifecycle.getBootedGame();

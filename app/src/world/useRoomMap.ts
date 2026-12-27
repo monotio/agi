@@ -168,8 +168,10 @@ export interface RoomMapDeps {
   /** Injectable for tests; defaults to browser storage. */
   readonly storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
   /** A map edit committed to the live session world — the owner persists it
-   *  and reports whether the write became durable (void counts as written). */
-  readonly onWorldEdited?: (() => boolean | void | Promise<boolean | void>) | undefined;
+   *  and reports whether the write became durable (void counts as written).
+   *  `before` is the plan that the edit changed; Retry has none. */
+  readonly onWorldEdited?:
+    ((before?: WorldPlan) => boolean | void | Promise<boolean | void>) | undefined;
   /** "Build this room": author one planned room against the named inbound edge. */
   readonly buildRoomFromMap?:
     ((room: number, from: number, notes: string[], exitName?: string) => Promise<void>) | undefined;
@@ -359,13 +361,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   });
 
   /** Persist the plan the map just edited; durable only tracks acked writes. */
-  async function persistPlan(): Promise<void> {
+  async function persistPlan(before?: WorldPlan): Promise<void> {
     const rev = planRevisionNow();
     const durableAtIssue = state.planDurableRev;
     const ticket = ++planWriteTicket;
     let ok: boolean;
     try {
-      ok = (await deps.onWorldEdited?.()) ?? true;
+      ok = (await deps.onWorldEdited?.(before)) ?? true;
     } catch (error) {
       // A newer save elsewhere: retrying cannot help, reloading the game can.
       if (ticket === planWriteTicket)
@@ -673,8 +675,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   let unsavedRetries = 0;
   let unsavedTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Exact text at `mapKey(loadedKey)` after this tab's last load or write;
-   * `flushLoaded` skips writing when storage changed underneath. */
+  /** Exact text at `mapKey(loadedKey)` after this tab's last load or write. */
   let storedRaw: string | null | undefined;
 
   /**
@@ -687,6 +688,12 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   }
 
   function writeLoaded(): boolean {
+    try {
+      // A map that another tab wrote since stays.
+      if (storage!.getItem(mapKey(loadedKey)) !== storedRaw) return false;
+    } catch {
+      return false;
+    }
     const sidecar = exportSidecar();
     if (!writeMapSidecar(storage!, loadedKey, sidecar)) return false;
     storedRaw = mapArchiveData(sidecar);
@@ -714,11 +721,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
    */
   function flushLoaded(): void {
     if (!loadedKey || !storage || loadedGame?.removed) return;
-    try {
-      if (storage.getItem(mapKey(loadedKey)) !== storedRaw) return;
-    } catch {
-      return;
-    }
     writeLoaded();
   }
 
@@ -1327,7 +1329,8 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     if (experience.value !== "create") return "Edit the plan from the map in Create.";
     const session = deps.getSession();
     if (!session) return "This game has no authoring plan to edit.";
-    const draft = createWorldDraft(session.state.authoring.world);
+    const before = session.state.authoring.world;
+    const draft = createWorldDraft(before);
     const error = mutate(draft);
     if (error) return error;
     const result = session.commitPlanDraft(draft);
@@ -1337,7 +1340,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       return "The plan changed while you were editing. Close and reopen the map.";
     if (result.status === "invalid") return result.error;
     planVersion.value++;
-    void persistPlan();
+    void persistPlan(before);
     return null;
   }
 

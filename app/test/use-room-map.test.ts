@@ -1270,59 +1270,53 @@ test("editing an exported map cannot change the live journal or layout", async (
   assert.equal(live.discovered.edges[0]!.count, 1);
 });
 
-test("handOver does not overwrite notes, layout or edge notes written by another tab", async () => {
-  const stored = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => stored.get(key) ?? null,
-    setItem: (key: string, value: string) => void stored.set(key, value),
-  };
-  const [older, newer] = [makeHarness(storage), makeHarness(storage)];
-  await older.boot();
-  older.map.setNote(1, "Old gate");
+for (const [way, wake] of Object.entries({
+  "gives the game up": ({ map }) => map.handOver(),
+  "closes its game": async ({ state }) => {
+    state.phase = "idle";
+    await nextTick();
+  },
+  "takes a room visit that waited": async ({ map, notice }) => {
+    notice({ to: 2 });
+    await nextTick();
+    assert.equal(map.unsaved.value, true, "the map says that this tab's part is not saved");
+  },
+  "tries a refused write again": ({ retry }) => retry(),
+} satisfies Record<string, (older: ReturnType<typeof makeHarness> & { retry(): void }) => unknown>))
+  test(`the map that a newer tab wrote stays when the older tab wakes and ${way}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const stored = new Map<string, string>();
+    let full = false;
+    const storage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (full) throw new Error("quota");
+        stored.set(key, value);
+      },
+    };
+    const [older, newer] = [makeHarness(storage), makeHarness(storage)];
+    await older.boot();
+    older.map.setNote(1, "Old gate");
+    full = way.includes("refused");
+    if (full) older.map.setNote(1, "Older gate");
+    full = false;
 
-  // The older tab slept past the handoff wait; the newer tab opens and writes.
-  await newer.boot();
-  newer.map.setNote(1, "New locked gate");
-  newer.map.setNote(2, "Cellar stairs");
-  newer.map.setEdgeNote(1, 2, "east", "Watch for the guard");
-  newer.map.moveNode(2, 300, 400);
+    // The older tab slept past the handoff wait; the newer tab opens and writes.
+    await newer.boot();
+    newer.map.setNote(1, "New locked gate");
+    newer.map.setNote(2, "Cellar stairs");
+    newer.map.setEdgeNote(1, 2, "east", "Watch for the guard");
+    newer.map.moveNode(2, 300, 400);
 
-  older.map.handOver();
+    await wake({ ...older, retry: () => t.mock.timers.tick(4000) });
 
-  const fresh = makeHarness(storage);
-  await fresh.boot();
-  assert.equal(fresh.map.noteFor(1), "New locked gate");
-  assert.equal(fresh.map.noteFor(2), "Cellar stairs");
-  assert.equal(fresh.map.edgeNoteFor(1, 2, "east"), "Watch for the guard");
-  assert.deepEqual(fresh.map.positionFor(2), { x: 300, y: 400 });
-});
-
-test("unload does not overwrite notes, layout or edge notes written by another tab", async () => {
-  const stored = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => stored.get(key) ?? null,
-    setItem: (key: string, value: string) => void stored.set(key, value),
-  };
-  const [older, newer] = [makeHarness(storage), makeHarness(storage)];
-  await older.boot();
-  older.map.setNote(1, "Old gate");
-
-  await newer.boot();
-  newer.map.setNote(1, "New locked gate");
-  newer.map.setNote(2, "Cellar stairs");
-  newer.map.setEdgeNote(1, 2, "east", "Watch for the guard");
-  newer.map.moveNode(2, 300, 400);
-
-  older.state.phase = "idle";
-  await nextTick();
-
-  const fresh = makeHarness(storage);
-  await fresh.boot();
-  assert.equal(fresh.map.noteFor(1), "New locked gate");
-  assert.equal(fresh.map.noteFor(2), "Cellar stairs");
-  assert.equal(fresh.map.edgeNoteFor(1, 2, "east"), "Watch for the guard");
-  assert.deepEqual(fresh.map.positionFor(2), { x: 300, y: 400 });
-});
+    const fresh = makeHarness(storage);
+    await fresh.boot();
+    assert.equal(fresh.map.noteFor(1), "New locked gate");
+    assert.equal(fresh.map.noteFor(2), "Cellar stairs");
+    assert.equal(fresh.map.edgeNoteFor(1, 2, "east"), "Watch for the guard");
+    assert.deepEqual(fresh.map.positionFor(2), { x: 300, y: 400 });
+  });
 
 test("a tab that is alone still stores its last visit when it gives the game up", async () => {
   const stored = new Map<string, string>();

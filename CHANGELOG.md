@@ -37,6 +37,8 @@ when the browser cannot save it.
   Launch that you change while the room goes in no longer removes it.
 - A finished AI room no longer waits or changes its flag because of a new word, a
   variable written as `%v0032` or a damaged LOGIC.
+- When you change the plan on the World map, a Launch or a room that you or the Agent
+  added meanwhile stays, and the map shows changes to the plan at once.
 - An older tab that wakes up or closes no longer writes over World map notes and places
   that you changed in a newer tab.
 - The cursor stays on its line in LOGIC and Notes when a change goes in above it, such as

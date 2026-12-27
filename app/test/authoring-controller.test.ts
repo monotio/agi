@@ -13,6 +13,7 @@ import { ResourceCommitError, advanceAuthoring } from "../src/project/projectTra
 import { openProjectSession } from "../src/project/projectSession.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
+import { worldRevision } from "../../src/agent/worldPlan.ts";
 import { createWorkspaceAgent } from "../src/agent/workspaceAgent.ts";
 import { createPauseHolds } from "../src/engine/pauseHolds.ts";
 import { saveTests } from "../src/authoring/saveTests.ts";
@@ -3135,6 +3136,121 @@ test("the plan's boolean save contract reports a refused project flush and Retry
     (saved.authoringState?.["authoring"] as typeof author.state.authoring).world.rooms["2"]?.title,
     "Gallery",
   );
+});
+
+test("a map edit keeps what the Agent and the Launch editor changed in the project meanwhile", async (t) => {
+  const projectId = testProjectId("plan-beside-launch");
+  t.after(() => clearCachedGame(projectId));
+  installLocalStorageMock(t);
+  const files = createTestFiles();
+  const author = AgentSession.fromAuthoredData(mockConfig, () => {}, files, []);
+  const room = (title: string) => ({ title, description: "", exits: {} });
+  author.state.authoring.world.rooms = { 1: room("Hall"), 2: room("Gallery") };
+  await saveAuthoredGame(projectId, {
+    title: "Plan",
+    files,
+    words: [],
+    authoringState: author.getAuthoringState(),
+  });
+  const data = (await loadAuthoredGame(projectId))!;
+  const game: BootedGame = {
+    installed: false,
+    projectId,
+    title: data.title,
+    revision: computeResourceRevision(files),
+    files,
+    words: [],
+    authoredGame: data,
+    historyLifetime: await readHistoryLifetime(projectId),
+  };
+  const ui = reactive({
+    phase: "running" as const,
+    powerUp: createMockPowerUp(),
+    agentTask: null,
+    agentLog: [],
+    profile: "2.936",
+    worldTick: 0,
+    planDurableRev: "",
+  });
+  const project = openProjectSession({
+    data,
+    lifetime: game.historyLifetime!,
+    admission: {
+      runToken: "plan-beside",
+      admit: async () => ({
+        status: "committed",
+        expected: null,
+        current: null,
+        patchGeneration: 1,
+      }),
+    },
+    write: async (request) => (await commitProject(request)).receipt,
+    publish: () => void ui.worldTick++,
+  });
+  t.after(() => project.dispose());
+  const controller = useAuthoringController({
+    state: ui,
+    getProjectSession: () => project,
+    getWorker: () => null,
+    query: async <T>() => null as T,
+    logAgent: () => {},
+    readFrames: async () => [],
+    pauseEngine: () => {},
+    resumeEngine: () => {},
+    getBootedGame: () => game,
+    setBootedGame: () => {},
+    flushAutosave: async () => {},
+    getAutosaveWrite: async () => true,
+    clearAutosave: () => {},
+    awaitPatched: ackPatch,
+  });
+  controller.setSession(author);
+  type World = typeof author.state.authoring.world;
+  const world = () => JSON.parse(String(project.model.capture().read("world")!.content)) as World;
+  const inProject = (change: (world: World) => void) => {
+    const next = world();
+    change(next);
+    return project.submit({
+      proposal: project.model.propose(project.model.capture(), "Elsewhere", [
+        { key: "world", content: JSON.stringify(next) },
+      ]),
+      label: "Elsewhere",
+      origin: "guided",
+      author: "creator",
+    });
+  };
+  const onMap = (change: (world: World) => void) => {
+    const before = author.state.authoring.world;
+    const next = structuredClone(before);
+    change(next);
+    author.state.authoring = { ...author.state.authoring, world: next };
+    return controller.persistSessionState(before);
+  };
+
+  await inProject((next) => {
+    next.rooms["3"] = room("Attic");
+    next.launches = { 1: { entries: [{ id: "start", name: "Practice" }] } };
+  });
+  assert.equal(author.state.authoring.world.rooms["3"]?.title, "Attic", "the map shows it");
+  // Two map edits at once, while another change is on its way into the project.
+  await Promise.all([
+    inProject((next) => void (next.rooms["4"] = room("Cellar"))),
+    onMap((next) => void (next.rooms["2"]!.description = "Portraits")),
+    onMap((next) => void (next.rooms["1"]!.description = "A door")),
+  ]);
+  const { rooms, launches } = world();
+  assert.deepEqual(
+    Object.values(rooms).map(({ title, description }) => [title, description]),
+    [
+      ["Hall", "A door"],
+      ["Gallery", "Portraits"],
+      ["Attic", ""],
+      ["Cellar", ""],
+    ],
+  );
+  assert.equal(launches?.["1"]?.entries[0]?.name, "Practice");
+  assert.deepEqual(author.state.authoring.world, world(), "the map shows the plan of the game");
+  assert.equal(ui.planDurableRev, worldRevision(world()));
 });
 
 for (const outcome of ["ready", "disposed", "retired"] as const) {
