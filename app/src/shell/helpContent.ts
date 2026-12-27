@@ -66,8 +66,8 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         id: "map",
         title: "The map",
         body: [
-          "The map draws the rooms you have visited and the exits between them, and adds the rooms the game's own logic mentions as you explore. Pin a note to any room to remember what you found there.",
-          "The map button in the top bar opens it in Play and Create; Esc closes it. Choose a room in Create to open its PICTURE.",
+          "The map draws the rooms you have visited and the exits between them. Pin a note to any room to remember what you found there.",
+          "The map button in the top bar opens it in Play and Create; Esc closes it. Create adds the planned rooms and the rooms the LOGIC names. Choose a room there to open its PICTURE.",
         ],
         action: { kind: "map", label: "Open the map" },
       },

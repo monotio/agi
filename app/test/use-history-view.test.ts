@@ -1667,28 +1667,6 @@ test("a seek during a Watch step leaves one Watch loop running, not two", async 
   release("historyViewAdvance", report(162));
 });
 
-test("a map jump from running play opens the tape watching from the visit", async (t) => {
-  // The map's own hold is a modal pause, not the player's choice: only the
-  // transport's parked hold says the player paused.
-  const { state, view } = await longHarness(t);
-  await view.jumpToVisit({ segment: "sX.1", tick: 150 });
-  await flushSeeks();
-  assert.equal(state.historyView.active, true);
-  assert.equal(watchLabel(view), "Pause timeline");
-  assert.equal(await tapeMoves(view), true, "the tape plays on from the visit");
-});
-
-test("a map jump from a paused game opens the tape paused at the visit", async (t) => {
-  const { state, view } = await longHarness(t);
-  view.pauseAtLive();
-  await view.jumpToVisit({ segment: "sX.1", tick: 150 });
-  await flushSeeks();
-  assert.equal(state.historyView.active, true);
-  assert.equal(view.transport.tick, 150);
-  assert.equal(watchLabel(view), "Watch from here");
-  assert.equal(await tapeMoves(view), false);
-});
-
 /**
  * A game's sessions across a Start over: the first boot, a rollover that
  * continues it, a Continue from the autosave, then Start over — a fresh

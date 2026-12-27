@@ -19,11 +19,6 @@ import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import { useGamePalette } from "../render/useGamePalette.ts";
-import {
-  getOrExtractCheckpoints,
-  loadWalkthrough,
-  resolveWalkthrough,
-} from "../walkthrough/walkthrough.ts";
 import { openReferenceUpload } from "../references/referenceUploadState.ts";
 import type { RoomGraphEdge, RoomGraphNode } from "../../../src/agent/roomMap.ts";
 
@@ -60,12 +55,6 @@ const edges = computed(() => ({
   out: graph.value.edges.filter((e) => e.from === node.room),
   in: graph.value.edges.filter((e) => e.from !== node.room && e.to === node.room),
 }));
-
-/** A visit's tape position: open the transport at that moment. */
-function jumpToVisit(hist: { segment: string; seq: number; tick: number }): void {
-  map.closeMap();
-  void engine.historyView.jumpToVisit({ segment: hist.segment, tick: hist.tick });
-}
 
 // ---- the picture -------------------------------------------------------------
 
@@ -110,37 +99,6 @@ watch(
   },
   { immediate: true },
 );
-
-// ---- Watch from here ---------------------------------------------------------
-
-const watchTarget = ref<{ tick: number; label: string }>();
-watch(
-  () => node.room,
-  async (room) => {
-    watchTarget.value = undefined;
-    const game = engine.currentGame();
-    const alias = game?.alias ? resolveWalkthrough(game.alias) : null;
-    if (!alias || !game?.installed || viewOnly) return;
-    try {
-      const artifact = await loadWalkthrough(alias);
-      const cp = getOrExtractCheckpoints(artifact).find((c) => c.room === room);
-      if (cp && node.room === room) watchTarget.value = { tick: cp.tick, label: cp.label };
-    } catch {
-      /* no walkthrough for this edition — the action stays hidden */
-    }
-  },
-  { immediate: true },
-);
-
-async function watchFromHere(): Promise<void> {
-  const game = engine.currentGame();
-  const target = watchTarget.value;
-  if (!game?.alias || !target) return;
-  map.closeMap();
-  // The walkthrough's own revision check (WORDS.TOK hash against the
-  // artifact's recorded edition) runs inside startWalkthrough.
-  await engine.startWalkthrough(game.alias, { initialTick: target.tick });
-}
 
 // ---- notes -------------------------------------------------------------------
 
@@ -373,39 +331,18 @@ defineExpose({ focusHeading: () => heading.value?.focus() });
       <h4 class="ri-sec__title">Visits</h4>
       <ul class="ri-list">
         <li v-for="v in visits" :key="`${v.session}:${v.seq}`" class="ri-visit">
-          <span class="ri-visit__text"
-            >{{ v.cause }}<template v-if="v.edge"> ({{ v.edge }})</template>
-            <template v-if="v.scoreDelta">
-              · score {{ v.scoreDelta > 0 ? "+" : "" }}{{ v.scoreDelta }}</template
-            >
-            <template v-if="v.gained.length"> · got {{ v.gained.join(", ") }}</template>
-            <template v-if="v.lost.length"> · lost {{ v.lost.join(", ") }}</template></span
+          {{ v.cause }}<template v-if="v.edge"> ({{ v.edge }})</template>
+          <template v-if="v.scoreDelta">
+            · score {{ v.scoreDelta > 0 ? "+" : "" }}{{ v.scoreDelta }}</template
           >
-          <UiIconButton
-            v-if="v.history"
-            icon="rewind"
-            size="sm"
-            label="Travel to this visit"
-            :data-testid="`map-visit-jump-${v.session}-${v.seq}`"
-            @click="jumpToVisit(v.history!)"
-          />
+          <template v-if="v.gained.length"> · got {{ v.gained.join(", ") }}</template>
+          <template v-if="v.lost.length"> · lost {{ v.lost.join(", ") }}</template>
         </li>
       </ul>
     </section>
 
-    <div v-if="canPlan || watchTarget" class="ri-more">
+    <div v-if="canPlan" class="ri-more">
       <UiButton
-        v-if="watchTarget"
-        size="sm"
-        variant="ghost"
-        icon="play"
-        data-testid="map-watch"
-        @click="watchFromHere"
-      >
-        Watch from here<small class="ri-more__detail">{{ watchTarget.label }}</small>
-      </UiButton>
-      <UiButton
-        v-if="canPlan"
         size="sm"
         variant="ghost"
         icon="image"
@@ -615,26 +552,14 @@ defineExpose({ focusHeading: () => heading.value?.focus() });
   outline-offset: -1px;
 }
 .ri-visit {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
   color: var(--ink-2);
   font-size: var(--text-xs);
-}
-.ri-visit__text {
-  min-width: 0;
 }
 .ri-more {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
   padding: var(--space-3) var(--space-3) 0;
-}
-.ri-more__detail {
-  margin-left: var(--space-2);
-  color: var(--ink-3);
-  font-weight: 400;
 }
 .ri-details {
   padding: var(--space-2) var(--space-5) var(--space-4);

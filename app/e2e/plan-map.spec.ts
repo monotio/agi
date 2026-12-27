@@ -249,6 +249,8 @@ test("the player's world map shows walked rooms only — no plan, no controls", 
   const map = page.getByTestId("world-map");
   await expect(map).toBeVisible();
   await expect(map.getByRole("heading", { name: "Map" })).toBeVisible();
+  // The plan is Create's, so there is no view to choose.
+  await expect(map.getByRole("radio")).toHaveCount(0);
   await expect(page.getByTestId("world-map").getByTestId("map-node-1")).toBeVisible();
   await expect(page.getByTestId("world-map").getByTestId("map-node-2")).toHaveCount(0);
   await expect(page.getByTestId("world-map").getByTestId("map-node-3")).toHaveCount(0);

@@ -148,6 +148,7 @@ test("Play's map shows the found rooms and their notes, and closing it preserves
   // The plan and the LOGIC name rooms 2, 4 and 9 too. The player has found one.
   await expect(page.locator(".map-list-item")).toHaveCount(1);
   await expect(page.getByTestId("map-room-1")).toContainText("visited");
+  await expect(mapDialog.getByRole("radio")).toHaveCount(0);
   await expect(page.getByTestId("map-add-room")).toHaveCount(0);
 
   // Keyboard: arrows move between rows, Enter opens a room's details in the
@@ -168,6 +169,7 @@ test("Play's map shows the found rooms and their notes, and closing it preserves
   await openWorldRoom(mapDialog, 1);
   await expect(page.getByTestId("map-plan-editor")).toHaveCount(0);
   await expect(page.getByTestId("map-build-room")).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: /Watch from here|Travel/ })).toHaveCount(0);
   const note = page.getByTestId("map-note");
   await note.fill("The ladder creaks");
   await note.press("Tab");

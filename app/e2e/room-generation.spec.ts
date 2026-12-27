@@ -214,6 +214,8 @@ test("Back over the World map says that its room is still being built, and leave
   // The first step back is from Create to Play, in the same game.
   await page.goBack();
   await expect(page).toHaveURL(/#play\//);
+  await expect(map.getByRole("radio")).toHaveCount(0);
+  await expect(map.getByTestId("map-plan-editor")).toHaveCount(0);
   await page.goBack();
   const stays = page.getByTestId("room-stays");
   await expect(stays).toHaveText("The Agent is still working. Try again when it finishes.");

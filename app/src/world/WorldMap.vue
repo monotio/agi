@@ -82,6 +82,11 @@ const view = computed<MapExperience>({
   },
 });
 
+// Back can lead from Create to Play while the map is open, and Play has no plan.
+watch(shell.mode, (mode) => {
+  if (mode !== "create") view.value = "play";
+});
+
 /** A list pick is a lookup gesture — the graph answers it visually. */
 function pickRoom(room: number): void {
   graphView.value?.selectRoom(room, true);
@@ -163,6 +168,7 @@ async function addStandaloneRoom(): Promise<void> {
     <template #actions>
       <span v-if="state.paused" class="map-paused" data-testid="map-paused">Game paused</span>
       <UiSegmented
+        v-if="shell.mode.value === 'create'"
         v-model="view"
         size="sm"
         label="Map view"
