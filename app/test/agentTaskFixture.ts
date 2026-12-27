@@ -5,6 +5,7 @@ import { providerSse } from "../../test/provider-stream.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import type { openOwnedProjectSession } from "../src/project/projectSessionCore.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
+import type { ProjectContent } from "../../src/authoring/projectContent.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
 import { createContainer } from "../../src/container/container.ts";
@@ -30,7 +31,7 @@ export const MODELS: Record<Provider, string> = {
 let games = 0;
 
 /** Room 1 with a picture. */
-function newGame(extra: Record<string, string> = {}): CachedGameData {
+export function newGame(extra: Record<string, ProjectContent> = {}): CachedGameData {
   const documents = {
     "logic:0": "return;",
     "logic:1": "return;",
@@ -188,7 +189,9 @@ export type Step =
   | { readonly reply: Record<string, unknown> }
   | "CUT"
   | "OFFLINE"
-  | "WAIT";
+  | "WAIT"
+  /** What the creator does while the model thinks about its next answer. */
+  | (() => Promise<unknown>);
 
 export const write = (room: number, source: string): Call => ({
   name: "write_logic",
@@ -266,7 +269,8 @@ export function scriptProvider(
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
     requests.push(JSON.parse(String(init.body)) as Record<string, unknown>);
     headers.push(new Headers(init.headers));
-    const step = steps.shift();
+    let step = steps.shift();
+    for (; typeof step === "function"; step = steps.shift()) await step();
     if (step === undefined) throw new Error("The script has no more replies.");
     if (step === "OFFLINE") throw new TypeError("Failed to fetch");
     if (step === "WAIT")

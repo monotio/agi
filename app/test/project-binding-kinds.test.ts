@@ -1112,7 +1112,11 @@ test("reopening createWorkspaceAgent preserves a saved picture-only pending revi
   });
   const pending = reopenedAgent.pending();
   assert.ok(pending, "saved pending review must survive reopening");
-  assert.equal(pending.stale(), false, "saved pending review must not be stale on untouched base");
+  assert.equal(
+    pending.problem,
+    undefined,
+    "saved pending review must not be stale on untouched base",
+  );
 
   await reopenedAgent.approve();
   const committedBuild = reopenedSession.model.capture().lastAdmissibleBuild!;

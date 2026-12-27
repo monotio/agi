@@ -1990,7 +1990,7 @@ test("a committed approval closes review while its chat save is still pending", 
     session.dispose();
   }
 });
-test("reject, auto-approve and stale proposals preserve the manual base", async () => {
+test("reject, auto-approve and a line that both changed preserve the manual base", async () => {
   const { session, agent } = fixture();
   await agent.send("Add sign");
   const rejected = agent.pending()!.messageId;
@@ -2012,8 +2012,9 @@ test("reject, auto-approve and stale proposals preserve the manual base", async 
     origin: "logic",
     author: "creator",
   });
-  assert.equal(agent.pending()!.stale(), true);
-  await assert.rejects(agent.approve(), /changed/i);
+  // Both changed one line, so nothing goes in before the creator picks a version.
+  assert.deepEqual(agent.pending()!.both, ["logic:0"]);
+  await assert.rejects(agent.approve(), /You and the Agent both changed a part/);
   assert.equal(session.model.capture().read("logic:0")!.content, 'print("Manual"); return;');
   assert.ok(agent.pending());
   session.dispose();
@@ -3395,7 +3396,7 @@ for (const provider of ["openai", "anthropic"] as const) {
     session = fixture(undefined, true, undefined, stored).session;
     const reopened = createWorkspaceAgent({ ...options, session });
     assert.ok(reopened.pending(), "pending proposal must reopen");
-    assert.equal(reopened.pending()!.stale(), false);
+    assert.equal(reopened.pending()!.problem, undefined);
     assert.ok(
       reopened.pending()!.proposal.base.lastAdmissibleBuild,
       "review previews need their saved base image",
@@ -3413,7 +3414,7 @@ for (const provider of ["openai", "anthropic"] as const) {
     assert.match(JSON.stringify(bodies.at(-1)), /restore/);
     session.dispose();
   });
-  test(`${provider} restored pending review detects a moved base and rejection is saved`, async (t) => {
+  test(`${provider} restored pending review asks about the Notes that both wrote and rejection is saved`, async (t) => {
     const { session } = fixture();
     let requests = 0;
     t.mock.method(
@@ -3445,9 +3446,11 @@ for (const provider of ["openai", "anthropic"] as const) {
     });
     const reopened = createWorkspaceAgent(options);
     assert.ok(reopened.pending());
-    assert.equal(reopened.pending()!.stale(), true);
-    await assert.rejects(reopened.approve(), /project changed/i);
+    // Both wrote the Notes, so the creator picks a version or rejects the change.
+    assert.deepEqual(reopened.pending()!.both, ["notes"]);
+    await assert.rejects(reopened.approve(), /You and the Agent both changed a part/);
     await reopened.reject();
+    assert.equal(session.model.capture().read("notes")!.content, "Human lesson");
     const again = createWorkspaceAgent(options);
     assert.equal(again.pending(), null);
     assert.match(JSON.stringify(again.current().transcript), /reject/);
@@ -3675,7 +3678,6 @@ test("restored reviews verify the saved base against its claimed identity", asyn
     profileId: "2.936",
     config: () => ({ provider: "stub", model: "stub", apiKey: "" }),
   });
-  assert.equal(reopened.pending()!.stale(), true);
   await assert.rejects(reopened.approve(), /project changed/i);
   session.dispose();
 });
@@ -4277,7 +4279,7 @@ test("a change that leaves an error goes in, says so, and has its Undo beside th
   session.dispose();
 });
 
-test("a change waits for Apply when the creator changed the game while the Agent worked", async () => {
+test("a change goes in beside another part that the creator changed while the Agent worked", async () => {
   const { session } = fixture();
   const mine = 'print("Mine"); return;';
   const agent = createWorkspaceAgent({
@@ -4310,9 +4312,9 @@ test("a change waits for Apply when the creator changed the game while the Agent
   });
   agent.autoApprove = true;
   await agent.send("Paint it red");
-  assert.equal(agent.pending()?.stale(), true);
+  assert.equal(agent.pending(), null, agent.error);
   assert.equal(session.model.capture().read("logic:0")!.content, mine);
-  assert.equal(session.model.capture().read("picture:1")!.content, "vis 1\nfill 0,0\nend\n");
+  assert.equal(session.model.capture().read("picture:1")!.content, "vis 4\nend\n");
   session.dispose();
 });
 
@@ -5027,8 +5029,8 @@ for (const restore of [false, true]) {
         ]);
         const reviewer = restore ? createWorkspaceAgent(options) : agent;
         assert.equal(
-          reviewer.pending()!.stale(),
-          false,
+          reviewer.pending()!.problem,
+          undefined,
           "test document history never stales a review",
         );
         if (retry) {

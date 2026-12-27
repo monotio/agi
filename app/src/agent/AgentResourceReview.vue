@@ -229,6 +229,9 @@ const removed = computed(() =>
   <p v-for="message in launchChanges" :key="message" data-testid="launch-removal-change">
     {{ message }}
   </p>
+  <p v-if="sideNames && !images.length && !views.length && !sounds.length">
+    Lines marked − are your version. Lines marked + are the Agent's.
+  </p>
   <template v-if="images.length || views.length">
     <div v-if="images.length" class="agent-art-review" data-testid="agent-art-review">
       <figure v-for="image in images" :key="image.label">

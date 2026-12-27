@@ -527,7 +527,7 @@ test("a turn that stops without a change or a reply says so plainly", async ({ p
   await page.screenshot({ path: test.info().outputPath("markdown-1440.png") });
 });
 
-test("saved reviews reopen with previews and detect a changed base", async ({ page }) => {
+test("saved reviews reopen with previews, on the game as I changed it since", async ({ page }) => {
   await start(page);
   const before = await documents(page);
   await page.getByTestId("agent-message").fill("Add a welcome sign");
@@ -551,9 +551,12 @@ test("saved reviews reopen with previews and detect a changed base", async ({ pa
   await page.screenshot({ path: test.info().outputPath("saved-review.png") });
   await replaceWorkspaceDocument(page, "logic:0", `${before["logic:0"]}\n// Human edit\n`);
   await reopen();
-  await expect(page.getByTestId("agent-conflict")).toBeVisible();
-  await expect(page.getByTestId("agent-approve")).toBeDisabled();
-  await page.screenshot({ path: test.info().outputPath("stale-review.png") });
+  // My change is to another part, so both can stay and Apply still works.
+  await expect(page.getByTestId("agent-review")).toBeVisible();
+  await expect(page.getByTestId("agent-conflict")).toHaveCount(0);
+  await expect(page.getByTestId("agent-approve")).toBeEnabled();
+  expect((await documents(page))["logic:0"]).toContain("// Human edit");
+  await page.screenshot({ path: test.info().outputPath("moved-review.png") });
   await page.getByTestId("agent-reject").click();
   await expect(page.getByTestId("agent-review")).toHaveCount(0);
   await workspaceUpdated(page);

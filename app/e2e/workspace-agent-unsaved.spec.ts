@@ -79,8 +79,8 @@ async function typeAtEnd(page: Page): Promise<void> {
 }
 
 /** The creator rewrites the line the Agent is about to rewrite. */
-async function rewriteLook(page: Page): Promise<string> {
-  const mine = (await workspaceDocument(page, "logic:1")).replace(LOOK, "My own clearing.");
+async function rewriteLook(page: Page, from = LOOK, to = "My own clearing."): Promise<string> {
+  const mine = (await workspaceDocument(page, "logic:1")).replace(from, to);
   await replaceWorkspaceDocument(page, "logic:1", mine, false);
   await expect.poll(() => workspaceDocument(page, "logic:1")).toBe(mine);
   await workspaceSaved(page);
@@ -344,6 +344,79 @@ for (const size of SIZES)
     await workspaceSaved(page);
     expect(await storedDocument(page, projectId, "logic:1")).toBe(mine);
   });
+
+/** The Agent's change waits for Apply while the creator updates the same line. */
+async function bothChanged(page: Page, name: string): Promise<string> {
+  await starter(page, name);
+  await askForSign(page);
+  const review = page.getByTestId("agent-review");
+  await expect(review).toBeVisible();
+  const phone = page.viewportSize()!.width < 600;
+  if (phone) await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await showWorkspace(page);
+  const mine = await rewriteLook(page);
+  await workspaceUpdated(page);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(mine);
+  await openAgent(page);
+  // In the chat Apply opens the review, where the two versions are.
+  if (phone) await page.getByTestId("agent-approve").click();
+  await expect(review).toContainText(
+    "You and the Agent both changed this. Which version do you want?",
+  );
+  await expect(page.getByTestId("agent-approve").filter({ visible: true })).toBeDisabled();
+  await expect(page.getByTestId("agent-reject").filter({ visible: true })).toBeEnabled();
+  await page.screenshot({
+    path: test.info().outputPath(`both-changed-${page.viewportSize()!.width}.png`),
+    animations: "disabled",
+  });
+  return mine;
+}
+
+test("I keep my line when the Agent changed it too, and pick My version 390 @phone", async ({
+  page,
+}) => {
+  await page.setViewportSize(SIZES[1]!);
+  const mine = await bothChanged(page, "My version");
+  await page.getByTestId("agent-review").getByRole("radio", { name: "My version" }).click();
+  await page.getByTestId("agent-approve").filter({ visible: true }).click();
+  await expect(page.getByTestId("agent-review")).toHaveCount(0);
+  await workspaceSaved(page);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toBe(mine);
+});
+
+test("I pick the Agent's version by keyboard, and the pick stays when Apply asks about my typing 1280 @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize(SIZES[0]!);
+  await bothChanged(page, "The Agent's version");
+  const typed = await rewriteLook(page, "My own clearing.", "My second clearing.");
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
+  await page.getByTestId("agent-auto-approve").click();
+  await expect(page.getByTestId("agent-auto-approve")).toHaveAttribute("aria-checked", "true");
+
+  const review = page.getByTestId("agent-review");
+  const apply = page.getByTestId("agent-approve").filter({ visible: true });
+  await apply.click();
+  await page.getByTestId("agent-reject").filter({ visible: true }).focus();
+  await expect(async () => {
+    await page.keyboard.press("Tab");
+    await expect(review.getByRole("radio", { name: "My version" })).toBeFocused({ timeout: 100 });
+  }).toPass();
+  await page.keyboard.press("ArrowRight");
+  const agents = review.getByRole("radio", { name: "The Agent's version" });
+  await expect(agents).toBeChecked();
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  const question = page.getByTestId("agent-clash").filter({ visible: true });
+  await expect(question).toBeVisible();
+  await expect(agents).toBeChecked();
+  await question.getByRole("button", { name: "Apply and choose", exact: true }).click();
+  await expect(review).toHaveCount(0);
+  await workspaceSaved(page);
+  expect(await runningWorkspaceDocument(page, "logic:1")).toContain(AGENT);
+  expect(await unsavedEdits(page)).toEqual({ pending: {}, waiting: { "logic:1": typed } });
+});
 
 test("automatic Apply waits when an unsaved edit clashes, and says why", async ({ page }) => {
   await page.setViewportSize(SIZES[0]!);

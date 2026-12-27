@@ -18,8 +18,8 @@ export interface PartVersions {
   readonly theirs: ProjectContent | null | undefined;
   /** The creator's version. It stays where both changed one entry. */
   readonly mine: ProjectContent | null | undefined;
-  /** Both versions are saved games, not unsaved edits: a World's Launches count too. */
-  readonly saved?: boolean;
+  /** Both versions are saved games, not unsaved edits: Launches count too. `room`: a finished room. */
+  readonly saved?: boolean | "room";
   /** Whether the creator's text compiles where it was typed, or the merged one where it goes. */
   readonly compiles?: ((text: string, side: "mine" | "merged") => boolean) | undefined;
 }

@@ -433,6 +433,32 @@ test("a finished room waits when the creator changed the same part, and goes in 
   }
 });
 
+for (const [line, mine] of [
+  ["another line", 'print("One");\nprint("Two");\nprint("My three");\nreturn;\n'],
+  ["the same line", 'print("My one");\nprint("Two");\nprint("Three");\nreturn;\n'],
+] as const)
+  test(`a finished room that changed a LOGIC where the creator changed ${line} ${line === "another line" ? "goes in with both" : "waits"}`, async () => {
+    const f = finishedRoom(`room-line-${line.length}`, {
+      "logic:9": 'print("One");\nprint("Two");\nprint("Three");\nreturn;\n',
+    });
+    try {
+      await f.session.ready;
+      const source = 'print("The room\'s one");\nprint("Two");\nprint("Three");\nreturn;\n';
+      f.tool("write_logic", { room: 9, source });
+      await f.creator({ key: "logic:9", content: mine });
+      if (line === "the same line") {
+        await assert.rejects(f.land(), /^Error: You and the room both changed LOGIC 9\./);
+        assert.deepEqual([f.read("logic:9"), f.read("logic:2")], [mine, undefined]);
+        return;
+      }
+      assert.equal((await f.land())?.status, "committed");
+      assert.equal(f.read("logic:9"), mine.replace("One", "The room's one"));
+      assert.match(String(f.read("logic:2")), /The hall\./);
+    } finally {
+      f.session.dispose();
+    }
+  });
+
 const bindings = (names: Record<string, readonly [kind: string, num: number]>) =>
   JSON.stringify(
     Object.fromEntries(Object.entries(names).map(([name, [kind, num]]) => [name, { kind, num }])),

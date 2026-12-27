@@ -87,14 +87,14 @@ function named(value: unknown, name: string | undefined): Json | undefined {
  * creator's stays. A document that is not JSON of the same shape keeps the edit whole.
  *
  * An unsaved World holds no Launches, so the game's stay. Between two `saved` Worlds they merge as
- * one list per room, and `overlap` says that both changed one list.
+ * one list per room. For a finished `room` an entry of the plan that both changed is no overlap.
  */
 export function mergeDocumentDraft(
   key: string,
   base: { readonly content: ProjectContent | undefined } | undefined,
   game: ProjectContent | undefined,
   draft: ProjectContent | null,
-  saved = false,
+  saved: boolean | "room" = false,
 ): MergedDocument {
   if (typeof draft !== "string" || (game !== undefined && typeof game !== "string"))
     return { content: draft, overlap: game !== undefined };
@@ -102,9 +102,8 @@ export function mergeDocumentDraft(
     base = undefined;
   const itemName = ITEM_NAME[key];
   let overlap = false;
-  // Between two saved Worlds only one list of Launches is a clash. The plan keeps the creator's entry.
   const clash = (path: readonly string[]) => {
-    overlap ||= key !== "world" || !saved || path.length === 0 || path[0] === "launches";
+    overlap ||= key !== "world" || saved !== "room" || !path.length || path[0] === "launches";
   };
   const absent = Symbol("absent");
   function merge(b: unknown, n: unknown, l: unknown, path: readonly string[]): unknown {

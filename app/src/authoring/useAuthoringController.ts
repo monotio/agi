@@ -570,7 +570,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
             !admittedRevisions.includes(game?.revision ?? "")) ||
           project?.model.capture().lastAdmissibleBuild?.identity.revision !== after
         )
-          throw new Error("The running game changed. Send the request again.");
+          return; // The step is in the game. Reads of the running game refuse from here on.
         // Deferred admission may install these exact bytes later. Only this
         // task's accepted transition can advance its captured runtime.
         expectedAdmission = after;
