@@ -3130,10 +3130,7 @@ test("settings, recordings and successive plan edits retain the owned writer and
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   controller.setSession(AgentSession.fromAuthoredData(config, () => {}, files, game.words));
   const proposal = session.model.propose(session.model.capture(), "Typing", [

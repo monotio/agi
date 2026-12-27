@@ -1,3 +1,6 @@
+import { bytesToBase64 } from "../../src/crypto.ts";
+import { resourceSetHint } from "../../src/agent/authoringState.ts";
+import type { HistoryBoot } from "../../src/agent/history.ts";
 import { drainProjectNotices } from "./projectNotices.ts";
 /**
  * Two tabs on one project. Tab A saves an edit that leaves the bytes alone —
@@ -136,15 +139,22 @@ async function openTab(projectId: ProjectId, files: Record<string, Uint8Array>, 
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     flushAutosave: async () => true,
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   if (warm) {
     await controller.getOrCreateSession(game, STUB);
   }
-  return { game, ui, controller };
+  function adoptSession() {
+    const boot = {
+      files: Object.fromEntries(
+        Object.entries(files).map(([name, bytes]) => [name, bytesToBase64(bytes)]),
+      ),
+      dictionary: [],
+      resourceSet: resourceSetHint({ getFiles: () => new Map(Object.entries(files)) }),
+    } as unknown as HistoryBoot;
+    return controller.adoptSessionState(game, boot, controller.getSession()!.snapshotAuthoring());
+  }
+  return { game, ui, controller, adoptSession };
 }
 
 type Authoring = { bindings: Record<string, unknown> };
@@ -227,7 +237,7 @@ for (const [kind, edit] of Object.entries(EDITS)) {
     await saveElsewhere(projectId, edit);
 
     // B's session still holds the authoring content both tabs booted on.
-    await assert.rejects(b.controller.persistRemix(b.game, b.controller.getSession()!, files), {
+    await assert.rejects(b.adoptSession(), {
       code: "stale",
       behindStorage: true,
     });
@@ -267,7 +277,7 @@ test("a tab that hears another tab's authoring edit is stale for authoring at on
   await b.controller.openPowerUp(STUB);
   assert.equal(b.ui.powerUp.error, STALE_SAVE_MESSAGE);
   assert.equal(b.ui.powerUp.offerReload, true);
-  await assert.rejects(b.controller.persistRemix(b.game, b.controller.getSession()!, files), {
+  await assert.rejects(b.adoptSession(), {
     code: "stale",
     behindStorage: true,
   });

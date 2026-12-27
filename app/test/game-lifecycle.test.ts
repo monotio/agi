@@ -254,7 +254,7 @@ test("Leaving a game behind storage saves nothing over the newer project, and is
       hook: {},
       authoring: {
         getSession: () => ({}),
-        persistRemix: async () => {
+        saveConversationOnExit: async () => {
           calls.push("persist");
           throw new Error("The game was changed elsewhere");
         },
@@ -299,7 +299,10 @@ test("Leaving a game behind storage saves nothing over the newer project, and is
   }
 });
 
-function quitHarness(flushResult: object = { status: "saved" }) {
+function quitHarness(
+  flushResult: object = { status: "saved" },
+  saveConversation?: () => Promise<void>,
+) {
   const calls: string[] = [];
   const state = {
     leaving: false,
@@ -315,7 +318,11 @@ function quitHarness(flushResult: object = { status: "saved" }) {
     audio: { stop: noop, setPaused: noop },
     hook: {},
     logAgent: noop,
-    authoring: { getSession: () => null, resetSession: noop },
+    authoring: {
+      getSession: () => (saveConversation ? {} : null),
+      saveConversationOnExit: saveConversation,
+      resetSession: noop,
+    },
     autosave: {
       beginResumeBoot: (carrier?: ResumeBootCarrier) => carrier === undefined,
       flushAutosaveDetailed: async () => {
@@ -388,6 +395,34 @@ test("Exit asks first when neither a position nor the timeline holds the current
   assert.equal(state.leaving, false);
   await lifecycle.ejectGame({ abandonHistory: true });
   assert.deepEqual(calls, ["flush", "flush", "terminate"]);
+});
+
+test("Exit waits for the conversation without exporting files and stays on a refused write", async () => {
+  const save = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const { calls, lifecycle, state } = quitHarness(undefined, () => {
+    started.resolve();
+    return save.promise;
+  });
+  const game = {
+    installed: false,
+    projectId: testProjectId("exit-chat"),
+    title: "Game",
+    revision: await gameRevision({}),
+    files: {},
+    words: [],
+  };
+  lifecycle.setBootedGame(game);
+  const leaving = lifecycle.ejectGame();
+  await started.promise;
+  assert.equal(state.leaving, true);
+  save.reject(new Error("Could not save the conversation"));
+  await assert.rejects(leaving, /Could not save the conversation/);
+  assert.equal(lifecycle.getBootedGame(), game);
+  assert.equal(state.leaving, false);
+  assert.deepEqual(calls, []);
+  await lifecycle.ejectGame({ abandonProject: true });
+  assert.deepEqual(calls, ["flush", "historyEnd", "terminate"]);
 });
 
 test("Exit leaves when newer progress replaced the save", async () => {

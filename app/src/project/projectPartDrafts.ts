@@ -115,7 +115,7 @@ interface DraftEdit {
   before: ProjectChange[];
   after: ProjectChange[];
   version: number;
-  place: Place | undefined;
+  place: Place;
   /** The edits that this step discarded, as they stood on this version and on those before. */
   discarded?: (EditsOnVersion & { left: Map<string | null, EditsOnVersion> }) | undefined;
 }
@@ -586,7 +586,7 @@ interface GameStep {
   read(key: string): ProjectContent | undefined;
 }
 interface PartDraftTransferSource {
-  readonly opened: Place | undefined;
+  readonly opened: Place;
   readonly left: Map<string | null, EditsOnVersion>;
   isReady(): boolean;
   isBlocked(): boolean;
@@ -617,8 +617,8 @@ export function openProjectDrafts(input: {
   changed?(): void;
   delay?: number;
   currentImage?(): string;
-  /** Where the game stands in History. Without it every edit counts as made on this version. */
-  place?(): Place;
+  /** Where the game stands in History. */
+  place(): Place;
   savedHistory?: SavedHistory;
   canWrite?(): boolean;
   /** The game's part as it stands. Every edit is judged against its own part. */
@@ -707,7 +707,7 @@ export function openProjectDrafts(input: {
   let refused = false;
   const past: DraftEdit[] = [];
   const future: DraftEdit[] = [];
-  let place = input.place?.();
+  let place = input.place();
   /** Where an edit without steps stands: it was there when the page opened. */
   let opened = input.transferFrom?.opened ?? place;
   /** The edits as they were when the game left a version, for the way back to it. */
@@ -1871,7 +1871,7 @@ export function openProjectDrafts(input: {
   /** Steps let go of a part whose edit waits or was chosen. */
   function letGo(key: string, all = false): void {
     const reaching = past.flatMap((step) => {
-      if (!all && step.place?.version !== place?.version) return [step];
+      if (!all && step.place.version !== place.version) return [step];
       const before = step.before.filter((change) => change.key !== key);
       const after = step.after.filter((change) => change.key !== key);
       let { discarded } = step;
@@ -1901,12 +1901,11 @@ export function openProjectDrafts(input: {
     const waits = editWaits();
     const last = past.length > 0 ? past.at(-1)!.place : opened;
     if (direction === "undo")
-      return stuck || (waits && last?.version === place?.version) ? "edit" : "version";
+      return stuck || (waits && last.version === place.version) ? "edit" : "version";
     const step = future.at(-1);
-    if (step && (step.place?.version === place?.version || place?.next === undefined))
-      return "edit";
+    if (step && (step.place.version === place.version || place.next === undefined)) return "edit";
     // An edit made here, with a version ahead, goes on from here and leaves that version behind.
-    const left = place?.next === undefined || (waits && last?.next === place.next);
+    const left = place.next === undefined || (waits && last.next === place.next);
     return stuck || left ? undefined : "version";
   }
   function clear(
@@ -2246,7 +2245,7 @@ export function openProjectDrafts(input: {
     after: GameStep,
     applied?: readonly string[],
     queued = false,
-    follows = input.place === undefined ? past : [],
+    follows: DraftEdit[] = [],
   ): void {
     const all = Object.values(drafts).filter(
       (draft) => !queued || draft.baseImage === before.documentId,
@@ -2302,7 +2301,7 @@ export function openProjectDrafts(input: {
         );
         return before && after && !idle ? { ...step, before, after } : undefined;
       });
-      const from = follows === past ? 0 : carried.lastIndexOf(undefined) + 1;
+      const from = carried.lastIndexOf(undefined) + 1;
       const kept = carried.slice(from).filter((step) => step !== undefined);
       follows.splice(0, follows.length, ...kept);
     };
@@ -2720,14 +2719,12 @@ export function openProjectDrafts(input: {
      */
     rebase(before: GameStep, after: GameStep, applied?: readonly string[], pressed = Infinity) {
       const from = place;
-      place = input.place?.();
-      const back = place !== undefined && place.next === from?.version;
+      place = input.place();
+      const back = place.next === from.version;
       // A new version ends Redo, whoever made it. Undo and Redo walk to a version that is there.
-      if (!back && (!place || ![from?.version, from?.next].includes(place.version)))
-        future.length = 0;
+      if (!back && ![from.version, from.next].includes(place.version)) future.length = 0;
       if (before.documentId === after.documentId || blocked) return;
       if (!settledReady) pendingRebases.push({ before, after, applied });
-      if (from === undefined || place === undefined) return reconcile(before, after, applied);
       const later = past.filter((step) => step.version > pressed);
       const late = [...later];
       const stood = editsBefore([]);
@@ -2739,7 +2736,7 @@ export function openProjectDrafts(input: {
       if (!back) left.set(from.version, editsBefore(followed, stood));
       else if (was !== undefined && settledReady) putBack(was, later);
       // Edits without a step that Undo stepped over go along to the version before.
-      if (back && opened?.version === from.version) opened = { ...place, next: undefined };
+      if (back && opened.version === from.version) opened = { ...place, next: undefined };
       for (const step of late) step.place = place;
       const older = past.filter((step) => !(back ? later : followed).includes(step));
       past.splice(0, past.length, ...older, ...late);

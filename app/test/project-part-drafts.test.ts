@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { initialPlace } from "./storageFixture.ts";
 import type { ProjectHistoryState } from "../../src/authoring/projectHistoryData.ts";
 import { test, type TestContext } from "node:test";
 import { installIndexedDbFixture } from "./indexedDbFixture.ts";
@@ -29,6 +30,7 @@ for (const refuseWrite of [false, true])
     const read = (key: string) =>
       key === "world" ? JSON.stringify(image === "before-room" ? world : next) : undefined;
     const drafts = openProjectDrafts({
+      place: initialPlace,
       read,
       projectId,
       lifetime: "initial",
@@ -60,6 +62,7 @@ for (const refuseWrite of [false, true])
     }
     drafts.dispose();
     const recovered = openProjectDrafts({
+      place: initialPlace,
       read,
       projectId,
       lifetime: "initial",
@@ -80,6 +83,7 @@ for (const refuseWrite of [false, true])
       await recovered.flush();
       // A page still showing the game from before the room reads the same edits.
       const olderPage = openProjectDrafts({
+        place: initialPlace,
         read: (key) => (key === "world" ? JSON.stringify(world) : undefined),
         projectId,
         lifetime: "initial",
@@ -115,6 +119,7 @@ for (const refuseWrite of [false, true])
 
 test("ordinary edits undo newest first, group typing, and clear Redo after a fresh edit", async () => {
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: "ordinary-undo",
     lifetime: "initial",
     journal: journal(),
@@ -144,6 +149,7 @@ test("ordinary edits undo newest first, group typing, and clear Redo after a fre
 
 test("uninterrupted typing stays one Undo across slow saves and clock changes", async (t) => {
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: "slow-typing-undo",
     lifetime: "initial",
     journal: journal(),
@@ -174,6 +180,7 @@ test("uninterrupted typing stays one Undo across slow saves and clock changes", 
 for (const key of ["logic:1", "notes", "words"])
   test(`a pause, another line or a paste starts a new Undo step in ${key}`, async (t) => {
     const drafts = openProjectDrafts({
+      place: initialPlace,
       projectId: `typing-steps-${key}`,
       lifetime: "initial",
       journal: journal(),
@@ -228,6 +235,7 @@ for (const key of ["logic:1", "notes", "words"])
 
 test("a coordinated draft edit undoes and redoes as one transaction", async () => {
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: "draft-transaction",
     lifetime: "initial",
     journal: journal(),
@@ -264,6 +272,7 @@ test("a coordinated draft edit undoes and redoes as one transaction", async () =
 test("closing after draft Undo recovers every reverted document", async () => {
   const storage = journal();
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: "draft-undo-close",
     lifetime: "initial",
     journal: storage,
@@ -290,6 +299,7 @@ test("closing after draft Undo recovers every reverted document", async () => {
 test("draft Undo keeps its transaction when writing is blocked", async () => {
   let writable = true;
   const drafts = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId: "draft-undo-blocked",
     lifetime: "initial",
@@ -335,6 +345,7 @@ function open(
   read: (key: string) => string | undefined = noParts,
 ) {
   return openProjectDrafts({
+    place: initialPlace,
     read,
     projectId: project,
     lifetime: "initial",
@@ -543,6 +554,7 @@ for (const closeBeforeAcknowledgment of [false, true])
     const storage = journal();
     const drafts = open(projectId, storage);
     const other = openProjectDrafts({
+      place: initialPlace,
       read: noParts,
       projectId,
       lifetime: "initial",
@@ -601,6 +613,7 @@ for (const disposed of [false, true])
     const storage = journal();
     let successor: ReturnType<typeof open> | undefined;
     const previous = openProjectDrafts({
+      place: initialPlace,
       read: noParts,
       projectId,
       lifetime: "initial",
@@ -983,6 +996,7 @@ test("a Project file leaves out and names an edit set apart from the game's chan
   const parts: Record<string, string> = { "logic:1": original };
   let image = "before";
   const drafts = openProjectDrafts({
+    place: initialPlace,
     read: (key) => parts[key],
     projectId,
     lifetime: "initial",
@@ -1183,6 +1197,7 @@ test("a later unrelated edit cannot bring back the drafts applied by Change numb
   const projectId = "draft-renumber-unrelated-edit";
   let image = "before";
   const drafts = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime: "initial",
@@ -1222,6 +1237,7 @@ test("a later edit to a renumbered resource follows its new number through Undo 
   const projectId = "draft-renumber-later-edit";
   const storage = journal();
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId,
     lifetime: "initial",
     journal: storage,
@@ -1274,6 +1290,7 @@ test("another tab cannot clean up a number change while a copied recovery journa
   const operation = { from: "logic:1", to: "logic:2", commit: "move", before: "old", after: "new" };
   let image = operation.before;
   const input = {
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime: "initial",
@@ -1399,6 +1416,7 @@ function numberChange(
   };
   let image = operation.before;
   const input = {
+    place: initialPlace,
     projectId,
     lifetime: "initial",
     ...(useJournal && { journal: storage }),
@@ -1783,6 +1801,7 @@ test("a refused number change reopens the world draft with its original room num
   const after = JSON.stringify({ rooms: { "7": { title: "Home" } }, facts: { clue: "Found" } });
   let documentId = "before";
   const drafts = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime: "initial",
@@ -1807,6 +1826,7 @@ test("a refused number change reopens the world draft with its original room num
   }
   documentId = "before";
   const reopened = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime: "initial",
@@ -1827,6 +1847,7 @@ test("a system rebase keeps the same Update eligible to clear the applied drafts
   const storage = journal();
   let image = "before";
   const drafts = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime: "initial",
@@ -1856,6 +1877,7 @@ for (const action of ["undo", "redo"] as const)
   test(`Update preserves ${action === "undo" ? "Undo" : "Redo"} performed while the game save is pending`, async () => {
     const projectId = `draft-update-${action}`;
     const drafts = openProjectDrafts({
+      place: initialPlace,
       projectId,
       lifetime: "initial",
       journal: journal(),
@@ -2079,6 +2101,7 @@ for (const updated of ["another part", "the same part"] as const)
     const game: Record<string, string> = { "logic:1": "first update", "logic:2": "room two" };
     let image = "first-update";
     const input = {
+      place: initialPlace,
       projectId,
       lifetime: "initial",
       journal: storage,
@@ -2195,6 +2218,7 @@ test("a stopped session retains its draft without starting a storage write", asy
   let writable = true;
   const storage = journal();
   const drafts = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId: "draft-stopped",
     lifetime: "initial",
@@ -2436,6 +2460,7 @@ for (const stored of [false, true])
     }
     source.stage([{ key: "notes", content: "carry this" }]);
     const remix = openProjectDrafts({
+      place: initialPlace,
       read: noParts,
       projectId: `destination-after-fork-${stored}`,
       lifetime: "initial",
@@ -2477,6 +2502,7 @@ for (const closeBeforeReady of [false, true])
     await catalog.flush();
     other.stage([{ key: "notes", content: "remix edit" }]);
     const remix = openProjectDrafts({
+      place: initialPlace,
       read: noParts,
       projectId: destination,
       lifetime: "initial",
@@ -2531,6 +2557,7 @@ for (const state of ["saved", "saved during rebase", "discarded", "pending", "em
       assert.equal(storage.length, 1, "discard committed before journal removal");
     }
     const remix = openProjectDrafts({
+      place: initialPlace,
       read: noParts,
       projectId,
       lifetime: "initial",
@@ -2577,6 +2604,7 @@ for (const failure of ["image read", "journal enumeration"])
       throw new DOMException("Read denied", "SecurityError");
     };
     const input = {
+      place: initialPlace,
       read: noParts,
       projectId,
       lifetime: "initial",
@@ -2612,6 +2640,7 @@ test("discarding the current remix edit also retires a fork copy left before rea
   other.stage([{ key: "notes", content: "current remix Notes" }]);
   catalog.stage([{ key: "notes", content: "carried Notes" }]);
   const remix = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime: "initial",
@@ -2642,6 +2671,7 @@ test("typing in the remix before readiness preserves a genuine competing journal
   await other.flush();
   catalog.stage([{ key: "notes", content: "catalog Notes" }]);
   const remix = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime: "initial",
@@ -2693,6 +2723,7 @@ for (const phase of [
     catalog.stage([{ key: "notes", content: "catalog Notes" }]);
     await catalog.flush();
     const input = {
+      place: initialPlace,
       read: noParts,
       projectId,
       lifetime: "initial",
@@ -2787,6 +2818,7 @@ for (const interrupt of ["commit", "abort", "replacement after acknowledgment"])
     catalog.stage([{ key: "world", content: edit }]);
     await catalog.flush();
     const input = {
+      place: initialPlace,
       read,
       projectId,
       lifetime: "initial",
@@ -2864,13 +2896,14 @@ test("rebase arriving while snapshotForTransfer awaits is drained and applied to
   });
 
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: "transfer-rebase",
     lifetime: "life-1",
     journal: storage,
     currentImage: () => "img-2",
     read: (key) => (key === "world" ? currentWorld : undefined),
     transferFrom: {
-      opened: undefined,
+      opened: initialPlace(),
       left: new Map(),
       isReady: () => false,
       isBlocked: () => false,

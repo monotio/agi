@@ -731,11 +731,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
       options.pauseEngine("eject");
       const game = booted;
       const session = options.authoring?.getSession() ?? null;
-      // Behind storage (another tab committed a newer revision) this game's
-      // files, conversation and checkpoint describe bytes storage no longer
-      // holds; after another tab's authoring edit, its session describes
-      // authoring storage no longer holds. Nothing is saved over the newer
-      // project — found now or by the save itself — and leaving is fine.
+      // A stale or removed game can leave without writing over a newer conversation.
       if (
         !ejectOptions?.abandonProject &&
         game &&
@@ -744,12 +740,7 @@ export function useGameLifecycle(options: GameLifecycleOptions) {
         !needsReload(game) &&
         !game.installed
       ) {
-        const files = await link.query("exportFiles");
-        if (!files)
-          throw new Error(
-            "The current game could not be saved. Try Settings → This game → Download… before leaving.",
-          );
-        await options.authoring!.persistRemix(game, session, files).catch((error: unknown) => {
+        await options.authoring!.saveConversationOnExit(game, session).catch((error: unknown) => {
           if (!(error instanceof ResourceCommitError && error.code === "stale")) throw error;
         });
       }

@@ -96,7 +96,7 @@ async function rig(t: TestContext, name: string) {
     words: [],
   });
   t.after(() => clearCachedGame(projectId));
-  let game: BootedGame = {
+  const game: BootedGame = {
     installed: false,
     projectId,
     title: "Recorded",
@@ -191,12 +191,7 @@ async function rig(t: TestContext, name: string) {
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: (next) => {
-      game = next!;
-    },
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   });
   const project = openProjectSession({
     data: (await loadAuthoredGame(projectId))!,

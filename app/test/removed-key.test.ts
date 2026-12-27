@@ -74,10 +74,7 @@ function settingsFor(session: AgentSession) {
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => null,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
   } as unknown as Parameters<typeof useAuthoringController>[0]);
   controller.setSession(session);
   return createAiConfigUpdater({

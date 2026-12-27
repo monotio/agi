@@ -172,11 +172,8 @@ async function rig(
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     getProjectSession: () => project,
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", model: "offline-stub", apiKey: "" }),
     loadAuthoring: async () => {
