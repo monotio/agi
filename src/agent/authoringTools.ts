@@ -16,6 +16,7 @@ import {
   type LaunchPatch,
 } from "../authoring/launches.ts";
 import { disassembleLogic } from "../logic/disassembler.ts";
+import { spliceText } from "../logic/textEdit.ts";
 import { readPictureSource } from "../picture/source.ts";
 
 function launchMap<T extends boolean | number>(value: unknown): Record<string, T> {
@@ -437,10 +438,14 @@ export function resolveSourceEdit(
           source.slice(previous.offset, next.offset + next.length),
         );
     }
-    // Apply descending so earlier offsets stay valid on the shared snapshot.
-    let next = source;
-    for (const edit of ordered.reverse())
-      next = next.slice(0, edit.offset) + edit.replace + next.slice(edit.offset + edit.length);
+    const next = spliceText(
+      source,
+      ordered.map((edit) => ({
+        start: edit.offset,
+        end: edit.offset + edit.length,
+        text: edit.replace,
+      })),
+    ).text;
     return { kind, num, source: next };
   } catch (error) {
     return unchanged(tool, error);

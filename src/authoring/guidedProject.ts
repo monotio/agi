@@ -59,12 +59,10 @@ import {
   numRef,
   parseRoomSource,
   saidWordIds,
-  spliceText,
   testConds,
   type ParsedRoom,
-  type SplicedText,
-  type TextEdit,
 } from "./guidedSource.ts";
+import { spliceText, type SplicedText, type TextEdit } from "../logic/textEdit.ts";
 import type { Ref, Stmt, TestExpr } from "../logic/syntax.ts";
 import { decodeLogicInsns } from "../logic/disassembler.ts";
 import { actionSpec, SAID_ANY_WORD, SAID_REST } from "../logic/opcodes.ts";
@@ -1717,7 +1715,7 @@ export function prepareGuidedRespondToCommand(
   };
 
   const changes: GuidedChange[] = [];
-  const previews = new Map<string, { start: number; end: number }[]>();
+  const previews = new Map<string, SplicedText["spans"]>();
   const texts = new Map<string, string>();
 
   if (identical.length > 0) {
@@ -1770,7 +1768,7 @@ export function prepareGuidedRespondToCommand(
         : { start: directive?.stringStart ?? span.start, end: span.end, text: quoted };
     const result = spliceText(source, [edit]);
     changes.push({ key, content: result.text });
-    previews.set(key, [{ start: edit.start, end: edit.start + edit.text.length }]);
+    previews.set(key, result.spans);
     texts.set(key, result.text);
     if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
     return { ...finish(ctx, env, changes, previews, texts), ...note };
@@ -1796,7 +1794,7 @@ export function prepareGuidedRespondToCommand(
   const inserted = insertBeforeFinalReturn(room, handlerLines);
   const result = spliceText(source, [inserted]);
   changes.push({ key, content: result.text });
-  previews.set(key, [{ start: inserted.start, end: inserted.start + inserted.text.length }]);
+  previews.set(key, result.spans);
   texts.set(key, result.text);
   if (added.length > 0) changes.push({ key: "words", content: wordsDocument(entries) });
   return { ...finish(ctx, env, changes, previews, texts), ...note };
@@ -2170,9 +2168,7 @@ export function prepareGuidedPlaySound(
   if (entries.length !== env.words.length)
     changes.push({ key: "words", content: wordsDocument(entries) });
   changes.push({ key: "bindings", content: bindingsDocument(bindings) });
-  const previews = new Map([
-    [key, edits.map((e) => ({ start: e.start, end: e.start + e.text.length }))],
-  ]);
+  const previews = new Map([[key, result.spans]]);
   const texts = new Map([[key, result.text]]);
   return finish(ctx, env, changes, previews, texts);
 }

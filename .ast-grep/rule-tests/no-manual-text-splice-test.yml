@@ -1,0 +1,9 @@
+id: no-manual-text-splice
+valid:
+  - "const next = spliceText(source, edits).text;"
+  - "const next = source.slice(0, start) + inserted + source.slice(end);"
+  - "const head = source.slice(0, edit.start) + suffix;"
+invalid:
+  - "changed = changed.slice(0, edit.start) + edit.text + changed.slice(edit.end);"
+  - "after = after.slice(0, token.start) + rename.name + after.slice(token.end);"
+  - "const next = `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`;"

@@ -18,6 +18,7 @@ import {
   type TestExpr,
   type Token,
 } from "../logic/syntax.ts";
+import type { TextEdit } from "../logic/textEdit.ts";
 
 /** A strict parse of authored source with its #define bindings expanded. */
 export interface ParsedRoom {
@@ -164,41 +165,6 @@ function finalReturn(program: readonly Stmt[]): Stmt | undefined {
 }
 
 // ---------- Text surgery ----------
-
-export interface TextEdit {
-  /** UTF-16 half-open span in the ORIGINAL text; start === end inserts. */
-  readonly start: number;
-  readonly end: number;
-  readonly text: string;
-}
-
-export interface SplicedText {
-  readonly text: string;
-  /** Where each edit landed in the NEW text, in input order. */
-  readonly spans: readonly { readonly start: number; readonly end: number }[];
-}
-
-/** Apply non-overlapping edits; throws when spans overlap or lie out of range. */
-export function spliceText(source: string, edits: readonly TextEdit[]): SplicedText {
-  const ordered = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
-  for (let i = 0; i < ordered.length; i++) {
-    const edit = ordered[i]!;
-    if (edit.start < 0 || edit.end > source.length || edit.start > edit.end)
-      throw new Error("Edit span out of range.");
-    if (i > 0 && edit.start < ordered[i - 1]!.end) throw new Error("Edit spans overlap.");
-  }
-  let text = "";
-  let cursor = 0;
-  const spans: { start: number; end: number }[] = new Array(edits.length);
-  const byInput = ordered.map((edit, i) => ({ edit, i }));
-  for (const { edit, i } of byInput) {
-    text += source.slice(cursor, edit.start) + edit.text;
-    spans[i] = { start: text.length - edit.text.length, end: text.length };
-    cursor = edit.end;
-  }
-  text += source.slice(cursor);
-  return { text, spans };
-}
 
 /** 1-based inclusive line range covering a span of `text`. */
 function linesCovering(text: string, start: number, end: number): { start: number; end: number } {

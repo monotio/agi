@@ -7,6 +7,7 @@ import { parseLogicSyntax, type Stmt, type Ref, type TestExpr } from "../logic/s
 import { assembleLogic } from "../logic/assembler.ts";
 import { decodeLogicInsns } from "../logic/disassembler.ts";
 import { openContainer } from "../container/container.ts";
+import { spliceText, type TextEdit } from "../logic/textEdit.ts";
 import { RELEASED_LOGIC0 } from "./releasedTemplateContract.ts";
 
 type Syntax = ReturnType<typeof parseLogicSyntax>;
@@ -172,17 +173,7 @@ function bootMatch(syntax: Syntax, files?: Readonly<Record<string, Uint8Array>>)
   const matches = syntax.program.filter((s) => same(s, syntax, releasedBoot, reference));
   return matches.length === 1 && uniqueFlagWrite(syntax, 200, files) ? matches[0] : undefined;
 }
-interface Edit {
-  start: number;
-  end: number;
-  text: string;
-}
-function patched(source: string, edits: Edit[]): string {
-  return edits
-    .sort((a, b) => b.start - a.start)
-    .reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source);
-}
-function feedbackEdits(stmt: Stmt): Edit[] {
+function feedbackEdits(stmt: Stmt): TextEdit[] {
   return walk([stmt]).flatMap((s) =>
     s.type === "action" && s.name === "word.to.string"
       ? [
@@ -204,7 +195,7 @@ export function migrateScriptSize(
   if (typeof source !== "string") return null;
   const syntax = safeSyntax(source, documents);
   if (!syntax) return null;
-  const edits: Edit[] = [];
+  const edits: TextEdit[] = [];
   const match =
     files && hasRoomMemoryDeclaration(files) !== false ? undefined : bootMatch(syntax, files);
   if (
@@ -216,7 +207,7 @@ export function migrateScriptSize(
   }
   const fallback = syntax.program.filter((s) => same(s, syntax, releasedFeedback, reference));
   if (fallback.length === 1) edits.push(...feedbackEdits(fallback[0]!));
-  return edits.length ? { ...documents, "logic:0": patched(source, edits) } : null;
+  return edits.length ? { ...documents, "logic:0": spliceText(source, edits).text } : null;
 }
 
 /** Customized one-based word feedback needs the author's attention. */

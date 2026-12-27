@@ -35,11 +35,14 @@ import {
 } from "../../../../src/authoring/projectContent.ts";
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type { ProjectEditDiagnostic } from "../../../../src/authoring/projectEdit.ts";
-import { offsetAt } from "../../../../src/logic/lspTypes.ts";
 import type { WorkspaceEdit } from "../../../../src/logic/lspTypes.ts";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
-import { workspaceReferenceAt, workspaceReferenceInfo } from "../../shell/workspaceNames.ts";
+import {
+  applyWorkspaceEdit,
+  workspaceReferenceAt,
+  workspaceReferenceInfo,
+} from "../../shell/workspaceNames.ts";
 import { LogicAnalysisClient } from "../logic/analysisClient.ts";
 import {
   monaco,
@@ -498,42 +501,21 @@ async function applyProjectEdit(edit: WorkspaceEdit, _label: string): Promise<vo
     ]),
   );
   await workspace.flush.value?.();
-  const session = engine.getProjectSession();
-  const base = session?.workingSnapshot();
-  if (!session || !base || base.revision !== revision)
-    throw new Error("The project changed. Retry the edit.");
-  const changes = edit.documentChanges.map((change) => {
-    const key =
-      change.textDocument.uri === "agi-project:///bindings.json"
-        ? "bindings"
-        : base.keys.find(
-            (key) => key.startsWith("logic:") && client.uri(key) === change.textDocument.uri,
-          );
-    const source = key ? base.read(key)?.content : undefined;
-    if (!key || typeof source !== "string") throw new Error("The source changed. Retry the edit.");
-    if (source !== expected.get(change.textDocument.uri))
-      throw new Error("The source changed. Retry the edit.");
-    if (key === props.documentKey && source !== model?.getValue())
-      throw new Error("The source changed. Retry the edit.");
-    const edits = change.edits
-      .map((entry) => ({
-        start: offsetAt(source, entry.range.start),
-        end: offsetAt(source, entry.range.end),
-        text: entry.newText,
-      }))
-      .sort((a, b) => b.start - a.start);
-    let content = source;
-    for (const entry of edits)
-      content = content.slice(0, entry.start) + entry.text + content.slice(entry.end);
-    return { key, content };
+  await applyWorkspaceEdit({
+    session: engine.getProjectSession(),
+    revision,
+    edit,
+    expectedSource: (key, uri) => {
+      const source = expected.get(uri);
+      return key === props.documentKey && source !== model?.getValue() ? undefined : source;
+    },
+    uriOf: (key) => client.uri(key),
+    messages: {
+      projectChanged: "The project changed. Retry the edit.",
+      sourceChanged: "The source changed. Retry the edit.",
+      waiting: "The project could not apply this edit. Retry at a safe game boundary.",
+    },
   });
-  const outcome = await session.stage(changes);
-  if (
-    !["committed", "unchanged", "draft", "diagnostics", "restartRequired", "deferred"].includes(
-      outcome.status,
-    )
-  )
-    throw new Error("The project could not apply this edit. Retry at a safe game boundary.");
 }
 onMounted(() => {
   model = monaco.editor.createModel(

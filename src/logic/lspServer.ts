@@ -12,6 +12,7 @@ import { numberedLabel } from "./numberedLabels.ts";
 import { systemName, systemMeaning, systemBindingInfos, systemBindings } from "./systemNames.ts";
 import { BINDING_KINDS, type NumberedOperand } from "./languageOperands.ts";
 import { offsetAt, positionAt, rangeAt, SEMANTIC_LEGEND } from "./lspTypes.ts";
+import { spliceText } from "./textEdit.ts";
 import type {
   LspMessage,
   LspResponse,
@@ -431,12 +432,14 @@ export function createLogicLspServer(
           newText: name,
         }));
       if (!edits.length) continue;
-      let source = candidate.source;
-      for (const edit of [...edits].reverse())
-        source =
-          source.slice(0, offsetAt(source, edit.range.start)) +
-          name +
-          source.slice(offsetAt(source, edit.range.end));
+      const source = spliceText(
+        candidate.source,
+        edits.map((edit) => ({
+          start: offsetAt(candidate.source, edit.range.start),
+          end: offsetAt(candidate.source, edit.range.end),
+          text: edit.newText,
+        })),
+      ).text;
       const context = { profile: PROFILES[project.profileId], dictionary: new Map(project.words) };
       const before = compileProjectLogic(candidate.source, {
         ...context,
@@ -515,12 +518,14 @@ export function createLogicLspServer(
         .filter((target) => target.uri === uri)
         .map((target) => ({ range: target.range, newText: name }));
       if (candidate) {
-        let source = candidate.source;
-        for (const edit of [...edits].reverse())
-          source =
-            source.slice(0, offsetAt(source, edit.range.start)) +
-            name +
-            source.slice(offsetAt(source, edit.range.end));
+        const source = spliceText(
+          candidate.source,
+          edits.map((edit) => ({
+            start: offsetAt(candidate.source, edit.range.start),
+            end: offsetAt(candidate.source, edit.range.end),
+            text: edit.newText,
+          })),
+        ).text;
         const context = {
           profile: PROFILES[project.profileId],
           dictionary: new Map(project.words),

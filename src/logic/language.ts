@@ -26,12 +26,7 @@ import {
 import type { AgiProfile } from "../runtime/profile.ts";
 import { numberedLabel, numberedSlot, type NumberedLabelContext } from "./numberedLabels.ts";
 import { systemBindings, type SystemBinding } from "./systemNames.ts";
-
-interface TextEdit {
-  readonly start: number;
-  readonly end: number;
-  readonly text: string;
-}
+import { spliceText, type TextEdit } from "./textEdit.ts";
 
 export function createLogicLanguageSnapshot(input: {
   readonly source: string;
@@ -523,9 +518,7 @@ export function createLogicLanguageSnapshot(input: {
     ]
       .sort((a, b) => a.start - b.start)
       .map(({ start, end }) => ({ start, end, text: name }));
-    let changed = source;
-    for (const edit of [...edits].reverse())
-      changed = changed.slice(0, edit.start) + edit.text + changed.slice(edit.end);
+    const changed = spliceText(source, edits).text;
     const renamed = assembleLogic(changed, { profile, dictionary }).payload;
     if (renamed.length !== payload.length || renamed.some((byte, index) => byte !== payload[index]))
       throw new Error("Rename would change compiled game behavior.");

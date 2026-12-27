@@ -1,11 +1,6 @@
 /** Static room-entry figures, using the guided editor's parsed source and exact operand spans. */
-import {
-  callArgSpan,
-  initBlocks,
-  parseRoomSource,
-  spliceText,
-  type ParsedRoom,
-} from "./guidedSource.ts";
+import { callArgSpan, initBlocks, parseRoomSource, type ParsedRoom } from "./guidedSource.ts";
+import { spliceText } from "../logic/textEdit.ts";
 import { VAR_WRITES } from "../logic/opcodes.ts";
 import type { Ref, Stmt, TestExpr } from "../logic/syntax.ts";
 

@@ -7,6 +7,7 @@ import { GAME_TESTS_MAX_BYTES, parseGameTests } from "../agent/gameTestFormat.ts
 import type { GameTestSetup } from "../agent/gameTestSteps.ts";
 import { collectLogicResourceUses } from "../logic/resourceUses.ts";
 import { analyzeLogicSyntax } from "../logic/syntax.ts";
+import { spliceText, type TextEdit } from "../logic/textEdit.ts";
 import { compileProjectLogic, expandProjectLogic } from "./projectLogic.ts";
 import { readBindingsDocument } from "./projectDocuments.ts";
 import { projectLogicReader } from "./projectLogicText.ts";
@@ -167,7 +168,7 @@ export function prepareProjectRenumber(input: {
       const locallyDefined = new Set(
         analyzeLogicSyntax(source).definitions.map((definition) => definition.name),
       );
-      const edits = new Map<number, { end: number; text: string }>();
+      const edits = new Map<number, TextEdit>();
       for (const use of collectLogicResourceUses(expansion.prelude + source, input.profile)) {
         // v0 holds the room's own number, so a part that the room picks by it changes as well.
         const own = key === input.key && kind === "logic" && use.variable === 0;
@@ -191,15 +192,15 @@ export function prepareProjectRenumber(input: {
           )
             continue;
           const prefix = /^([vfomsiwc])\d+$/.exec(token.text)?.[1] ?? "";
-          edits.set(token.start - expansion.authoredStart, {
+          const start = token.start - expansion.authoredStart;
+          edits.set(start, {
+            start,
             end: token.end - expansion.authoredStart,
             text: `${prefix}${next}`,
           });
         }
       }
-      let rewritten = source;
-      for (const [start, edit] of [...edits].sort(([a], [b]) => b - a))
-        rewritten = rewritten.slice(0, start) + edit.text + rewritten.slice(edit.end);
+      const rewritten = spliceText(source, [...edits.values()]).text;
       if (rewritten !== source)
         documents[key] = native
           ? compileProjectLogic(rewritten, {
