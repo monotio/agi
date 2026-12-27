@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fc from "fast-check";
-import { changeEnd, mergeText } from "../src/project/projectTextMerge.ts";
+import { changeEnd, mergeText, textChanges } from "../src/project/projectTextMerge.ts";
+import { spliceText } from "../../src/logic/textEdit.ts";
 
 // The rule: two edits of one text are combined when they change different lines with at least
 // one unchanged line between them. Lines that touch or overlap are a clash (`undefined`), and
@@ -185,4 +186,35 @@ test("a change ends where the caret stands after it", () => {
     ["same", "|same"],
   ].map(([from, to]) => [from!, to!.replaceAll("|", ""), to!.indexOf("|")] as const))
     assert.equal(changeEnd(before, after), caret, JSON.stringify(after));
+});
+
+// Rule: textChanges returns minimal non-overlapping edits that splice `before` into `after`.
+test("textChanges returns minimal edits for insertions, deletions, and same-line changes", () => {
+  assert.deepEqual(textChanges(base, base), []);
+  assert.deepEqual(textChanges(base, `head\n${base}`), [{ start: 0, end: 0, text: "head\n" }]);
+  assert.deepEqual(textChanges(base, text("three", "four", "five", "six")), [
+    { start: 0, end: base.indexOf("three"), text: "" },
+  ]);
+  assert.deepEqual(textChanges(base, `${base}seven\n`), [
+    { start: base.length, end: base.length, text: "seven\n" },
+  ]);
+  assert.deepEqual(textChanges("alpha old omega\n", "alpha much-longer omega\n"), [
+    { start: 6, end: 9, text: "much-longer" },
+  ]);
+});
+
+test("textChanges always splices before into after and stays fast on a 2,000-line LOGIC", async () => {
+  await fc.assert(
+    fc.property(lines, lines, (before, after) => {
+      assert.equal(spliceText(before, textChanges(before, after)).text, after);
+    }),
+    { numRuns: 500 },
+  );
+  const big = Array.from({ length: 2000 }, (_, i) => `assignn(v100, ${i % 200});\n`).join("");
+  const bigAfter = `${Array.from({ length: 15 }, (_, i) => `// added ${i}\n`).join("")}${big}`;
+  const started = performance.now();
+  const edits = textChanges(big, bigAfter);
+  assert.ok(performance.now() - started < 100);
+  assert.equal(spliceText(big, edits).text, bigAfter);
+  assert.equal(edits.length, 1);
 });

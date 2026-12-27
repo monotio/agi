@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch, nextTick, useTemplateRef } from "vue";
 import { documentLabel } from "../../../../src/logic/numberedLabels.ts";
+import { textChanges } from "../../project/projectTextMerge.ts";
 import type { StepPlace } from "./useWorkspaceParts.ts";
 const props = defineProps<{
   documentKey: string;
@@ -12,6 +13,20 @@ const emit = defineEmits<{ edit: [source: string]; typingEnd: [] }>();
 /** The game's notes are the one document written in sentences. */
 const notes = computed(() => props.documentKey === "notes");
 const field = useTemplateRef("field");
+watch(
+  () => props.source,
+  (source) => {
+    const el = field.value;
+    if (!el || el.value === source) return;
+    const on = document.activeElement === el;
+    for (const { start, end, text } of textChanges(el.value, source).reverse()) {
+      const [s, e] = [el.selectionStart, el.selectionEnd];
+      const push = on && start === end && s === start && (el.value[start - 1] ?? "\n") === "\n";
+      el.setRangeText(text, start, end, push && s === e ? "end" : "preserve");
+      if (push && s !== e) el.setSelectionRange(start + text.length, el.selectionEnd);
+    }
+  },
+);
 watch(
   () => props.location,
   async (location) => {

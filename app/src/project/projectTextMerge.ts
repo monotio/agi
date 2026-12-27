@@ -2,6 +2,7 @@
  * Combine two edits of one text, line by line. Used where the game and an unsaved edit both
  * changed a part and the text they both started from is at hand.
  */
+import type { TextEdit } from "../../../src/logic/textEdit.ts";
 
 /** The offset in `after` where its changes from `before` end: where the caret stands after a key. */
 export function changeEnd(before: string, after: string): number {
@@ -117,4 +118,19 @@ export function mergeText(base: string, game: string, draft: string): string | u
   }
   for (let line = at; line < original.length; line++) merged.push(original[line]!);
   return merged.join("");
+}
+
+/** The changes from `before` to `after`, so that an editor keeps its cursor where it was. */
+export function textChanges(before: string, after: string): TextEdit[] {
+  const from = splitLines(before);
+  const hunks = changes(from, splitLines(after));
+  if (!hunks) return [{ start: 0, end: before.length, text: after }];
+  const at = from.reduce((o, line) => (o.push(o.at(-1)! + line.length), o), [0]);
+  return hunks.map(({ start: a, end: b, lines }) => {
+    const text = lines.join("");
+    let [start, end, head, tail] = [at[a]!, at[b]!, 0, text.length];
+    for (; start < end && head < tail && before[start] === text[head]; start++, head++);
+    for (; start < end && head < tail && before[end - 1] === text[tail - 1]; end--, tail--);
+    return { start, end, text: text.slice(head, tail) };
+  });
 }
