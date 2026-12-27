@@ -387,6 +387,29 @@ test("layout moves persist; a write failure surfaces as unsaved", async () => {
   assert.equal(map.unsaved.value, false);
 });
 
+test("a Playing note that browser storage does not take counts as unsaved until it does", async () => {
+  let full = false;
+  let stored: string | null = null;
+  const { map, boot } = makeHarness({
+    getItem: () => stored,
+    setItem(_key, value) {
+      if (full) throw new DOMException("Full storage", "QuotaExceededError");
+      stored = value;
+    },
+  });
+  await boot();
+  map.setNote(2, "Bring rope");
+  assert.equal(map.unsavedText.value, undefined);
+  full = true;
+  map.moveNode(2, 40, 40);
+  assert.equal(map.unsavedText.value, undefined, "where a room stands is no work to ask about");
+  map.setNote(2, "Bring rope and a lamp");
+  assert.equal(map.unsavedText.value, 2);
+  full = false;
+  map.retrySave();
+  assert.equal(map.unsavedText.value, undefined);
+});
+
 test("journal survives a reload through storage", async () => {
   const values = new Map<string, string>();
   const storage = {
@@ -760,6 +783,8 @@ async function planHarness(
   opts: {
     projectId?: ProjectId;
     buildRoomFromMap?: RoomMapDeps["buildRoomFromMap"];
+    /** LOGICs of the running game. */
+    logics?: Record<number, string>;
     /** What the running game does with a change to its resources. */
     admit?: () => Promise<Omit<typeof COMMITTED, "status"> & { status: "committed" | "refused" }>;
   } = {},
@@ -785,13 +810,20 @@ async function planHarness(
   t.after(() => project.dispose());
   await project.drafts().ready;
   let closed = false;
+  const container = createContainer();
+  for (const [room, source] of Object.entries(opts.logics ?? {}))
+    container.putResource(
+      "logic",
+      Number(room),
+      assembleLogic(source, { dictionary: new Map() }).payload,
+    );
   const game: BootedGame = {
     installed: false,
     projectId,
     historyLifetime: lifetime,
     title: "Plan",
     revision: testRevision("rev-1"),
-    files: {},
+    files: opts.logics ? Object.fromEntries(container.files) : {},
     words: [],
   };
   const map = useRoomMap({
@@ -1085,6 +1117,110 @@ test("a typed text that the project does not have counts as unsaved until the cr
   assert.equal(map.unsavedText.value, undefined);
 });
 
+test("a text that was typed for a room of the game counts as unsaved in Play too", async (t) => {
+  // LOGIC leads to room 210, which nobody planned or made. Play does not show it.
+  const { map } = await planHarness(
+    t,
+    { 1: { title: "Hall" } },
+    {
+      logics: { 1: "new.room(210); return;" },
+      admit: async () => ({ ...COMMITTED, status: "refused" }),
+    },
+  );
+  map.showTab(true);
+  await nextTick();
+  const edit = map.beginPlanEdit(210)!;
+  edit.brief.draft = "x".repeat(4001);
+  await map.commitPlanField(edit, "brief");
+  assert.notEqual(map.planError.value, "");
+  assert.equal(map.unsavedText.value, 210);
+  map.showTab(false);
+  map.openMap();
+  await nextTick();
+  assert.ok(!map.graph.value.nodes.some(({ room }) => room === 210));
+  assert.equal(map.unsavedText.value, 210, "leaving the game still asks");
+});
+
+test("a new room never gets the text that was typed for a deleted room with its number", async (t) => {
+  const { map, plan, elsewhere } = await planHarness(t, { 1: { title: "Hall" } });
+  map.showTab(true);
+  const castle = (await map.addPlannedRoom(null, "Castle", "Old.", ""))!;
+  await nextTick();
+  const edit = map.beginPlanEdit(castle)!;
+  edit.brief.draft = "Typed for the castle.";
+  await elsewhere((rooms) => void (rooms[castle]!.description = "The Agent's."));
+  await map.commitPlanField(edit, "brief");
+  assert.equal(edit.brief.conflict, "The Agent's.");
+  assert.equal(await map.removePlannedRoom(castle), true);
+  await nextTick();
+  assert.equal(map.unsavedText.value, undefined);
+  assert.equal(await map.addPlannedRoom(null, "Cavern", "Dark.", ""), castle);
+  await nextTick();
+  // The deleted room's card goes only now, and gives its texts back.
+  await map.commitPlanField(edit, "brief");
+  assert.equal(plan()[castle]!.description, "Dark.");
+  assert.equal(map.beginPlanEdit(castle)!.brief.draft, "Dark.");
+});
+
+test("a Playing note that is on its way is not added a second time", async (t) => {
+  const { map, project, plan } = await planHarness(t, { 2: { title: "Vault" } });
+  map.showTab(true);
+  map.setNote(2, "Try the lamp here");
+  const steps = () => project.history.capture().commits.length;
+  const before = steps();
+  await Promise.all([map.addNoteToRoom(2), map.addNoteToRoom(2)]);
+  assert.equal(plan()["2"]!.description, "Try the lamp here");
+  assert.equal(steps(), before + 1);
+  map.setNote(2, "Again");
+  assert.equal(await map.addNoteToRoom(2), true, "the next note goes in as usual");
+});
+
+test("a new room never takes the number of a room that LOGIC leads to", async (t) => {
+  const { map, project, plan } = await planHarness(
+    t,
+    { 1: { title: "Hall" } },
+    { logics: { 1: "new.room(2); return;" } },
+  );
+  map.showTab(true);
+  await nextTick();
+  assert.equal(project.model.capture().read("logic:2"), undefined, "nobody made room 2 yet");
+  const tower = (await map.addPlannedRoom(2, "Tower", "", "up"))!;
+  assert.notEqual(tower, 2);
+  assert.deepEqual(plan()["2"], {
+    title: "Room 2",
+    titleIsDefault: true,
+    description: "",
+    exits: { up: tower },
+  });
+  assert.equal(plan()[tower]!.title, "Tower");
+});
+
+test("a room keeps the name from its PICTURE when the plan gets its entry", async (t) => {
+  const { map, project, plan } = await planHarness(
+    t,
+    { 2: { title: "Cellar" } },
+    {
+      logics: {
+        1: "if (isset(f5)) { assignn(v60, 1); load.pic(v60); draw.pic(v60); show.pic(); } return;",
+      },
+    },
+  );
+  await project.submit({
+    proposal: project.model.propose(project.model.capture(), "Picture", [
+      { key: "picture:1", content: "# Meadow: a cottage and a tree.\nvis 1\nfill 0,0\nend\n" },
+    ]),
+    label: "Picture",
+    origin: "picture",
+    author: "creator",
+  });
+  map.showTab(true);
+  await nextTick();
+  assert.equal(await map.addPlannedExit(2, "up", 1), true);
+  assert.equal(plan()["1"]!.title, "Meadow");
+  assert.equal(plan()["1"]!.titleIsDefault, true, "nobody typed it, so the field stays empty");
+  assert.equal(map.beginPlanEdit(1)!.title.draft, "");
+});
+
 test("a Playing note is added to What happens here as one step, and is empty then", async (t) => {
   let status: "committed" | "refused" = "committed";
   const { map, project, plan } = await planHarness(
@@ -1334,8 +1470,8 @@ test("Build this room names the room to come from, and says only the sentence wh
     t,
     { 2: { title: "Landing", exits: { north: 200 } }, 200: { title: "Vault" } },
     {
-      buildRoomFromMap: async (...build) => {
-        builds.push(build);
+      buildRoomFromMap: async (room, here) => {
+        builds.push([room, here]);
         if (builds.length === 2) throw new AgentCandidateError("The room does not fit.", []);
       },
     },

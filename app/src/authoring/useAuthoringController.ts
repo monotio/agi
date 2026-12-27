@@ -232,7 +232,7 @@ export interface AuthoringController {
    */
   unsavedRoom(): "building" | "waiting" | null;
   /** Author one planned room's resources into the running game (map build). */
-  buildRoomFromMap(room: number, here: number): Promise<void>;
+  buildRoomFromMap(room: number, here: number, enter?: () => Promise<boolean>): Promise<void>;
   /** Post the session's authoring state as a tape checkpoint. */
   postSessionSnapshot(author?: AgentSession | null): void;
   /**
@@ -1480,11 +1480,16 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * the open project, whose admission and save it shares with every change.
    * Every change on its way goes in first; then the room and its way in are
    * read from the plan, before anything is spent. `here` is the room to come
-   * from when no planned exit leads there.
+   * from when no planned exit leads there; `enter` gives a room its entry in
+   * the plan first, or says false.
    * The build holds its own pause, so that play does not go on into a room
    * whose authoring turn is still in flight.
    */
-  async function buildRoomFromMap(room: number, here: number): Promise<void> {
+  async function buildRoomFromMap(
+    room: number,
+    here: number,
+    enter?: () => Promise<boolean>,
+  ): Promise<void> {
     const game = getBootedGame();
     if (!game || game.installed || !game.projectId)
       throw new Error("Building from the map extends a game authored here.");
@@ -1498,7 +1503,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const config =
         configForGame && getLlmConfig ? configForGame(game.projectId, getLlmConfig()) : null;
       if (!config || (config.provider !== "stub" && !config.apiKey.trim()))
-        throw new Error("Connect your AI provider to build a room from the map.");
+        throw new Error("Connect your AI provider in Settings to build a room.");
       const project = options.getProjectSession?.();
       if (!project) throw new Error("Open Create to build a room from the map.");
       const author = await getOrCreateSession(game, config);
@@ -1510,8 +1515,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       // Starting the room again can wait for the player's answer, so the game runs on until every
       // change is in, and Stop ends the wait too.
       logAgent("request", "[Map build] waits for the project's changes", { tool: "project" });
+      const settled = async () => {
+        if (discarded() || (enter && !(await enter()))) return undefined;
+        return refreshProjectTask(project, author, false);
+      };
       const base = await Promise.race([
-        refreshProjectTask(project, author, false),
+        settled(),
         new Promise<undefined>((resolve) => {
           recoverRoom = () => resolve(undefined);
         }),
@@ -1566,8 +1575,19 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const finish = await untilRoomLands(
         progress,
         () => !discarded(),
-        () =>
-          submitRoom(game, author, { project, base, state: staged, changes }, { atDoor: false }),
+        async () => {
+          // Undo can take the room out of the plan meanwhile. It is paid for, so it waits.
+          if (!projectPlan(project.model.capture()).rooms[room])
+            throw new Error(
+              `${label} was taken out of the plan while it was being built. To add it, choose Redo and then Retry.`,
+            );
+          return submitRoom(
+            game,
+            author,
+            { project, base, state: staged, changes },
+            { atDoor: false },
+          );
+        },
       );
       if (!finish) return;
       // The room is in the game also when storage refuses it.

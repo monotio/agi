@@ -771,6 +771,13 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   last takes the game over. The check before a paid room compares the game, not its tests, and the
   save then says that the project changed elsewhere. `app/src/authoring/useAuthoringController.ts`,
   `turnBaseGuard`.
+- **A room can be paid for although it was finished elsewhere a moment before.** Nobody is known to have
+  met it: the project is checked right before a paid room, and the attached pictures are read between
+  that check and the request. The room then waits with **Retry** and **Discard**.
+  `app/src/agent/agentSession.ts`, `referenceTurn`.
+- **The World map leaves out a way back to the first room that LOGIC 0 works out.** A creator can meet
+  it in an older game: LOGIC 0 runs in every room, so its exits would lead from every room to the same
+  few. The way appears once the hero has walked it. `src/agent/roomMap.ts`, `everywhere`.
 - **An edit of two parts made while Undo runs can lose one of them.** Nobody is known to have met it,
   and a hand is hardly quick enough: after **Discard changes** and an Agent change, a door is moved in
   the picture before **Undo this** has ended. Its LOGIC waits for a choice, and the next Undo puts the

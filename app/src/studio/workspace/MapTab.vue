@@ -8,6 +8,7 @@ import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
 import MapRoomCard from "../../world/MapRoomCard.vue";
 import WorldGraph from "../../world/WorldGraph.vue";
 import { useSelectedNode } from "../../world/selectedNode.ts";
+import { useStudioFocus } from "../useStudioFocus.ts";
 
 const { active, rooms, readOnly } = defineProps<{
   active: boolean;
@@ -18,6 +19,12 @@ const { active, rooms, readOnly } = defineProps<{
 const emit = defineEmits<{ open: [key: string, room: number] }>();
 const map = useEngineApi().roomMap;
 const editor = useWorkspaceEditor();
+const root = useTemplateRef("root");
+useStudioFocus(
+  root,
+  () => "map",
+  () => active,
+);
 const graph = useTemplateRef("graph");
 const card = useTemplateRef("card");
 const node = useSelectedNode(map, () => active);
@@ -45,6 +52,13 @@ async function go(room: number): Promise<void> {
   map.selected.value = room;
   await nextTick();
   card.value?.focus();
+}
+
+/** The next card takes the keyboard over from the one that is gone. */
+async function removeRoom(room: number): Promise<void> {
+  if (!(await map.removePlannedRoom(room))) return;
+  await nextTick();
+  if (document.activeElement === document.body) card.value?.focus();
 }
 
 const adding = ref(false);
@@ -83,7 +97,7 @@ onBeforeUnmount(
 );
 onBeforeUnmount(
   editor.registerKeySheet("map", () => ({
-    name: "Map",
+    name: "World map",
     sections: [
       {
         title: "The selected room",
@@ -99,26 +113,33 @@ onBeforeUnmount(
           { keys: ["+"], does: "Zoom in" },
           { keys: ["-"], does: "Zoom out" },
           { keys: ["0"], does: "Zoom to fit" },
+          { keys: ["?"], does: "This list" },
         ],
       },
     ],
   })),
 );
-/** The zoom buttons name these keys. */
 function onKeydown(ev: KeyboardEvent): void {
-  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  const step = ({ "+": 1, "=": 1, "-": -1, "0": "fit" } as const)[ev.key];
-  if (step === undefined) return;
+  if (ev.key !== "?" || (ev.target as Element).closest("input, textarea, select")) return;
   ev.preventDefault();
   ev.stopPropagation();
-  graph.value?.zoomBy(step);
+  editor.keysOpen.value = true;
 }
 </script>
 
 <template>
-  <div class="map-tab" data-testid="map-tab" :data-analysis="map.analysisStatus.value">
+  <div
+    ref="root"
+    class="map-tab"
+    role="group"
+    aria-label="World map"
+    tabindex="-1"
+    data-testid="map-tab"
+    :data-analysis="map.analysisStatus.value"
+    @keydown="onKeydown"
+  >
     <div class="map-tab__body">
-      <WorldGraph ref="graph" :built="rooms" @open="openRoom" @keydown="onKeydown">
+      <WorldGraph ref="graph" :built="rooms" @open="openRoom">
         <UiButton
           class="map-tab__add"
           size="sm"
@@ -141,6 +162,7 @@ function onKeydown(ev: KeyboardEvent): void {
         :read-only="readOnly"
         @open="openRoom(node.room, $event)"
         @go="go"
+        @remove="removeRoom(node.room)"
       />
     </div>
     <Teleport :disabled="!active" defer to="#workspace-status-left">
@@ -163,6 +185,7 @@ function onKeydown(ev: KeyboardEvent): void {
   min-width: 0;
   min-height: 0;
   container-type: size;
+  outline: none;
 }
 .map-tab__body {
   display: grid;
@@ -183,6 +206,7 @@ function onKeydown(ev: KeyboardEvent): void {
   justify-content: space-between;
   gap: var(--space-4);
   min-width: 0;
+  container-type: inline-size;
   font-family: var(--font-sans);
 }
 .map-tab__hint {
@@ -221,6 +245,25 @@ function onKeydown(ev: KeyboardEvent): void {
     grid-column: 1 / -1;
   }
 }
+/* Beside the Agent on a small laptop the exits keep a column of their own. */
+@container (max-width: 640px) {
+  .map-tab__body > :deep(.room-card) {
+    grid-template-rows: auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .map-tab__body > :deep(.room-card) > .room-card__what {
+    grid-area: 1 / 1;
+  }
+  .map-tab__body > :deep(.room-card) > .room-card__texts {
+    grid-area: 2 / 1;
+  }
+  .map-tab__body > :deep(.room-card) > .room-card__note {
+    grid-area: 3 / 1;
+  }
+  .map-tab__body > :deep(.room-card) > .room-card__exits {
+    grid-area: 1 / 2 / 4;
+  }
+}
 /* Too narrow for columns: one below the other. */
 @container (max-width: 480px) {
   .map-tab__body {
@@ -231,10 +274,13 @@ function onKeydown(ev: KeyboardEvent): void {
     gap: var(--space-3);
   }
 }
-@media (max-width: 600px) {
+/* The status bar has no room for the whole sentence. */
+@container (max-width: 440px) {
   .map-tab__hint {
     display: none;
   }
+}
+@media (max-width: 600px) {
   .map-tab__status {
     justify-content: flex-end;
   }

@@ -37,6 +37,7 @@ import {
 } from "../../../src/agent/worldPlan.ts";
 import { sameBytes } from "../../../src/authoring/projectContent.ts";
 import { projectPlan } from "../../../src/authoring/world.ts";
+import { pictureRoomTitle } from "../shell/projectLabelContext.ts";
 import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import type { ProjectSession } from "../project/projectSession.ts";
 import { openContainer } from "../../../src/container/container.ts";
@@ -100,6 +101,8 @@ export interface PlanRoomEdit {
   room: number;
   title: PlanFieldEdit;
   brief: PlanFieldEdit;
+  /** The room left the plan. Another one can get its number, and not its texts. */
+  gone?: true;
 }
 
 export interface MapThumbnail {
@@ -138,9 +141,10 @@ export interface RoomMapDeps {
   readonly getProjectSession: () => ProjectSession | null;
   /**
    * "Build this room": author one planned room. `here` is the room to come from when no planned
-   * exit leads there.
+   * exit leads there. `enter` gives a room its entry in the plan first, or says false.
    */
-  readonly buildRoomFromMap?: ((room: number, here: number) => Promise<void>) | undefined;
+  readonly buildRoomFromMap?:
+    ((room: number, here: number, enter?: () => Promise<boolean>) => Promise<void>) | undefined;
 }
 
 export interface RoomMap {
@@ -222,7 +226,10 @@ export interface RoomMap {
    * written: `conflict` then holds the plan's text, and the typed text stays.
    */
   commitPlanField(edit: PlanRoomEdit | null, field: "title" | "brief"): Promise<void>;
-  /** A room with a typed text that is not in the project: refused, or in a clash nobody settled. */
+  /**
+   * A room with a typed text that is not stored: one of its plan that was refused or that is in a
+   * clash nobody settled, or a Playing note that browser storage did not take.
+   */
   readonly unsavedText: ComputedRef<number | undefined>;
   /** Settle a flagged field — keep the user's text or take the plan's. */
   resolvePlanField(
@@ -253,6 +260,8 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   // The safe default: creator intent is always an explicit ask.
   const experience = ref<MapExperience>("play");
   const unsaved = ref(false);
+  /** The room of a note that browser storage did not take. */
+  const unsavedNote = ref<number>();
   const storageError = ref("");
   const thumbVersion = ref(0);
   const layoutVersion = ref(0);
@@ -579,6 +588,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     if (!writeMapSidecar(storage!, loadedKey, sidecar)) return false;
     storedRaw = mapArchiveData(sidecar);
     unsaved.value = false;
+    unsavedNote.value = undefined;
     unsavedRetries = 0;
     return true;
   }
@@ -684,6 +694,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     planError.value = "";
     planEdits.clear();
     unsaved.value = false;
+    unsavedNote.value = undefined;
     unsavedRetries = 0;
     if (unsavedTimer !== undefined) {
       clearTimeout(unsavedTimer);
@@ -1008,17 +1019,26 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     const key = String(room);
     if (note) notes[key] = note.slice(0, 4000);
     else delete notes[key];
-    persist();
+    persistNote(room);
   }
 
+  function persistNote(room: number): void {
+    persist();
+    if (unsaved.value) unsavedNote.value = room;
+  }
+
+  /** The rooms whose note is on its way. A second click does not send it again. */
+  const notesOnTheWay = new Set<number>();
   async function addNoteToRoom(room: number): Promise<boolean> {
     const note = noteFor(room);
-    if (!note.trim()) return false;
-    const added = await editPlan((plan) => {
-      enter(plan, room);
+    if (!note.trim() || notesOnTheWay.has(room)) return false;
+    notesOnTheWay.add(room);
+    const added = await editPlan((plan, now) => {
+      enter(plan, room, now);
       const before = plan.rooms[String(room)]?.description;
       describeRoom(plan, room, [before, note.trim()].filter(Boolean).join("\n"));
     });
+    notesOnTheWay.delete(room);
     // What was typed meanwhile stays.
     if (added && noteFor(room) === note) setNote(room, "");
     return added;
@@ -1036,7 +1056,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     const key = `${from}->${to}:${label}`;
     if (note) edgeNotes[key] = note.slice(0, 400);
     else delete edgeNotes[key];
-    persist();
+    persistNote(from);
   }
 
   // ---- thumbnails -------------------------------------------------------------
@@ -1195,10 +1215,12 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     buildingRoom.value = room;
     const feedStart = state.agentLog.length;
     try {
-      // LOGIC can lead to a room that the plan does not have.
-      if (!plannedEntry(room) && !(await editPlan((plan) => enter(plan, room)))) return;
       planError.value = "";
-      await deps.buildRoomFromMap(room, currentRoom.value ?? 1);
+      // LOGIC can lead to a room that the plan does not have.
+      const enterFirst = plannedEntry(room)
+        ? undefined
+        : () => editPlan((plan, now) => enter(plan, room, now));
+      await deps.buildRoomFromMap(room, currentRoom.value ?? 1, enterFirst);
     } catch (error) {
       // Another game can be open by now.
       if (buildingRoom.value !== room) return;
@@ -1273,9 +1295,17 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       (node) => node.room === room && (node.authored || node.observed || node.staticTarget),
     );
 
-  /** A room of the game that the plan does not have gets its entry with the first edit. */
-  function enter(plan: WorldPlan, room: number): void {
-    if (inTheGame(room)) enterRoom(plan, room);
+  /**
+   * A room of the game that the plan does not have gets its entry with the first edit, under the
+   * name that everybody reads already: the one in the first line of its PICTURE.
+   */
+  function enter(plan: WorldPlan, room: number, now: ProjectSnapshot): void {
+    if (!inTheGame(room)) return;
+    const name = scanResources()
+      .scans.get(room)
+      ?.pictures.map((num) => pictureRoomTitle(now.read(`picture:${num}`)?.content))
+      .find(Boolean);
+    enterRoom(plan, room, name);
   }
 
   /** A room whose parts AI is making, for the map or for the hero at its door. */
@@ -1289,7 +1319,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   /**
    * A new planned node plus — when the source is in the plan — the named exit
    * that reaches it, as one edit. The number is the lowest free one that no
-   * resource, unfinished part, visit or plan entry has at that moment.
+   * resource, unfinished part or room of the map has at that moment.
    */
   async function addPlannedRoom(
     fromRoom: number | null,
@@ -1302,12 +1332,12 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
       const keys = [...now.keys, ...project.pendingDrafts().map(({ key }) => key)];
       const taken = new Set([
         ...keys.flatMap((key) => /^(?:logic|picture):(\d+)$/.exec(key)?.[1] ?? []).map(Number),
-        ...discovered.rooms.keys(),
-        ...journal.map(({ to }) => to),
+        // LOGIC can lead to a room that nobody made yet.
+        ...graph.value.nodes.map((node) => node.room),
         ...[buildingRoom.value, state.roomGeneration?.room].filter((room) => room !== undefined),
       ]);
       created = addRoom(plan, { title, description: brief }, taken);
-      if (fromRoom !== null) enter(plan, fromRoom);
+      if (fromRoom !== null) enter(plan, fromRoom, now);
       const from = fromRoom !== null && plan.rooms[String(fromRoom)];
       if (!from) return;
       let name = exitName.trim() || "passage";
@@ -1342,8 +1372,8 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
   }
 
   function addPlannedExit(from: number, name: string, to: number): Promise<boolean> {
-    return editPlan((plan) => {
-      for (const room of [from, to]) enter(plan, room);
+    return editPlan((plan, now) => {
+      for (const room of [from, to]) enter(plan, room, now);
       addExit(plan, from, name, to);
     });
   }
@@ -1377,14 +1407,21 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     () =>
       [...planEdits.values()].find(({ room, title, brief }) => {
         const texts = planTexts(room);
-        const waits = ({ draft, base }: PlanFieldEdit, now: string) =>
+        const waits = ({ draft, base }: PlanFieldEdit, now: string | undefined) =>
           draft !== base && draft.trim() !== now;
-        return (
-          texts &&
-          ((!!title.draft.trim() && waits(title, texts.title)) || waits(brief, texts.brief))
-        );
-      })?.room,
+        return (!!title.draft.trim() && waits(title, texts?.title)) || waits(brief, texts?.brief);
+      })?.room ?? unsavedNote.value,
   );
+
+  /** What was typed for a room goes with it. In Play the Agent's plan says nothing about that. */
+  watch(plan, (now, before) => {
+    if (!now || !deps.getProjectSession()) return;
+    for (const [room, edit] of planEdits) {
+      if (!before?.rooms[String(room)] || now.rooms[String(room)]) continue;
+      edit.gone = true;
+      planEdits.delete(room);
+    }
+  });
 
   function beginPlanEdit(room: number): PlanRoomEdit | null {
     const texts = canPlan.value && planTexts(room);
@@ -1422,12 +1459,13 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     const mine = [expect, ...f.sent, typed];
     f.sent.push(typed);
     let taken: string | null = null;
-    const landed = await editPlan((plan) => {
+    const landed = await editPlan((plan, project) => {
+      if (edit.gone) return;
       const entry = plan.rooms[String(edit.room)];
       const now = entry && entryTexts(entry)[field];
       if (now !== undefined && !mine.includes(now)) taken = now;
       else {
-        enter(plan, edit.room);
+        enter(plan, edit.room, project);
         if (field === "title") renameRoom(plan, edit.room, typed);
         else describeRoom(plan, edit.room, typed);
       }
@@ -1446,7 +1484,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     edit: PlanRoomEdit | null,
     field: "title" | "brief",
   ): Promise<void> {
-    if (!edit) return;
+    if (!edit || edit.gone) return;
     const { draft, base, sent } = edit[field];
     const last = sent.at(-1) ?? base;
     if (draft === last) return;

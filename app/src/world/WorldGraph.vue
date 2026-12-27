@@ -174,6 +174,16 @@ function zoomBy(step: 1 | -1 | "fit"): void {
   else setZoom(step === 1 ? zoom.value * 1.25 : zoom.value / 1.25);
 }
 
+/** The zoom buttons name these keys. */
+function onKeydown(ev: KeyboardEvent): void {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const step = ({ "+": 1, "=": 1, "-": -1, "0": "fit" } as const)[ev.key];
+  if (step === undefined) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  zoomBy(step);
+}
+
 const viewFrame = frameTask();
 const nodeFrame = frameTask();
 /** The zoom that the wheel has reached before the next frame shows it. */
@@ -315,7 +325,12 @@ defineExpose({ zoomBy, zoom, fitted });
 </script>
 
 <template>
-  <section class="map-pane" aria-label="Room graph" data-testid="map-graph-pane">
+  <section
+    class="map-pane"
+    aria-label="Room graph"
+    data-testid="map-graph-pane"
+    @keydown="onKeydown"
+  >
     <p v-if="storageError" class="map-pane__alert" role="alert" data-testid="map-error">
       {{ storageError }}
     </p>

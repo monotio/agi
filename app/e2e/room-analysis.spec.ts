@@ -80,7 +80,7 @@ test("the full map and ROOMS include shared and picture-free rooms @webkit-deskt
   await expect(page.getByTestId("map-node-4")).toBeVisible();
   await expect(page.getByTestId("map-runtime-exits")).toBeVisible();
   await expect(page.getByTestId("map-runtime-exits")).toHaveText(
-    "Some exits are worked out while you play. A computed room jump can reach a missing room.",
+    "Some exits are worked out while you play. They can lead to a missing room.",
   );
   await page.setViewportSize({ width: 1440, height: 900 });
   await enterCreateMode(page);

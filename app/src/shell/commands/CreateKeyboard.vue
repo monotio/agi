@@ -146,10 +146,10 @@ const offUpdateRestart = props.registry.register({
 });
 const offMap = props.registry.register({
   id: "map.open",
-  title: "Open map",
+  title: "Open World map",
   category: "Game",
   when: (c) => !c.dialogOpen,
-  run: () => editor.open("map"),
+  run: () => editor.open("map", "quick-open"),
 });
 const offHelp = props.registry.register({
   id: "help.shortcuts",
@@ -227,7 +227,7 @@ const provideParts = () => [
   })),
   {
     id: "map.open",
-    title: "Open map",
+    title: "Open World map",
     run: () => props.registry.execute("map.open"),
   },
 ];

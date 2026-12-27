@@ -97,7 +97,7 @@ test("Help, Game controls and the map close with the standard × button", async 
   await page.getByTestId("btn-world-map").click();
   const map = page.getByTestId("world-map");
   await expect(map.getByTestId("map-close")).toHaveText("");
-  await expect(map.getByRole("heading", { name: "Map" })).toBeVisible();
+  await expect(map.getByRole("heading", { name: "World map" })).toBeVisible();
   await map.getByTestId("map-close").click();
   await expect(map).toHaveCount(0);
 });

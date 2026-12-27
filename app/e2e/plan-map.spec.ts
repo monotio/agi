@@ -234,7 +234,7 @@ test("the player's world map shows walked rooms only — no plan, no controls", 
   // plan affordance.
   await enterPlayMode(page);
   const found = await openWorldMap(page);
-  await expect(found.getByRole("heading", { name: "Map" })).toBeVisible();
+  await expect(found.getByRole("heading", { name: "World map" })).toBeVisible();
   await expect(found.getByTestId("map-node-1")).toBeVisible();
   await expect(found.getByTestId("map-node-2")).toHaveCount(0);
   await expect(found.getByTestId("map-node-3")).toHaveCount(0);

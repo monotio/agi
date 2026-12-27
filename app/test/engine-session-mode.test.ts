@@ -683,6 +683,11 @@ for (const project of ["live", "idle"] as const) {
       const game = engine.getBootedGame();
       assert.ok(game?.authoredGame);
       assert.equal(engine.getProjectSession(), null);
+      // A Playing note can wait for storage in a game that has no project open.
+      hooks.unsavedText.value = 2;
+      await assert.rejects(engine.flushProject(), /What you typed for Room 2 on the map/);
+      hooks.unsavedText.value = undefined;
+      await engine.flushProject();
       const enteringCreate = engine.setProjectMode("create");
       const queryId = await createQuery.promise;
       const worker = workers.at(-1)!;

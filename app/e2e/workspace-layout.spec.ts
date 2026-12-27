@@ -470,7 +470,7 @@ for (const size of sizes) {
       await expect(page.getByTestId("input-line")).toBeEnabled();
       const window = await openWorldMap(page);
       await shot(page, `imported-map-play-${size.width}`);
-      const title = window.getByRole("heading", { name: "Map", exact: true });
+      const title = window.getByRole("heading", { name: "World map", exact: true });
       const close = window.getByTestId("map-close");
       await inside(page, title);
       await inside(page, close);

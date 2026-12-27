@@ -652,9 +652,10 @@ export function useEngine(
     if (includePartDrafts) await engineOptions?.flushWorkspace?.();
     const session = activeProjectSession(sessionMode);
     // A session that another tab took over saved everything before it closed.
-    if (session === null || session.closed) return;
-    await session.flush();
-    if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+    if (session !== null && !session.closed) {
+      await session.flush();
+      if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+    }
     const typed = roomMap.value?.unsavedText.value;
     if (typed !== undefined)
       throw new Error(
@@ -1898,14 +1899,14 @@ export function useEngine(
           resumeEngine,
           pauseWalkthrough: walkthrough.pauseWalkthrough,
           resumeWalkthrough: walkthrough.resumeWalkthrough,
-          buildRoomFromMap: async (room, here) => {
+          buildRoomFromMap: async (room, here, enter) => {
             const game = lifecycle.getBootedGame();
             const worker = link.getWorker();
             // The room goes into the project, so one that is opening comes first.
             const opening = currentSessionState();
             if (opening.phase === "opening") await opening.task;
             if (lifecycle.getBootedGame() !== game && link.getWorker() !== worker) return;
-            await (await loadAuthoringForGame())?.buildRoomFromMap(room, here);
+            await (await loadAuthoringForGame())?.buildRoomFromMap(room, here, enter);
           },
         }),
       );

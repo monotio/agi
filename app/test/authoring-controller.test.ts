@@ -2576,6 +2576,47 @@ test("Stop ends a map build that waits for the game", async (t) => {
   assert.ok(await open.stored(2), "the next build goes on as usual");
 });
 
+test("Stop ends a map build whose room still waits for its place in the plan", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "map-stop-early");
+  const { controller, asked } = open;
+  const entered = Promise.withResolvers<boolean>();
+  const built = controller.buildRoomFromMap(2, 1, () => entered.promise);
+  await open.buildWaits();
+  controller.stopRoomGeneration();
+  await built;
+  assert.equal(open.ui.roomGeneration, null);
+  entered.resolve(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(asked(), 0);
+  // A room that gets no place says why on the map, and costs nothing either.
+  await controller.buildRoomFromMap(2, 1, async () => false);
+  assert.equal(asked(), 0);
+});
+
+test("a map room that Undo took out of the plan waits, and Retry adds it after Redo", async (t) => {
+  const open = await openProjectWithRefusingStorage(t, "map-undone");
+  const { controller, asked } = open;
+  let entry: ReturnType<typeof open.plan>[string];
+  open.duringTurn(async () => {
+    await open.editPlan((rooms) => {
+      entry = rooms["2"]!;
+      delete rooms["2"];
+    });
+  });
+  const built = controller.buildRoomFromMap(2, 1);
+  await waitUntil(() => !!open.ui.roomGeneration?.error, "the finished room never waited");
+  assert.equal(
+    open.ui.roomGeneration!.error,
+    "Room 2 was taken out of the plan while it was being built. To add it, choose Redo and then Retry.",
+  );
+  assert.equal(await open.stored(2), false, "nothing of it is in the game");
+  await open.editPlan((rooms) => void (rooms["2"] = entry));
+  controller.retryRoomGeneration();
+  await built;
+  assert.ok(await open.stored(2));
+  assert.equal(asked(), 1);
+});
+
 test("a map room is built from the built room that leads to it, and never paid for twice", async (t) => {
   const open = await openProjectWithRefusingStorage(t, "map-way-in", {
     rooms: {

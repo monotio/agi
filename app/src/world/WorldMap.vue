@@ -3,14 +3,16 @@
  * The map in Play: a window over the paused game with the rooms the player has found, the ways
  * walked between them, and Playing notes. In Create the map is a tab (studio/workspace/MapTab.vue).
  */
-import { ref, watch } from "vue";
+import { ref, useTemplateRef, watch } from "vue";
 import UiDialog from "../ui/UiDialog.vue";
+import StudioZoom from "../studio/StudioZoom.vue";
 import { useEngineApi } from "../engine/engineContext.ts";
 import MapRoomCard from "./MapRoomCard.vue";
 import WorldGraph from "./WorldGraph.vue";
 import { useSelectedNode } from "./selectedNode.ts";
 
 const map = useEngineApi().roomMap;
+const graph = useTemplateRef("graph");
 /** App mounts the window while the map is open. */
 const shown = ref(true);
 watch(shown, (value) => {
@@ -24,7 +26,7 @@ const node = useSelectedNode(map, () => shown.value);
 <template>
   <UiDialog
     v-model:open="shown"
-    title="Map"
+    title="World map"
     size="lg"
     flush
     class="world-map"
@@ -33,7 +35,14 @@ const node = useSelectedNode(map, () => shown.value);
     :data-analysis="map.analysisStatus.value"
   >
     <div class="world-map__body">
-      <WorldGraph />
+      <WorldGraph ref="graph">
+        <StudioZoom
+          v-if="graph"
+          :zoom="graph.zoom"
+          :fitted="graph.fitted"
+          @zoom="graph.zoomBy($event)"
+        />
+      </WorldGraph>
       <MapRoomCard v-if="node" :key="node.room" :node play />
     </div>
   </UiDialog>

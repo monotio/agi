@@ -435,7 +435,7 @@ export function useWorkspaceParts(input: {
   });
   const DATA_LABELS: Record<string, string> = {
     uses: "References",
-    map: "Map",
+    map: "World map",
     state: "Game state",
     problems: "Problems",
     messages: "Messages",

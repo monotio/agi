@@ -45,7 +45,11 @@ const {
   picture?: boolean;
   readOnly?: boolean;
 }>();
-const emit = defineEmits<{ open: [kind: "picture" | "logic"]; go: [room: number] }>();
+const emit = defineEmits<{
+  open: [kind: "picture" | "logic"];
+  go: [room: number];
+  remove: [];
+}>();
 const engine = useEngineApi();
 const map = engine.roomMap;
 const labels = useProjectLabels();
@@ -113,6 +117,21 @@ const places = computed(() =>
 const NEW_ROOM = "new";
 const form = reactive({ open: false, name: "", to: NEW_ROOM, busy: false });
 const exitField = useTemplateRef("exitField");
+const moreExits = useTemplateRef("moreExits");
+/** The keyboard goes on at the list when the control it was on is gone. */
+async function stayAtExits(): Promise<void> {
+  await nextTick();
+  if (document.activeElement === document.body)
+    (moreExits.value?.$el as HTMLElement | undefined)?.focus();
+}
+function closeForm(): void {
+  form.open = false;
+  void stayAtExits();
+}
+async function removeExit({ name, to }: { name: string; to: number }): Promise<void> {
+  await map.removePlannedExit(room, name, to);
+  await stayAtExits();
+}
 async function openForm(): Promise<void> {
   const used = new Set(exits.value.map(({ name }) => name.toLowerCase()));
   form.name = ["north", "east", "south", "west"].find((side) => !used.has(side)) ?? "";
@@ -131,7 +150,7 @@ async function addExit(): Promise<void> {
   form.busy = false;
   // The form closes over what it added. An exit that was typed meanwhile stays.
   if (added === undefined || added === false || form.name !== name || form.to !== to) return;
-  form.open = false;
+  closeForm();
   if (to === NEW_ROOM && map.selected.value === room) emit("go", added);
 }
 
@@ -185,7 +204,7 @@ defineExpose({
             data-testid="map-remove-room"
             :disabled="readOnly"
             :title="readOnly ? 'Editing is paused.' : undefined"
-            @click="map.removePlannedRoom(room)"
+            @click="emit('remove')"
           >
             Delete room
           </button>
@@ -209,7 +228,7 @@ defineExpose({
           size="sm"
           class="room-card__name"
           aria-label="Room name"
-          :placeholder="numberedSlot('room', room)"
+          :placeholder="title"
           maxlength="160"
           :readonly="readOnly"
           data-testid="plan-room-title"
@@ -271,7 +290,7 @@ defineExpose({
               {{ building ? "Building…" : "Build this room" }}
             </UiButton>
             <UiButton
-              v-if="building"
+              v-if="building && !map.buildWaits.value"
               class="room-card__stop"
               size="sm"
               data-testid="map-build-stop"
@@ -345,7 +364,7 @@ defineExpose({
               :label="`Remove the exit ${exit.name}`"
               :disabled="readOnly"
               :title="readOnly ? 'Editing is paused.' : undefined"
-              @click="map.removePlannedExit(room, exit.name, exit.to)"
+              @click="removeExit(exit)"
             />
           </li>
         </ul>
@@ -355,14 +374,14 @@ defineExpose({
           data-testid="map-runtime-exits"
         >
           Some exits are worked out while you play.<template v-if="node.variableExit">
-            A computed room jump can reach a missing room.</template
+            They can lead to a missing room.</template
           >
         </p>
         <form
           v-if="form.open"
           class="room-card__add"
           @submit.prevent="addExit"
-          @keydown.esc.stop="form.open = false"
+          @keydown.esc.stop="closeForm"
         >
           <UiInput
             ref="exitField"
@@ -392,11 +411,12 @@ defineExpose({
               :title="readOnly ? 'Editing is paused.' : form.busy ? 'Adding…' : undefined"
               >Add</UiButton
             >
-            <UiButton size="sm" variant="ghost" @click="form.open = false">Cancel</UiButton>
+            <UiButton size="sm" variant="ghost" @click="closeForm">Cancel</UiButton>
           </div>
         </form>
         <UiButton
           v-else-if="edit"
+          ref="moreExits"
           class="room-card__more"
           size="sm"
           variant="ghost"

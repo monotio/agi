@@ -218,6 +218,14 @@ test("the World map follows the hero, and a walked way is there in Play", async 
   await expect(hero(2)).toBeVisible();
   await expect(found.getByTestId("map-node-1").getByTestId("map-hero")).toHaveCount(0);
   await expect(found.locator(".way")).toHaveCount(1);
+  // A game with many rooms needs a closer look in Play too.
+  const zoom = found.getByRole("group", { name: "Zoom" });
+  const width = async () => (await found.getByTestId("map-node-1").boundingBox())!.width;
+  const before = await width();
+  await zoom.getByRole("button", { name: "Zoom out" }).click();
+  await expect.poll(width).toBeLessThan(before);
+  await zoom.getByRole("button", { name: "Zoom to fit" }).click();
+  await expect.poll(width).toBeCloseTo(before, 0);
   await page.screenshot({ path: test.info().outputPath("world-map-transition.png") });
   await page.keyboard.press("Escape");
 
@@ -358,7 +366,7 @@ test("opening and using the map makes no provider request", async ({ page }) => 
   await page.mouse.up();
   await page.getByTestId("workspace-more").click();
   await page.getByTestId("map-reset-layout").click();
-  await page.getByRole("button", { name: "Close Map" }).click();
+  await page.getByRole("button", { name: "Close World map" }).click();
   await expect(map).toHaveCount(0);
 
   expect(providerCalls, "no /api/ request may leave the map").toEqual([]);
@@ -709,7 +717,7 @@ test("cold open, warm open and select stay fast on the largest synthetic map", a
 
   const coldMs = await timed(openMap);
   const coldRenders = await renders();
-  await page.getByRole("button", { name: "Close Map" }).click();
+  await page.getByRole("button", { name: "Close World map" }).click();
   await expect(page.getByTestId("map-tab")).toBeHidden();
   const warmMs = await timed(openMap);
   expect(await renders(), "warm map reuses every prepared picture").toBe(coldRenders);
@@ -794,7 +802,7 @@ test("a pictured map past the old static cache stays responsive", async ({ page 
 
   const coldMs = await timed(openMap);
   const coldRenders = await renders();
-  await page.getByRole("button", { name: "Close Map" }).click();
+  await page.getByRole("button", { name: "Close World map" }).click();
   await expect(page.getByTestId("map-tab")).toBeHidden();
   const warmMs = await timed(openMap);
   expect(await renders(), "warm map reuses every prepared picture").toBe(coldRenders);

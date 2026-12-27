@@ -39,10 +39,10 @@ export function addRoom(
   return num;
 }
 
-/** A room of the game that the plan does not have gets an entry without a text. */
-export function enterRoom(plan: WorldPlan, room: number): void {
+/** A room of the game that the plan does not have gets an entry with its `name` and no text. */
+export function enterRoom(plan: WorldPlan, room: number, name = `Room ${room}`): void {
   plan.rooms[String(room)] ??= {
-    title: `Room ${room}`,
+    title: name,
     titleIsDefault: true,
     description: "",
     exits: {},

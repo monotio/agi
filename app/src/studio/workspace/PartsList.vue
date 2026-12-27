@@ -708,7 +708,7 @@ function onKey(event: KeyboardEvent): void {
             @click="openRow(row)"
             @dblclick.stop.prevent="
               row.id === `room:${row.room}`
-                ? !readOnly && startRoomRename(row.room!)
+                ? !readOnly && !row.planned && startRoomRename(row.room!)
                 : resourceName(row.key) &&
                   startRename(`part:${row.id}`, resourceName(row.key)!.name)
             "

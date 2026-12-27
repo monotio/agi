@@ -466,7 +466,7 @@ test("Undo takes back a room that a computed jump may reach, after the latest dr
   await expect.poll(async () => (await textHook(page)).room).toBe(2);
   const card = await openWorldRoom(await openWorldMap(page), 99);
   await expect(card.getByTestId("map-runtime-exits")).toContainText(
-    "A computed room jump can reach a missing room.",
+    "They can lead to a missing room.",
   );
   await page.evaluate(() =>
     (window as unknown as { __AGI_PROJECT__: { getSession(): ProjectSession } }).__AGI_PROJECT__

@@ -48,23 +48,30 @@ test("the World map opens as a tab from the top bar and Quick open, while the ga
   await page.screenshot({ path: test.info().outputPath("map-tab.png"), animations: "disabled" });
 
   const tabs = page.getByTestId("project-studio-tabs");
-  const tab = tabs.getByRole("tab", { name: "Map", exact: true });
+  const tab = tabs.getByRole("tab", { name: "World map", exact: true });
   await page.getByTestId("part-notes").click();
   await expect(map).toBeHidden();
   await expect(button).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("ControlOrMeta+p");
   const chooser = page.getByRole("dialog");
-  await chooser.getByRole("combobox").fill("Open map");
-  await chooser.getByRole("option", { name: /Open map/ }).click();
+  await chooser.getByRole("combobox").fill("Open World map");
+  await chooser.getByRole("option", { name: /Open World map/ }).click();
   await expect(map).toBeVisible();
   await expect(tab).toHaveCount(1);
+  // The keyboard is on the map, not in the game's command line.
+  await expect(map).toBeFocused();
+  await page.keyboard.press("?");
+  const keys = page.getByRole("dialog", { name: /World map/ });
+  await expect(keys).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(keys).toBeHidden();
 
   // The tab is there again after a reload, with the hero's room.
   await workspaceSaved(page);
   await page.reload();
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(map.getByTestId("map-detail")).toHaveAttribute("data-room", "1");
-  await tabs.getByRole("button", { name: "Close Map" }).click();
+  await tabs.getByRole("button", { name: "Close World map" }).click();
   await expect(map).toHaveCount(0);
   await expect(button).toHaveAttribute("aria-pressed", "false");
 });
@@ -115,6 +122,16 @@ test("the room's card stands beside the World map, and below it when the tab is 
   await page.getByTestId("workspace-agent").click();
   await expect(page.getByTestId("workspace-agent-panel")).toBeVisible();
   await expect.poll(places).toBe("below");
+  // On a small laptop every exit still says where it leads.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(places).toBe("below");
+  await openWorldRoom(map, 8);
+  const exit = map.getByTestId("map-exit").first().getByRole("button").first();
+  await expect.poll(async () => (await exit.boundingBox())!.width).toBeGreaterThan(80);
+  await map.getByRole("button", { name: "Add an exit" }).click();
+  const target = map.getByRole("combobox", { name: "Leads to" });
+  await expect.poll(async () => (await target.boundingBox())!.width).toBeGreaterThan(100);
+  await page.screenshot({ path: test.info().outputPath("narrow.png"), animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId("agent-panel-close").click();
   await expect.poll(places).toBe("below");
@@ -138,6 +155,52 @@ test("rooms on the World map are reached and picked with the keyboard, and an ex
   const next = (await exit.textContent())!.trim();
   await exit.press("Enter");
   await expect(map.getByRole("region", { name: next })).toBeFocused();
+});
+
+test("the keyboard stays on the World map when the control that it was on goes away", async ({
+  page,
+}) => {
+  await openGarden(page);
+  const map = await openWorldMap(page);
+  const card = await openWorldRoom(map, 8);
+  const more = card.getByRole("button", { name: "Add an exit" });
+  await more.press("Enter");
+  await expect(card.getByRole("textbox", { name: "Exit" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+
+  await map.getByRole("button", { name: "Add a room" }).press("Enter");
+  await expect(map.getByTestId("plan-room-title")).toBeFocused();
+  const planned = map.getByTestId("map-detail");
+  const room = await planned.getAttribute("data-room");
+  expect(room).not.toBe("8");
+  await planned.getByRole("button", { name: "Room actions" }).press("Enter");
+  await page.getByTestId("map-remove-room").press("Enter");
+  await expect(map.getByTestId(`map-node-${room}`)).toHaveCount(0);
+  await expect(planned).not.toHaveAttribute("data-room", room!);
+  await expect(planned).toBeFocused();
+});
+
+// Rule: a built room keeps the name that everybody reads when an exit of the plan leads to it.
+test("an exit to the first room of a new game does not change its name", async ({ page }) => {
+  await openStarter(page);
+  const map = await openWorldMap(page);
+  const first = page.getByTestId("part-room:1");
+  await expect(first).toContainText("Meadow");
+  await map.getByRole("button", { name: "Add a room" }).click();
+  const card = map.getByTestId("map-detail");
+  await card.getByRole("button", { name: "Add an exit" }).click();
+  await card.getByRole("textbox", { name: "Exit" }).fill("down");
+  await card.getByRole("combobox", { name: "Leads to" }).selectOption({ label: "Meadow" });
+  await card.getByTestId("plan-exit-add").click();
+  await expect(card.getByTestId("map-exit")).toContainText("Meadow");
+  await expect(map.getByTestId("map-node-1")).toContainText("Meadow");
+  await expect(first).toContainText("Meadow");
+  await openWorldRoom(map, 1);
+  await expect(card.getByRole("textbox", { name: "Room name" })).toHaveAttribute(
+    "placeholder",
+    "Meadow",
+  );
 });
 
 // Rule: Playing notes are the person's own. Only this button moves one to the text the Agent reads.
@@ -210,7 +273,9 @@ test("a room planned on the World map stands in the parts list, which leads back
   await openWorldRoom(map, 8);
   await page.getByTestId("part-notes").click();
   await expect(map).toBeHidden();
-  await row.click();
+  // The room's name is changed on its card. The row is no part of the game yet.
+  await row.dblclick();
+  await expect(page.getByTestId("room-rename-input")).toHaveCount(0);
   await expect(map).toBeVisible();
   await expect(card).toBeVisible();
   await expect(row).toHaveAttribute("aria-current", "true");

@@ -395,6 +395,8 @@ test("a finished World map room waits in Create when the game does not answer, a
   await expect(page.getByTestId("room-generation-error")).toHaveText(
     "The game did not answer. Retry or discard.",
   );
+  // The room is finished and paid for. Only Discard, which says so, throws it away.
+  await expect(map.getByTestId("map-build-stop")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("map-room-no-answer.png") });
   await reads.answer();
   await page.getByTestId("room-generation-retry").click();
