@@ -666,7 +666,7 @@ async function planHarness(
     projectId?: ProjectId;
     buildRoomFromMap?: RoomMapDeps["buildRoomFromMap"];
     /** What the running game does with a change to its resources. */
-    admit?: () => Promise<typeof COMMITTED>;
+    admit?: () => Promise<Omit<typeof COMMITTED, "status"> & { status: "committed" | "refused" }>;
   } = {},
 ) {
   const projectId = opts.projectId ?? (await newSavedGame("Plan"));
@@ -985,6 +985,39 @@ test("a map edit that storage refuses stays in the project, which says so and tr
   free();
   await project.retry();
   assert.equal((await stored())[room!]!.title, "Tower");
+});
+
+test("a text stays in its field when the project refuses the edit, and the map says that it is not saved", async (t) => {
+  let status: "committed" | "refused" = "refused";
+  const { map, project, plan } = await planHarness(
+    t,
+    { 1: { title: "Hall" } },
+    { admit: async () => ({ ...COMMITTED, status }) },
+  );
+  // With AI rooms on, the next change makes this LOGIC playable, so the game is asked again.
+  await project.submit({
+    proposal: project.model.propose(project.model.capture(), "Door", [
+      { key: "logic:1", content: "new.room(250); return;" },
+    ]),
+    label: "Door",
+    origin: "logic",
+    author: "creator",
+  });
+  await project.setRoomGeneration(true);
+  map.openMap({ experience: "create" });
+  const edit = map.beginPlanEdit(1)!;
+  edit.title.draft = "Parlor";
+  await map.commitPlanField(edit, "title");
+  assert.equal(map.planError.value, "This change was not saved. Try again.");
+  assert.equal(plan()["1"]!.title, "Hall");
+  map.closeMap();
+  map.openMap({ experience: "create" });
+  const again = map.beginPlanEdit(1)!;
+  assert.deepEqual([again.title.draft, again.title.conflict], ["Parlor", null]);
+  status = "committed";
+  await map.commitPlanField(again, "title");
+  assert.equal(map.planError.value, "");
+  assert.equal(plan()["1"]!.title, "Parlor");
 });
 
 test("a page that closes before its map edit is saved finds the edit again", async (t) => {

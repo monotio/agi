@@ -1211,7 +1211,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
           ? String(now.read("world")?.content ?? "{}")
           : worldDocument(plan);
       });
-      if (status === "refused") throw new Error("The plan could not be changed. Try again.");
+      if (status === "refused") throw new Error("This change was not saved. Try again.");
       return true;
     } catch (error) {
       // Another game can be open by now.

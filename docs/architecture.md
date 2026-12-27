@@ -264,8 +264,9 @@ the plan which the project has when its turn comes, so the page keeps no copy of
 and code drafts stay separate. The map takes a free room number there, and compares a text with what
 it said when typing began. When another change took the same text, the field keeps what was typed and
 the creator chooses. The Agent reads the plan from the project when its turn begins (`project` in
-`AgentRuntimeDeps`), so its session never holds a plan for an export, a rewind or **Resume here**. Rewinding an open
-project takes its native sources from the timeline and keeps the plan from the saved workspace.
+`AgentRuntimeDeps`), so its session never holds a plan for an export, a rewind or **Resume here**.
+A rewind, in Create and in Play, takes the native sources from the timeline and keeps the plan of
+the saved project.
 The next Update can carry those documents to the worker without restarting a stopped game
 when the build and resource revision are unchanged. Explicit Launch and re-entry still
 go through the worker.

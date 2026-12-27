@@ -60,7 +60,7 @@ import {
   type StoredReference,
 } from "../references/referenceArt.ts";
 import type { CharacterSheetSpec, SheetFacing } from "../../../src/view/characterSheet.ts";
-import { projectPlan } from "../../../src/authoring/world.ts";
+import { projectPlan, readWorld } from "../../../src/authoring/world.ts";
 import type { AgentSessionState } from "../../../src/agent/agentState.ts";
 import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import type { BootedGame } from "../project/gameTypes.ts";
@@ -1777,7 +1777,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     postSessionSnapshot();
   }
 
-  /** Without an open project, rewind takes the authoring state from the tape. */
+  /** Without an open project, rewind takes the authoring state from the tape, except the plan. */
   function postSessionSnapshot(author: AgentSession | null = session): void {
     if (!author) return;
     getWorker()?.postMessage({
@@ -1790,7 +1790,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * The session leg of a history adoption, run after the worker acked: the
    * session rebuilds its state on the adopted boot (the tape's checkpoint,
    * the kept record's snapshot, or a same-revision carry), the booted game
-   * and stored project follow to the same revision. A throw leaves the
+   * and stored project follow to the same revision. The plan stays the saved
+   * project's: Create changes it without telling the tape. A throw leaves the
    * session's adoption hold set — the next successful adoption releases it.
    */
   async function adoptSessionState(
@@ -1801,11 +1802,16 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const files: Record<string, Uint8Array> = {};
     for (const [name, data] of Object.entries(boot.files)) files[name] = base64ToBytes(data);
     const words = boot.dictionary;
+    const stored =
+      game.installed || !game.projectId ? null : await loadAuthoredGame(game.projectId);
     const author = getBootedGame() === game ? session : null;
     if (author) {
       // The bytes must equal the revision the worker reported adopting —
       // a mismatched install throws before touching the session.
       author.adoptAuthoredData(files, words, snapshot, boot.resourceSet);
+      const plan = stored?.workspace && readProjectWorkspace(stored.workspace)["world"];
+      if (typeof plan === "string")
+        author.state.authoring = { ...author.state.authoring, world: readWorld(plan) };
       if (!game.installed && game.projectId) {
         // Over the record this game booted on only: a newer save refuses
         // as stale and the adoption hold stays until a reload.
