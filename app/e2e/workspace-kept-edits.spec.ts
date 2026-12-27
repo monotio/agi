@@ -150,13 +150,13 @@ test("an unsaved LOGIC 1 edit stays editable after Play builds a new room", asyn
   await page.goto("/");
   await savedGameCard(page, title).getByTestId("btn-resume-cached").click();
   const input = page.getByTestId("input-line");
-  await expect(input).toBeVisible();
+  await expect(input).toBeEnabled();
   await expect.poll(async () => (await textHook(page)).room).toBe(1);
+  // Room 1's opening print modal arrives on the first frame, after roomTransition sets room = 1.
+  await expect.poll(async () => (await textHook(page)).modal).toBe("print");
   await input.focus();
-  if ((await textHook(page)).modal !== null) {
-    await page.keyboard.press("Enter");
-    await expect.poll(async () => (await textHook(page)).modal).toBe(null);
-  }
+  await input.press("Enter");
+  await expect.poll(async () => (await textHook(page)).modal).toBe(null);
   await input.fill("east");
   await input.press("Enter");
   await expect.poll(async () => (await textHook(page)).room, { timeout: 30_000 }).toBe(2);
