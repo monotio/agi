@@ -217,6 +217,18 @@ test("two steps of one task wait together when the first holds a question", asyn
   assert.equal(lines(session, "notes"), "A lesson");
 });
 
+test("a question ends when the same task takes its step back", async (t) => {
+  const { session, agent } = open(t, (creator) => [
+    creator({ key: "logic:1", content: SAME }),
+    propose({ key: "logic:1", content: AGENT }),
+    propose({ key: "logic:1", content: LOGIC }),
+    "On second thought, nothing changes.",
+  ]);
+  await agent.send("Greet the player");
+  assert.equal(agent.pending(), null, agent.error);
+  assert.equal(lines(session), SAME);
+});
+
 test("a step that met the creator's changes tells the Agent which parts to read again, and which number moved", async (t) => {
   const { session, agent, script } = open(t, (creator) => [
     creator({ key: "logic:9", content: LAMP }, flags({ lamp: 60 })),

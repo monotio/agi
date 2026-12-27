@@ -552,31 +552,43 @@ test("a part that changed meanwhile waits for review even when the Agent withdra
   session.dispose();
 });
 
-for (const joins of [false, true])
-  test(`after an Update the Agent is told to read again when a stopped task goes on${joins ? " with a message" : ""}`, async (t) => {
-    const { projectId, agent: first } = await newGame();
-    const read = { name: "read_document", input: { key: "logic:1" } };
-    const script = scriptProvider(t, "anthropic", [read, "WAIT", "Done."]);
-    void first.send("Describe the room").catch(() => {});
-    await waitUntil(() => script.requests.length === 2, "the second request never left");
-    await browser.crash();
-    const { session, agent } = await visit(projectId);
-    await waiting(agent);
-    await session.submit({
-      proposal: session.model.propose(session.model.capture(), "Typing", [
-        { key: "logic:1", content: 'print("Mine");\nreturn;' },
-      ]),
-      label: "Typing",
-      origin: "logic",
-      author: "creator",
+for (const change of ["an Update", "Undo of its own step"])
+  for (const joins of [false, true])
+    test(`after ${change} the Agent is told to read again when a stopped task goes on${joins ? " with a message" : ""}`, async (t) => {
+      const { projectId, session: opened, agent: first } = await newGame();
+      const mine = { key: "logic:1", content: 'print("Mine");\nreturn;' };
+      const undoes = change !== "an Update";
+      useAutoApply().setEnabled(undoes);
+      const steps = undoes
+        ? [{ name: "propose_changes", input: { label: "A line", changes: [mine] } }]
+        : [];
+      const read = { name: "read_document", input: { key: "logic:1" } };
+      const script = scriptProvider(t, "anthropic", [...steps, read, "WAIT", "Done."]);
+      void first.send("Describe the room").catch(() => {});
+      await waitUntil(
+        () => script.requests.length === steps.length + 2,
+        "the last request never left",
+      );
+      if (undoes) assert.equal(opened.model.capture().read("logic:1")?.content, mine.content);
+      await opened.flush();
+      await browser.crash();
+      const { session, agent } = await visit(projectId);
+      await waiting(agent);
+      if (undoes) await session.undo();
+      else
+        await session.submit({
+          proposal: session.model.propose(session.model.capture(), "Typing", [mine]),
+          label: "Typing",
+          origin: "logic",
+          author: "creator",
+        });
+      await (joins ? agent.send("And make it dark") : agent.continue());
+      assert.match(
+        script.conversation(steps.length + 2),
+        /The game may have changed since this task began\. Read a part again before you change it\./,
+      );
+      session.dispose();
     });
-    await (joins ? agent.send("And make it dark") : agent.continue());
-    assert.match(
-      script.conversation(2),
-      /The game may have changed since this task began\. Read a part again before you change it\./,
-    );
-    session.dispose();
-  });
 
 test("the Agent can withdraw an edit it made before the page closed", async (t) => {
   const { projectId, script } = await crashAfterStep(t, [

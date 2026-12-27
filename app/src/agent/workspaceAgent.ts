@@ -1608,7 +1608,10 @@ export function createWorkspaceAgent(options: Options) {
     async function offer(proposal: ProjectProposal, text: string) {
       assertLive();
       const changes = proposal.changes();
-      if (!changes.length) return false;
+      if (!changes.length) {
+        dropReviewOf(chat, request.id);
+        return false;
+      }
       const current = session.model.capture();
       const actualChanges = mergeAgentTestChanges(
         base.documents(),
@@ -1712,7 +1715,9 @@ export function createWorkspaceAgent(options: Options) {
           resent = goesOn && start.refused === true;
           if (goesOn) {
             initial = [...from.transcript!, ...decided];
-            if (request.documentId !== base.documentId)
+            // After Undo of the task's own step the game is as it was when the task began.
+            const wentIn = chat.messages.some((said) => said.taskId === request.id && said.commit);
+            if (wentIn || request.documentId !== base.documentId)
               initial.push(syntheticUserEntry(config.provider, READ_AGAIN));
           } else if (otherModel) {
             const earlier = { ...chat, transcript: from.transcript ?? chat.transcript };
