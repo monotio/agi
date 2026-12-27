@@ -39,6 +39,8 @@ when the browser cannot save it.
   variable written as `%v0032` or a damaged LOGIC.
 - An older tab that wakes up or closes no longer writes over World map notes and places
   that you changed in a newer tab.
+- The cursor stays on its line in LOGIC and Notes when a change goes in above it, such as
+  one from the Agent.
 - Undo still goes back one step at a time when a VIEW, a SOUND, Words or Objects changed
   together with another part.
 - When the browser cannot read the timeline, Undo rewind says so and you can try again.
