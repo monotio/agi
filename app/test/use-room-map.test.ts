@@ -1047,7 +1047,7 @@ test("a built room and a visited room cannot be removed from the plan", async (t
   assert.deepEqual(plan()["1"]!.exits, { up: 200 });
 });
 
-test("Build this room takes the notes along, and says only the sentence when it fails", async (t) => {
+test("Build this room names the room to come from, and says only the sentence when it fails", async (t) => {
   const builds: unknown[] = [];
   const { map } = await planHarness(
     t,
@@ -1060,19 +1060,8 @@ test("Build this room takes the notes along, and says only the sentence when it 
     },
   );
   map.openMap({ experience: "create" });
-  map.setNote(200, "the vault door should feel trapped");
-  map.setEdgeNote(2, 200, "north", "the guard watches this way");
   await map.buildPlannedRoom(200);
-  assert.deepEqual(builds, [
-    [
-      200,
-      -1,
-      [
-        "the vault door should feel trapped",
-        'exit from room 2 "north": the guard watches this way',
-      ],
-    ],
-  ]);
+  assert.deepEqual(builds, [[200, -1]]);
   assert.equal(map.planError.value, "");
   await map.buildPlannedRoom(200);
   assert.equal(map.planError.value, "The room does not fit.");
@@ -1163,7 +1152,7 @@ test("a built room that waits to be saved is no failed build, also when the map 
   assert.equal(map.planError.value, "");
 });
 
-test("edge notes persist through the sidecar and join the room's intent", async () => {
+test("edge notes persist through the sidecar", async () => {
   const values = new Map<string, string>();
   const storage = {
     getItem: (k: string) => values.get(k) ?? null,
@@ -1173,16 +1162,11 @@ test("edge notes persist through the sidecar and join the room's intent", async 
   await first.boot();
   first.map.setEdgeNote(1, 2, "east", "the bridge is out at night");
   first.map.setNote(2, "moody vault");
-  // Edge notes carry their provenance — the room prompt can tell a pinned
-  // fact about the connection from a fact about the room itself.
-  assert.deepEqual(
-    first.map.noteIntentFor(2).sort(),
-    ['exit from room 1 "east": the bridge is out at night', "moody vault"].sort(),
-  );
 
   const second = makeHarness(storage);
   await second.boot();
   assert.equal(second.map.edgeNoteFor(1, 2, "east"), "the bridge is out at night");
+  assert.equal(second.map.noteFor(2), "moody vault");
 });
 
 test("a live map export is detached and structured-cloneable", async () => {

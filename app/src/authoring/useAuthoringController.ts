@@ -191,8 +191,6 @@ export interface AuthoringControllerOptions {
   readonly onRemixCreated?: ((remixProjectId: ProjectId) => void) | undefined;
   readonly configForGame?: ((projectId: ProjectId, fallback: LlmConfig) => LlmConfig) | undefined;
   readonly getLlmConfig?: (() => LlmConfig) | undefined;
-  /** Player intent pinned on the map for a room — attached to room requests. */
-  readonly getRoomNotes?: ((room: number) => string[]) | undefined;
   /** Loads the AI authoring stack on first use; tests pass a fake. */
   readonly loadAuthoring?: AuthoringLoader | undefined;
   /**
@@ -249,7 +247,7 @@ export interface AuthoringController {
    */
   unsavedRoom(): "building" | "waiting" | null;
   /** Author one planned room's resources into the running game (map build). */
-  buildRoomFromMap(room: number, here: number, notes: string[]): Promise<void>;
+  buildRoomFromMap(room: number, here: number): Promise<void>;
   /** Post the session's authoring state as a tape checkpoint. */
   postSessionSnapshot(author?: AgentSession | null): void;
   /**
@@ -325,7 +323,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     onRemixCreated,
     configForGame,
     getLlmConfig,
-    getRoomNotes,
     loadAuthoring = loadAuthoringStack,
     onBehindStorage,
   } = options;
@@ -593,10 +590,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         assertCurrent();
         return value;
       },
-      roomNotes: (room) => {
-        assertCurrent();
-        return getRoomNotes?.(room) ?? [];
-      },
       referenceArt: async (ids) => {
         assertCurrent();
         const value = await projectReferenceArt(ids);
@@ -618,9 +611,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       frames: { read: readFrames },
       engine: engineSource,
       checkpoint: checkpointSource,
-      // Map-pinned intent is visible to read_room for any room the
-      // agent inspects, not just the one a request names.
-      roomNotes: (room) => getRoomNotes?.(room) ?? [],
       referenceArt: projectReferenceArt,
       project: () => {
         const project = options.getProjectSession?.();
@@ -1471,15 +1461,11 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       throw new Error("The next room could not be created. Connect your model and try again.");
     }
     sendDirection(0);
-    // Map-pinned intent travels with the request: the room prompt carries it
-    // and the request log shows what the player asked for.
-    const notes = getRoomNotes?.(Number(req.context["room"])) ?? [];
     const gameNotes = game?.authoredGame?.workspace
       ? readProjectWorkspace(game.authoredGame.workspace)["notes"]
       : undefined;
     req.context = {
       ...req.context,
-      ...(notes.length ? { playerNotes: notes } : {}),
       ...(typeof gameNotes === "string" ? { gameNotes } : {}),
     };
     if (!author) {
@@ -1654,7 +1640,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * The build holds its own pause: closing the map mid-build must not let
    * play resume into a room whose authoring turn is still in flight.
    */
-  async function buildRoomFromMap(room: number, here: number, notes: string[]): Promise<void> {
+  async function buildRoomFromMap(room: number, here: number): Promise<void> {
     const game = getBootedGame();
     if (!game || game.installed || !game.projectId)
       throw new Error("Building from the map extends a game authored here.");
@@ -1700,7 +1686,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const checkRoom = (built: AgentSessionState) =>
         validateAgentState(base, built, built.profile.id, project.allowMissingRooms);
       let previous: AgentSessionState | undefined;
-      logAgent("request", `[Map build] room ${room} from room ${from}`, { room, from, notes });
+      logAgent("request", `[Map build] room ${room} from room ${from}`, { room, from });
       const response = await author.handle(
         {
           op: "room",
@@ -1709,7 +1695,6 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
             from,
             state: await query("state"),
             objects: await query("objects"),
-            ...(notes.length ? { playerNotes: notes } : {}),
             ...(game.authoredGame?.workspace
               ? { gameNotes: readProjectWorkspace(game.authoredGame.workspace)["notes"] }
               : {}),

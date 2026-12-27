@@ -1038,9 +1038,6 @@ export class AgentSession implements AgentHandler {
         state: () => req.context["state"] ?? null,
         objects: () => req.context["objects"] ?? [],
       },
-      // The host's pinned map notes stay reachable when the turn inspects a
-      // room other than the one the request names.
-      roomNotes: this.runtime.roomNotes,
     };
     this.onEvent("request", `[Runtime room] authoring room ${room} from room ${from}`);
     const resources = await this.executeTool(
@@ -1050,12 +1047,6 @@ export class AgentSession implements AgentHandler {
       snapshot,
     );
     const previous = await this.executeTool(staged, "read_logic", { num: from }, snapshot);
-    // Player intent pinned on the map for this room — provenance the host
-    // attached to the request; every supplied string travels in the prompt.
-    const rawNotes = req.context["playerNotes"];
-    const playerNotes = Array.isArray(rawNotes)
-      ? rawNotes.filter((note): note is string => typeof note === "string")
-      : undefined;
     // A map-built extension names the planned exit it is realizing: the turn
     // must leave that route implemented in the source room's logic.
     const rawExit = req.context["plannedExit"];
@@ -1074,7 +1065,7 @@ export class AgentSession implements AgentHandler {
               createRuntimeRoomPrompt(
                 room,
                 from,
-                playerNotes,
+                staged.authoring.world.rooms[String(room)]?.description,
                 plannedExit,
                 this.activeImageModelLabel(imageGenerator),
               ) +

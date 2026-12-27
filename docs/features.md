@@ -43,7 +43,7 @@ workspace and an AI co-author, running in the browser.
 - **Launches.** Save a room start with chosen flags, variables, item locations and fixed random numbers to replay a scene or puzzle repeatedly.
 - **Debugger.** Breakpoints in LOGIC, step over, into and out, watches, call stack and variables.
 - **Game tests.** Store checks as project documents. Write one before the room exists and it reports what is missing.
-- **World map and game state.** Rename rooms, pin notes the agent reads, and name flags and variables.
+- **World map and game state.** Rename rooms, keep your own Playing notes (the agent does not read them; write what the agent should build in **What happens here**), and name flags and variables.
 
 ## Editors
 
