@@ -1083,6 +1083,7 @@ export class AgentSession implements AgentHandler {
               createRuntimeRoomPrompt(
                 room,
                 from,
+                staged.authoring.world.rooms[String(room)]?.description,
                 plannedExit,
                 this.activeImageModelLabel(imageGenerator),
               ) +

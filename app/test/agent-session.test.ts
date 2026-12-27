@@ -126,7 +126,7 @@ test("room helper edits are transactional and may rewrite another room", async (
   assert.equal(state.authoring.world.facts["weather"], "rain");
 });
 
-test("a room turn gets the planned room's What happens here via read_room and ignores map notes", async (t) => {
+test("a room turn is told What happens here, and never the Playing notes from the map", async (t) => {
   const bodies: string[] = [];
   let readRoomResult:
     { success?: boolean; message?: string; details?: Record<string, unknown> } | undefined;
@@ -193,6 +193,11 @@ test("a room turn gets the planned room's What happens here via read_room and ig
   });
   assert.ok(bodies.length >= 2, "model receives tool output after read_room");
   const firstUser = JSON.parse(bodies[0]!).input?.[0]?.content?.[0]?.text ?? bodies[0]!;
+  assert.match(
+    firstUser,
+    /the vault door opens on a riddle/,
+    "the creator's words are in the first request, before the model reads anything",
+  );
   assert.doesNotMatch(
     firstUser,
     /the vault door should feel trapped/,
