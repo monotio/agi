@@ -305,7 +305,6 @@ registerHooks({
               select() {},
               observeFrame() {},
               projectImageAdmitted() {},
-              noteIntentFor: () => [],
               resources: { value: { profile: { id: "2.936" } } },
             };
           }
@@ -769,7 +768,7 @@ test("a World map room waits for the project that Create opens, and Create does 
     };
     const entering = engine.setProjectMode("create");
     await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
-    const built = hooks.buildRoomFromMap!(2, 1, []);
+    const built = hooks.buildRoomFromMap!(2, 1);
     for (let turn = 0; turn < 50; turn++) await scheduler.yield();
     assert.deepEqual(buildsIn, []);
     modules.resolve();
@@ -1186,7 +1185,7 @@ const dummyDecoded = {
 for (const [name, ask, check] of [
   [
     "building a room from the World map",
-    () => hooks.buildRoomFromMap!(2, 1, []),
+    () => hooks.buildRoomFromMap!(2, 1),
     async (settled: Promise<unknown>) => {
       assert.equal(await settled, undefined);
     },
@@ -1311,7 +1310,7 @@ test("building a room from the World map stops when the game changes while its p
     };
     await bootCached(engine, left);
     await waitUntil(() => hooks.projectSessionImports > 0, "left project began opening");
-    const build = hooks.buildRoomFromMap!(2, 1, []);
+    const build = hooks.buildRoomFromMap!(2, 1);
     await scheduler.yield();
     await engine.ejectGame({ abandonUnsaved: true, abandonHistory: true });
     hooks.projectSessionGate.resolve();

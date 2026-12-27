@@ -354,8 +354,8 @@ defineExpose({ focusHeading: () => heading.value?.focus() });
 
     <MapPlanEditor v-if="canPlan" :node="node" />
 
-    <section class="ri-sec" aria-label="Note">
-      <UiField v-if="!viewOnly" v-slot="{ id }" label="Note" dense>
+    <section class="ri-sec" aria-label="Playing notes">
+      <UiField v-if="!viewOnly" v-slot="{ id }" label="Playing notes" dense>
         <textarea
           :id
           v-model="noteDraft"
@@ -366,7 +366,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() });
           @change="commitNote"
         ></textarea>
       </UiField>
-      <p v-else-if="noteDraft" class="ri-note">Note: {{ noteDraft }}</p>
+      <p v-else-if="noteDraft" class="ri-note">Playing notes: {{ noteDraft }}</p>
     </section>
 
     <section v-if="visits.length" class="ri-sec" aria-label="Visits">

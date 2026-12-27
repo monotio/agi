@@ -192,7 +192,6 @@ export function numberRanges(nums: readonly number[]): string {
 export function createRuntimeRoomPrompt(
   room: number,
   from: number,
-  playerNotes?: readonly string[],
   plannedExit?: string,
   imageModelLabel?: string | null,
 ): string {
@@ -201,14 +200,9 @@ export function createRuntimeRoomPrompt(
     op: "room",
     room,
     from,
-    ...(playerNotes?.length ? { playerNotes } : {}),
     ...(plannedExit ? { plannedExit } : {}),
     instruction: `Author exactly room ${room} (picture and standard AGI logic).${
       imageNote ? ` ${imageNote}` : ""
-    }${
-      playerNotes?.length
-        ? " The playerNotes field lists intent the player pinned on the map for this room: wishes, not resources or observed behavior. Honor it where it fits the plan."
-        : ""
     }${
       plannedExit
         ? ` The plan expects room ${from} to reach this room through its '${plannedExit}' exit. If room ${from}'s logic does not already implement that route, rewrite it in this response: the planned connection must be real compiled behavior, not intent.`

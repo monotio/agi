@@ -1786,7 +1786,7 @@ for (const kind of ["walked", "World map"] as const)
             author,
             () => {},
           )
-        : controller.buildRoomFromMap(2, 1, []);
+        : controller.buildRoomFromMap(2, 1);
     await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
     const waiting = ui.roomGeneration!;
     const says =
@@ -1921,7 +1921,7 @@ test("the World map builds no room while the hero's room is made or waits, and t
     () => {},
   );
   const refusesMap = () =>
-    assert.rejects(controller.buildRoomFromMap(3, 1, []), {
+    assert.rejects(controller.buildRoomFromMap(3, 1), {
       message: "Wait for the current agent task to finish.",
     });
   await waitUntil(() => asked() === 1, "the room at the door never started");
@@ -1945,7 +1945,7 @@ test("the World map builds no room while the hero's room is made or waits, and t
 
 test("the World map builds no room without an open project, and asks the model nothing", async (t) => {
   const { projectId, controller, asked } = await gameWithRefusingStorage(t, "map-no-project");
-  await assert.rejects(controller.buildRoomFromMap(2, 1, []), {
+  await assert.rejects(controller.buildRoomFromMap(2, 1), {
     message: "Open Create to build a room from the map.",
   });
   assert.equal(asked(), 0);
@@ -2116,7 +2116,7 @@ for (const kind of ["walked", "World map"] as const) {
     const open = await openProjectWithRefusingStorage(t, `refused-${slug}`);
     const { project, controller, ui, asked, storageRefuses, stored, walkInto } = open;
     storageRefuses(true);
-    await assert.rejects(controller.buildRoomFromMap(2, 1, []), /Could not save\. Retry/);
+    await assert.rejects(controller.buildRoomFromMap(2, 1), /Could not save\. Retry/);
     assert.equal(asked(), 1);
 
     let answer: Promise<string> | undefined;
@@ -2124,7 +2124,7 @@ for (const kind of ["walked", "World map"] as const) {
       answer = walkInto(3);
       await waitUntil(() => !!ui.roomGeneration?.error, "the room at the door never waited");
       assert.equal(ui.roomGeneration!.error, "Could not save. Retry");
-    } else await assert.rejects(controller.buildRoomFromMap(3, 1, []), /Could not save\. Retry/);
+    } else await assert.rejects(controller.buildRoomFromMap(3, 1), /Could not save\. Retry/);
     assert.equal(asked(), 1, "nothing is spent on a room that storage may refuse too");
     assert.equal(project.closed, false, "the project stays open");
     assert.equal(project.saveStatus().state, "failed", "the bar still offers Retry");
@@ -2137,7 +2137,7 @@ for (const kind of ["walked", "World map"] as const) {
       assert.ok(await answer, "the door gets its room");
       controller.roomAnswered();
       await waitUntil(() => controller.unsavedRoom() === null, "the room never settled");
-    } else await controller.buildRoomFromMap(3, 1, []);
+    } else await controller.buildRoomFromMap(3, 1);
     assert.equal(asked(), 2);
     assert.ok(await stored(3));
   });
@@ -2151,7 +2151,7 @@ for (const kind of ["walked", "World map"] as const) {
       assert.ok(await walkInto(2));
       controller.roomAnswered();
       await waitUntil(() => controller.unsavedRoom() === null, "the room never settled");
-    } else await controller.buildRoomFromMap(2, 1, []);
+    } else await controller.buildRoomFromMap(2, 1);
     assert.equal(project.closed, false);
     assert.equal(asked(), 1);
     assert.ok((await stored(9)) && (await stored(2)));
@@ -2167,7 +2167,7 @@ for (const source of ["own", "catalog"] as const)
       openContainer(new Map(Object.entries(game().files!))).getResource("logic", 2) !== null;
     const refused = async () => {
       storageRefuses(true);
-      await assert.rejects(controller.buildRoomFromMap(2, 1, []), /Could not save\. Retry/);
+      await assert.rejects(controller.buildRoomFromMap(2, 1), /Could not save\. Retry/);
       assert.equal(project.saveStatus().message, "Could not save. Retry");
       assert.ok(inGame());
       assert.ok(author.state.container.getResource("logic", 2), "the Agent knows the room");
@@ -2199,7 +2199,7 @@ for (const end of ["Retry", "Discard"] as const)
     const { project, controller, author, ui, holds, asked, stored } = open;
     const before = project.model.capture().documentId;
     open.gameAnswers("silent");
-    const built = controller.buildRoomFromMap(2, 1, []);
+    const built = controller.buildRoomFromMap(2, 1);
     await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
     assert.equal(ui.roomGeneration!.error, "The game did not answer. Retry or discard.");
     assert.equal(controller.unsavedRoom(), "waiting");
@@ -2226,7 +2226,7 @@ for (const end of ["Retry", "Discard"] as const)
 test("Exit leaves a deleted World map chat out of the game", async (t) => {
   const open = await openProjectWithRefusingStorage(t, "delete-map-chat");
   const { project, controller, author } = open;
-  await controller.buildRoomFromMap(2, 1, []);
+  await controller.buildRoomFromMap(2, 1);
   const agent = (await controller.getConversationAgent())!;
   const room = agent.chats().find(({ background }) => background);
   assert.ok(room);
@@ -2242,7 +2242,7 @@ test("the hero gets no new room while the World map builds one, and that one goe
   const open = await openProjectWithRefusingStorage(t, "door-beside-map");
   const model = Promise.withResolvers<void>();
   open.duringTurn(() => model.promise);
-  const built = open.controller.buildRoomFromMap(2, 1, []);
+  const built = open.controller.buildRoomFromMap(2, 1);
   await waitUntil(() => open.asked() === 1, "the room never started");
   assert.equal(open.controller.unsavedRoom(), "building");
   await assert.rejects(open.walkInto(3), {
@@ -2324,7 +2324,7 @@ for (const kind of ["walked", "World map"] as const) {
     moved.putResource("logic", 9, assembleLogic("return;", { dictionary: new Map() }).payload);
     assert.ok(await updateAuthoredGameFiles(open.projectId(), Object.fromEntries(moved.files)));
     if (kind === "walked") assert.equal(await open.walkInto(2), "");
-    else await assert.rejects(open.controller.buildRoomFromMap(2, 1, []), { code: "stale" });
+    else await assert.rejects(open.controller.buildRoomFromMap(2, 1), { code: "stale" });
     assert.equal(open.asked(), 0);
     assert.equal(open.toldToReload(), 1, "the tab says that the game changed elsewhere");
     assert.ok(await open.stored(9), "the other tab's change stays");
@@ -2335,7 +2335,7 @@ for (const kind of ["walked", "World map"] as const) {
     const { project, controller, ui, asked, storageRefuses, stored } = open;
     storageRefuses(true);
     const updated = open.update(9);
-    const answer = kind === "walked" ? open.walkInto(2) : controller.buildRoomFromMap(2, 1, []);
+    const answer = kind === "walked" ? open.walkInto(2) : controller.buildRoomFromMap(2, 1);
     if (kind === "walked")
       await waitUntil(() => !!ui.roomGeneration?.error, "the room at the door never waited");
     else await assert.rejects(answer, /Could not save\. Retry/);
@@ -2348,7 +2348,7 @@ for (const kind of ["walked", "World map"] as const) {
       assert.ok(await answer);
       controller.roomAnswered();
       await waitUntil(() => controller.unsavedRoom() === null, "the room never settled");
-    } else await controller.buildRoomFromMap(2, 1, []);
+    } else await controller.buildRoomFromMap(2, 1);
     assert.equal(asked(), 1);
     assert.ok((await stored(9)) && (await stored(2)));
   });
@@ -2365,7 +2365,7 @@ for (const when of ["just before", "while the model writes"] as const)
         await open.update(9);
         await open.project.flush();
       });
-    await open.controller.buildRoomFromMap(2, 1, []);
+    await open.controller.buildRoomFromMap(2, 1);
     assert.notEqual(open.projectId(), builtIn);
     assert.equal(open.project.closed, false, "a copy is no change elsewhere");
     assert.equal(open.toldToReload(), 0);
@@ -2379,7 +2379,7 @@ test("an Update at any moment of a starting map room is saved, and is no change 
   for (let moment = 0; moment < 40; moment++) {
     // A save that is still under way may refuse the room, before anything is asked.
     const room = open.controller
-      .buildRoomFromMap(moment + 2, 1, [])
+      .buildRoomFromMap(moment + 2, 1)
       .catch((error: Error) => assert.match(error.message, /^Project save is pending/));
     for (let step = 0; step < moment; step++) await 0;
     await open.update(moment + 100);
@@ -2399,7 +2399,7 @@ test("a World map room never saves over what another tab saved while the model w
   open.duringTurn(async () => {
     assert.ok(await updateAuthoredGameFiles(open.projectId(), Object.fromEntries(moved.files)));
   });
-  await assert.rejects(open.controller.buildRoomFromMap(2, 1, []), {
+  await assert.rejects(open.controller.buildRoomFromMap(2, 1), {
     message: "Changed in another tab. Reopen this game.",
   });
   assert.equal(open.project.saveStatus().state, "conflict");
@@ -2412,7 +2412,7 @@ test("the World map builds a room while an Update needs a restart", async (t) =>
   const open = await openProjectWithRefusingStorage(t, "map-restart");
   open.gameAnswers("restartRequired");
   await open.update(9);
-  await open.controller.buildRoomFromMap(2, 1, []);
+  await open.controller.buildRoomFromMap(2, 1);
   assert.equal(open.project.closed, false, "a game that is behind is no change elsewhere");
   assert.ok((await open.stored(9)) && (await open.stored(2)));
 });
@@ -2465,7 +2465,7 @@ test("AI settings saved while a finished World map room waits leave the room to 
   const open = await openProjectWithRefusingStorage(t, "settings-map");
   const { controller, ui, asked } = open;
   open.gameAnswers("silent");
-  const built = controller.buildRoomFromMap(2, 1, []);
+  const built = controller.buildRoomFromMap(2, 1);
   await waitUntil(() => !!ui.roomGeneration?.error, "the finished room never waited");
   await controller.updateAiConfig({ ...mockConfig, model: "second-model" });
   assert.ok(ui.roomGeneration?.error, "the room still waits");
@@ -2491,7 +2491,7 @@ test("AI settings saved while a room is made are stored at once, and the next ro
       await finish.promise;
       await beforeAdopt?.();
     });
-  const built = controller.buildRoomFromMap(2, 1, []);
+  const built = controller.buildRoomFromMap(2, 1);
   await waitUntil(() => author.task.snapshot().status === "running", "the room never started");
   let stored = false;
   await controller.updateAiConfig({ ...mockConfig, model: "second-model" }, () => (stored = true));
@@ -2500,7 +2500,7 @@ test("AI settings saved while a room is made are stored at once, and the next ro
   assert.equal(author.getProviderContext().model, mockConfig.model);
   finish.resolve();
   await built;
-  await controller.buildRoomFromMap(3, 1, []);
+  await controller.buildRoomFromMap(3, 1);
   assert.equal(controller.getSession()!.getProviderContext().model, "second-model");
   assert.ok(await open.stored(3));
 });
@@ -3932,7 +3932,7 @@ for (const turn of ["room", "map"] as const) {
             { handle: async () => "" },
             () => {},
           )
-        : controller.buildRoomFromMap(2, 1, []);
+        : controller.buildRoomFromMap(2, 1);
     void pending.catch(() => {});
     try {
       await reached.promise;

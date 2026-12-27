@@ -126,13 +126,21 @@ test("room helper edits are transactional and may rewrite another room", async (
   assert.equal(state.authoring.world.facts["weather"], "rain");
 });
 
-test("pinned map notes reach the room turn's request body", async (t) => {
+test("a room turn gets the planned room's What happens here via read_room and ignores map notes", async (t) => {
   const bodies: string[] = [];
+  let readRoomResult:
+    { success?: boolean; message?: string; details?: Record<string, unknown> } | undefined;
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
     bodies.push(String(init.body));
     const output =
       bodies.length === 1
         ? [
+            {
+              type: "function_call",
+              call_id: "inspect",
+              name: "read_room",
+              arguments: JSON.stringify({ room: 2, state: null, frames: null }),
+            },
             {
               type: "function_call",
               call_id: "room",
@@ -158,34 +166,53 @@ test("pinned map notes reach the room turn's request body", async (t) => {
       headers: { "Content-Type": "text/event-stream" },
     });
   });
+  const state = createAgentSessionState();
+  state.authoring.world.rooms["2"] = {
+    title: "Vault",
+    description: "the vault door opens on a riddle",
+    exits: {},
+  };
   const session = new AgentSession(
     { provider: "openai", apiKey: "placeholder", model: "gpt-6-sol" },
-    () => {},
-    createAgentSessionState(),
+    (_type, message, data) => {
+      const event = data as { tool?: string; result?: typeof readRoomResult } | undefined;
+      if (event?.tool === "read_room" && event.result) readRoomResult = event.result;
+      if (message.startsWith("[Runtime room] read_room") && event?.result)
+        readRoomResult = event.result;
+    },
+    state,
   );
+  // Old recorded requests may still carry playerNotes: replay ignores the field.
   await session.handle({
     op: "room",
     context: {
       room: 2,
       from: 1,
-      playerNotes: [
-        "the vault door should feel trapped",
-        ...Array.from({ length: 20 }, (_, i) => `note ${i}: ${"x".repeat(500)} END`),
-      ],
+      playerNotes: ["the vault door should feel trapped"],
     },
   });
-  const request = JSON.parse(bodies[0]!);
-  const firstUser = request.input?.[0]?.content?.[0]?.text ?? JSON.stringify(request.input);
-  assert.match(
+  assert.ok(bodies.length >= 2, "model receives tool output after read_room");
+  const firstUser = JSON.parse(bodies[0]!).input?.[0]?.content?.[0]?.text ?? bodies[0]!;
+  assert.doesNotMatch(
     firstUser,
     /the vault door should feel trapped/,
-    "the pinned note reaches the provider's request body",
+    "the map's playing note never enters the room turn's request",
   );
-  assert.match(firstUser, /"playerNotes"/);
-  assert.ok(
-    firstUser.includes(`note 19: ${"x".repeat(500)} END`),
-    "every complete note reaches the model",
+  assert.doesNotMatch(firstUser, /"playerNotes"/);
+  assert.match(
+    bodies[1]!,
+    /the vault door opens on a riddle/,
+    "read_room delivers the planned room's What happens here",
   );
+  assert.doesNotMatch(bodies[1]!, /the vault door should feel trapped/);
+  assert.doesNotMatch(bodies[1]!, /playerNotes/);
+  assert.equal(readRoomResult?.success, true);
+  assert.equal(
+    (readRoomResult?.details?.["intent"] as { description?: string } | undefined)?.description,
+    "the vault door opens on a riddle",
+  );
+  assert.equal(Object.hasOwn(readRoomResult?.details ?? {}, "playerNotes"), false);
+  assert.doesNotMatch(readRoomResult?.message ?? "", /playerNotes/);
 });
 
 test("a room finish waits until the model has read a failure from its own batch", async (t) => {

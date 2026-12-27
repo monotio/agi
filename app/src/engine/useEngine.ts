@@ -1420,7 +1420,6 @@ export function useEngine(
       },
       configForGame: (projectId, config) => lifecycle.configForGame(projectId, config),
       getLlmConfig: () => activeLlmConfig,
-      getRoomNotes: (room) => roomMap.value?.noteIntentFor(room) ?? [],
       onBehindStorage: tellBehindStorage,
     });
   });
@@ -1928,14 +1927,14 @@ export function useEngine(
             const controller = await loadAuthoringForGame();
             return controller ? controller.persistSessionState(before) : false;
           },
-          buildRoomFromMap: async (room, from, notes, exitName) => {
+          buildRoomFromMap: async (room, from, exitName) => {
             const game = lifecycle.getBootedGame();
             const worker = link.getWorker();
             // The room goes into the project, so one that is opening comes first.
             const opening = currentSessionState();
             if (opening.phase === "opening") await opening.task;
             if (lifecycle.getBootedGame() !== game && link.getWorker() !== worker) return;
-            await (await loadAuthoringForGame())?.buildRoomFromMap(room, from, notes, exitName);
+            await (await loadAuthoringForGame())?.buildRoomFromMap(room, from, exitName);
           },
         }),
       );

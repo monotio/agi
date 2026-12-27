@@ -229,7 +229,19 @@ export function openRoomBuilder(game: EvalGame, options: EvalAgentOptions) {
     record,
     files: (): ReadonlyMap<string, Uint8Array> => session.state.getFiles(),
     transcript: () => session.getBackgroundChats().flatMap((chat) => chat.transcript),
-    async build(context: Record<string, unknown>): Promise<void> {
+    async build(context: { room: number; from: number; description?: string }): Promise<void> {
+      const { description, ...request } = context;
+      if (description !== undefined) {
+        const key = String(context.room);
+        const world = session.state.authoring.world;
+        world.rooms = {
+          ...world.rooms,
+          [key]: {
+            ...(world.rooms[key] ?? { title: `Room ${context.room}`, exits: {} }),
+            description,
+          },
+        };
+      }
       let ended = "";
       const end = (reason: string) => {
         ended ||= reason;
@@ -241,7 +253,7 @@ export function openRoomBuilder(game: EvalGame, options: EvalAgentOptions) {
       }, 20);
       const timer = setTimeout(() => end("timed out"), RUN_TIMEOUT_MS);
       try {
-        await session.handle({ op: "room", context });
+        await session.handle({ op: "room", context: request });
       } catch (error) {
         throw ended ? new Error(ended, { cause: error }) : error;
       } finally {

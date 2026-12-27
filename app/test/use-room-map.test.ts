@@ -646,12 +646,7 @@ function planHarness(opts: {
   session?: AgentSession | null;
   storage?: Pick<Storage, "getItem" | "setItem">;
   onWorldEdited?: () => boolean | void | Promise<boolean | void>;
-  buildRoomFromMap?: (
-    room: number,
-    from: number,
-    notes: string[],
-    exitName?: string,
-  ) => Promise<void>;
+  buildRoomFromMap?: (room: number, from: number, exitName?: string) => Promise<void>;
 }) {
   const state = reactive({
     phase: "idle",
@@ -790,32 +785,26 @@ test("live edits land on the session world and the map drives the planned layer"
   assert.equal(session.state.authoring.world.rooms["1"]?.exits["up"], 3);
 });
 
-test("Build this room authors against the planned inbound edge, notes as intent", async () => {
+test("Build this room authors against the planned inbound edge", async () => {
   const session = fakeSession({
     "1": { title: "Hall", description: "", exits: {} },
     "2": { title: "Landing", description: "", exits: { north: 3 } },
     "3": { title: "Vault", description: "The loot.", exits: {} },
   });
-  const roomBuilds: { room: number; from: number; notes: string[]; exitName?: string }[] = [];
+  const roomBuilds: { room: number; from: number; exitName?: string }[] = [];
   const { map, state } = planHarness({
     session,
-    buildRoomFromMap: async (room, from, notes, exitName) => {
-      roomBuilds.push({ room, from, notes, ...(exitName ? { exitName } : {}) });
+    buildRoomFromMap: async (room, from, exitName) => {
+      roomBuilds.push({ room, from, ...(exitName ? { exitName } : {}) });
     },
   });
   state.phase = "running";
   map.openMap({ experience: "create" });
-  map.setNote(3, "the vault door should feel trapped");
-  map.setEdgeNote(2, 3, "north", "the guard watches this way");
   await map.buildPlannedRoom(3);
   assert.equal(roomBuilds.length, 1);
   assert.equal(roomBuilds[0]?.room, 3);
   assert.equal(roomBuilds[0]?.from, 2); // the plan's north exit targets it
   assert.equal(roomBuilds[0]?.exitName, "north", "the planned exit name reaches the build");
-  assert.deepEqual(roomBuilds[0]?.notes, [
-    "the vault door should feel trapped",
-    'exit from room 2 "north": the guard watches this way',
-  ]);
   assert.equal(map.buildingRoom.value, undefined);
   // A room that is not in the plan refuses instead of building.
   await map.buildPlannedRoom(9);
@@ -983,7 +972,7 @@ test("a visited room cannot be removed from the plan", async () => {
   map.closeMap();
 });
 
-test("edge notes persist through the sidecar and join the room's intent", async () => {
+test("edge notes persist through the sidecar", async () => {
   const values = new Map<string, string>();
   const storage = {
     getItem: (k: string) => values.get(k) ?? null,
@@ -995,17 +984,12 @@ test("edge notes persist through the sidecar and join the room's intent", async 
   await nextTick();
   first.map.setEdgeNote(1, 2, "east", "the bridge is out at night");
   first.map.setNote(2, "moody vault");
-  // Edge notes carry their provenance — the room prompt can tell a pinned
-  // fact about the connection from a fact about the room itself.
-  assert.deepEqual(
-    first.map.noteIntentFor(2).sort(),
-    ['exit from room 1 "east": the bridge is out at night', "moody vault"].sort(),
-  );
 
   const second = planHarness({ storage });
   second.state.phase = "running";
   await nextTick();
   assert.equal(second.map.edgeNoteFor(1, 2, "east"), "the bridge is out at night");
+  assert.equal(second.map.noteFor(2), "moody vault");
 });
 
 test("a plan update under an open edit refreshes clean fields and flags dirty ones", async () => {

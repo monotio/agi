@@ -593,7 +593,7 @@ async function runCase(
     const builder = openRoomBuilder(game, options);
     agent = builder;
     run = async () => {
-      await builder.build({ room, from: 1, playerNotes: [request] });
+      await builder.build({ room, from: 1, description: request });
       return `room ${room} written`;
     };
   } else {

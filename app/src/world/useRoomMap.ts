@@ -174,7 +174,7 @@ export interface RoomMapDeps {
     ((before?: WorldPlan) => boolean | void | Promise<boolean | void>) | undefined;
   /** "Build this room": author one planned room against the named inbound edge. */
   readonly buildRoomFromMap?:
-    ((room: number, from: number, notes: string[], exitName?: string) => Promise<void>) | undefined;
+    ((room: number, from: number, exitName?: string) => Promise<void>) | undefined;
 }
 
 export interface RoomMap {
@@ -220,8 +220,6 @@ export interface RoomMap {
   setNote(room: number, note: string): void;
   edgeNoteFor(from: number, to: number, label?: string): string;
   setEdgeNote(from: number, to: number, label: string | undefined, note: string): void;
-  /** Player intent for a room — its note plus the notes on its edges. */
-  noteIntentFor(room: number): string[];
   thumbnailFor(room: number): MapThumbnail | null;
   /** The static scan of the booted resources (files, logic scans, pictures, stored tests). */
   readonly resources: ComputedRef<ScannedResources>;
@@ -1066,27 +1064,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     persist();
   }
 
-  /**
-   * What the player pinned on the map for a room: its own note first, then a
-   * bounded list of the edge notes touching it, each labelled by direction so
-   * an authoring prompt can tell entrance intent from exit intent.
-   */
-  function noteIntentFor(room: number): string[] {
-    const out: string[] = [];
-    const own = notes[String(room)];
-    if (own) out.push(own.slice(0, 400));
-    for (const [key, note] of Object.entries(edgeNotes)) {
-      const match = /^(\d+)->(\d+):(.*)$/.exec(key);
-      if (!match) continue;
-      const [, a, b, label] = match;
-      const via = label ? ` "${label}"` : "";
-      if (Number(b) === room) out.push(`exit from room ${a}${via}: ${note.slice(0, 400)}`);
-      else if (Number(a) === room) out.push(`exit to room ${b}${via}: ${note.slice(0, 400)}`);
-      if (out.length >= 16) break;
-    }
-    return out;
-  }
-
   // ---- thumbnails -------------------------------------------------------------
 
   /**
@@ -1309,7 +1286,7 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     buildFeedStart = state.agentLog.length;
     planError.value = "";
     try {
-      await deps.buildRoomFromMap(room, from, noteIntentFor(room), exitName);
+      await deps.buildRoomFromMap(room, from, exitName);
     } catch (error) {
       // Over a closed map the game's own bar says that a finished room waits to be saved.
       if (open.value || !scanResources().logic.has(room)) planError.value = String(error);
@@ -1589,7 +1566,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     setNote,
     edgeNoteFor,
     setEdgeNote,
-    noteIntentFor,
     thumbnailFor,
     resources,
     projectImageAdmitted(generation) {
