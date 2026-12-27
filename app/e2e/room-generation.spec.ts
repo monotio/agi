@@ -546,6 +546,42 @@ test("a room the hero waits for stays on its card after Undo in Create, and Redo
   expect(room.requests()).toBe(1);
 });
 
+test("a room at the door is not paid for while the game lacks an Update made meanwhile, and Undo lets it in", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGame(page, "Create");
+  let requests = 0;
+  await page.route("**/api/openai/v1/responses", (route) =>
+    ++requests === 1
+      ? route.fulfill({ status: 400, json: { error: { message: "Not now." } } })
+      : route.fulfill(roomReply("after-undo")),
+  );
+  await walkEast(page);
+  const error = page.getByTestId("room-generation-error");
+  await expect(error).toHaveText("OpenAI could not complete the request. Try again.");
+  // The project takes this at once; the game takes it when the hero is through the door.
+  await addLine(page, 0, "assignn(v201, 7);");
+  await page.getByTestId("workspace-update").click();
+  await expect(page.getByTestId("workspace-updated")).toBeVisible();
+  await workspaceSaved(page);
+  await page.getByTestId("room-generation-retry").click();
+  await expect(error).toHaveText(
+    "The game does not have your last change yet. Undo it and Retry, or discard.",
+  );
+  await page.screenshot({ path: test.info().outputPath("update-at-the-door.png") });
+  expect(requests).toBe(1);
+
+  await page.getByTestId("workspace-undo").click();
+  await expect.poll(() => partText(page, "logic:0")).not.toContain("assignn(v201, 7);");
+  await page.getByTestId("room-generation-retry").click();
+  await expect.poll(async () => (await textHook(page)).room).toBe(2);
+  await expect(page.getByTestId("part-room:2:logic")).toBeVisible();
+  await expect(page.getByTestId("room-generation")).toHaveCount(0);
+  await workspaceSaved(page);
+  expect(requests).toBe(2);
+});
+
 test("a room that the hero is in waits when the game's word about it is lost, and Retry saves it, also in an imported game", async ({
   page,
 }) => {
