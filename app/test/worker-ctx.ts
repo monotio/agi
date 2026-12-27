@@ -67,6 +67,16 @@ export function workerHarness(
   return { ctx, control, presentation, transfers };
 }
 
+/** Step a worker context through `hostTick` frames at 60 Hz while advancing its clock. */
+export function hostTicker(ctx: WorkerContext, clock: { now: number }): (n?: number) => void {
+  return (n = 1): void => {
+    for (let i = 0; i < n; i++) {
+      clock.now += 1000 / 60;
+      ctx.fns.hostTick();
+    }
+  };
+}
+
 /** Replay a whole recorded segment on a scratch drive — the offline proof and verifier. */
 export function replayHistorySegment(
   segment: HistorySegment,

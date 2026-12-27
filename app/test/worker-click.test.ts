@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { OperationRecorder } from "../../src/agent/recordedReplay.ts";
 import type { ProfileId } from "../../src/runtime/profile.ts";
 import type { HistoryBatch, HistoryBoot, HistorySegment } from "../../src/agent/history.ts";
-import { gameContainer, replayHistorySegment } from "./worker-ctx.ts";
+import { gameContainer, hostTicker, replayHistorySegment } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
@@ -51,24 +51,19 @@ function clickSession(profile: ProfileId, logic = EGO_SETUP) {
   });
   const control: WorkerControl[] = [];
   const frames: Extract<WorkerPresentation, { type: "frame" }>[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx: WorkerContext = createWorkerContext({
     control: (message) => control.push(message),
     presentation: (message) => {
       if (message.type === "frame") frames.push(message);
     },
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const send = (msg: WorkerInbound): void => onWorkerMessage(ctx, msg);
   send({ type: "boot", profile, files: Object.fromEntries(container.files), words: [] });
   ctx.fns.stopTimers();
-  const tick = (n = 1): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   // The IIgs admits a pass after v10 + 1 timer increments (docs/fidelity.md
   // "Input and pacing"): with v10 = 0 that is one 50 ms increment, three frames.
   const framesPerPass = profile === "iigs-1.014" ? 3 : 1;

@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gameContainer } from "./worker-ctx.ts";
+import { gameContainer, hostTicker } from "./worker-ctx.ts";
 import { base64ToBytes } from "../src/project/bytes.ts";
 import { createWorkerContext, type WorkerPorts } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
@@ -37,11 +37,11 @@ const GAME = gameContainer(
 function boot(restoreImage?: string) {
   const control: WorkerControl[] = [];
   const presentation: WorkerPresentation[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ports: WorkerPorts = {
     control: (message) => control.push(message),
     presentation: (message) => presentation.push(message),
-    now: () => now,
+    now: () => clock.now,
     seedWord: () => 0x1234,
     schedule: (fn, ms) => ({ fn, ms }),
     cancelSchedule: () => {},
@@ -56,12 +56,7 @@ function boot(restoreImage?: string) {
     ...(restoreImage !== undefined ? { restoreImage } : {}),
   });
   ctx.fns.stopTimers();
-  const tick = (n = 1): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   const answered = new Set<number>();
   const request = (op: string) => {
     for (let i = 0; i < 40; i++) {
