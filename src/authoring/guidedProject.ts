@@ -1715,7 +1715,7 @@ export function prepareGuidedRespondToCommand(
   };
 
   const changes: GuidedChange[] = [];
-  const previews = new Map<string, { start: number; end: number }[]>();
+  const previews = new Map<string, SplicedText["spans"]>();
   const texts = new Map<string, string>();
 
   if (identical.length > 0) {

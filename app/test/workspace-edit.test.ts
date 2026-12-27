@@ -15,7 +15,7 @@ function makeSession(
       revision,
       keys: Object.keys(docs),
       read: (key: string) =>
-        Object.hasOwn(docs, key) ? { content: docs[key]!, version: 1 } : undefined,
+        Object.hasOwn(docs, key) ? { key, content: docs[key]!, version: 1 } : undefined,
     }),
     stage: async (changes: readonly { key: string; content: string }[]) => {
       staged.push([...changes]);
