@@ -80,6 +80,7 @@ async function gameAtTheDoor(
     ...projectAdmission,
     query,
     current: () => ctx.run.engine !== null,
+    acceptedImage: () => session.model.capture().lastAdmissibleBuild,
   });
   const session = openProjectSession({
     data: {
@@ -254,6 +255,63 @@ test("a second try saves the room when the game took the first one and its word 
     lost.updates = false;
     assert.equal((await submit()).status, "committed");
     assert.equal(session.model.capture().read("logic:2")!.content, "return;");
+  } finally {
+    session.dispose();
+    ctx.fns.stopTimers();
+  }
+});
+
+test("Retry adds a World map room once when the game took it and its word was lost", async () => {
+  const files = Object.fromEntries(createContainer().files);
+  const documents = {
+    "logic:0": "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;",
+    words: "[]",
+  };
+  const room = (number: number) => ({
+    [`logic:${number}`]: "return;",
+    [`picture:${number}`]: "vis 2\nfill 0,0\nend\n",
+  });
+  const { ctx, lost, session, answer } = await gameAtTheDoor("lost-map-word", files, documents);
+  const submit = (number: number, kind: "submit" | "submitPreparedRoom") =>
+    session[kind]({
+      proposal: session.model.propose(
+        session.model.capture(),
+        `Room ${number}`,
+        Object.entries(room(number)).map(([key, content]) => ({ key, content })),
+      ),
+      label: `Room ${number}`,
+      author: "agent",
+      origin: "agent",
+    });
+  const inGame = (number: number) =>
+    openContainer(ctx.run.engine!.containerFiles).getResource("logic", number) !== null;
+  try {
+    await session.ready;
+    const made = { ...documents, ...room(2) };
+    answer(
+      roomTwoOf(compileProjectDocuments({ files, documents: made, profileId: "2.936" }).files()),
+    );
+    assert.equal((await submit(2, "submitPreparedRoom")).status, "committed");
+    const steps = () => session.history.capture().commits.map(({ label }) => label);
+    const before = steps();
+
+    lost.updates = true;
+    await assert.rejects(submit(3, "submit"), WorkerQueryTimeoutError);
+    assert.ok(inGame(3), "the game has the room");
+    assert.equal(session.model.capture().read("logic:3"), undefined, "the project does not");
+    assert.deepEqual(steps(), before);
+
+    lost.updates = false;
+    assert.deepEqual(await submit(3, "submit"), {
+      status: "committed",
+      restarted: false,
+      diagnostics: [],
+    });
+    assert.equal(session.model.capture().read("logic:3")!.content, "return;");
+    assert.deepEqual(steps(), [...before, "Room 3"], "one step, which one Undo takes back");
+    // The game and the project agree again, so the next change goes in.
+    assert.equal((await submit(4, "submit")).status, "committed");
+    assert.ok(inGame(4));
   } finally {
     session.dispose();
     ctx.fns.stopTimers();
