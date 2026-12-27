@@ -36,6 +36,7 @@ import {
 import type { ProjectSnapshot } from "../../../../src/authoring/projectModel.ts";
 import type { ProjectEditDiagnostic } from "../../../../src/authoring/projectEdit.ts";
 import { offsetAt } from "../../../../src/logic/lspTypes.ts";
+import { spliceText } from "../../../../src/logic/textEdit.ts";
 import type { WorkspaceEdit } from "../../../../src/logic/lspTypes.ts";
 import { useEngineApi } from "../../engine/engineContext.ts";
 import { useWorkspaceEditor } from "../../shell/workspaceEditor.ts";
@@ -515,16 +516,14 @@ async function applyProjectEdit(edit: WorkspaceEdit, _label: string): Promise<vo
       throw new Error("The source changed. Retry the edit.");
     if (key === props.documentKey && source !== model?.getValue())
       throw new Error("The source changed. Retry the edit.");
-    const edits = change.edits
-      .map((entry) => ({
+    const content = spliceText(
+      source,
+      change.edits.map((entry) => ({
         start: offsetAt(source, entry.range.start),
         end: offsetAt(source, entry.range.end),
         text: entry.newText,
-      }))
-      .sort((a, b) => b.start - a.start);
-    let content = source;
-    for (const entry of edits)
-      content = content.slice(0, entry.start) + entry.text + content.slice(entry.end);
+      })),
+    ).text;
     return { key, content };
   });
   const outcome = await session.stage(changes);

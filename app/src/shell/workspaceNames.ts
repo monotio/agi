@@ -4,6 +4,7 @@ import type { ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
 import { readBindingsDocument } from "../../../src/authoring/projectDocuments.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { offsetAt, type WorkspaceEdit } from "../../../src/logic/lspTypes.ts";
+import { spliceText } from "../../../src/logic/textEdit.ts";
 import { projectOperandInfos, type BindingInfo } from "../../../src/logic/projectNames.ts";
 import { numberedLabel, documentLabel } from "../../../src/logic/numberedLabels.ts";
 import { systemName, systemMeaning } from "../../../src/logic/systemNames.ts";
@@ -231,16 +232,14 @@ async function renameWorkspaceBinding(
         : `logic:${/^agi-project:\/\/\/logic\.(\d+)\.lgc$/.exec(change.textDocument.uri)?.[1]}`;
     const source = base.read(key)?.content;
     if (typeof source !== "string") throw new Error("The source changed. Try Rename again.");
-    let content = source;
-    for (const entry of change.edits
-      .map((edit) => ({
+    const content = spliceText(
+      source,
+      change.edits.map((edit) => ({
         start: offsetAt(source, edit.range.start),
         end: offsetAt(source, edit.range.end),
         text: edit.newText,
-      }))
-      .sort((a, b) => b.start - a.start)) {
-      content = content.slice(0, entry.start) + entry.text + content.slice(entry.end);
-    }
+      })),
+    ).text;
     return { key, content };
   });
   const outcome = await session.stage(changes);

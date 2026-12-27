@@ -3,6 +3,7 @@ import { DEFAULT_V2_PROFILE, type AgiProfile } from "../../../../src/runtime/pro
 import { expandProjectLogic } from "../../../../src/authoring/projectLogic.ts";
 import { readBindingsDocument } from "../../../../src/authoring/projectDocuments.ts";
 import { parseLogicSyntax, type TestExpr, type Stmt } from "../../../../src/logic/syntax.ts";
+import { spliceText, type TextEdit } from "../../../../src/logic/textEdit.ts";
 import { quoteLogicString } from "../../../../src/logic/quote.ts";
 import { disassembleLogic, disassembleLogicWarnings } from "../../../../src/logic/disassembler.ts";
 import { parseSentence } from "../../../../src/runtime/parser.ts";
@@ -370,7 +371,7 @@ export function changeMeaning(
     if (!key.startsWith("logic:")) continue;
     const source = logicSource(content, dictionary, profile);
     const syntax = projectSyntax(source, documents);
-    const edits: { start: number; end: number; text: string }[] = [];
+    const edits: TextEdit[] = [];
     visit(syntax.program, (stmt) => {
       for (const cond of conditions(stmt.test).filter((cond) => cond.name === "said")) {
         const ids = saidIds(cond, dictionary);
@@ -398,9 +399,7 @@ export function changeMeaning(
         });
       }
     });
-    let updated = source;
-    for (const edit of edits.sort((a, b) => b.start - a.start))
-      updated = updated.slice(0, edit.start) + edit.text + updated.slice(edit.end);
+    const updated = spliceText(source, edits).text;
     if (updated !== source) changes.push({ key, content: updated });
   }
   return changes;
