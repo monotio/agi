@@ -660,6 +660,15 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   meets it when they reload while a change waits. The chats load with the Agent, which keeps them
   out of the start of every game, and the change waits there unharmed.
   `app/src/agent/AgentPanel.vue`, `changeWaits`.
+- **A room added on the World map can give way to a room that the Agent adds in the same moment.** A
+  creator can meet it when both get one number and the creator edits the new room before the Agent's
+  change has landed, most easily while the game is paused at a breakpoint. The creator's room is
+  refused, and the edit after it lands on the Agent's room, where Undo takes it back. The map edits a
+  copy of the plan and joins the two; it ends when the map edits the project's plan itself.
+  `app/src/authoring/useAuthoringController.ts`, `persistSessionState`.
+- **An automatic change can wait for Apply after an unrelated edit.** A creator can meet it when
+  their own edit to another part lands in the instant that the Agent's change goes in. Nothing is
+  lost: **Apply** puts it in. `app/src/agent/workspaceAgent.ts`, `offer`.
 - **New words from both sides can leave a choice where neither version goes in.** A creator can meet
   it: they add a command while the Agent adds another, or an AI room and a chat task each add one.
   The Words list is one part, and each LOGIC needs its own new word, so Apply says that the change
