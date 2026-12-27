@@ -289,11 +289,7 @@ test("a recorded test refused as stale leaves the session, the worker and storag
   assert.match(result.message, /Changed in another tab/);
   assert.equal(author.state.testsPayload, undefined, "the session holds no recorded test");
   assert.equal(r.workerTests(), undefined, "the running game holds no recorded test");
-  assert.deepEqual(
-    r.posted.slice(posts).filter((m) => m.type === "patchMetadata"),
-    [],
-    "nothing was installed",
-  );
+  assert.deepEqual(r.posted.slice(posts), [], "nothing was posted to the worker");
   const stored = (await loadAuthoredGame(r.projectId))!;
   assert.equal(stored.files["TESTS.JSON"], undefined);
   assert.deepEqual(stored.files, elsewhere, "the other tab's save stands");

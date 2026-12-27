@@ -42,7 +42,11 @@ import {
 import { gameContainer, replayHistorySegment } from "./worker-ctx.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
-import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
+import { captureProjectBuild } from "../../src/authoring/projectBuild.ts";
+import {
+  compileProjectDocuments,
+  readProjectDocuments,
+} from "../../src/authoring/projectDocuments.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { projectDocumentId } from "../../src/authoring/projectContent.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
@@ -1505,7 +1509,7 @@ test("a start whose anchor mismatches the folded stream reports the error and cl
   send({ type: "historyViewEnd" });
 });
 
-test("a take carries the authoring progress entry belonging to the adopted position", () => {
+test("a take carries the authoring progress entry belonging to the adopted position", async () => {
   const h = viewHarness(viewGame(), { rngSeed: 0xbeef });
   const { send, tick } = h;
   tick(4);
@@ -1519,9 +1523,41 @@ test("a take carries the authoring progress entry belonging to the adopted posit
   tick(2);
   send({ type: "authoring", snapshot: { plan: "second commit" } });
   tick(2);
-  // A commit whose checkpoint never reached the tape: the patch lands with
-  // no authoring event after it.
-  send({ type: "patch", resources: [{ kind: "picture", num: 2, payload: PICTURE_1 }] });
+  // A commit whose checkpoint never reached the tape: the project image lands
+  // with no authoring event after it.
+  send({ type: "projectCreate", id: 50 });
+  await h.ctx.projectLoader.loading;
+  const created = h.control.findLast((m) => m.type === "projectCreated");
+  assert.ok(created?.type === "projectCreated" && created.grant);
+  const updated = openContainer(h.ctx.run.engine!.containerFiles);
+  const picture2 = new Uint8Array([0xf0, 0x04, 0xf8, 10, 10, 0xff]);
+  updated.putResource("picture", 2, picture2);
+  const updatedFiles = Object.fromEntries(updated.files);
+  const updatedDocs = readProjectDocuments({ files: updatedFiles, profileId: "2.936" }).documents;
+  const updatedBuild = captureProjectBuild({
+    files: updatedFiles,
+    sources: {},
+    bindings: {},
+    profileId: "2.936",
+  });
+  send({
+    type: "previewUpdate",
+    id: 51,
+    runToken: created.grant.runToken,
+    expected: created.grant.identity,
+    candidate: {
+      files: updatedFiles,
+      sources: {},
+      sourceBindings: {},
+      buildId: updatedBuild.identity.buildId,
+      revision: updatedBuild.identity.revision,
+      origins: [],
+      documents: writeProjectWorkspace(updatedDocs),
+      documentId: projectDocumentId(updatedDocs, sha256Hex),
+    },
+  });
+  const admitted = h.control.findLast((m) => m.type === "previewUpdateResult");
+  assert.ok(admitted?.type === "previewUpdateResult" && admitted.status === "committed");
   tick(2);
   send({ type: "pause", paused: true });
   const recording = asRecording(collectSegments(h.control));
@@ -1568,11 +1604,11 @@ test("a take carries the authoring progress entry belonging to the adopted posit
   const earliest = takeAt(3, checkpoints[0]!.tick - 1);
   assert.equal(earliest.session, undefined, "no progress entry upstream of the position");
 
-  // At the uncheckpointed patch the tape cannot name the state belonging to
-  // the adopted bytes — the older checkpoint is a different revision's and
-  // must not install.
-  const patch = recording.segments[0]!.events.find((e) => e.cause.kind === "patch")!;
-  const uncheckpointed = takeAt(4, patch.tick);
+  // At the uncheckpointed project image the tape cannot name the state
+  // belonging to the adopted bytes — the older checkpoint is a different
+  // revision's and must not install.
+  const update = recording.segments[0]!.events.find((e) => e.cause.kind === "projectImage")!;
+  const uncheckpointed = takeAt(4, update.tick);
   assert.equal(
     uncheckpointed.session,
     undefined,

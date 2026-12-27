@@ -200,7 +200,7 @@ flowchart LR
   subgraph shell["Main thread: Vue shell (app/src)"]
     link["engine/useWorkerLink.ts"]
     present["play/usePresentation.ts → three/AgiStage.ts"]
-    commit["project/projectTransaction.ts"]
+    commit["project/projectSession.ts"]
     authoring["authoring/useAuthoringController.ts"]
     loader["agent/authoringLoader.ts"]
   end
@@ -221,7 +221,7 @@ flowchart LR
   presentation -->|frame| link
   hostRequests -->|hostRequest| link
   link -->|hostAnswer| dispatch
-  commit -->|patch| dispatch
+  commit -->|previewUpdate| dispatch
   authoring --> loader
   loader -.->|"import()"| stack
   link --> present
