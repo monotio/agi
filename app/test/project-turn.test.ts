@@ -362,6 +362,54 @@ for (const [what, before, mine, change] of [
     }
   });
 
+test("a finished room goes in when both described the same room, and the creator's words stay", async () => {
+  const f = finishedRoom("room-both-described");
+  try {
+    await f.session.ready;
+    const plan = { num: 1, title: "Meadow", description: "The room's words.", exits: [] };
+    f.tool("update_plan", { rooms: [plan], facts: [], quests: [] });
+    await f.creator({
+      key: "world",
+      content: world({ 1: { title: "Meadow", description: "My words.", exits: {} } }),
+    });
+    assert.equal((await f.land())?.status, "committed");
+    assert.equal(f.rooms()["1"]!.description, "My words.");
+    assert.equal(f.rooms()["2"]!.description, "A long hall.");
+  } finally {
+    f.session.dispose();
+  }
+});
+
+test("a finished room leaves a plan that already holds it as the creator wrote it", async () => {
+  const f = finishedRoom("room-planned-already");
+  try {
+    await f.session.ready;
+    // The creator planned the same hall, and a cellar.
+    const mine = world({
+      1: { title: "Meadow", description: "Green.", exits: {} },
+      2: { title: "Hall", description: "A long hall.", exits: {} },
+      3: { title: "Cellar", description: "Dark.", exits: {} },
+    });
+    await f.creator({ key: "world", content: mine });
+    assert.equal((await f.land())?.status, "committed");
+    assert.equal(f.read("world"), mine);
+  } finally {
+    f.session.dispose();
+  }
+});
+
+test("a finished room waits over a plan that cannot be read, so it is never missing on the map", async () => {
+  const f = finishedRoom("room-damaged-plan");
+  try {
+    await f.session.ready;
+    await f.creator({ key: "world", content: "[]" });
+    await assert.rejects(f.land(), /^Error: You and the room both changed World\./);
+    assert.equal(f.read("logic:2"), undefined, "nothing of the room went in");
+  } finally {
+    f.session.dispose();
+  }
+});
+
 test("a finished room waits when the creator changed the same part, and goes in once that change is undone", async () => {
   const { session, creator, land, read } = finishedRoom("room-same-part");
   try {
@@ -384,6 +432,32 @@ test("a finished room waits when the creator changed the same part, and goes in 
     session.dispose();
   }
 });
+
+for (const [line, mine] of [
+  ["another line", 'print("One");\nprint("Two");\nprint("My three");\nreturn;\n'],
+  ["the same line", 'print("My one");\nprint("Two");\nprint("Three");\nreturn;\n'],
+] as const)
+  test(`a finished room that changed a LOGIC where the creator changed ${line} ${line === "another line" ? "goes in with both" : "waits"}`, async () => {
+    const f = finishedRoom(`room-line-${line.length}`, {
+      "logic:9": 'print("One");\nprint("Two");\nprint("Three");\nreturn;\n',
+    });
+    try {
+      await f.session.ready;
+      const source = 'print("The room\'s one");\nprint("Two");\nprint("Three");\nreturn;\n';
+      f.tool("write_logic", { room: 9, source });
+      await f.creator({ key: "logic:9", content: mine });
+      if (line === "the same line") {
+        await assert.rejects(f.land(), /^Error: You and the room both changed LOGIC 9\./);
+        assert.deepEqual([f.read("logic:9"), f.read("logic:2")], [mine, undefined]);
+        return;
+      }
+      assert.equal((await f.land())?.status, "committed");
+      assert.equal(f.read("logic:9"), mine.replace("One", "The room's one"));
+      assert.match(String(f.read("logic:2")), /The hall\./);
+    } finally {
+      f.session.dispose();
+    }
+  });
 
 const bindings = (names: Record<string, readonly [kind: string, num: number]>) =>
   JSON.stringify(

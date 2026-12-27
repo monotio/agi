@@ -9,7 +9,7 @@ import { decodeHostImage, decodeSave } from "../../../src/runtime/persistence.ts
 import { detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { openContainer } from "../../../src/container/container.ts";
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import {
   AUTOSAVE_FILE,
   parseAutosaveRecord,

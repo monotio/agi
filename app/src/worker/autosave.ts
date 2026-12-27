@@ -4,7 +4,7 @@
  */
 import { createProgressPreview, isBlackFrame } from "../saves/progressPreview.ts";
 import { appearanceForProfile } from "../render/appearance.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64 } from "../../../src/crypto.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
 import type { WorkerPresentation } from "./workerProtocol.ts";
 import type { Inbound, WorkerContext } from "./context.ts";

@@ -50,6 +50,38 @@ interface ReleaseHighlight {
 
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlight[] = [
   {
+    version: "1.3.7",
+    tag: "v1.3.7",
+    date: "2026-12-27",
+    title: "Release 1.3.7",
+    intro:
+      "Version 1.3.7 lets you and the Agent build at the same time, and it tells you when something is not saved.",
+    releaseUrl: "https://github.com/monotio/agi/releases/tag/v1.3.7",
+    items: [
+      {
+        id: "build-together",
+        title: "Build together with the Agent",
+        body: "Keep building while the Agent works. Its changes go in beside yours. If you both change the same line, you see both versions and pick one.",
+        action: { kind: "create", label: "Make a new game" },
+      },
+      {
+        id: "not-saved",
+        title: "See when something is not saved",
+        body: "Play tells you when the browser could not save a change to your game. Retry and Download game stand beside the message.",
+      },
+      {
+        id: "ai-rooms-wait",
+        title: "Save a finished AI room later",
+        body: "When the browser has no space for a new room, the room waits for Retry. The next one starts after the first is saved.",
+      },
+      {
+        id: "project-file-place",
+        title: "Take your place with you",
+        body: "A Project file that you download in Create starts where you were in Play.",
+      },
+    ],
+  },
+  {
     version: "1.3.6",
     tag: "v1.3.6",
     date: "2026-12-26",

@@ -45,6 +45,13 @@ export function capturedResourceDocuments(
   return snapshot ? readProjectWorkspace(snapshot) : {};
 }
 
+/** Parts that are one line of JSON: a review shows each entry on a line of its own. */
+const ONE_LINE = ["bindings", "world", "words", "inventory"];
+function entryLines(content: string): string {
+  const lines = JSON.stringify(JSON.parse(content), null, 2);
+  return lines.replace(/[{[][^{}[\]]*[}\]]/g, (entry) => entry.replace(/\n\s*/g, " "));
+}
+
 /**
  * The text a review shows for a document: its source, or for a LOGIC kept as
  * compiled bytes, the reading the LOGIC editor shows, with the game's words.
@@ -56,7 +63,7 @@ export function reviewText(
   documents: Readonly<Record<string, ProjectContent>>,
   profile: AgiProfile,
 ): string | undefined {
-  if (typeof content === "string") return content;
+  if (typeof content === "string") return ONE_LINE.includes(key) ? entryLines(content) : content;
   if (!(content instanceof Uint8Array) || !/^logic:\d+$/.test(key)) return undefined;
   const words = documents["words"];
   let dictionary: Map<string, number> | undefined;

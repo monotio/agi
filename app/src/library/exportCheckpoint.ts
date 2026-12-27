@@ -13,7 +13,7 @@
  */
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import { isPlayableFileName } from "../../../src/container/playableFiles.ts";
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import { AUTOSAVE_FILE, type AutosaveRecord } from "../saves/gameProgress.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
 import type { ProfileId } from "../../../src/runtime/profile.ts";

@@ -42,7 +42,7 @@ import { createContainer, openContainer } from "../../src/container/container.ts
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import { resourceSetHint } from "../../src/agent/authoringState.ts";
 import type { HistoryBoot } from "../../src/agent/history.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";

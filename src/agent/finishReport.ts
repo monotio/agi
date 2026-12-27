@@ -56,3 +56,10 @@ export function withFinishReport(
   const body = status && reply.startsWith(status) ? reply.slice(status.length).trimStart() : reply;
   return [finishReport(status, lines, body), body].filter(Boolean).join(separator);
 }
+
+/** The reply without the lines of its test report. */
+export function withoutReport(reply: string, report: string | undefined): string {
+  const lines = report?.split("\n");
+  const kept = reply.split("\n").filter((line) => !lines?.includes(line.trim()));
+  return kept.join("\n").trim();
+}

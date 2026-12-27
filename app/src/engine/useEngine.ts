@@ -9,7 +9,7 @@ import { readProjectWorkspace } from "../../../src/authoring/projectWorkspace.ts
 import type { ProjectCommitMetadata } from "../../../src/authoring/projectHistoryData.ts";
 import type { ProjectSession, PendingProjectRestart } from "../project/projectSession.ts";
 import type { HistoryBoot } from "../../../src/agent/history.ts";
-import { base64ToBytes } from "../project/bytes.ts";
+import { base64ToBytes } from "../../../src/crypto.ts";
 import { detectProfile, type ProfileId } from "../../../src/runtime/profile.ts";
 import type { AgentHandler, LlmRequest } from "../agent/hostRequests.ts";
 import {

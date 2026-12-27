@@ -12,7 +12,7 @@ import {
   type HistoryFingerprint,
   type HistorySemanticState,
 } from "../../../src/agent/history.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 
 /**
  * The host image's header version byte, or undefined below the header. The

@@ -156,3 +156,30 @@ test("a review reads an imported LOGIC's bytes as the editor shows them", () => 
   assert.equal(reviewText("picture:1", payload, { words }, profile), undefined);
   assert.equal(reviewText("logic:16", undefined, { words }, profile), undefined);
 });
+
+test("a review shows each entry of the Game state, World, Words and Objects on its own line", () => {
+  const lines = (key: string, content: unknown) =>
+    reviewText(key, JSON.stringify(content), {}, PROFILES["2.936"])!.split("\n");
+  const gate = { kind: "flag", num: 60 };
+  assert.deepEqual(lines("bindings", { gate, lamp: { kind: "flag", num: 61 } }), [
+    "{",
+    '  "gate": { "kind": "flag", "num": 60 },',
+    '  "lamp": { "kind": "flag", "num": 61 }',
+    "}",
+  ]);
+  const room = { title: "Meadow", description: "A {green} meadow.\nIt is windy.", exits: {} };
+  const world = lines("world", { rooms: { 1: room }, facts: {} });
+  assert.ok(world.includes('      "title": "Meadow",'));
+  assert.ok(world.includes('      "description": "A {green} meadow.\\nIt is windy.",'));
+  assert.deepEqual(lines("notes", "one"), ['"one"']);
+  const words = [
+    ["look", 10],
+    ["take", 11],
+  ];
+  assert.deepEqual(lines("words", words), ["[", '  [ "look", 10 ],', '  [ "take", 11 ]', "]"]);
+  assert.deepEqual(lines("inventory", [{ name: "lamp", startingRoom: 1 }]), [
+    "[",
+    '  { "name": "lamp", "startingRoom": 1 }',
+    "]",
+  ]);
+});

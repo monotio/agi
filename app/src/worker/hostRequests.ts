@@ -10,7 +10,7 @@ import { prepareRoomPatch } from "../../../src/agent/roomPatch.ts";
 import { buildWordsTok, parseWordsTok } from "../../../src/logic/words.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { configureSessionTiming } from "./session.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import type { HistoryCommittedPatch } from "../../../src/agent/history.ts";
 import type { HostRequestOp } from "./workerProtocol.ts";
 import type {

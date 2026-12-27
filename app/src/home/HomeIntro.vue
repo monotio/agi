@@ -411,7 +411,7 @@ function onPrimary(): void {
           data-testid="whats-new-trigger"
           @click="openWhatsNew"
         >
-          <UiChip tone="action" dot>New in 1.3.6</UiChip>
+          <UiChip tone="action" dot>New in 1.3.7</UiChip>
           <span class="intro-release__summary"> Change your game while it runs </span>
           <UiIcon name="chevron-right" :size="15" />
         </button>

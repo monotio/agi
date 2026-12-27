@@ -10,7 +10,7 @@ import { parseWordsTok } from "../../../src/logic/words.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { Engine } from "../../../src/runtime/engine.ts";
 import { resourceCacheHint } from "../../../src/agent/authoringState.ts";
-import { base64ToBytes, bytesToBase64 } from "../project/bytes.ts";
+import { base64ToBytes, bytesToBase64 } from "../../../src/crypto.ts";
 import { AUTOSAVE_INTERVAL_MS } from "./autosave.ts";
 import { createWorkerContext, type WorkerContext } from "./context.ts";
 import { createEngineHost } from "./host.ts";

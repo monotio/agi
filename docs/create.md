@@ -72,6 +72,10 @@ When an Agent change clashes with a pending edit, **Apply** asks first. **Apply 
 the change and shows both versions; **Cancel** leaves the review and your edit as they were.
 With **Apply changes automatically** on, the change waits for the same answer.
 
+You can keep building while the Agent works. Its change goes in beside your updates. Where both of
+you changed the same lines or the same part, the review asks for **My version** or **The Agent's
+version**. Pick one before you send the next message.
+
 To keep working in another browser, download a private **Project file** and open it with
 **Add game**. A game you made keeps **Edit** on its card there. AI rooms start off in every imported game; turn on **AI makes new rooms when the hero
 walks into one** in **Details…** to have the agent build them. Play starts from the last update.

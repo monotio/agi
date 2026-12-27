@@ -15,7 +15,7 @@
  * rewritten, only continued.
  */
 import { adoptResumePoint, gameStuck, runUnstarted } from "./resumePoint.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64 } from "../../../src/crypto.ts";
 import {
   stampBoot,
   validateHistoryBoot,

@@ -289,11 +289,11 @@ test("Create saves OBJECT removal and restarts MAIN with the changed image", asy
   await expect
     .poll(() =>
       page.evaluate(
-        async ({ projectId, inventoryPath, profilePath }) => {
+        async ({ projectId, inventoryPath, profilePath, cryptoPath }) => {
           const probe = (window as unknown as { __AGI_PROJECT__: ProjectProbe }).__AGI_PROJECT__;
           const { loadGameHistory } = await import("/src/history/historyStorage.ts");
           const { projectProgressTarget } = await import("/src/project/progressTarget.ts");
-          const { base64ToBytes } = await import("/src/project/bytes.ts");
+          const { base64ToBytes } = await import(cryptoPath);
           const { readInventoryObjects } = await import(inventoryPath);
           const { PROFILES } = await import(profilePath);
           const session = probe.getSession()!;
@@ -314,6 +314,7 @@ test("Create saves OBJECT removal and restarts MAIN with the changed image", asy
           projectId,
           inventoryPath: `/@fs${fileURLToPath(new URL("../../src/authoring/inventory.ts", import.meta.url))}`,
           profilePath: `/@fs${fileURLToPath(new URL("../../src/runtime/profile.ts", import.meta.url))}`,
+          cryptoPath: `/@fs${fileURLToPath(new URL("../../src/crypto.ts", import.meta.url))}`,
         },
       ),
     )

@@ -8,7 +8,7 @@ import { openProjectSession } from "../src/project/projectSession.ts";
 import { saveTests } from "../src/authoring/saveTests.ts";
 import { computeResourceRevision } from "../../src/authoring/resourceRevision.ts";
 import { ProjectModel } from "../../src/authoring/projectModel.ts";
-import { sha256Hex } from "../../src/crypto.ts";
+import { bytesToBase64, sha256Hex } from "../../src/crypto.ts";
 import {
   compileProjectDocuments,
   readProjectDocuments,
@@ -63,7 +63,6 @@ import {
 } from "../src/project/gameStorage.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
 import { starterCheckpoint, starterRig } from "./starterRig.ts";
 
 const records = installIndexedDbFixture();

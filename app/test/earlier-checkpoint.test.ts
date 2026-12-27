@@ -27,7 +27,7 @@ import {
   type RawLocalEntry,
 } from "../src/project/legacyProgressRecovery.ts";
 import { gameRevision } from "../src/project/gameMetadata.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import {
   installedProgressTarget,
   projectProgressTarget,

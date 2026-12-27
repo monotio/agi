@@ -2,7 +2,14 @@ id: one-part-merge
 valid:
   - 'import { mergePart } from "./projectPartMerge.ts";'
   - 'import { changeEnd } from "./projectTextMerge.ts";'
+  - 'export { partBaseOf } from "./projectPartDraftRule.ts";'
+  - 'export * from "./projectPartMerge.ts";'
+  - 'const merge = await import("./projectPartMerge.ts");'
 invalid:
   - 'import { changeEnd, mergeText } from "./projectTextMerge.ts";'
   - 'import { mergeDocumentDraft as merge } from "./projectDocumentMerge.ts";'
   - 'export { judgePartDraft } from "./projectPartDraftRule.ts";'
+  - 'import * as merge from "./projectTextMerge.ts";'
+  - 'export * from "../project/projectDocumentMerge.ts";'
+  - 'export * as rule from "./projectPartDraftRule.ts";'
+  - 'const { mergeText } = await import("../project/projectTextMerge.ts");'

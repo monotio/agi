@@ -5,11 +5,10 @@ import {
   readProjectHistory,
   type PortableProjectHistory,
 } from "../../../src/authoring/projectHistoryCodec.ts";
-import { bytesToBase64 } from "../project/bytes.ts";
+import { bytesToBase64, sha256Hex } from "../../../src/crypto.ts";
 import { captureProjectBuild } from "../../../src/authoring/projectBuild.ts";
 import { inspectProjectReferences } from "../../../src/authoring/projectReferences.ts";
 import { computeResourceRevision } from "../../../src/authoring/resourceRevision.ts";
-import { sha256Hex } from "../../../src/crypto.ts";
 import { parseWordsTok } from "../../../src/logic/words.ts";
 import type { DebugBindings } from "../../../src/runtime/debugExpression.ts";
 import {

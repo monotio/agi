@@ -19,7 +19,7 @@ import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { requireResourceRevision } from "../../src/gameIdentity.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import { starterCheckpoint, starterRig } from "./starterRig.ts";
 import {
   saveAuthoredGame,

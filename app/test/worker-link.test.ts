@@ -13,7 +13,7 @@ import type { AgiAudio } from "../src/audio/AgiAudio.ts";
 import type { ReplayObservation } from "../src/walkthrough/replay.ts";
 import type { BootedGame } from "../src/project/gameTypes.ts";
 import { installedProgressLocator } from "../src/project/progressTarget.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import { testRevision } from "./identity.ts";
 import { loadAppearance } from "../src/render/appearance.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";

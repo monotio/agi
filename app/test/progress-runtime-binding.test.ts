@@ -27,7 +27,7 @@ import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { createProgressPreview } from "../src/saves/progressPreview.ts";
-import { bytesToBase64 } from "../src/project/bytes.ts";
+import { bytesToBase64 } from "../../src/crypto.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { Engine } from "../../src/runtime/engine.ts";
 import { starterRig, type StarterRig } from "./starterRig.ts";

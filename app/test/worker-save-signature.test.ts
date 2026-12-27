@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gameContainer, hostTicker } from "./worker-ctx.ts";
-import { base64ToBytes } from "../src/project/bytes.ts";
+import { base64ToBytes } from "../../src/crypto.ts";
 import { createWorkerContext, type WorkerPorts } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
