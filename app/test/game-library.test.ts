@@ -9,6 +9,7 @@ import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts
 import { openContainer } from "../../src/container/container.ts";
 import { previewGame } from "../src/library/gamePreview.ts";
 import { installPreviewWorkerFixture } from "./previewWorkerFixture.ts";
+import { installLocalStorage } from "./storageFixture.ts";
 import { unstampedArchive } from "./unstampedArchive.ts";
 import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
@@ -66,36 +67,6 @@ function game(
   const c = createContainer();
   c.putResource("logic", 0, assembleLogic(source, { dictionary: new Map() }).payload);
   return { ...Object.fromEntries(c.files), "WORDS.TOK": buildWordsTok([]) };
-}
-
-function installLocalStorage(t: { after(callback: () => void): void }): void {
-  const values = new Map<string, string>();
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  t.after(() => {
-    if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  });
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem(key: string): string | null {
-        return values.get(key) ?? null;
-      },
-      setItem(key: string, value: string): void {
-        values.set(key, value);
-        Object.defineProperty(this, key, {
-          configurable: true,
-          enumerable: true,
-          writable: true,
-          value,
-        });
-      },
-      removeItem(key: string): void {
-        values.delete(key);
-        Reflect.deleteProperty(this, key);
-      },
-    },
-  });
 }
 
 const opening = {

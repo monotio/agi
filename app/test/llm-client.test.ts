@@ -929,28 +929,28 @@ test("Gemini rejects premature SSE EOF without persisting partial calls, aborts 
 });
 
 test("createGeminiConversation preserves fieldViolations in ProviderRequestError.raw without leaking the key", async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-  globalThis.fetch = async () =>
-    new Response(
-      JSON.stringify({
-        error: {
-          code: 400,
-          message: "Request contains an invalid argument.",
-          status: "INVALID_ARGUMENT",
-          details: [
-            {
-              fieldViolations: [
-                { field: "toolConfig", description: "Too many schemas for gm-secret-detail-key" },
-              ],
-            },
-          ],
-        },
-      }),
-      { status: 400, headers: { "content-type": "application/json" } },
-    );
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 400,
+            message: "Request contains an invalid argument.",
+            status: "INVALID_ARGUMENT",
+            details: [
+              {
+                fieldViolations: [
+                  { field: "toolConfig", description: "Too many schemas for gm-secret-detail-key" },
+                ],
+              },
+            ],
+          },
+        }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      ),
+  );
 
   await assert.rejects(
     createGeminiConversation({
@@ -1024,10 +1024,9 @@ test("Gemini preserves partial usage reported before an abrupt stream close", as
   });
 });
 
-test("Gemini SSE mid-stream parser error cancels the unfinished reader before releasing lock", async () => {
+test("Gemini SSE mid-stream parser error cancels the unfinished reader before releasing lock", async (t) => {
   let cancelCalls = 0;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => {
+  t.mock.method(globalThis, "fetch", async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -1041,28 +1040,24 @@ test("Gemini SSE mid-stream parser error cancels the unfinished reader before re
       status: 200,
       headers: { "content-type": "text/event-stream" },
     });
-  }) as typeof fetch;
+  });
 
-  try {
-    const session = createGeminiConversation(
-      {
-        provider: "gemini",
-        apiKey: "test-key",
-        model: "gemini-4-neon",
-        systemPrompt: "Test",
-      },
-      undefined,
-      undefined,
-      [],
-    );
-    await assert.rejects(
-      () => session.sendUserMessage("hello"),
-      /The reply from Google Gemini was cut off/,
-    );
-    assert.equal(cancelCalls, 1, "unfinished SSE stream must be cancelled once on parse failure");
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const session = createGeminiConversation(
+    {
+      provider: "gemini",
+      apiKey: "test-key",
+      model: "gemini-4-neon",
+      systemPrompt: "Test",
+    },
+    undefined,
+    undefined,
+    [],
+  );
+  await assert.rejects(
+    () => session.sendUserMessage("hello"),
+    /The reply from Google Gemini was cut off/,
+  );
+  assert.equal(cancelCalls, 1, "unfinished SSE stream must be cancelled once on parse failure");
 });
 
 for (const provider of ["anthropic", "openai", "gemini"] as const)

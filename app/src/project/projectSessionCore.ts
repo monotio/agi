@@ -8,7 +8,8 @@ import { ProjectModel, type ProjectSnapshot } from "../../../src/authoring/proje
 import { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
 import { readProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import { migrateScriptSize } from "../../../src/authoring/scriptSizeMigration.ts";
-import { sameWorldGameContent, copyWorldLaunches } from "./projectWorld.ts";
+import { sameWorldGameContent } from "./projectDocumentMerge.ts";
+import { copyWorldLaunches } from "./projectWorld.ts";
 import { compileWorkingProjectImage, partSourceCompiles } from "./projectWorkingImage.ts";
 import {
   prepareProjectEdit,

@@ -6,7 +6,7 @@ import {
 } from "../../../src/authoring/projectContent.ts";
 import { sha256Hex } from "../../../src/crypto.ts";
 import type { PartBase } from "./projectPartDraftRecords.ts";
-import { sameWorldGameContent } from "./projectWorld.ts";
+import { sameWorldGameContent } from "./projectDocumentMerge.ts";
 
 export function partBaseOf(content: ProjectContent | null | undefined): PartBase {
   return content == null ? null : projectContentHash(content, sha256Hex);

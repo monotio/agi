@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Engine } from "../../src/runtime/engine.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
-import { gameContainer, workerHarness } from "./worker-ctx.ts";
+import { gameContainer, hostTicker, workerHarness } from "./worker-ctx.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import { createGamepadPoll } from "../src/play/useGameKeys.ts";
 import type { WorkerInbound } from "../src/worker/workerProtocol.ts";
@@ -144,11 +144,11 @@ test("history replays Gamepad samples and preserves a connected neutral sample i
     (c) => c.putResource("picture", 0, Uint8Array.of(255)),
   );
   const control: WorkerControl[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx = createWorkerContext({
     control: (m) => control.push(m),
     presentation: () => {},
-    now: () => now,
+    now: () => clock.now,
   });
   ctx.host = createEngineHost(ctx);
   const send = (msg: WorkerInbound) => onWorkerMessage(ctx, msg);
@@ -160,12 +160,7 @@ test("history replays Gamepad samples and preserves a connected neutral sample i
     joystick: { x: 0, y: 0, button1: false, button2: false },
   });
   ctx.fns.stopTimers();
-  const tick = (n = 1) => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   tick(3);
   send({ type: "joystick", sample: { x: 1, y: 0, button1: true, button2: false } });
   tick(3);

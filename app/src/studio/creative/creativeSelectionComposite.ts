@@ -19,7 +19,7 @@
  * platform-free implementation in `src/creative/composite.ts`.
  */
 import { encodePngGrayscale1 } from "../../../../src/picture/png.ts";
-import type { Rect } from "../../../../src/creative/catalog.ts";
+import { CREATIVE_LIMITS, type Rect } from "../../../../src/creative/catalog.ts";
 import {
   checkCompositeSelection,
   compositeSelection as compositeShared,
@@ -59,7 +59,9 @@ function checkRaster(image: RgbaRaster, label: string): void {
     !Number.isInteger(height) ||
     width < 1 ||
     height < 1 ||
-    width * height > 1 << 26
+    width > CREATIVE_LIMITS.maxDecodedSide ||
+    height > CREATIVE_LIMITS.maxDecodedSide ||
+    width * height > CREATIVE_LIMITS.maxDecodedPixels
   )
     throw new CreativeSelectionError(
       "bounds",

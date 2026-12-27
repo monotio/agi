@@ -1,0 +1,20 @@
+id: no-manual-text-splice
+snapshots:
+  "after = after.slice(0, token.start) + rename.name + after.slice(token.end);":
+    labels:
+    - source: after.slice(0, token.start) + rename.name + after.slice(token.end)
+      style: primary
+      start: 8
+      end: 74
+  "changed = changed.slice(0, edit.start) + edit.text + changed.slice(edit.end);":
+    labels:
+    - source: changed.slice(0, edit.start) + edit.text + changed.slice(edit.end)
+      style: primary
+      start: 10
+      end: 76
+  "const next = `${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`;":
+    labels:
+    - source: "`${text.slice(0, edit.start)}${edit.text}${text.slice(edit.end)}`"
+      style: primary
+      start: 13
+      end: 78

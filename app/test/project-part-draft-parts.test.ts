@@ -1515,6 +1515,29 @@ test("no Undo step of a combined text brings back a text without the game's chan
   }
 });
 
+test("Undo still takes one step at a time after the game got a VIEW that a step changed with its LOGIC", async () => {
+  const [drawn, redrawn] = [new Uint8Array([1]), new Uint8Array([2])];
+  const saved = game({ "logic:1": "return;", "view:1": drawn });
+  const drafts = open("parts-step-of-two", journal(), saved);
+  try {
+    await drafts.ready;
+    drafts.stage([{ key: "logic:1", content: "set(f40);\nreturn;" }]);
+    drafts.stage([
+      { key: "view:1", content: redrawn },
+      { key: "logic:1", content: "set(f40);\nanimate.obj(o1);\nreturn;" },
+    ]);
+    // An AI change brings the same VIEW and nothing else.
+    changeLive(drafts, saved, { "view:1": redrawn });
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:1"], "set(f40);\nreturn;");
+    drafts.undo();
+    assert.equal(contents(drafts.changes())["logic:1"] ?? saved.read("logic:1"), "return;");
+    await drafts.clear();
+  } finally {
+    drafts.dispose();
+  }
+});
+
 test("a combined text can be set apart: the creator's own text waits beside the game's", async () => {
   const projectId = "parts-combine-apart";
   const storage = journal();

@@ -28,11 +28,9 @@ import { memoryStorage } from "./storageFixture.ts";
 import { testProjectId, testRevision } from "./identity.ts";
 import { createProgressPreview } from "../src/saves/progressPreview.ts";
 import { bytesToBase64 } from "../src/project/bytes.ts";
-import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import { openContainer } from "../../src/container/container.ts";
 import { Engine } from "../../src/runtime/engine.ts";
-import type { ResourceRevision } from "../../src/gameIdentity.ts";
-import type { ProfileId } from "../../src/runtime/profile.ts";
+import { starterRig, type StarterRig } from "./starterRig.ts";
 
 installIndexedDbFixture();
 
@@ -44,27 +42,8 @@ const HOST = {
   takeKeys: () => [],
 };
 
-interface Rig {
-  readonly files: Record<string, Uint8Array>;
-  readonly words: Map<string, number>;
-  readonly profileId: ProfileId;
-  readonly revision: ResourceRevision;
-}
-
-/** A detached native Starter build plus the revision its bytes hash to. */
-async function starterRig(): Promise<Rig> {
-  const starter = createStarterProject("starter");
-  const files = Object.fromEntries(starter.files());
-  return {
-    files,
-    words: new Map(starter.sources.words),
-    profileId: starter.profileId,
-    revision: await gameRevision(files),
-  };
-}
-
 /** A real Engine checkpoint image: the starter's first resumable room. */
-function starterCheckpoint(rig: Rig, extraTicks = 0): Uint8Array {
+function starterCheckpoint(rig: StarterRig, extraTicks = 0): Uint8Array {
   const engine = new Engine(
     openContainer(new Map(Object.entries(rig.files)), { profile: rig.profileId }),
     HOST,

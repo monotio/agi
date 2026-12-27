@@ -11,6 +11,7 @@ import { parseWordsTok } from "../../src/logic/words.ts";
 import { changedResources } from "../src/agent/sessionState.ts";
 import { createWorkerContext } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
+import { hostTicker } from "./worker-ctx.ts";
 import { onWorkerMessage } from "../src/worker/dispatch.ts";
 import type { WorkerControl, WorkerInbound } from "../src/worker/workerProtocol.ts";
 
@@ -60,21 +61,16 @@ test("power-up vocabulary and inventory reach the live worker and exported game"
   const before = author(INITIAL);
   const after = author([...INITIAL, ...TURN]);
   const control: WorkerControl[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ctx = createWorkerContext({
     control: (message) => control.push(message),
     presentation: () => {},
-    now: () => now,
+    now: () => clock.now,
     seedWord: () => 1,
   });
   ctx.host = createEngineHost(ctx);
   const send = (message: WorkerInbound): void => onWorkerMessage(ctx, message);
-  const tick = (cycles: number): void => {
-    for (let i = 0; i < cycles; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   let queryId = 0;
   const vars = (): readonly number[] => {
     const id = ++queryId;

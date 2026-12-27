@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { historySyncDigest, type HistorySegment } from "../../src/agent/history.ts";
 import { buildView } from "../../src/view/view.ts";
 import { buildObjectFile } from "../../src/authoring/inventory.ts";
-import { gameContainer, replayHistorySegment } from "./worker-ctx.ts";
+import { gameContainer, hostTicker, replayHistorySegment } from "./worker-ctx.ts";
 import { createWorkerContext, type WorkerPorts } from "../src/worker/context.ts";
 import { createEngineHost } from "../src/worker/host.ts";
 import { createPlayHere } from "../src/worker/playHere.ts";
@@ -50,11 +50,11 @@ function game() {
 
 function harness(eager = true, progressMode?: "create") {
   const control: WorkerControl[] = [];
-  let now = 0;
+  const clock = { now: 0 };
   const ports: WorkerPorts = {
     control: (message) => control.push(message),
     presentation: () => {},
-    now: () => now,
+    now: () => clock.now,
     seedWord: () => 0x1234,
     schedule: (fn, ms) => ({ fn, ms }),
     cancelSchedule: () => {},
@@ -83,12 +83,7 @@ function harness(eager = true, progressMode?: "create") {
     ...(progressMode ? { progressMode } : {}),
   });
   ctx.fns.stopTimers();
-  const tick = (n = 1): void => {
-    for (let i = 0; i < n; i++) {
-      now += 1000 / 60;
-      ctx.fns.hostTick();
-    }
-  };
+  const tick = hostTicker(ctx, clock);
   const playHere = (room: number, x: number, y: number) => {
     send({ type: "playHere", id: 41, room, x, y });
     const reply = control.findLast((m) => m.type === "playedHere");

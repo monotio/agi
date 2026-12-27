@@ -168,7 +168,7 @@ function canonicalFiles(files: Readonly<Record<string, Uint8Array>>): Map<string
   return owned;
 }
 
-function copyDocuments(
+export function copyDocuments(
   documents: Readonly<Record<string, DocumentContent>>,
 ): Record<string, DocumentContent> {
   const out: Record<string, DocumentContent> = Object.create(null);
@@ -436,7 +436,7 @@ function sameLogicBindings(
   return true;
 }
 
-function sameDictionary(
+export function sameDictionary(
   left: ReadonlyMap<string, number>,
   right: ReadonlyMap<string, number>,
 ): boolean {

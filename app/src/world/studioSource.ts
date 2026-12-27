@@ -13,6 +13,7 @@
  * and the game's stored tests.
  */
 import { openContainer } from "../../../src/container/container.ts";
+import { sameBytes } from "../../../src/authoring/projectContent.ts";
 import {
   assembleAuthoredLogic,
   authoredPictureSource,
@@ -215,12 +216,6 @@ export function studioRoomSource(
     tests,
     rooms: [...choices.values()].sort((a, b) => a.room - b.room),
   };
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
 }
 
 /** The VIEW usage scan of one set of booted files, with the room scans it came from. */

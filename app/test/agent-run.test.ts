@@ -2,7 +2,7 @@ import { waitUntil } from "./async.ts";
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { AgentRun } from "../src/agent/agentRun.ts";
-import { beginProviderTask } from "../src/agent/providerBudget.ts";
+import { beginProviderTask, trackImageSpend } from "../src/agent/providerBudget.ts";
 beforeEach(() => beginProviderTask(5));
 
 test("budget pauses before another request and Continue preserves the task", async () => {
@@ -131,7 +131,6 @@ test("a long task and a long request run on without a wall-clock stop", async (t
 });
 
 test("task spend excludes image charges and pending requests", async () => {
-  const { trackImageSpend } = await import("../src/agent/providerBudget.ts");
   const run = new AgentRun("gpt-6-sol", () => {});
   await run.run(async () => {
     run.recordUsage({ input: 10000, cachedInput: 0, cacheWriteInput: 0, output: 5000 });

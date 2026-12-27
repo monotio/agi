@@ -1,0 +1,32 @@
+id: one-part-merge
+snapshots:
+  "export { judgePartDraft } from \"./projectPartDraftRule.ts\";":
+    labels:
+    - source: judgePartDraft
+      style: primary
+      start: 9
+      end: 23
+    - source: judgePartDraft
+      style: secondary
+      start: 9
+      end: 23
+  "import { changeEnd, mergeText } from \"./projectTextMerge.ts\";":
+    labels:
+    - source: mergeText
+      style: primary
+      start: 20
+      end: 29
+    - source: mergeText
+      style: secondary
+      start: 20
+      end: 29
+  "import { mergeDocumentDraft as merge } from \"./projectDocumentMerge.ts\";":
+    labels:
+    - source: mergeDocumentDraft as merge
+      style: primary
+      start: 9
+      end: 36
+    - source: mergeDocumentDraft
+      style: secondary
+      start: 9
+      end: 27

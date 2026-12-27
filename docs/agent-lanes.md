@@ -69,6 +69,14 @@ and a whole change goes to two others: Astra (`astra-xhigh`) and Neon (`neon-xhi
 When an allowance is out, a different model of the same vendor reviews, and the review says so. Narrow checks
 need one reader and less effort.
 
+### Small clean-ups between larger work
+
+One small model, `helium-high`, can keep the repository tidy while others build. Each pass names one kind
+of thing to look for, such as copies of a test helper or sentences in a guide that are no longer true, makes one
+small change and reports what it saw and left alone. That list gives the next pass its subject. The behavior stays
+the same, and saving, Undo, stored formats, interpreter behavior and texts in the app are only reported. The
+integrator reads every change before it is merged. When two passes in a row find nothing worth merging, stop.
+
 ## Prepare
 
 Read [the working agreements](../AGENTS.md). Choose a shared base commit and

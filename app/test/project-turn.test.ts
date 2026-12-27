@@ -228,8 +228,10 @@ function finishedRoom(
         author: "creator",
         origin: "guided",
       }),
-    land: async (how: { atDoor: boolean; checkOnly?: boolean } = AT_MAP) => {
-      const changes = validateAgentState(base, f.state, "2.936", true);
+    land: async (
+      how: { atDoor: boolean; checkOnly?: boolean } = AT_MAP,
+      changes: readonly ProjectChange[] = validateAgentState(base, f.state, "2.936", true),
+    ) => {
       const room = { changes, ...how };
       return submitAgentState({
         session,
@@ -387,6 +389,25 @@ const bindings = (names: Record<string, readonly [kind: string, num: number]>) =
   JSON.stringify(
     Object.fromEntries(Object.entries(names).map(([name, [kind, num]]) => [name, { kind, num }])),
   );
+for (const who of ["room", "creator"] as const)
+  test(`a finished room waits when the ${who} deleted Game state and the other side added a name to it`, async () => {
+    const names = { door: ["flag", 60] } as const;
+    const f = finishedRoom(`room-names-gone-${who}`, { bindings: bindings(names) });
+    const added = bindings({ ...names, lamp: ["flag", 61] });
+    const [theirs, mine] = who === "room" ? [null, added] : [added, null];
+    try {
+      await f.session.ready;
+      await f.creator({ key: "bindings", content: mine });
+      const { documentId } = f.session.model.capture();
+      await assert.rejects(f.land(AT_MAP, [{ key: "bindings", content: theirs }]), {
+        message:
+          "You and the room both changed Game state. Your version stays. Undo it and Retry, or discard.",
+      });
+      assert.equal(f.session.model.capture().documentId, documentId, "the creator's version stays");
+    } finally {
+      f.session.dispose();
+    }
+  });
 const reserve = (name: string, kind: string, id: number) => ({ bindings: null, name, kind, id });
 const bothUse = (what: string) => ({
   message: `You and the room both use ${what}. Your version stays. Undo it and Retry, or discard.`,

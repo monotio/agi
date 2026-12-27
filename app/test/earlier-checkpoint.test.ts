@@ -9,15 +9,12 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Engine } from "../../src/runtime/engine.ts";
-import { openContainer } from "../../src/container/container.ts";
-import { createStarterProject } from "../../src/authoring/starterProject.ts";
 import {
   requireProjectId,
   type GameIdentity,
   type ResourceRevision,
 } from "../../src/gameIdentity.ts";
-import type { ProfileId } from "../../src/runtime/profile.ts";
+import { starterCheckpoint, starterRig } from "./starterRig.ts";
 import {
   readEarlierProgress,
   type EarlierLocalSource,
@@ -57,47 +54,6 @@ const clearStores = (): void => {
   RECORDS.clear();
   localValues.clear();
 };
-
-const HOST = {
-  print() {},
-  displayAt() {},
-  statusLine() {},
-  takeInputLine: () => null,
-  takeKeys: () => [],
-};
-
-interface Rig {
-  readonly files: Record<string, Uint8Array>;
-  readonly words: Map<string, number>;
-  readonly profileId: ProfileId;
-  readonly revision: ResourceRevision;
-}
-
-/** A detached native Starter build plus the revision its bytes hash to. */
-async function starterRig(): Promise<Rig> {
-  const starter = createStarterProject("starter");
-  const files = Object.fromEntries(starter.files());
-  return {
-    files,
-    words: new Map(starter.sources.words),
-    profileId: starter.profileId,
-    revision: await gameRevision(files),
-  };
-}
-
-/** A real Engine checkpoint: boot the starter until the first resumable room draw. */
-function starterCheckpoint(rig: Rig): { image: Uint8Array; room: number } {
-  const engine = new Engine(
-    openContainer(new Map(Object.entries(rig.files)), { profile: rig.profileId }),
-    HOST,
-    rig.words,
-    { profile: rig.profileId },
-  );
-  for (let i = 0; i < 8 && !engine.autosaveImage(); i++) engine.tick();
-  const image = engine.autosaveImage();
-  assert.ok(image, "the starter draws a resumable room");
-  return { image, room: engine.readState().room };
-}
 
 function checkpointRaw(
   image: Uint8Array,

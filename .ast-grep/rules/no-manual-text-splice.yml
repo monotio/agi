@@ -1,0 +1,20 @@
+id: no-manual-text-splice
+language: ts
+severity: error
+message: >-
+  Manual text splice by edit span — call spliceText(source, edits) from
+  src/logic/textEdit.ts so overlapping and out-of-range edits are rejected
+note: |
+  Splicing edits by hand with `text.slice(0, edit.start) + ... + text.slice(edit.end)`
+  skips bounds and overlap checks and drifts from the shared helper.
+  BAD:  source = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
+  GOOD: source = spliceText(source, edits).text;
+files:
+  - src/**
+  - app/src/**
+ignores:
+  - src/logic/textEdit.ts
+rule:
+  any:
+    - pattern: $TEXT.slice(0, $EDIT.start) + $INSERT + $TEXT.slice($EDIT.end)
+    - pattern: "`${$TEXT.slice(0, $EDIT.start)}${$INSERT}${$TEXT.slice($EDIT.end)}`"
