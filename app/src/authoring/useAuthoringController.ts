@@ -454,6 +454,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       );
     });
     if (saved) {
+      author.forgetBackgroundChats(backgroundChats);
       advanceAuthoring(game, authoringState);
       advanceConversation(
         game,
@@ -1101,6 +1102,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         }
         if (!stored) throw unavailable;
       }
+      author.forgetBackgroundChats(backgroundChats);
       advanceConversation(
         owner,
         applyConversationSnapshot(target.data, {
@@ -1618,6 +1620,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
         return "";
       }
       if (!stored) throw new Error(ROOM_NOT_SAVED);
+      completed.forgetBackgroundChats(backgroundChats);
       sessionState.adoptTurnState(completed.state, staged, priorWorld);
       advanceAuthoring(game, authoringState);
       advanceConversation(
