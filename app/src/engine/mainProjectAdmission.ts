@@ -63,17 +63,19 @@ export function createMainProjectAdmission(input: {
       preparedRoom || input.acceptedImage ? await input.query("previewUpdateStatus") : undefined;
     if (status && input.acceptedImage) {
       // The opening grant can predate a room's publication. Follow only the
-      // exact image already owned by the editor; unrelated worker drift refuses.
+      // exact image already owned by the editor, or this candidate, installed by
+      // an earlier try whose reply was lost; unrelated worker drift refuses.
       const image = input.acceptedImage();
       const landed = status.current;
       if (!current() || status.runToken !== expectedRun)
         throw new Error("The running game was replaced. Reopen the game, then try Update again.");
+      const holds = (documentId: string, { buildId, revision }: typeof build) =>
+        landed?.documentId === documentId &&
+        landed.buildId === buildId &&
+        landed.revision === (preparedRoom ? candidate.revision : revision);
       if (
-        image &&
         landed &&
-        landed.documentId === image.documentId &&
-        landed.buildId === image.identity.buildId &&
-        landed.revision === (preparedRoom ? candidate.revision : image.identity.revision)
+        ((image && holds(image.documentId, image.identity)) || holds(candidate.documentId, build))
       ) {
         identity = { ...landed };
         expectedIdentity = identity;

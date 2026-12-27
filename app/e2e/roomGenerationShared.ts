@@ -74,8 +74,13 @@ if (said("west")) { new.room(1); }
 if (said("north")) { new.room(3); }
 return;`;
 
-/** A reply that makes room 2, does what `also` names, and finishes. */
-export function roomReply(id: string, also: { name: string; arguments: string }[] = []) {
+/** A reply that makes room 2, or 3 north of it, does what `also` names, and finishes. */
+export function roomReply(
+  id: string,
+  also: { name: string; arguments: string }[] = [],
+  number: 2 | 3 = 2,
+) {
+  const back = room.replace('"north")) { new.room(3)', '"south")) { new.room(2)');
   return providerReply("openai", {
     id,
     usage: { input_tokens: 0, output_tokens: 0 },
@@ -84,13 +89,13 @@ export function roomReply(id: string, also: { name: string; arguments: string }[
         type: "function_call",
         call_id: `${id}-pic`,
         name: "write_picture",
-        arguments: JSON.stringify({ room: 2, source: "vis 3\nfill 0,0\nend\n" }),
+        arguments: JSON.stringify({ room: number, source: "vis 3\nfill 0,0\nend\n" }),
       },
       {
         type: "function_call",
         call_id: `${id}-logic`,
         name: "write_logic",
-        arguments: JSON.stringify({ room: 2, source: room }),
+        arguments: JSON.stringify({ room: number, source: number === 2 ? room : back }),
       },
       ...also.map((call, index) => ({
         type: "function_call" as const,
