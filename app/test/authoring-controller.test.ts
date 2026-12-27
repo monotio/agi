@@ -2127,6 +2127,45 @@ for (const end of ["the second try", "Retry", "Discard"] as const)
     await clearCachedGame(projectId);
   });
 
+test("the World map builds no room while the hero's room is made or waits, and that room keeps its card", async (t) => {
+  const { projectId, controller, author, ui, storageRefuses, waits, asked } =
+    await gameWithRefusingStorage(t, "map-beside-door", "own");
+  const finish = Promise.withResolvers<void>();
+  const handle = author.handle;
+  author.handle = (request, beforeAdopt) =>
+    handle(request, async () => {
+      await finish.promise;
+      await beforeAdopt?.();
+    });
+  storageRefuses(true);
+  const walked = controller.handleRoomAuthoring(
+    { op: "room", context: { room: 2, from: 1 } },
+    author,
+    () => {},
+  );
+  const refusesMap = () =>
+    assert.rejects(controller.buildRoomFromMap(3, 1, []), {
+      message: "Wait for the current agent task to finish.",
+    });
+  await waitUntil(() => asked() === 1, "the room at the door never started");
+  await refusesMap();
+  assert.equal(ui.roomGeneration?.room, 2);
+  assert.equal(ui.roomGeneration?.busy, true);
+  assert.equal(controller.unsavedRoom(), "building");
+
+  finish.resolve();
+  await waits([]);
+  await refusesMap();
+  await waits([]);
+  assert.equal(ui.roomGeneration?.room, 2, "the card stays with the room that waits");
+  storageRefuses(false);
+  controller.retryRoomGeneration();
+  assert.ok(await walked, "Retry lets the hero in");
+  assert.equal(asked(), 1, "nothing was spent on the other room");
+  controller.stopRoomGeneration();
+  await clearCachedGame(projectId);
+});
+
 /** A game with its project open, as Create has it. Its browser storage can refuse to save. */
 async function openProjectWithRefusingStorage(
   t: TestContext,

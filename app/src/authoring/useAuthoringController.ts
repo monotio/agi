@@ -1659,7 +1659,9 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     const game = getBootedGame();
     if (!game || game.installed || !game.projectId)
       throw new Error("Building from the map extends a game authored here.");
-    if (state.powerUp.busy) throw new Error("Wait for the current agent task to finish.");
+    // A room at the door has the card, and the game waits for it.
+    if (roomActive.value || state.powerUp.busy)
+      throw new Error("Wait for the current agent task to finish.");
     mapBuildActive.value = true;
     pauseEngine("mapBuild");
     const progress = showRoomGeneration(room);
