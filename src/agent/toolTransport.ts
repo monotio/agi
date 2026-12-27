@@ -1,6 +1,6 @@
 import type { AgentToolImage, AgentToolResult } from "./agentState.ts";
 import type { ToolDefinition } from "./tools.ts";
-import { sha256Hex } from "../crypto.ts";
+import { bytesToBase64, sha256Hex } from "../crypto.ts";
 
 export interface ToolContent {
   text: string;
@@ -183,7 +183,7 @@ export function openAiToolContent(content: ToolContent): OpenAiToolBlock[] {
     blocks.push({
       type: "input_image",
       detail: "high",
-      image_url: `data:${image.mime ?? "image/png"};base64,${imageBase64(image.png)}`,
+      image_url: `data:${image.mime ?? "image/png"};base64,${bytesToBase64(image.png)}`,
     });
   }
   return blocks;
@@ -198,7 +198,7 @@ export function anthropicToolContent(content: ToolContent): AnthropicToolBlock[]
       source: {
         type: "base64",
         media_type: image.mime ?? "image/png",
-        data: imageBase64(image.png),
+        data: bytesToBase64(image.png),
       },
     });
   }
@@ -303,7 +303,7 @@ export function geminiUserParts(content: ToolContent): GeminiPart[] {
     parts.push({
       inlineData: {
         mimeType: image.mime ?? "image/png",
-        data: imageBase64(image.png),
+        data: bytesToBase64(image.png),
       },
     });
   }
@@ -343,7 +343,7 @@ export function geminiToolResponse(
         inlineData: {
           mimeType,
           displayName,
-          data: imageBase64(image.png),
+          data: bytesToBase64(image.png),
         },
       });
     }
@@ -366,25 +366,4 @@ export function serializeAgentLog(value: unknown): string {
       ? { binaryBytes: item.byteLength }
       : item,
   );
-}
-
-/** RFC 4648 encoding without Node or browser globals, including subarray views. */
-function imageBase64(bytes: Uint8Array): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const chunks: string[] = [];
-  let chunk = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const bits = (bytes[i]! << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    chunk +=
-      alphabet[(bits >>> 18) & 63]! +
-      alphabet[(bits >>> 12) & 63]! +
-      (i + 1 < bytes.length ? alphabet[(bits >>> 6) & 63]! : "=") +
-      (i + 2 < bytes.length ? alphabet[bits & 63]! : "=");
-    if (chunk.length >= 32768) {
-      chunks.push(chunk);
-      chunk = "";
-    }
-  }
-  chunks.push(chunk);
-  return chunks.join("");
 }

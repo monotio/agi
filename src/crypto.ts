@@ -95,3 +95,52 @@ export function sha256Hex(bytes: Uint8Array): string {
   const hexWord = (n: number) => n.toString(16).padStart(8, "0");
   return `${hexWord(h0)}${hexWord(h1)}${hexWord(h2)}${hexWord(h3)}${hexWord(h4)}${hexWord(h5)}${hexWord(h6)}${hexWord(h7)}`;
 }
+
+const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_REVERSE = new Int8Array(128).fill(-1);
+for (let i = 0; i < BASE64_CHARS.length; i++) BASE64_REVERSE[BASE64_CHARS.charCodeAt(i)] = i;
+
+/** Standard padded RFC 4648 base64 without platform globals, including subarray views. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  let chunk = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const bits = (bytes[i]! << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    chunk +=
+      BASE64_CHARS[(bits >>> 18) & 63]! +
+      BASE64_CHARS[(bits >>> 12) & 63]! +
+      (i + 1 < bytes.length ? BASE64_CHARS[(bits >>> 6) & 63]! : "=") +
+      (i + 2 < bytes.length ? BASE64_CHARS[bits & 63]! : "=");
+    if (chunk.length >= 32768) {
+      chunks.push(chunk);
+      chunk = "";
+    }
+  }
+  chunks.push(chunk);
+  return chunks.join("");
+}
+
+/** Decode base64 without platform globals, matching HTML forgiving-base64 (`atob`) rules. */
+export function base64ToBytes(text: string): Uint8Array {
+  const compact = text.replace(/[\t\n\f\r ]+/g, "");
+  const clean = compact.length % 4 === 0 ? compact.replace(/={1,2}$/, "") : compact;
+  if (clean.length % 4 === 1) throw new Error("Invalid base64.");
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let at = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    let bits = 0;
+    let count = 0;
+    for (let j = 0; j < 4 && i + j < clean.length; j++) {
+      const code = clean.charCodeAt(i + j);
+      const digit = code < 128 ? BASE64_REVERSE[code]! : -1;
+      if (digit < 0) throw new Error("Invalid base64.");
+      bits = (bits << 6) | digit;
+      count++;
+    }
+    bits <<= (4 - count) * 6;
+    out[at++] = (bits >>> 16) & 0xff;
+    if (count > 2) out[at++] = (bits >>> 8) & 0xff;
+    if (count > 3) out[at++] = bits & 0xff;
+  }
+  return out;
+}
