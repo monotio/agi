@@ -85,6 +85,16 @@ export function storageError<T>(error: T): T | StorageFullError {
     : error;
 }
 
+/**
+ * Why a transaction ended without an answer. A browser may name no error, and callers tell a failed
+ * read from a damaged game by the class.
+ */
+export function abortReason(transaction: IDBTransaction): DOMException {
+  return storageError(
+    transaction.error ?? new DOMException("Project storage transaction aborted.", "AbortError"),
+  );
+}
+
 export async function bodyTransaction<T>(
   mode: IDBTransactionMode,
   operation: (store: IDBObjectStore) => IDBRequest<T>,
@@ -94,11 +104,7 @@ export async function bodyTransaction<T>(
     const transaction = db.transaction("projects", mode);
     const request = operation(transaction.objectStore("projects"));
     transaction.oncomplete = () => resolve(request.result);
-    transaction.onabort = () =>
-      reject(
-        storageError(transaction.error) ??
-          new DOMException("Project storage transaction aborted.", "AbortError"),
-      );
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 
@@ -216,12 +222,7 @@ export async function updateBodyRecords<T>(
       if (outcome === undefined) reject(new Error("Project storage transaction closed early."));
       else resolve(outcome.result);
     };
-    transaction.onabort = () =>
-      reject(
-        contractError ??
-          storageError(transaction.error) ??
-          new DOMException("Project storage transaction aborted.", "AbortError"),
-      );
+    transaction.onabort = () => reject(contractError ?? abortReason(transaction));
   });
 }
 
@@ -302,12 +303,7 @@ export async function readBodyRecords(
       if (head !== undefined) queue(() => follow(head));
     };
     transaction.oncomplete = () => resolve({ head, records });
-    transaction.onabort = () =>
-      reject(
-        contractError ??
-          transaction.error ??
-          new DOMException("Project storage transaction aborted.", "AbortError"),
-      );
+    transaction.onabort = () => reject(contractError ?? abortReason(transaction));
   });
 }
 
@@ -330,10 +326,7 @@ export async function readBodyRecordSet(keys: readonly string[]): Promise<Map<st
       };
     }
     transaction.oncomplete = () => resolve(records);
-    transaction.onabort = () =>
-      reject(
-        transaction.error ?? new DOMException("Project storage transaction aborted.", "AbortError"),
-      );
+    transaction.onabort = () => reject(abortReason(transaction));
   });
 }
 export class ProjectDeletedError extends Error {
