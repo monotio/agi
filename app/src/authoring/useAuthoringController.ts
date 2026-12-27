@@ -381,14 +381,21 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
    * to protect.
    */
   function turnBaseGuard(game: BootedGame | null, prepared?: ProjectSnapshot): () => Promise<void> {
-    const revision = game?.revision;
+    // An open project can be ahead of its game, which takes some changes later.
+    const revision = prepared?.lastAdmissibleBuild!.identity.revision ?? game?.revision;
     const capture = prepared ?? options.getProjectSession?.()?.model.capture();
     if (game && capture) projectTurnBases.set(game, capture);
     return async () => {
       if (getBootedGame() !== game)
         throw new ResourceCommitError("stale", STALE_TURN_MESSAGE, { behindStorage: true });
       if (!game || game.installed || !game.projectId) return;
-      await requireSaved(game, { revision, authoring: true, message: STALE_TURN_MESSAGE });
+      try {
+        await requireSaved(game, { revision, authoring: true, message: STALE_TURN_MESSAGE });
+      } catch (error) {
+        // The project has closed, and the hero's door has no place to say why.
+        if (prepared && error instanceof ResourceCommitError && !error.removed) onBehindStorage?.();
+        throw error;
+      }
     };
   }
 
@@ -495,10 +502,15 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
     return saved;
   }
 
-  async function refreshProjectTask(author: AgentSession): Promise<ProjectSnapshot | undefined> {
-    const project = options.getProjectSession?.();
-    if (!project) return;
+  /** An open project as a paid room builds on it: saved, so nothing is spent while storage refuses. */
+  async function refreshProjectTask(project: ProjectSession, author: AgentSession) {
     const { refreshProjectAgent } = await import("../agent/projectTurn.ts");
+    // An Update that goes in during the save is saved too.
+    let saving: string;
+    do {
+      saving = project.model.capture().documentId;
+      await project.flush(true);
+    } while (saving !== project.model.capture().documentId);
     return refreshProjectAgent(project, author.state, author.state.profile.id);
   }
 
@@ -1509,17 +1521,17 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       setSession(author);
     }
     if (!current()) return "";
-    // An open project first saves what it holds, so nothing is spent while storage refuses it.
-    await projectRoom?.flush(true);
-    if (!current()) return "";
     const completed = author;
     const tools = projectRoom ? await import("../agent/projectTurn.ts") : null;
     const sessionState = game?.projectId ? await import("../agent/sessionState.ts") : null;
     if (!current()) return "";
-    const prepared =
-      projectRoom && tools
-        ? tools.refreshProjectAgent(projectRoom, author.state, author.state.profile.id)
-        : undefined;
+    const prepared = projectRoom ? await refreshProjectTask(projectRoom, completed) : undefined;
+    if (!current()) return "";
+    // The game takes the room beside the bytes it has, and a project with others could not save it.
+    if (prepared && prepared.lastAdmissibleBuild!.identity.revision !== game?.revision)
+      throw new Error(
+        "The game does not have your last change yet. Undo it and Retry, or discard.",
+      );
     const turnBase = turnBaseGuard(game, prepared);
     let previous: AgentSession["state"] | undefined;
     async function beforeAdopt() {
@@ -1529,7 +1541,8 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       if (!current()) throw new Error("This room request was cancelled.");
       previous = sessionState?.forkAgentState(completed.state);
     }
-    // Without a project, storage must hold the base before spending and before adopting the room.
+    // Check the stored base before spending and again before adopting the room.
+    if (projectRoom) await turnBase();
     await beforeAdopt();
     if (!current()) return "";
     let staged = completed.state;
@@ -1674,13 +1687,12 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
       const author = await getOrCreateSession(game, config);
       attachSessionRuntime(author, game);
       const project = options.getProjectSession?.();
-      // An open project first saves what it holds, so nothing is spent while storage refuses it.
-      await project?.flush(true);
-      const base = await refreshProjectTask(author);
-      // Without one, the same stored-project gate a remix turn commits through: refuse
+      const base = project ? await refreshProjectTask(project, author) : undefined;
+      // The same stored-project gate a remix turn commits through: refuse
       // before the turn spends, and again before its staged room lands.
-      const turnBase = turnBaseGuard(game, base);
-      if (!base) await turnBase();
+      // The first save of a built-in game makes a copy, which goes on as another game.
+      const turnBase = turnBaseGuard(base && !discarded() ? getBootedGame() : game, base);
+      await turnBase();
       const { adoptTurnState, forkAgentState } = await import("../agent/sessionState.ts");
       if (discarded()) return;
       let previous: AgentSession["state"] | undefined;
@@ -1722,7 +1734,7 @@ export function useAuthoringController(options: AuthoringControllerOptions): Aut
               return read;
             },
           );
-      if (!files || getBootedGame() !== game)
+      if (!files || (!base && getBootedGame() !== game))
         throw new Error("The game changed while the room was being authored.");
       const container = openContainer(new Map(Object.entries(files)), {
         profile: author.state.profile,
