@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { openContainer } from "../../src/container/container.ts";
 import { AgentSession } from "../src/agent/agentSession.ts";
-import { readGameZip } from "../src/archive/gameZip.ts";
+import { readGameZip, readZipEntries } from "../src/archive/gameZip.ts";
 import { buildProjectZip } from "../src/archive/projectArchive.ts";
 import { testProjectId } from "../test/identity.ts";
 import { DEADLINES } from "./deadlines.ts";
@@ -205,14 +205,16 @@ for (const [width, height, tag] of [
       await expect(downloadButton).toHaveCount(0);
       await expect.poll(() => asksBeforeUnload(page), { timeout: DEADLINES.save }).toBe(false);
       await expect
-        .poll(() =>
-          page.evaluate(
-            () =>
-              (window as unknown as { __AGI_STATE__?: { historyUnsaved: unknown } }).__AGI_STATE__
-                ?.historyUnsaved,
-          ),
+        .poll(
+          async () => {
+            if ((await retry.isVisible()) && (await retry.isEnabled()))
+              await retry.click().catch(() => {});
+            return await row.count();
+          },
+          { timeout: DEADLINES.save },
         )
-        .toBeNull();
+        .toBe(0);
+      await expect(row).toHaveCount(0);
 
       // Verify Retry stored room 2 in IndexedDB before reloading.
       await expect
@@ -255,3 +257,29 @@ for (const [width, height, tag] of [
     });
   });
 }
+
+test("Refused Create draft keeps Download unsaved edits visible in Play @webkit-desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openPlayProject(page, "play-save-create-draft");
+  await page.getByRole("radio", { name: "Create" }).click();
+  await expect(page.getByTestId("parts-list")).toBeVisible({ timeout: DEADLINES.project });
+  await refuseSaves(page);
+  await page.getByTestId("part-notes").click();
+  const editor = page.locator("textarea:visible").first();
+  await expect(editor).toBeVisible();
+  await editor.fill("Refused note from Create");
+  await expect(page.getByTestId("download-unsaved-edits")).toBeVisible({ timeout: DEADLINES.save });
+
+  await page.getByRole("radio", { name: "Play" }).click();
+  await expect(page.getByTestId("parts-list")).toBeHidden();
+  const downloadEdits = page.getByTestId("download-unsaved-edits");
+  await expect(downloadEdits).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await downloadEdits.click();
+  const entries = await readZipEntries(
+    new Uint8Array(await readFile((await (await downloadPromise).path())!)),
+  );
+  expect(entries.has("UNSAVED-EDITS/NOTES.TXT")).toBe(true);
+});

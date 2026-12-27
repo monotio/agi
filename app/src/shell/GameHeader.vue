@@ -573,7 +573,7 @@ async function onRecordSave(): Promise<void> {
     <div
       v-if="
         state.phase === 'running' &&
-        shell.mode.value === 'create' &&
+        !projectSaveRefused &&
         !workspaceEditor.readOnly.value &&
         workspaceEditor.save.value === 'Could not save. Retry'
       "

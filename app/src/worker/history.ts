@@ -83,7 +83,6 @@ function executableProject(project: NonNullable<HistoryBoot["project"]>) {
 
 export function createHistory(ctx: WorkerContext) {
   let bootOverBudget = false;
-  let resending = false;
   /** What the open segment recorded of the game's files and sources. */
   let recorded: RecordedImage | null = null;
   /** A live segment records; scratch replay traffic never does. */
@@ -406,7 +405,6 @@ export function createHistory(ctx: WorkerContext) {
   function resend(): void {
     const { sent } = ctx.history;
     if (sent.length === 0) return;
-    resending = true;
     send(sent.reduce((oldest, batch) => (batch.batch < oldest.batch ? batch : oldest)));
   }
 
@@ -441,8 +439,6 @@ export function createHistory(ctx: WorkerContext) {
 
   function drain(): void {
     const h = ctx.history;
-    if (resending && h.queue.length > 0 && h.sent.some((b) => b.batch < h.queue[0]!.batch.batch))
-      return;
     while (h.queue.length > 0 && h.sent.length < HISTORY_INFLIGHT_MAX) {
       const { batch, size } = h.queue.shift()!;
       h.queuedBytes -= size;
@@ -461,10 +457,7 @@ export function createHistory(ctx: WorkerContext) {
     if (index < 0) return; // a stale or duplicate ack
     h.sent.splice(index, 1);
     h.resendDelay = RESEND_MS; // progress resets the backoff
-    if (h.sent.length === 0) {
-      resending = false;
-      disarmResend();
-    }
+    if (h.sent.length === 0) disarmResend();
     drain();
     // A parked eject reply releases once the whole tail is durable.
     if (h.pendingEndReply !== null && h.sent.length === 0 && h.queue.length === 0) {
@@ -588,7 +581,6 @@ export function createHistory(ctx: WorkerContext) {
     const h = ctx.history;
     historyEnd("boot");
     bootOverBudget = false;
-    resending = false;
     disarmResend();
     h.epoch++;
     h.session = newSessionId();
