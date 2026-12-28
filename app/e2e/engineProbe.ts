@@ -601,14 +601,15 @@ export async function openGameControls(page: Page): Promise<void> {
   await expect(page.getByTestId("game-controls")).toBeVisible();
 }
 
-/** Open the world map from the top bar; pass "create" to land on the plan view. */
-export async function openWorldMap(
-  page: Page,
-  experience: "play" | "create" = "play",
-): Promise<void> {
+/** Open the World map from the top bar: a tab in Create, a window over the paused game in Play. */
+export async function openWorldMap(page: Page): Promise<Locator> {
   await page.getByTestId("btn-world-map").click();
-  await expect(page.getByTestId("world-map")).toBeVisible();
-  if (experience === "create") await page.getByTestId("btn-world-plan").click();
+  const map = page
+    .getByTestId("map-tab")
+    .or(page.getByTestId("world-map"))
+    .filter({ visible: true });
+  await expect(map).toBeVisible();
+  return map;
 }
 
 /**
@@ -630,18 +631,12 @@ export async function openInspector(page: Page): Promise<void> {
  * Show the running game in Create mode, where the agent's Ask and Remix
  * surface (the `power-up` entry) lives. Play mode offers the Agent drawer only.
  */
-/**
- * Show one room's card in Create's World panel as a user does: back to All
- * rooms when another card shows (entering Create shows the player's room),
- * then the room's row.
- */
-export async function openWorldRoom(panel: Locator, room: number): Promise<void> {
-  const back = panel.getByTestId("world-all-rooms");
-  await expect(async () => {
-    if (await back.isVisible()) await back.click();
-    await panel.getByTestId(`map-room-${room}`).click({ timeout: 2_000 });
-  }).toPass();
-  await expect(panel.getByTestId("map-detail")).toHaveAttribute("data-room", String(room));
+/** Select a room on the World map, which shows its card. */
+export async function openWorldRoom(map: Locator, room: number): Promise<Locator> {
+  await map.getByTestId(`map-node-${room}`).click();
+  const card = map.getByTestId("map-detail");
+  await expect(card).toHaveAttribute("data-room", String(room));
+  return card;
 }
 
 /** Open a room's real PICTURE through the workspace parts list. */

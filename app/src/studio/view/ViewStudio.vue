@@ -23,7 +23,7 @@ import { VIEW_TOOL_HINTS, VIEW_TOOL_NAMES, viewKeySheet } from "../studioHelp.ts
 import { readViewerPref, writeViewerPref } from "../viewerPref.ts";
 import { useFold } from "../useFold.ts";
 import StudioStatusNotice from "../StudioStatusNotice.vue";
-import StudioZoom from "../StudioZoom.vue";
+import UiZoom from "../../ui/UiZoom.vue";
 import { useStudioFocus } from "../useStudioFocus.ts";
 import { useStudioNotice } from "../useStudioNotice.ts";
 import { useStudioViewport } from "../useStudioViewport.ts";
@@ -701,7 +701,12 @@ const status = computed(() => {
           >{{ VIEW_TOOL_HINTS[tools.tool.value] }}</span
         >
         <span class="view-studio__spacer"></span>
-        <StudioZoom :zoom :fitted @zoom="(to) => (to === 'fit' ? zoomToFit() : zoomBy(to))" />
+        <UiZoom
+          :zoom
+          :fitted
+          says="Pixels are 2:1, as the game shows them"
+          @zoom="(to) => (to === 'fit' ? zoomToFit() : zoomBy(to))"
+        />
       </footer>
     </Teleport>
     <p class="view-studio__sr" aria-live="polite">{{ spoken }}</p>

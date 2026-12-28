@@ -4,10 +4,14 @@ import { saveTests } from "../src/authoring/saveTests.ts";
 import { Engine } from "../../src/runtime/engine.ts";
 import { installWebLocksFixture } from "./webLocksFixture.ts";
 import assert from "node:assert/strict";
+import { initialPlace } from "./storageFixture.ts";
 import { test } from "node:test";
 import { createContainer } from "../../src/container/container.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
-import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
+import {
+  readProjectWorkspace,
+  writeProjectWorkspace,
+} from "../../src/authoring/projectWorkspace.ts";
 import { openProjectSession } from "../src/project/projectSession.ts";
 import {
   clearCachedGame,
@@ -231,6 +235,88 @@ test("closing before a reference attachment commits recovers it from the journal
   assert.equal(reopened.generation, baseData.generation! + 1);
   assert.equal(journals().length, 0);
 });
+test("the saved plan includes Launches while a LOGIC still has errors", async (t) => {
+  const owner = await session("compact-plan-logic");
+  t.after(() => owner.dispose());
+  await edit(owner, "if (");
+  const launches = { "1": { entries: [{ id: "bridge", name: "Under the bridge" }] } };
+  await edit(owner, JSON.stringify({ launches }), "world");
+  await owner.flush();
+  const saved = (await loadAuthoredGame(baseData.projectId))!;
+  assert.deepEqual(saved.authoringState?.["authoring"], {
+    version: 1,
+    bindings: {},
+    world: { rooms: {}, facts: {}, quests: {}, launches },
+  });
+});
+test("the plan recovers before its save commits with the exact image kept by 1.3.7, without asking the game", async () => {
+  let admissions = 0;
+  const owner = await session("compact-plan", false, false, false, {
+    admission: {
+      runToken: "plan",
+      async admit() {
+        admissions++;
+        return { status: "unchanged", expected: null, current: null, patchGeneration: 0 };
+      },
+    },
+  });
+  const world = { rooms: {}, facts: { key: "Under the bridge" }, quests: {} };
+  await edit(owner, JSON.stringify(world), "world");
+  const image = owner.model.capture().documentId;
+  paint();
+  const capture = captured();
+  owner.dispose();
+  // 1.3.7 kept the full document identity of the compiled plan, even when no bytes changed.
+  assert.equal(capture.image, image);
+  const request = await rebuildProjectJournal(
+    baseData,
+    { ...capture, image },
+    {
+      commit: commitProject,
+      fingerprint: authoringFingerprint,
+    },
+  );
+  assert.deepEqual(request.data.authoringState?.["authoring"], { version: 1, bindings: {}, world });
+  assert.equal(admissions, 0);
+});
+for (const { changes, saved, withPlan } of [
+  { changes: "deletion", saved: true, withPlan: false },
+  { changes: "deletion and plan edit", saved: true, withPlan: true },
+  { changes: "addition, deletion and plan edit", saved: false, withPlan: true },
+])
+  test(`closing before a write commits recovers the ${changes} while a draft still uses the part`, async () => {
+    const owner = await session(`compact-removal-${saved}-${withPlan}`);
+    await owner.ready;
+    await owner.drafts().ready;
+    await edit(owner, "return;", "logic:20");
+    if (saved) await owner.flush();
+    const playable = published.files;
+    owner.drafts().stage([{ key: "logic:8", content: "call(20); return;" }]);
+    const removal = await owner.submit({
+      proposal: owner.model.propose(owner.model.capture(), "Remove", [
+        { key: "logic:20", content: null },
+      ]),
+      label: "Remove",
+      origin: "agent",
+      author: "agent",
+    });
+    assert.equal(removal.status, "diagnostics");
+    const plan = JSON.stringify({ rooms: {}, facts: { mine: "typed" }, quests: {} });
+    if (withPlan) await edit(owner, plan, "world");
+    const cursor = owner.history.capture().cursor;
+    paint();
+    assert.equal(journals().length, 1);
+    owner.dispose();
+
+    const reopened = (await loadAuthoredGame(baseData.projectId))!;
+    const documents = readProjectWorkspace(reopened.workspace);
+    assert.equal(documents["logic:20"], undefined);
+    if (withPlan) assert.equal(documents["world"], plan);
+    assert.equal(reopened.projectHistory!.cursor, cursor);
+    assert.deepEqual(reopened.files, playable);
+    assert.deepEqual(journals(), []);
+    assert.deepEqual(readProjectSaveRecoveries(storage, baseData.projectId), []);
+  });
 test("closing before an Undo that removes a room commits recovers the accepted Undo", async () => {
   const owner = await session("compact-undone-room");
   await edit(owner, 'get.num("Room",v20);new.room.v(v20);return;', "logic:99");
@@ -1148,7 +1234,7 @@ test("project publication fences forked() progress acquisition against game repl
     words: [],
   };
   let flushes = 0;
-  const state = { copyCreated: null, patchTick: 0, worldTick: 0, profile: null, status: "" };
+  const state = { copyCreated: null, patchTick: 0, profile: null, status: "" };
   const callbacks = createProjectPublication({
     getGame: () => activeGame,
     setGame: (next) => {
@@ -1267,7 +1353,7 @@ test("project publication fences publish() progress acquisition against game rep
     words: [],
   };
   let flushes = 0;
-  const state = { copyCreated: null, patchTick: 0, worldTick: 0, profile: null, status: "" };
+  const state = { copyCreated: null, patchTick: 0, profile: null, status: "" };
   const callbacks = createProjectPublication({
     getGame: () => activeGame,
     setGame: (next) => {
@@ -2136,6 +2222,7 @@ test("draft transfer refuses to overwrite another tab's existing remix draft", a
 
     // Another tab saves a note draft directly under the newly created remix before transfer runs.
     const otherTabDrafts = openProjectDrafts({
+      place: initialPlace,
       read: savedNotes,
       projectId: remixId,
       lifetime: remixLifetime,
@@ -2158,12 +2245,14 @@ test("draft transfer refuses to overwrite another tab's existing remix draft", a
 
   // Verify the other tab's remix draft was NOT overwritten and the catalog draft was NOT deleted.
   const verifyRemix = openProjectDrafts({
+    place: initialPlace,
     read: savedNotes,
     projectId: remixId!,
     lifetime: remixLifetime!,
   });
   const catalogOpened = (await loadAuthoredGameWithHistoryLifetime(catalogId))!;
   const verifyCatalog = openProjectDrafts({
+    place: initialPlace,
     read: savedNotes,
     projectId: catalogId,
     lifetime: catalogOpened.lifetime!,
@@ -2914,6 +3003,7 @@ async function catalogWithWaitingEdit(name: string) {
   setup.dispose();
   const opened = (await loadAuthoredGameWithHistoryLifetime(catalogId))!;
   const earlier = openProjectDrafts({
+    place: initialPlace,
     read: (key) => (key === "notes" ? "older notes" : undefined),
     projectId: catalogId,
     lifetime: opened.lifetime!,

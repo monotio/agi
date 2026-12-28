@@ -7,6 +7,7 @@ import { test, expect } from "./test.ts";
 import {
   enterCreateMode,
   openGameOptions,
+  openWorldMap,
   isolateStorage,
   waitForRoom,
   workspaceUpdated,
@@ -597,7 +598,7 @@ test("Walk edits a door box and an edge exit and shows drawing errors beside the
 }) => {
   const studio = await picture(page);
   // The zoom control rides the shared status bar.
-  const level = page.locator(".studio-zoom__level");
+  const level = page.locator(".ui-zoom__level");
   await expect(level).toBeVisible();
   await page.getByRole("button", { name: "Zoom out", exact: true }).click();
   await expect(level).toHaveText("100%");
@@ -963,6 +964,30 @@ test("Undo takes a door's new flag back, and moving its art leaves the names alo
   await moveArt(67, 70);
   expect(await names()).toContain("cellar_open");
   await workspaceUpdated(page);
+});
+
+test("a flag that Undo took back leaves the doors' list, also after a look at the World map", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const studio = await picture(page);
+  await lens(studio, "Priority");
+  await studio.locator('button[data-tool="door"]').click();
+  await drag(page, [120, 130], [145, 150]);
+  await workspaceUpdated(page);
+  const before = await workspaceDocument(page, "bindings");
+  const field = studio.getByRole("textbox", { name: "New flag name for the door's condition" });
+  await field.fill("cellar_open");
+  await field.press("Enter");
+  const listed = studio.locator("option", { hasText: "cellar_open" });
+  await expect(listed).toHaveCount(1);
+  await openWorldMap(page);
+  await page.getByTestId("part-room:1:picture:1").click();
+  await expect(studio).toBeVisible();
+  await studio.locator(".studio__stage").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => workspaceDocument(page, "bindings")).toBe(before);
+  await expect(listed).toHaveCount(0);
 });
 
 test("drawing cannot resubmit a door edit over a newer pending LOGIC draft", async ({ page }) => {

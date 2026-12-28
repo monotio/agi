@@ -656,7 +656,7 @@ export function useHistoryView(deps: HistoryViewDeps) {
   /**
    * Pause the live session, seal the recorded tail, load the tape, and open
    * the worker's view session — at the recorded end (the present) unless a
-   * target is given (a map visit's jump).
+   * target is given.
    */
   async function openHistory(at?: { segment: number; tick: number }): Promise<void> {
     const v = view();
@@ -1483,29 +1483,6 @@ export function useHistoryView(deps: HistoryViewDeps) {
     await saveHistoryBookmark(target, bookmark, lifetime);
   }
 
-  /**
-   * A map visit's jump target: open the transport if needed, then seek. The
-   * map's own hold is not the player's choice — the intent is live play's
-   * from before the map opened: running opens the tape watching from the
-   * visit, parked by the player opens it paused.
-   */
-  async function jumpToVisit(target: { segment: string; tick: number }): Promise<void> {
-    if (deps.state.walkthrough.active) return;
-    beginSeek();
-    try {
-      if (!view().active) await openHistory();
-      if (!view().active || recording === null) return;
-      const idx = recording.segments.findIndex((s) => s.id === target.segment);
-      if (idx < 0) {
-        view().error = "That visit's history was dropped.";
-        return;
-      }
-      await seekTo(idx, target.tick);
-    } finally {
-      settleSeek();
-    }
-  }
-
   /** A selected mark names a room — highlight it when the map is open. */
   function highlightMark(mark: HistoryViewMark): void {
     if (mark.room !== null) deps.highlightRoom(mark.room);
@@ -1776,7 +1753,6 @@ export function useHistoryView(deps: HistoryViewDeps) {
     undoRewind,
     undoStartOver,
     addBookmark,
-    jumpToVisit,
     highlightMark,
     applyReport,
     transport,

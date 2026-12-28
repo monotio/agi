@@ -1,6 +1,5 @@
 import { createAgentSessionState, type AgentSessionState } from "../../../src/agent/agentState.ts";
 import { validateAuthoringState } from "../../../src/agent/authoringState.ts";
-import { worldRevision } from "../../../src/agent/worldPlan.ts";
 import { openContainer } from "../../../src/container/container.ts";
 import { RESOURCE_KINDS, type ResourceKind } from "../../../src/types.ts";
 import { validateRoomInventory } from "../../../src/agent/inventory.ts";
@@ -19,6 +18,7 @@ export function forkAgentState(source: AgentSessionState): AgentSessionState {
   next.genesisComplete = source.genesisComplete;
   next.readCommittedTests = source.readCommittedTests;
   next.finishTestsBase = source.finishTestsBase;
+  next.handoverBase = source.handoverBase;
   next.finishTestsStatus = source.finishTestsStatus;
   next.finishTestsNotes = source.finishTestsNotes;
   // Session-scoped memory: forks share it, so a projected result stays retrievable
@@ -30,27 +30,6 @@ export function forkAgentState(source: AgentSessionState): AgentSessionState {
   });
   for (const [num, count] of source.pictureRounds) next.pictureRounds.set(num, count);
   return next;
-}
-
-/**
- * Adopt a finished turn's staged state over the live one without losing a
- * mid-turn map edit: the fork began from `forkRevision` (worldRevision of
- * the live world at fork time). When the live world moved meanwhile and the
- * turn did not touch it, the player's world survives the adopt. Both moving
- * is a conflict — the player's visible world still wins — and the caller
- * reports the turn's dropped plan change on the record. Returns whether a
- * conflict was resolved this way.
- */
-export function adoptTurnState(
-  live: AgentSessionState,
-  staged: AgentSessionState,
-  forkRevision: string,
-): boolean {
-  const liveMoved = worldRevision(live.authoring.world) !== forkRevision;
-  const conflict = liveMoved && worldRevision(staged.authoring.world) !== forkRevision;
-  if (liveMoved) staged.authoring = { ...staged.authoring, world: live.authoring.world };
-  Object.assign(live, staged);
-  return conflict;
 }
 
 function payload(

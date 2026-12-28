@@ -312,25 +312,12 @@ export interface EngineState {
    */
   roomJournal: RoomTransitionNotice[];
   /**
-   * Bumped when the worker reports a resource patch — surfaces that cache a
-   * scan of the booted resources (the world map) subscribe to re-derive.
+   * Bumped when the worker reports a resource patch or the open project
+   * changed — surfaces that read either (the world map) subscribe to re-derive.
    */
   patchTick: number;
-  /**
-   * Bumped when the session's authoring world may have changed — a turn's
-   * adoption, a tape checkpoint post, a session-state adoption. Plan surfaces
-   * re-read the world on this tick even when no resource moved.
-   */
-  worldTick: number;
   /** The successful first edit's copy notice, cleared on dismissal or leaving the game. */
   copyCreated?: { projectId: string; originalTitle: string } | null;
-  /**
-   * The world revision of the last confirmed durable write — set by every
-   * path that persists the authoring state (map edits, turn commits,
-   * adoptions). The map's dirty flag compares the live revision against it;
-   * "" means no write has been reported this session.
-   */
-  planDurableRev: string;
   /** Debug channels the app has armed on the worker. */
   debugChannels: { ownership: boolean; objects: boolean; trace: boolean; picture: boolean };
   /**

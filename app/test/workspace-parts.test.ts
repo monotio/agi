@@ -146,3 +146,36 @@ test("room shortcuts sort pictures and deleted rooms no longer label their resou
   );
   assert.equal(groups[2]?.entries.find((row) => row.key === "picture:7")?.secondary, undefined);
 });
+
+test("a room that is only planned stands among the rooms, and Quick open leads to it", () => {
+  const groups = workspaceParts({
+    keys: ["logic:0", "logic:3"],
+    rooms: [
+      { room: 3, title: "Harbour", pictures: [] },
+      { room: 2, title: "Boat house", pictures: [] },
+      { room: 7, title: "", pictures: [] },
+      { room: 9, title: "Deleted long ago", pictures: [] },
+    ],
+    planned: [2, 3, 7],
+    currentRoom: 3,
+  });
+  // A room that is neither built nor planned has no row, and a planned one has no parts yet.
+  assert.deepEqual(
+    groups[0]?.entries.map((row) => [row.id, row.key, row.label, row.planned === true]),
+    [
+      ["room:2", "map", "Boat house · Room 2", true],
+      ["room:3", "logic:3", "Harbour · Room 3", false],
+      ["room:3:logic", "logic:3", "LOGIC 3", false],
+      ["room:7", "map", "Room 7", true],
+    ],
+  );
+  assert.deepEqual(
+    workspaceOpenParts(groups)
+      .filter((row) => row.key === "map")
+      .map((row) => [row.label, row.room]),
+    [
+      ["Boat house · Room 2 · Planned", 2],
+      ["Room 7 · Planned", 7],
+    ],
+  );
+});

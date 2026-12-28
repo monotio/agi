@@ -44,11 +44,9 @@ test("a part gone after a release says a new version is ready and reloads", asyn
     path: test.info().outputPath("new-version-phone.png"),
     animations: "disabled",
   });
-  await page.evaluate(() => ((window as { beforeReload?: true }).beforeReload = true));
+  const reloaded = page.waitForEvent("domcontentloaded");
   await page.getByTestId("stale-version-reload").click();
-  await expect
-    .poll(() => page.evaluate(() => (window as { beforeReload?: true }).beforeReload ?? false))
-    .toBe(false);
+  await reloaded;
 });
 
 test("a part that fails on the same release never claims a new version", async ({ page }) => {

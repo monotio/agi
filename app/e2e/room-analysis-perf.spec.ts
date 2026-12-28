@@ -3,7 +3,7 @@ import { DEADLINES } from "./deadlines.ts";
 import { expect, test } from "./test.ts";
 import { fixtureSkip, KNOWN_GAME_HASH } from "../../test/fixtures.ts";
 import { loadGame } from "../../test/game-fixture.ts";
-import { cacheGame, enterCreateMode } from "./engineProbe.ts";
+import { cacheGame, enterCreateMode, openWorldMap } from "./engineProbe.ts";
 import { testProjectId } from "../test/identity.ts";
 
 interface ScanProbe {
@@ -76,9 +76,7 @@ for (const activity of ["map", "Create"] as const) {
         () => (window as unknown as { __ROOM_SCAN__: ScanProbe }).__ROOM_SCAN__.frames,
       );
       if (activity === "map") {
-        await page.getByTestId("btn-world-map").click();
-        await expect(page.getByTestId("world-map")).toBeVisible();
-        await page.getByTestId("btn-world-plan").click();
+        await openWorldMap(page);
       } else await enterCreateMode(page);
       const surface = page.getByTestId(activity === "map" ? "world-map" : "parts-list");
       await expect(surface).toBeVisible();
@@ -107,7 +105,7 @@ for (const activity of ["map", "Create"] as const) {
         `[room-scan] ${activity} literal=${probe.events[1]!.elapsed.toFixed(1)}ms resolved=${probe.events[2]!.elapsed.toFixed(1)}ms scanLongTasks=${scanTasks.length}`,
       );
       if (activity === "map") {
-        await expect(page.getByTestId("map-room-119")).toBeVisible();
+        await expect(page.locator(".map-node").first()).toBeVisible();
       } else {
         await expect(page.getByTestId("part-room:119")).toBeVisible();
       }
@@ -118,8 +116,7 @@ for (const activity of ["map", "Create"] as const) {
       ] as const) {
         await page.setViewportSize({ width, height });
         if (width === 390 && activity === "Create") {
-          await page.getByTestId("btn-world-map").click();
-          await expect(page.getByTestId("world-map")).toBeVisible();
+          await openWorldMap(page);
         } else await expect(surface).toBeVisible();
         await page.screenshot({ path: test.info().outputPath(`pq1-${activity}-${width}.png`) });
       }

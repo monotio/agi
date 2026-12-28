@@ -1,4 +1,6 @@
 /** Save-journal persistence, Web Locks ownership and catalog-fork handoff for one session. */
+import { createAuthoringState } from "../../../src/authoring/authoringState.ts";
+import { readWorld } from "../../../src/authoring/world.ts";
 import {
   AUTHORING_CONVENTIONS_VERSION,
   type projectConventions,
@@ -44,7 +46,6 @@ export interface ProjectSessionStorage {
 }
 interface SessionSave {
   readonly snapshot: ProjectSnapshot;
-  readonly documentOnly?: boolean;
   readonly automatic?: boolean;
   skipped?: true;
   readonly data: ProjectCommitRequest["data"];
@@ -95,16 +96,9 @@ export function createProjectSessionJournal(input: {
         documentOnly?: boolean,
       ) => void)
     | undefined;
-  readonly forked?:
-    | ((data: CachedGameData, lifetime: string, documentOnly?: boolean) => void | Promise<void>)
-    | undefined;
+  readonly forked?: ((data: CachedGameData, lifetime: string) => void | Promise<void>) | undefined;
   readonly saved?:
-    | ((
-        data: ProjectCommitRequest["data"],
-        lifetime: string,
-        generation: number,
-        documentOnly?: boolean,
-      ) => void)
+    | ((data: ProjectCommitRequest["data"], lifetime: string, generation: number) => void)
     | undefined;
   readonly history: ProjectHistory;
   readonly inspection: ReturnType<typeof inspectEditableProject>;
@@ -495,7 +489,7 @@ export function createProjectSessionJournal(input: {
           }
         }
         try {
-          await input.forked?.(forkedData, receipt.saved.lifetime, capture.documentOnly);
+          await input.forked?.(forkedData, receipt.saved.lifetime);
         } catch (error) {
           if (nextLock !== undefined) {
             if (pendingJournal?.ownership === nextLock) pendingJournal = undefined;
@@ -680,12 +674,7 @@ export function createProjectSessionJournal(input: {
       }
       if (forked) adoptPartDraftsOnFork();
       if (current() && writeBlock === undefined)
-        input.saved?.(
-          capture.request!.data,
-          receipt.saved.lifetime,
-          receipt.saved.generation,
-          capture.documentOnly,
-        );
+        input.saved?.(capture.request!.data, receipt.saved.lifetime, receipt.saved.generation);
     },
     conflict(error) {
       if (
@@ -712,13 +701,25 @@ export function createProjectSessionJournal(input: {
     automatic = false,
   ) {
     const image = snapshot.lastAdmissibleBuild!;
+    const documents = image.documents();
+    // The plan can move on while errors keep the last playable LOGIC and bindings.
+    const world = snapshot.read("world")?.content;
     const acceptedState = updateAcceptedSourceClaims(
       data.authoringState,
       sourceClaimBase,
-      image.documents(),
+      documents,
       inspection.profileId,
     );
-    const authoringState = acceptedState === undefined ? undefined : { ...acceptedState };
+    let authoringState = acceptedState === undefined ? undefined : { ...acceptedState };
+    if (typeof world === "string" || authoringState?.["authoring"]) {
+      authoringState ??= {};
+      authoringState["authoring"] = {
+        ...(authoringState["authoring"] as Record<string, unknown> | undefined),
+        version: 1,
+        bindings: JSON.parse((documents["bindings"] as string | undefined) ?? "{}"),
+        world: typeof world === "string" ? readWorld(world) : createAuthoringState().world,
+      };
+    }
     if (authoringState !== undefined) delete authoringState["pendingViewRebuilds"];
     // Pending sources travel beside the native-byte workspace, which must still
     // match its History cursor. Only the applied update activates these sources.
@@ -750,19 +751,6 @@ export function createProjectSessionJournal(input: {
       }),
       workspace: writeProjectWorkspace(snapshot.documents()),
       projectHistory: history.capturePortable(),
-      ...(typeof image.documents()["world"] === "string"
-        ? {
-            authoringState: {
-              ...savedAuthoringState,
-              authoring: {
-                ...(data.authoringState?.["authoring"] as Record<string, unknown> | undefined),
-                version: 1,
-                bindings: JSON.parse((image.documents()["bindings"] as string | undefined) ?? "{}"),
-                world: JSON.parse(image.documents()["world"] as string),
-              },
-            },
-          }
-        : {}),
     };
     const tests = snapshot.read("tests")?.content;
     delete next.files["TESTS.JSON"];
@@ -776,7 +764,6 @@ export function createProjectSessionJournal(input: {
     sourceClaimsNeedCapture = false;
     autosave.enqueue({
       snapshot,
-      documentOnly,
       automatic,
       data: next,
       operation: operationSerial,

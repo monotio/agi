@@ -4,12 +4,18 @@
  * description and launches along unchanged.
  */
 import type { AuthoringState } from "./authoringState.ts";
+import type { ProjectSnapshot } from "./projectModel.ts";
 
 type World = AuthoringState["world"];
 
 /** The plan in a world document. A game that came without one can have only its Launches there. */
 export function readWorld(content: string): World {
   return { rooms: {}, facts: {}, quests: {}, ...(JSON.parse(content) as Partial<World>) };
+}
+
+/** The plan of a project. A game without one has an empty plan. */
+export function projectPlan(snapshot: Pick<ProjectSnapshot, "read">): World {
+  return readWorld(String(snapshot.read("world")?.content ?? "{}"));
 }
 
 /** Rename a room in place, keeping its exits, description and launches. */

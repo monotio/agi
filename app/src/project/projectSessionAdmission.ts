@@ -18,6 +18,7 @@ import {
 import type { ProjectCommitMetadata } from "../../../src/authoring/projectHistoryData.ts";
 import {
   StaleProposalError,
+  type ProjectApplication,
   type ProjectModel,
   type ProjectProposal,
   type ProjectSnapshot,
@@ -220,48 +221,78 @@ export function createProjectSessionAdmission(input: {
         typeof tests === "string" ? new TextEncoder().encode(tests) : tests,
         PROFILES[input.profileId],
       );
-    if (
-      documentChanges.every((change) => change.key === "tests") &&
-      (documentChanges.length > 0 || (!preparedRoom && updateMode === undefined))
-    ) {
-      // Documents about the game save and undo independently of its executable build.
-      const application = input.model.issueApplication(proposal);
-      if (action === undefined) {
-        prospectiveHistory = new ProjectHistory(sha256Hex, input.history.capture());
-        prospectiveHistory.record(proposal.documents(), metadata);
-      }
-      beforeCommit?.();
+    function publish(application: ProjectApplication, changes: readonly ProjectChange[]) {
       const before = input.model.capture();
       const snapshot = input.model.apply(application);
+      input.noteAcceptedChanges(changes);
       if (action !== undefined) input.history.accept(action);
       else if (prospectiveHistory !== undefined) input.history.acceptRecorded(prospectiveHistory);
       else input.history.record(snapshot.documents(), metadata);
       rebaseDrafts(before, snapshot, updatedDrafts);
       input.recordOperation({
         kind: "edit",
-        changes: documentChanges.map((change) => ({
-          ...change,
-          version: snapshot.version(change.key),
-        })),
+        ...(reviewedRenumbering === undefined ? {} : { reviewedRenumbering }),
+        ...(beforeRenumber === undefined ? {} : { beforeRenumber }),
+        changes: changes.map((change) => ({ ...change, version: snapshot.version(change.key) })),
         metadata,
         ...(action === undefined
           ? {}
           : { action: { direction: action.direction, target: action.target } }),
       });
+      return snapshot;
+    }
+    const returning = action ? "version" : metadata.origin === "history" ? "change" : undefined;
+    const documentsOnly =
+      updateMode !== "reenter" &&
+      // Update also carries out a restart that waits.
+      (updateMode === undefined || pendingRestart === null) &&
+      (documentChanges.length > 0 || (!preparedRoom && updateMode === undefined)) &&
+      documentChanges.every(({ key }) => key === "world" || key === "tests");
+    // A discarded draft or a change to AI rooms can make an earlier edit playable.
+    const plan =
+      documentsOnly && documentChanges.some(({ key }) => key === "world")
+        ? prepareProjectEdit({
+            model: input.model,
+            proposal,
+            profileId: input.profileId,
+            policy: { allowMissingRooms: input.data.roomGeneration === true, returning },
+            drafts: input.removalDrafts(),
+          })
+        : undefined;
+    if (
+      documentsOnly &&
+      (!plan?.compiled ||
+        plan.compiled.build.identity.buildId ===
+          proposal.base.lastAdmissibleBuild?.identity.buildId)
+    ) {
+      const application = plan?.application ?? input.model.issueApplication(proposal);
+      if (action === undefined) {
+        prospectiveHistory = new ProjectHistory(sha256Hex, input.history.capture());
+        prospectiveHistory.record(application.proposal.documents(), metadata);
+      }
+      beforeCommit?.();
+      if (plan) input.setDiagnostics(plan.diagnostics);
+      if (updateMode && plan?.status === "diagnostics") {
+        input.notify();
+        return { status: "diagnostics" as const, diagnostics: plan.diagnostics };
+      }
+      const snapshot = publish(application, plan?.proposal.changes() ?? documentChanges);
       input.captureSave(snapshot, undefined, false, true, true, automatic);
-      return { status: "committed" as const, diagnostics: input.diagnostics() };
+      return {
+        status: plan?.status === "diagnostics" ? ("diagnostics" as const) : ("committed" as const),
+        diagnostics: input.diagnostics(),
+      };
     }
     const beforeNumberDocuments = beforeRenumber?.length
       ? input.model.propose(proposal.base, "Edits before number change", beforeRenumber).documents()
       : undefined;
+    // MAIN verifies the run token, including a Restart confirmed during this admission.
     const fence = {
       projectId: input.data.projectId,
       lifetime: input.lifetime,
       sessionEpoch: input.epoch(),
-      workerRunToken: input.admission.runToken,
       generation: input.expected().generation,
     };
-    const returning = action ? "version" : metadata.origin === "history" ? "change" : undefined;
     const renumberStore = renumberDraftVersion === undefined ? undefined : input.draftStore();
     let prepareDrafts: (() => Promise<void>) | undefined;
     const edit = await prepareAndAdmitProjectEdit({
@@ -277,7 +308,6 @@ export function createProjectSessionAdmission(input: {
         input.writeBlock() === undefined &&
         input.epoch() === fence.sessionEpoch &&
         input.lifetime === fence.lifetime &&
-        input.admission.runToken === fence.workerRunToken &&
         // The first save may finish this session's catalog fork while an
         // admitted edit waits. Its new body has its own generation counter.
         ((input.data.projectId === fence.projectId &&
@@ -377,22 +407,7 @@ export function createProjectSessionAdmission(input: {
         outcome?.status === "deferred" ? { image: prepared.compiled, preparedRoom } : undefined;
     input.setDiagnostics(prepared.diagnostics);
     const before = input.model.capture();
-    const snapshot = input.model.apply(prepared.application);
-    input.noteAcceptedChanges(changes);
-    if (action !== undefined) input.history.accept(action);
-    else if (prospectiveHistory !== undefined) input.history.acceptRecorded(prospectiveHistory);
-    else input.history.record(snapshot.documents(), metadata);
-    rebaseDrafts(before, snapshot, updatedDrafts);
-    input.recordOperation({
-      kind: "edit",
-      ...(reviewedRenumbering === undefined ? {} : { reviewedRenumbering }),
-      ...(beforeRenumber === undefined ? {} : { beforeRenumber }),
-      changes: changes.map((change) => ({ ...change, version: snapshot.version(change.key) })),
-      metadata,
-      ...(action === undefined
-        ? {}
-        : { action: { direction: action.direction, target: action.target } }),
-    });
+    const snapshot = publish(prepared.application, changes);
     if (
       (outcome?.status === "committed" || outcome?.status === "unchanged") &&
       (before.lastAdmissibleBuild!.identity.revision !==

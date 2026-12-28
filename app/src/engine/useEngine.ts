@@ -1,3 +1,4 @@
+import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
 import type { PcDisplay } from "../../../src/runtime/display.ts";
 import { requireProjectId } from "../../../src/gameIdentity.ts";
 import type { createExecutionDebugLink } from "./executionDebugLink.ts";
@@ -69,7 +70,6 @@ import { createProjectOwner, PROJECT_GIVEN_UP, ProjectKeptError } from "../proje
 import { createProgressOwnership } from "../saves/progressOwnership.ts";
 import { withCheckpointLock } from "../saves/gameProgress.ts";
 import { clearGameSaves } from "../saves/gameSaves.ts";
-import { writeResumePointer } from "../saves/resumePointer.ts";
 import { removeMapSidecar } from "../world/roomMapStore.ts";
 import type { BootedGame, Frame, ProjectId } from "../project/gameTypes.ts";
 export type { BootedGame, Frame, ProjectId };
@@ -161,6 +161,7 @@ export function useEngine(
     pending: false,
   });
   const workspacePending = shallowRef(false);
+  const roomMap = shallowRef<ReturnType<typeof useRoomMap> | null>(null);
   const pendingProjectRestart = shallowRef<PendingProjectRestart | null>(null);
   /** The LOGIC whose pass never returns, so the game stands still; null while it plays. */
   const repeatingLogic = shallowRef<number | null>(null);
@@ -245,8 +246,6 @@ export function useEngine(
     debugTraceDropped: 0,
     roomJournal: [],
     patchTick: 0,
-    worldTick: 0,
-    planDurableRev: "",
     showObjView: null,
     debugChannels: { ownership: false, objects: false, trace: false, picture: false },
     debugConsumers: {
@@ -429,7 +428,6 @@ export function useEngine(
     getBootedGame: () => lifecycle.getBootedGame(),
     getActiveWalkthroughSession: () => activeWalkthroughSession,
     observationListeners,
-    onBehindStorage: tellBehindStorage,
   });
   const { pauseEngine, resumeEngine, resetPauseOwners, pauseOwners } = createPauseHolds({
     post: (paused, owner) =>
@@ -473,6 +471,8 @@ export function useEngine(
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const session = activeProjectSession(sessionMode);
       if (session && !(await session.handOver(flushProject))) return "kept";
+      // Play without an open project can still hold a Playing note that storage refused.
+      if (!session && roomMap.value?.unsavedText.value !== undefined) return "kept";
       syncProjectSave();
       if (lifecycle.getBootedGame()?.projectId !== projectId) return;
       // The session has closed. A cleanup error must not keep the lock on a closed game.
@@ -498,7 +498,9 @@ export function useEngine(
   const observeOwner = (event: StorageEvent) => progressOwnership.observe(event.key);
   window.addEventListener("storage", observeOwner);
   if (getCurrentScope()) {
-    watchUnsavedBeforeUnload(() => unsavedProject.value);
+    watchUnsavedBeforeUnload(
+      () => unsavedProject.value || roomMap.value?.unsavedText.value !== undefined,
+    );
     onScopeDispose(() => {
       engineDisposed = true;
       audioLoader.reset();
@@ -652,9 +654,15 @@ export function useEngine(
     if (includePartDrafts) await engineOptions?.flushWorkspace?.();
     const session = activeProjectSession(sessionMode);
     // A session that another tab took over saved everything before it closed.
-    if (session === null || session.closed) return;
-    await session.flush();
-    if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+    if (session !== null && !session.closed) {
+      await session.flush();
+      if (session.saveStatus().state !== "saved") throw new Error(session.saveStatus().message);
+    }
+    const typed = roomMap.value?.unsavedText.value;
+    if (typed !== undefined)
+      throw new Error(
+        `What you typed for ${numberedLabel("room", typed)} on the map is not saved. Open that room and try again.`,
+      );
   }
   async function discardProject(): Promise<void> {
     const workspace = engineOptions?.discardWorkspace?.();
@@ -761,8 +769,6 @@ export function useEngine(
         confirmedRevision?: string;
       }
     | undefined;
-  /** A World map room in the making. A project that opens waits for it, as for a walked room. */
-  let mapBuild: Promise<void> | undefined;
 
   function playRoomFor(game: BootedGame, worker: Worker | null) {
     return playRoom?.game === game && playRoom.worker === worker ? playRoom : undefined;
@@ -850,7 +856,6 @@ export function useEngine(
       if (loadingSession?.epoch === epoch) loadingSession = undefined;
       const room = playRoomFor(game, worker);
       if (room?.pending) await room.pending;
-      await mapBuild;
       if (!current()) {
         applySessionMode(stepSessionMode(sessionMode, { type: "abortSessionOpen", epoch }));
         return { status: "stale" };
@@ -1382,49 +1387,15 @@ export function useEngine(
       getConversationMode: () => sessionMode.mode,
       getWorker: link.getWorker,
       query: link.query,
-      awaitPatched: link.awaitPatched,
       logAgent,
       readFrames: async (req) => (await loadEngineDebug()).readFrames(req),
       pauseEngine,
       resumeEngine,
       getBootedGame: () => lifecycle.getBootedGame(),
       gaveProjectUp,
-      setBootedGame: (next) => {
-        const previous = lifecycle.getBootedGame();
-        lifecycle.setBootedGame(next);
-        if (previous !== null && next !== null && previous !== next) {
-          applySessionMode(
-            stepSessionMode(sessionMode, {
-              type: "rebindConversationTransitionGame",
-              fromGame: previous,
-              toGame: next,
-              worker: link.getWorker(),
-            }),
-          );
-        }
-      },
       flushAutosave: () => autosaveController.flushAutosave(),
-      getAutosaveWrite: () => autosaveController.getAutosaveWrite(),
-      clearAutosave,
-      onRemixCreated: (remixProjectId) => {
-        // The remix boot already installed and bound the saved body's physical
-        // target; the resume pointer names that exact locator — but only while
-        // the slot still holds the project this callback reports. A completion
-        // for a world that was replaced since writes nothing and resets nothing.
-        const booted = lifecycle.getBootedGame();
-        const target =
-          booted !== null && !booted.installed && booted.projectId === remixProjectId
-            ? resolveProgressTarget(booted)
-            : null;
-        if (target?.kind !== "project" || target.project !== remixProjectId) return;
-        copyOpened(remixProjectId);
-        writeResumePointer(localStorage, target.locator);
-        autosaveController.reset();
-        hook.autosave = -1;
-      },
       configForGame: (projectId, config) => lifecycle.configForGame(projectId, config),
       getLlmConfig: () => activeLlmConfig,
-      getRoomNotes: (room) => roomMap.value?.noteIntentFor(room) ?? [],
       onBehindStorage: tellBehindStorage,
     });
   });
@@ -1871,7 +1842,6 @@ export function useEngine(
   });
   walkthroughAbort = walkthrough.abort;
 
-  const roomMap = shallowRef<ReturnType<typeof useRoomMap> | null>(null);
   const mapScope = effectScope();
   let historyView: ReturnType<typeof useHistoryView> | undefined;
   const runPreparationLoader = createLazySingleton<void>(async () => {
@@ -1905,7 +1875,9 @@ export function useEngine(
         await activeProjectSession(sessionMode)?.flush();
         await historyController?.drainHistoryCommits();
       },
-      highlightRoom: (room) => roomMap.value?.select(room),
+      highlightRoom: (room) => {
+        if (roomMap.value) roomMap.value.selected.value = room;
+      },
       getSession: () => authoringLoader.peek()?.getSession() ?? null,
       adoptSession: adoptHistorySession,
       logAgent,
@@ -1924,30 +1896,19 @@ export function useEngine(
           hook,
           getBootedGame: () => lifecycle.getBootedGame(),
           getSession: () => authoringLoader.peek()?.getSession() ?? null,
+          getProjectSession: () => mountedProjectSession(sessionMode),
           pauseEngine,
           resumeEngine,
           pauseWalkthrough: walkthrough.pauseWalkthrough,
           resumeWalkthrough: walkthrough.resumeWalkthrough,
-          onWorldEdited: async (before) => {
-            const controller = await loadAuthoringForGame();
-            return controller ? controller.persistSessionState(before) : false;
-          },
-          buildRoomFromMap: async (room, from, notes, exitName) => {
+          buildRoomFromMap: async (room, here, enter) => {
             const game = lifecycle.getBootedGame();
             const worker = link.getWorker();
-            // A project that is opening takes the room, so it comes first.
+            // The room goes into the project, so one that is opening comes first.
             const opening = currentSessionState();
             if (opening.phase === "opening") await opening.task;
             if (lifecycle.getBootedGame() !== game && link.getWorker() !== worker) return;
-            const built = Promise.withResolvers<void>();
-            mapBuild = built.promise;
-            try {
-              const controller = await loadAuthoringForGame();
-              if (!controller) return;
-              await controller.buildRoomFromMap(room, from, notes, exitName);
-            } finally {
-              built.resolve();
-            }
+            await (await loadAuthoringForGame())?.buildRoomFromMap(room, here, enter);
           },
         }),
       );
@@ -2123,57 +2084,44 @@ export function useEngine(
       } catch (cause: unknown) {
         return refuseOpening(cause);
       }
-      const currentBooted = lifecycle.getBootedGame();
       if (
         link.getWorker() !== worker ||
         !isModeEpochCurrent(sessionMode, change, mode) ||
-        currentBooted === null
+        lifecycle.getBootedGame() !== original
       )
         return false;
-      if (currentBooted !== original) {
-        // A Play conversation finishing inside prepareConversationTransfer() may fork
-        // the catalog game into a remix on the same worker via setBootedGame.
-        const reboundToCurrent =
-          sessionMode.conversationTransition?.modeEpoch === change &&
-          sessionMode.conversationTransition.worker === worker &&
-          sessionMode.conversationTransition.game === currentBooted;
-        if (!reboundToCurrent || !currentBooted.authoredGame) return false;
-        game = currentBooted;
-        state.status = "";
-      } else {
-        const id = requireProjectId(`edition-${crypto.randomUUID()}`);
-        game = {
-          ...game,
+      const id = requireProjectId(`edition-${crypto.randomUUID()}`);
+      game = {
+        ...game,
+        projectId: id,
+        authoredGame: {
           projectId: id,
-          authoredGame: {
-            projectId: id,
-            title: game.title,
-            authoredAt: new Date().toISOString(),
-            files: game.files,
-            words: game.words,
-            imported: true,
-            roomGeneration: false,
-            ...(chats ? { chats } : {}),
-            library: {
-              version: 1,
-              revision: game.revision,
-              source: "folder",
-              profile: roomMap.value?.resources.value.profile?.id ?? "2.936",
-              validation: { status: "ready", message: "Ready to edit" },
-            },
+          title: game.title,
+          authoredAt: new Date().toISOString(),
+          files: game.files,
+          words: game.words,
+          imported: true,
+          roomGeneration: false,
+          ...(chats ? { chats } : {}),
+          library: {
+            version: 1,
+            revision: game.revision,
+            source: "folder",
+            profile: roomMap.value?.resources.value.profile?.id ?? "2.936",
+            validation: { status: "ready", message: "Ready to edit" },
           },
-        };
-        lifecycle.setBootedGame(game);
-        applySessionMode(
-          stepSessionMode(sessionMode, {
-            type: "rebindConversationTransitionGame",
-            fromGame: original,
-            toGame: game,
-            worker,
-          }),
-        );
-        state.status = "";
-      }
+        },
+      };
+      lifecycle.setBootedGame(game);
+      applySessionMode(
+        stepSessionMode(sessionMode, {
+          type: "rebindConversationTransitionGame",
+          fromGame: original,
+          toGame: game,
+          worker,
+        }),
+      );
+      state.status = "";
     }
     if (mode !== "create" || !game?.authoredGame || state.phase !== "running") return true;
     if (gaveProjectUp()) {

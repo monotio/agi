@@ -6,8 +6,9 @@ import {
   cacheGame,
   closeWorkspaceEditor,
   enterCreateMode,
-  enterPlayMode,
   openWorkspacePicture,
+  openWorldMap,
+  openWorldRoom,
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
@@ -103,7 +104,7 @@ test("the parts list maps rooms to their drawn pictures", async ({ page }) => {
   await expect(parts.getByTestId("part-room:1").locator("img")).toBeVisible();
   await expect(parts.getByTestId("part-room:4:picture:7")).toHaveText("PICTURE 7");
   await expect(parts.locator('[data-testid^="part-room:3:picture:"]')).toHaveCount(0);
-  await expect(parts.getByTestId("part-room:6")).toHaveCount(0);
+  await expect(parts.getByTestId("part-room:6")).toHaveText(/Crypt.*Planned/);
   await expect(parts.getByTestId("part-room:1").locator(".live-dot")).toBeVisible();
 });
 
@@ -119,30 +120,19 @@ test("a room in the parts list opens its picture, or its LOGIC when it has none"
   await expect(chosen).toContainText("LOGIC 3");
 });
 
-test("the World map keeps exit words on the selected room when zoomed out", async ({ page }) => {
+test("the selected room's card names its exits, however far the World map is zoomed out", async ({
+  page,
+}) => {
   await bootWorkspaceGame(page);
   await enterCreateMode(page);
-  await enterPlayMode(page);
-  await page.getByTestId("btn-world-map").click();
-  const map = page.getByTestId("world-map");
-  await expect(map).toBeVisible();
-  await map.getByTestId("btn-world-plan").click();
-  await map.getByTestId("map-node-1").click();
-  await expect(map.getByTestId("map-detail")).toContainText("Castle Gate");
-  const words = () =>
-    map.locator(".edge-label").evaluateAll((els) => els.map((e) => e.textContent?.trim()).sort());
-  await map.getByTestId("map-zoom-level").click();
-  await expect.poll(words).toEqual(["down", "north"]);
-  for (let i = 0; i < 3; i++) await map.getByTestId("map-zoom-out").click();
-  await expect(map.getByTestId("map-zoom-level")).toHaveText("51%");
-  await expect.poll(words).toEqual(["north"]);
-  if (await map.getByTestId("world-all-rooms").isVisible())
-    await map.getByTestId("world-all-rooms").click();
-  await expect(map.getByTestId("map-add-room")).toBeVisible();
-  await map.getByTestId("btn-world-discovered").click();
-  await expect(map.getByTestId("btn-world-discovered")).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
-  await expect(map).toBeHidden();
+  const map = await openWorldMap(page);
+  const exits = (await openWorldRoom(map, 2)).getByTestId("map-exit");
+  await expect(exits.filter({ hasText: "down" })).toContainText("Crypt");
+  const status = page.getByTestId("workspace-status");
+  for (let i = 0; i < 3; i++)
+    await status.getByRole("button", { name: "Zoom out", exact: true }).click();
+  await expect(exits.filter({ hasText: "down" })).toContainText("Crypt");
+  await expect(map.getByTestId("map-node-6")).toHaveAccessibleName("Crypt (Room 6)");
 });
 
 test("PICTURE editing leaves the same game running and isolates keyboard input", async ({

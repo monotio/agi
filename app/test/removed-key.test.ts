@@ -66,8 +66,6 @@ function settingsFor(session: AgentSession) {
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => null,
     query: async <T>() => ({}) as T,
@@ -76,11 +74,7 @@ function settingsFor(session: AgentSession) {
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => null,
-    setBootedGame: () => {},
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-    awaitPatched: async () => {},
   } as unknown as Parameters<typeof useAuthoringController>[0]);
   controller.setSession(session);
   return createAiConfigUpdater({

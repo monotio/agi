@@ -173,7 +173,8 @@ function onHelpAction(request: HelpRequest): void {
       controlsOpen.value = true;
       return;
     case "map":
-      engine.roomMap?.openMap({ experience: shell.mode.value });
+      if (shell.mode.value === "create") workspaceEditor.open("map");
+      else engine.roomMap?.openMap();
       return;
     case "hint":
       bridge.openAsk();
@@ -246,7 +247,7 @@ const ROOM_STAYS = {
 };
 const roomStays = ref("");
 const roomStaysNote = useTemplateRef("roomStaysNote");
-// On the top layer, so it also shows over the World map, whose build this may be about.
+// On the top layer, so it also shows over an open window when the browser's Back leaves the game.
 watch(roomStays, () => (roomStaysNote.value?.$el as HTMLElement | undefined)?.togglePopover(true), {
   flush: "post",
 });

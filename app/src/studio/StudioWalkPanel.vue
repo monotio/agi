@@ -42,7 +42,7 @@ import {
 const { walk, tool, flags, items } = defineProps<{
   walk: StudioWalk;
   tool: StudioTool;
-  /** Named bindings include flags reserved by the current edit. */
+  /** The project's named flags, with those that the current edit adds. */
   flags: readonly { name: string; num: number }[];
   /** Picture items a door box can follow. */
   items: readonly { id: string; label: string }[];
@@ -91,8 +91,9 @@ function describe(door: WalkDoor): string {
 const newFlag = ref("");
 watch(selected, () => (newFlag.value = ""));
 const flagOptions = computed(() => {
-  const bindings = { ...labels.value.bindings };
-  for (const { name, num } of flags) bindings[name] = { kind: "flag", num };
+  const bindings = Object.fromEntries(
+    flags.map(({ name, num }) => [name, { kind: "flag" as const, num }]),
+  );
   return numberedOptions(
     "flag",
     Array.from({ length: 256 }, (_, num) => num),

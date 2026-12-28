@@ -1,5 +1,4 @@
 import { endAtPause } from "./async.ts";
-import { scheduler as testScheduler } from "node:timers/promises";
 import { providerSse } from "../../test/provider-stream.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -126,13 +125,21 @@ test("room helper edits are transactional and may rewrite another room", async (
   assert.equal(state.authoring.world.facts["weather"], "rain");
 });
 
-test("pinned map notes reach the room turn's request body", async (t) => {
+test("a room turn is told What happens here, and never the Playing notes from the map", async (t) => {
   const bodies: string[] = [];
+  let readRoomResult:
+    { success?: boolean; message?: string; details?: Record<string, unknown> } | undefined;
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
     bodies.push(String(init.body));
     const output =
       bodies.length === 1
         ? [
+            {
+              type: "function_call",
+              call_id: "inspect",
+              name: "read_room",
+              arguments: JSON.stringify({ room: 2, state: null, frames: null }),
+            },
             {
               type: "function_call",
               call_id: "room",
@@ -158,34 +165,58 @@ test("pinned map notes reach the room turn's request body", async (t) => {
       headers: { "Content-Type": "text/event-stream" },
     });
   });
+  const state = createAgentSessionState();
+  state.authoring.world.rooms["2"] = {
+    title: "Vault",
+    description: "the vault door opens on a riddle",
+    exits: {},
+  };
   const session = new AgentSession(
     { provider: "openai", apiKey: "placeholder", model: "gpt-6-sol" },
-    () => {},
-    createAgentSessionState(),
+    (_type, message, data) => {
+      const event = data as { tool?: string; result?: typeof readRoomResult } | undefined;
+      if (event?.tool === "read_room" && event.result) readRoomResult = event.result;
+      if (message.startsWith("[Runtime room] read_room") && event?.result)
+        readRoomResult = event.result;
+    },
+    state,
   );
+  // Old recorded requests may still carry playerNotes: replay ignores the field.
   await session.handle({
     op: "room",
     context: {
       room: 2,
       from: 1,
-      playerNotes: [
-        "the vault door should feel trapped",
-        ...Array.from({ length: 20 }, (_, i) => `note ${i}: ${"x".repeat(500)} END`),
-      ],
+      playerNotes: ["the vault door should feel trapped"],
     },
   });
-  const request = JSON.parse(bodies[0]!);
-  const firstUser = request.input?.[0]?.content?.[0]?.text ?? JSON.stringify(request.input);
+  assert.ok(bodies.length >= 2, "model receives tool output after read_room");
+  const firstUser = JSON.parse(bodies[0]!).input?.[0]?.content?.[0]?.text ?? bodies[0]!;
   assert.match(
     firstUser,
+    /the vault door opens on a riddle/,
+    "the creator's words are in the first request, before the model reads anything",
+  );
+  assert.doesNotMatch(
+    firstUser,
     /the vault door should feel trapped/,
-    "the pinned note reaches the provider's request body",
+    "the map's playing note never enters the room turn's request",
   );
-  assert.match(firstUser, /"playerNotes"/);
-  assert.ok(
-    firstUser.includes(`note 19: ${"x".repeat(500)} END`),
-    "every complete note reaches the model",
+  assert.doesNotMatch(firstUser, /"playerNotes"/);
+  assert.match(
+    bodies[1]!,
+    /the vault door opens on a riddle/,
+    "read_room delivers the planned room's What happens here",
   );
+  assert.doesNotMatch(bodies[1]!, /the vault door should feel trapped/);
+  assert.doesNotMatch(bodies[1]!, /playerNotes/);
+  assert.equal(readRoomResult?.success, true);
+  assert.equal(
+    (readRoomResult?.details?.["intent"] as { description?: string } | undefined)?.description,
+    "the vault door opens on a riddle",
+  );
+  assert.equal(Object.hasOwn(readRoomResult?.details ?? {}, "playerNotes"), false);
+  assert.doesNotMatch(readRoomResult?.message ?? "", /playerNotes/);
 });
 
 test("a room finish waits until the model has read a failure from its own batch", async (t) => {
@@ -378,63 +409,6 @@ test("a genesis finish waits until the model has read a failure from its own bat
   assert.equal(bodies.length, 2, "the failure reached the model before genesis ended");
   assert.match(bodies[1]!, /Not finished: write_logic failed earlier in this batch/);
   assert.equal(session.state.genesisComplete, false);
-});
-
-test("a map edit is refused while a room is being written, and kept afterwards", async (t) => {
-  // Hold the room's first request open; a plan committed now would be
-  // overwritten when the finished room is adopted.
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  t.mock.method(globalThis, "fetch", async () => {
-    await gate;
-    return new Response("{}", { status: 400 });
-  });
-  const state = createAgentSessionState();
-  state.authoring.world.rooms["1"] = { title: "Hall", description: "", exits: {} };
-  const session = new AgentSession(
-    { provider: "openai", apiKey: "test-placeholder", model: "gpt-6-sol" },
-    () => {},
-    state,
-  );
-  const { createWorldDraft, draftRenameRoom } = await import("../../src/agent/worldPlan.ts");
-  const build = session.handle({ op: "room", context: { room: 2, from: 1 } });
-  try {
-    // The request is in flight: the map's edit is refused.
-    await testScheduler.yield();
-    const draft = createWorldDraft(state.authoring.world);
-    assert.equal(draftRenameRoom(draft, 1, "Parlor"), null);
-    assert.equal(session.commitPlanDraft(draft).status, "busy");
-  } finally {
-    release();
-  }
-  await assert.rejects(build);
-  // The map is editable again once the build has ended.
-  const second = createWorldDraft(state.authoring.world);
-  assert.equal(draftRenameRoom(second, 1, "Parlor"), null);
-  assert.equal(session.commitPlanDraft(second).status, "committed");
-  assert.equal(state.authoring.world.rooms["1"]?.title, "Parlor");
-});
-
-test("a finished turn's adopt keeps a live map edit the turn never touched", async () => {
-  const { adoptTurnState, forkAgentState } = await import("../src/agent/sessionState.ts");
-  const { worldRevision } = await import("../../src/agent/worldPlan.ts");
-  const live = createAgentSessionState();
-  live.authoring.world.rooms["1"] = { title: "Hall", description: "", exits: {} };
-  const staged = forkAgentState(live);
-  const fork = worldRevision(live.authoring.world);
-  // The player edits while the turn runs; the turn's tools never touch world.
-  live.authoring.world.rooms["2"] = { title: "Vault", description: "", exits: {} };
-  assert.equal(adoptTurnState(live, staged, fork), false);
-  assert.equal(live.authoring.world.rooms["2"]?.title, "Vault");
-  // Both writing world is a conflict — the player's visible world wins and
-  // the caller is told.
-  const again = forkAgentState(live);
-  const fork2 = worldRevision(live.authoring.world);
-  live.authoring.world.rooms["3"] = { title: "Crypt", description: "", exits: {} };
-  again.authoring.world.rooms["4"] = { title: "Tower", description: "", exits: {} };
-  assert.equal(adoptTurnState(live, again, fork2), true);
-  assert.equal(live.authoring.world.rooms["3"]?.title, "Crypt");
-  assert.equal(live.authoring.world.rooms["4"], undefined);
 });
 
 test("a turn cannot commit a LOGIC it made unreadable, and one the game never had stays as it is", async () => {

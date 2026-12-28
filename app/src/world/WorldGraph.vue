@@ -1,311 +1,274 @@
 <script setup lang="ts">
-import { frameTask } from "../ui/frameTask.ts";
-import { useProjectLabels } from "../shell/useProjectLabels.ts";
-import { numberedLabel, numberedSlot } from "../../../src/logic/numberedLabels.ts";
 /**
- * The world graph: rooms as thumbnail nodes over their exits, in plain SVG.
- * No graph library: compared with the candidates (d3-force, Cytoscape.js,
- * vis-network, sigma.js), a library buys force layout and viewport culling
- * but costs 60–200 kB gzipped, carries its own input model (pan/zoom/keys
- * we'd have to cage so Space still types into the parser), and its editing
- * APIs assume node/edge ownership — while this editor needs drag and inline
- * edits on OUR merge of three provenances. Hand-rolled SVG keeps every node
- * a real focusable element, pinch/drag free, and zero dependency surface.
+ * The room graph: rooms as small pictures and one line for each pair with exits between them, in
+ * plain SVG. A graph library costs 60–200 kB and brings its own keys and its own idea of who owns
+ * a room; here every room is a focusable element that can be dragged.
  *
- * Shared by the world-map window and the Create mode's World panel; the
- * compact form opens zoomed out to fit the dock, and its Expand button opens
- * the window over it.
+ * Play's window and the Map tab in Create share it. A click selects a room, a double click opens it.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
-import UiIcon from "../ui/UiIcon.vue";
-import { useEngineApi } from "../engine/engineContext.ts";
 import {
-  CAP_H,
-  IMG_H,
-  NODE_H,
-  NODE_W,
-  edgeGeometry,
-  edgeLabelShown,
-  edgeTooltip,
-  nodeLabel,
-} from "./graphGeometry.ts";
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  useSlots,
+  useTemplateRef,
+  watch,
+} from "vue";
+import UiButton from "../ui/UiButton.vue";
+import { frameTask } from "../ui/frameTask.ts";
+import { useEngineApi } from "../engine/engineContext.ts";
+import { useProjectLabels } from "../shell/useProjectLabels.ts";
+import { numberedLabel } from "../../../src/logic/numberedLabels.ts";
+import type { RoomGraphNode } from "../../../src/agent/roomMap.ts";
+import { IMG_H, NODE_H, NODE_W, pairLines, type Point } from "./graphGeometry.ts";
 import { useNodeThumbs } from "./nodeThumbs.ts";
 import { useNodeDrag } from "./useNodeDrag.ts";
 
-const { compact = false } = defineProps<{ compact?: boolean }>();
-
-const emit = defineEmits<{ pick: [room: number] }>();
+const { built = undefined } = defineProps<{
+  /** The rooms that the game has. The others are drawn as not built. Without it all are there. */
+  built?: Pick<ReadonlySet<number>, "has"> | undefined;
+}>();
+const emit = defineEmits<{ open: [room: number] }>();
 const labels = useProjectLabels();
 const map = useEngineApi().roomMap;
-const { selected } = map;
-const graph = computed(() => map.graph.value);
-const currentRoom = computed(() => map.currentRoom.value);
+const { selected, currentRoom, storageError, unsaved } = map;
+const graph = map.drawn;
+const isBuilt = (room: number) => built?.has(room) ?? true;
+/** Two maps can be on the page: Create stays behind the window in Play. */
+const uid = useId();
 
-const graphOpen = ref(true);
-/** Until the user takes the viewport (pan, zoom, select), it tracks the live room. */
-let followLive = true;
-
-const EDGE_KINDS = ["observed", "planned", "static"] as const;
-
-/** Layout version subscription: positionFor() results are plain Map entries. */
-const positioned = computed(() => {
+const positions = computed(() => {
   void map.layoutVersion.value;
-  const out = new Map<number, { x: number; y: number }>();
-  for (const node of graph.value.nodes) out.set(node.room, map.positionFor(node.room));
-  return out;
+  return new Map(graph.value.nodes.map(({ room }) => [room, map.positionFor(room)]));
 });
+/** Every line ends at rooms of the graph. */
+const posOf = (room: number): Point => positions.value.get(room) ?? { x: 0, y: 0 };
 
-const bounds = computed(() => {
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-  for (const pos of positioned.value.values()) {
-    minX = Math.min(minX, pos.x);
-    minY = Math.min(minY, pos.y);
-    maxX = Math.max(maxX, pos.x + NODE_W);
-    maxY = Math.max(maxY, pos.y + NODE_H);
-  }
-  if (!Number.isFinite(minX)) return { x: 0, y: 0, w: 640, h: 400 };
-  return { x: minX - 40, y: minY - 40, w: maxX - minX + 80, h: maxY - minY + 80 };
-});
+const lines = computed(() =>
+  pairLines(
+    graph.value.edges,
+    posOf,
+    graph.value.nodes.map(({ room }) => room),
+  ),
+);
+/** The selected room's lines come last, over the others. */
+const drawnLines = computed(() =>
+  lines.value
+    .map((line) => ({ ...line, own: line.a === selected.value || line.b === selected.value }))
+    .sort((a, b) => Number(a.own) - Number(b.own)),
+);
 
-/** Position lookup for the template — every edge endpoint is a graph node. */
-function posOf(room: number): { x: number; y: number } {
-  return positioned.value.get(room) ?? { x: 0, y: 0 };
+// ---- the view: which part of the world shows, and how large -------------------
+//
+// The pane scrolls an svg that covers `frame`. Until somebody zooms, pans or drags, the whole map
+// fits the pane. After that, and when rooms come in after one was picked here, nothing moves by
+// itself: the frame only grows, and the scroll position makes up for what it grows at the left and
+// at the top.
+
+interface Rect extends Point {
+  readonly w: number;
+  readonly h: number;
 }
-
-// ---- pan and zoom -------------------------------------------------------------
-// The svg is sized to the world times the zoom factor, so the pane scrolls
-// in both axes at any zoom; a background drag pans and ctrl/cmd+wheel zooms.
-
-const graphScroll = useTemplateRef("graphScroll");
+const PAD = 10;
+/** The strip below the rooms where the button stands. */
+const FOOT = useSlots()["default"] ? 40 : 0;
+const scroller = useTemplateRef("scroller");
 const zoom = ref(1);
-const viewportOrigin = ref<{ x: number; y: number }>();
-const svgW = computed(() =>
-  Math.max(
-    1,
-    Math.round(bounds.value.w * zoom.value),
-    Math.ceil(
-      (graphScroll.value?.clientWidth ?? 0) +
-        Math.max(0, ((viewportOrigin.value?.x ?? bounds.value.x) - bounds.value.x) * zoom.value),
-    ),
-  ),
-);
-const svgH = computed(() =>
-  Math.max(
-    1,
-    Math.round(bounds.value.h * zoom.value),
-    Math.ceil(
-      (graphScroll.value?.clientHeight ?? 0) +
-        Math.max(0, ((viewportOrigin.value?.y ?? bounds.value.y) - bounds.value.y) * zoom.value),
-    ),
-  ),
-);
-const viewBox = computed(
-  () => `${bounds.value.x} ${bounds.value.y} ${svgW.value / zoom.value} ${svgH.value / zoom.value}`,
-);
+const fitted = ref(true);
+const pane = ref({ w: 0, h: 0 });
+const frame = ref<Rect>({ x: 0, y: 0, w: 1, h: 1 });
+/** Somebody picked a room on the map, so rooms that come in do not move it. */
+let held = false;
 
-// Room positions stay fixed while staged analysis expands the world. Offset
-// the scroll origin by the same expansion so the user's viewport stays put.
-watch(
-  () => [bounds.value.x, bounds.value.y] as const,
-  ([x, y], [oldX, oldY]) => {
-    const el = graphScroll.value;
-    if (!el || followLive) return;
-    const left = el.scrollLeft + (oldX - x) * zoom.value;
-    const top = el.scrollTop + (oldY - y) * zoom.value;
-    void nextTick(() => el.scrollTo({ left, top, behavior: "instant" }));
-  },
-);
-
-function fitZoom(): number {
-  const el = graphScroll.value;
-  if (!el) return 1;
-  return Math.min(el.clientWidth / bounds.value.w, el.clientHeight / bounds.value.h, 1.5);
-}
-
-function fitGraph(): void {
-  viewportOrigin.value = { x: bounds.value.x, y: bounds.value.y };
-  setZoom(fitZoom());
-}
-
-const wheelFrame = frameTask();
-const nodeFrame = frameTask();
-let wheelZoom: number | undefined;
-onBeforeUnmount(() => {
-  wheelFrame.cancel();
-  nodeFrame.cancel();
+const bounds = computed<Rect>(() => {
+  const at = [...positions.value.values()];
+  const middles = lines.value.map(({ middle }) => middle);
+  if (!at.length) return { x: 0, y: 0, w: NODE_W, h: NODE_H };
+  const x = Math.min(...at.map((p) => p.x), ...middles.map((p) => p.x)) - PAD;
+  const y = Math.min(...at.map((p) => p.y), ...middles.map((p) => p.y)) - PAD;
+  return {
+    x,
+    y,
+    w: Math.max(...at.map((p) => p.x + NODE_W), ...middles.map((p) => p.x)) + PAD - x,
+    h: Math.max(...at.map((p) => p.y + NODE_H), ...middles.map((p) => p.y)) + PAD - y,
+  };
 });
-function setZoom(next: number, clientX?: number, clientY?: number): void {
-  wheelFrame.cancel();
-  wheelZoom = undefined;
-  followLive = false;
-  const el = graphScroll.value;
-  const z = Math.min(3, Math.max(0.15, next));
-  if (!el || z === zoom.value) {
-    zoom.value = z;
-    return;
-  }
-  // Keep the point under the cursor (or the viewport centre) stable.
-  const r = el.getBoundingClientRect();
-  const ox = (clientX ?? r.left + r.width / 2) - r.left;
-  const oy = (clientY ?? r.top + r.height / 2) - r.top;
-  const px = ox + el.scrollLeft;
-  const py = oy + el.scrollTop;
-  const ratio = z / zoom.value;
-  zoom.value = z;
+
+/** Every room, in the middle of at least the pane. */
+function cover(scale: number): Rect {
+  const { x, y, w, h } = bounds.value;
+  const foot = FOOT / scale;
+  const width = Math.max(w, pane.value.w / scale);
+  const height = Math.max(h + foot, pane.value.h / scale);
+  return { x: x - (width - w) / 2, y: y - (height - foot - h) / 2, w: width, h: height };
+}
+
+/** Show `next` at `scale`, with the world point `at` at `offset` in the pane. */
+function show(next: Rect, scale: number, at: Point, offset: Point): void {
+  frame.value = next;
+  zoom.value = scale;
   void nextTick(() => {
-    el.scrollLeft = px * ratio - ox;
-    el.scrollTop = py * ratio - oy;
+    scroller.value?.scrollTo({
+      left: (at.x - next.x) * scale - offset.x,
+      top: (at.y - next.y) * scale - offset.y,
+      behavior: "instant",
+    });
   });
 }
 
-function onGraphWheel(ev: WheelEvent): void {
-  followLive = false; // any wheel is the user taking the viewport
-  if (!ev.ctrlKey && !ev.metaKey) return;
-  ev.preventDefault();
-  wheelZoom = Math.min(
-    3,
-    Math.max(0.15, (wheelZoom ?? zoom.value) * (ev.deltaY < 0 ? 1.2 : 1 / 1.2)),
-  );
-  wheelFrame.schedule(() => setZoom(wheelZoom!, ev.clientX, ev.clientY));
+function fit(): void {
+  fitted.value = true;
+  const { w, h } = pane.value;
+  if (!w || !h) return;
+  const scale = Math.max(0.45, Math.min(w / bounds.value.w, (h - FOOT) / bounds.value.h, 1.25));
+  // A map too large for its pane shows the selected room.
+  const at = posOf(selected.value ?? currentRoom.value ?? 0);
+  show(cover(scale), scale, { x: at.x + NODE_W / 2, y: at.y + NODE_H / 2 }, { x: w / 2, y: h / 2 });
 }
 
-let panning: {
-  pointer: number;
-  x: number;
-  y: number;
-  left: number;
-  top: number;
-  moved: number;
-} | null = null;
-const panningActive = ref(false);
-
-function onBgPointerDown(ev: PointerEvent): void {
-  if (panning || ev.button !== 0) return;
-  followLive = false;
-  if (ev.pointerType === "touch") return; // native touch scrolling already pans
-  if ((ev.target as Element).closest(".map-node")) return;
-  const el = graphScroll.value;
+/** The person has the view now. A map that fits its pane has nothing to take. */
+function takeView(always = false): void {
+  const el = scroller.value;
   if (!el) return;
-  panning = {
+  if (always || el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight)
+    fitted.value = false;
+}
+
+watch(
+  [bounds, pane],
+  ([world, size], [, before]) => {
+    const resized = size !== before;
+    if (fitted.value && (resized || !held)) return fit();
+    const el = scroller.value;
+    if (!el || !size.w) return;
+    const need = resized ? cover(zoom.value) : { ...world, h: world.h + FOOT / zoom.value };
+    const old = frame.value;
+    const x = Math.min(old.x, need.x);
+    const y = Math.min(old.y, need.y);
+    const w = Math.max(old.x + old.w, need.x + need.w) - x;
+    const h = Math.max(old.y + old.h, need.y + need.h) - y;
+    if (x === old.x && y === old.y && w === old.w && h === old.h) return;
+    fitted.value = false;
+    show({ x, y, w, h }, zoom.value, old, { x: -el.scrollLeft, y: -el.scrollTop });
+  },
+  { flush: "post" },
+);
+
+/** Zoom around a point of the pane, or around its middle. */
+function setZoom(next: number, offset: Point = { x: pane.value.w / 2, y: pane.value.h / 2 }): void {
+  const el = scroller.value;
+  if (!el) return;
+  fitted.value = false;
+  const at = {
+    x: frame.value.x + (el.scrollLeft + offset.x) / zoom.value,
+    y: frame.value.y + (el.scrollTop + offset.y) / zoom.value,
+  };
+  const scale = Math.min(3, Math.max(0.15, next));
+  show(cover(scale), scale, at, offset);
+}
+function zoomBy(step: 1 | -1 | "fit"): void {
+  if (step === "fit") fit();
+  else setZoom(step === 1 ? zoom.value * 1.25 : zoom.value / 1.25);
+}
+
+/** The zoom buttons name these keys. */
+function onKeydown(ev: KeyboardEvent): void {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const step = ({ "+": 1, "=": 1, "-": -1, "0": "fit" } as const)[ev.key];
+  if (step === undefined) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  zoomBy(step);
+}
+
+const viewFrame = frameTask();
+const nodeFrame = frameTask();
+/** The zoom that the wheel has reached before the next frame shows it. */
+let wheelZoom: number | undefined;
+
+function onWheel(ev: WheelEvent): void {
+  if (!ev.ctrlKey && !ev.metaKey) return takeView();
+  ev.preventDefault();
+  wheelZoom = (wheelZoom ?? zoom.value) * (ev.deltaY < 0 ? 1.2 : 1 / 1.2);
+  const { left, top } = scroller.value!.getBoundingClientRect();
+  viewFrame.schedule(() => {
+    setZoom(wheelZoom!, { x: ev.clientX - left, y: ev.clientY - top });
+    wheelZoom = undefined;
+  });
+}
+
+let pan: { pointer: number; x: number; y: number; left: number; top: number } | undefined;
+const panning = ref(false);
+function onBackgroundDown(ev: PointerEvent): void {
+  if (pan || ev.button !== 0) return;
+  // A finger scrolls the pane as it scrolls a page.
+  if (ev.pointerType === "touch") return takeView();
+  const el = scroller.value;
+  if (!el || (ev.target as Element).closest(".map-node")) return;
+  pan = {
     pointer: ev.pointerId,
     x: ev.clientX,
     y: ev.clientY,
     left: el.scrollLeft,
     top: el.scrollTop,
-    moved: 0,
   };
-  panningActive.value = true;
+  panning.value = true;
   (ev.currentTarget as Element).setPointerCapture(ev.pointerId);
 }
+function onBackgroundMove(ev: PointerEvent): void {
+  if (pan?.pointer !== ev.pointerId) return;
+  // Released outside the window: the captured pointerup never arrived.
+  if ((ev.buttons & 1) === 0) return endPan(ev);
+  const left = pan.left - (ev.clientX - pan.x);
+  const top = pan.top - (ev.clientY - pan.y);
+  takeView();
+  viewFrame.schedule(() => scroller.value?.scrollTo({ left, top, behavior: "instant" }));
+}
+function endPan(ev: PointerEvent): void {
+  if (pan?.pointer !== ev.pointerId) return;
+  viewFrame.flush();
+  pan = undefined;
+  panning.value = false;
+}
 
-function onBgPointerMove(ev: PointerEvent): void {
-  const el = graphScroll.value;
-  if (!panning || !el || panning.pointer !== ev.pointerId) return;
-  if ((ev.buttons & 1) === 0) {
-    // Released outside the window: the captured pointerup never arrived.
-    panning = null;
-    panningActive.value = false;
+/** The room that was picked on the map itself. It stays under the pointer for a second click. */
+let picked: number | undefined;
+function pick(room: number): void {
+  picked = room;
+  held = true;
+  selected.value = room;
+}
+/** A room that is picked elsewhere comes into the pane. */
+watch(selected, async (room) => {
+  const here = room === picked;
+  picked = undefined;
+  await nextTick();
+  const el = scroller.value;
+  if (here || !el || room === undefined || !positions.value.has(room)) return;
+  const at = posOf(room);
+  const left = (at.x - frame.value.x) * zoom.value;
+  const top = (at.y - frame.value.y) * zoom.value;
+  const [w, h] = [NODE_W * zoom.value, NODE_H * zoom.value];
+  if (
+    left >= el.scrollLeft &&
+    top >= el.scrollTop &&
+    left + w <= el.scrollLeft + el.clientWidth &&
+    top + h <= el.scrollTop + el.clientHeight - FOOT
+  )
     return;
-  }
-  const dx = ev.clientX - panning.x;
-  const dy = ev.clientY - panning.y;
-  panning.moved = Math.max(panning.moved, Math.abs(dx) + Math.abs(dy));
-  el.scrollLeft = panning.left - dx;
-  el.scrollTop = panning.top - dy;
-}
-
-function onBgPointerUp(ev: PointerEvent): void {
-  if (!panning || panning.pointer !== ev.pointerId) return;
-  // A press that never moved is a click on empty space: dismiss the detail.
-  if (ev.type === "pointerup" && panning.moved < 5) map.select(undefined);
-  panning = null;
-  panningActive.value = false;
-}
-
-/** Scroll the graph so a node sits at the pane's centre. */
-function centerNode(room: number, instant = false): void {
-  const el = graphScroll.value;
-  if (!el || !graphOpen.value) return;
-  const pos = posOf(room);
-  const z = zoom.value;
   el.scrollTo({
-    left: (pos.x - bounds.value.x + NODE_W / 2) * z - el.clientWidth / 2,
-    top: (pos.y - bounds.value.y + NODE_H / 2) * z - el.clientHeight / 2,
-    behavior: instant || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    left: left + w / 2 - el.clientWidth / 2,
+    top: top + h / 2 - el.clientHeight / 2,
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
   });
-}
-
-/** Select a room and hand the viewport to the user; `center` answers a list pick visually. */
-function selectRoom(room: number, center = false): void {
-  followLive = false;
-  map.select(room);
-  emit("pick", room);
-  if (center) void nextTick(() => centerNode(room));
-}
-
-onMounted(() => {
-  viewportOrigin.value = { x: bounds.value.x, y: bounds.value.y };
-  // Phones read the list first; the graph stays one tap away.
-  if (matchMedia("(max-width: 700px)").matches) graphOpen.value = false;
-  // A dock is narrow: open zoomed out so neighbours show around the room.
-  if (compact) zoom.value = Math.min(0.75, Math.max(0.4, fitZoom()));
-  // The scroll canvas opens on the pane's top-left corner — usually empty
-  // world margin. Centre the world at mount; once the live room is known the
-  // view follows it while evidence settles (each layout change re-centres
-  // instantly, so async graph data can't leave it behind). The first user
-  // pan, wheel-zoom or selection hands the view over.
-  void nextTick(() => {
-    const el = graphScroll.value;
-    el?.scrollTo({
-      left: (el.scrollWidth - el.clientWidth) / 2,
-      top: (el.scrollHeight - el.clientHeight) / 2,
-    });
-  });
-  watch(
-    () => [currentRoom.value, map.layoutVersion.value] as const,
-    () => {
-      const room = currentRoom.value;
-      if (!followLive || room == null || !positioned.value.has(room)) return;
-      void nextTick(() => {
-        if (followLive) centerNode(room, true);
-      });
-    },
-    { immediate: true },
-  );
 });
 
-const edgeGeoms = computed(() => {
-  void positioned.value;
-  return edgeGeometry(graph.value.edges, posOf);
-});
-const nodeThumbs = useNodeThumbs(map, () => graph.value.nodes);
-
-// Zoomed out, exit words show only around the rooms the user is looking at.
-const hovered = ref<number>();
-const focused = ref<number>();
-const roomsInView = computed(
-  () =>
-    new Set(
-      [selected.value, hovered.value, focused.value].filter(
-        (room): room is number => room !== undefined,
-      ),
-    ),
-);
-
-const {
-  onNodePointerDown,
-  onNodePointerMove,
-  onNodePointerUp,
-  onNodePointerCancel,
-  onNodeKeydown,
-} = useNodeDrag({
+const drag = useNodeDrag({
   map: {
-    previewNode(room, x, y) {
-      nodeFrame.schedule(() => map.previewNode(room, x, y));
-    },
+    previewNode: (room, x, y) => nodeFrame.schedule(() => map.previewNode(room, x, y)),
     moveNode(room, x, y) {
       nodeFrame.cancel();
       map.moveNode(room, x, y);
@@ -315,281 +278,217 @@ const {
     nodeFrame.cancel();
     map.previewNode(room, x, y);
   },
-  positionOf: (room) => positioned.value.get(room),
-  takeViewport: () => {
-    followLive = false;
-  },
-  select: (room) => selectRoom(room),
+  positionOf: (room) => positions.value.get(room),
+  // A map that fits itself again would run away under the pointer.
+  takeViewport: () => takeView(true),
+  select: pick,
 });
 
-defineExpose({ selectRoom });
+let sized: ResizeObserver | undefined;
+onMounted(() => {
+  const el = scroller.value!;
+  sized = new ResizeObserver(() => {
+    // The tab is hidden while another one shows, and comes back as it was.
+    if (el.clientWidth) pane.value = { w: el.clientWidth, h: el.clientHeight };
+  });
+  sized.observe(el);
+});
+onBeforeUnmount(() => {
+  sized?.disconnect();
+  viewFrame.cancel();
+  nodeFrame.cancel();
+});
+
+// ---- captions -------------------------------------------------------------------
+
+/** Captions keep their size on screen while the map gets smaller, as far as their strip allows. */
+const captionSize = computed(() =>
+  Math.min(22, (zoom.value < 0.7 ? 10 : 11) / Math.min(1, zoom.value)),
+);
+const pen = document.createElement("canvas").getContext("2d")!;
+const fontsReady = ref(false);
+void document.fonts.ready.then(() => (fontsReady.value = true));
+/** The room's name, cut to the width of its strip. */
+function caption(node: RoomGraphNode): string {
+  void fontsReady.value;
+  const name = numberedLabel("room", node.room, { ...labels.value, name: node.title ?? "" });
+  const space = NODE_W - 9 - (currentRoom.value === node.room ? 14 : 0);
+  pen.font = `600 ${captionSize.value}px "AGI Geist", sans-serif`;
+  const width = pen.measureText(name).width;
+  if (width <= space) return name;
+  let cut = Math.min(name.length - 1, Math.ceil((name.length * space) / width));
+  while (cut > 1 && pen.measureText(`${name.slice(0, cut).trimEnd()}…`).width > space) cut--;
+  return `${name.slice(0, cut).trimEnd()}…`;
+}
+const thumbs = useNodeThumbs(map, () => graph.value.nodes);
+defineExpose({ zoomBy, zoom, fitted });
 </script>
 
 <template>
   <section
-    class="map-graph-pane"
-    :class="{ closed: !graphOpen, compact }"
+    class="map-pane"
     aria-label="Room graph"
     data-testid="map-graph-pane"
+    @keydown="onKeydown"
   >
-    <div class="map-graph-bar">
-      <button
-        type="button"
-        class="map-graph-fold"
-        :aria-expanded="graphOpen"
-        data-testid="map-graph-fold"
-        @click="graphOpen = !graphOpen"
-      >
-        <UiIcon :name="graphOpen ? 'chevron-down' : 'chevron-right'" :size="16" /> Graph
-      </button>
-      <span v-show="graphOpen" class="map-zoom">
-        <button
-          type="button"
-          class="map-zoom-btn"
-          data-testid="map-zoom-out"
-          aria-label="Zoom out"
-          @click="setZoom(zoom / 1.25)"
-        >
-          <UiIcon name="minus" :size="16" />
-        </button>
-        <button
-          type="button"
-          class="map-zoom-btn map-zoom-level"
-          data-testid="map-zoom-level"
-          title="Reset zoom to 100%"
-          @click="setZoom(1)"
-        >
-          {{ Math.round(zoom * 100) }}%
-        </button>
-        <button
-          type="button"
-          class="map-zoom-btn"
-          data-testid="map-zoom-in"
-          aria-label="Zoom in"
-          @click="setZoom(zoom * 1.25)"
-        >
-          <UiIcon name="plus" :size="16" />
-        </button>
-        <button type="button" class="map-zoom-btn" data-testid="map-zoom-fit" @click="fitGraph">
-          Fit
-        </button>
-        <button
-          v-if="compact"
-          type="button"
-          class="map-zoom-btn map-expand"
-          data-testid="map-expand"
-          aria-label="Expand"
-          title="Expand"
-          @click="map.openMap({ experience: 'create' })"
-        >
-          <UiIcon name="expand" :size="12" />
-        </button>
-      </span>
-    </div>
+    <p v-if="storageError" class="map-pane__alert" role="alert" data-testid="map-error">
+      {{ storageError }}
+    </p>
+    <p v-else-if="unsaved" class="map-pane__alert" role="alert" data-testid="map-unsaved">
+      Map data is not saved yet.
+      <UiButton size="sm" variant="ghost" @click="map.retrySave()">Retry</UiButton>
+    </p>
     <div
-      v-show="graphOpen"
-      ref="graphScroll"
-      class="map-graph-scroll"
-      :class="{ panning: panningActive }"
+      ref="scroller"
+      class="map-scroll"
+      :class="{ panning }"
       data-testid="map-graph-scroll"
-      @wheel="onGraphWheel"
+      @wheel="onWheel"
     >
       <svg
         class="map-graph"
-        :viewBox="viewBox"
-        :width="svgW"
-        :height="svgH"
+        :viewBox="`${frame.x} ${frame.y} ${frame.w} ${frame.h}`"
+        :width="Math.floor(frame.w * zoom)"
+        :height="Math.floor(frame.h * zoom)"
         role="group"
-        aria-label="Room graph"
+        aria-label="Rooms"
         data-testid="map-graph"
-        :style="{ '--graph-zoom': zoom }"
-        @pointerdown="onBgPointerDown"
-        @pointermove="onBgPointerMove"
-        @pointerup="onBgPointerUp"
-        @pointercancel="onBgPointerUp"
-        @lostpointercapture="onBgPointerUp"
+        @pointerdown="onBackgroundDown"
+        @pointermove="onBackgroundMove"
+        @pointerup="endPan"
+        @pointercancel="endPan"
+        @lostpointercapture="endPan"
       >
         <defs>
-          <!-- Marker children do not inherit the referencing path's stroke,
-               so each provenance gets its own marker. -->
+          <!-- An arrowhead does not take the colour of its line. -->
           <marker
-            v-for="kind in EDGE_KINDS"
-            :id="`map-arrow-${kind}`"
+            v-for="kind in ['rest', 'own']"
+            :id="`${uid}-${kind}`"
             :key="kind"
             viewBox="0 0 10 10"
             refX="8"
             refY="5"
-            markerWidth="7"
-            markerHeight="7"
-            orient="auto-start-reverse"
+            markerWidth="4.5"
+            markerHeight="4.5"
+            orient="auto"
           >
-            <path :class="`arrow arrow-${kind}`" d="M 0 0 L 10 5 L 0 10 z" />
+            <path :class="`arrow--${kind}`" d="M 0 0 L 10 5 L 0 10 z" />
           </marker>
-          <clipPath id="map-node-clip">
+          <clipPath :id="`${uid}-clip`">
             <rect :width="NODE_W" :height="NODE_H" rx="7" />
           </clipPath>
         </defs>
-        <g
-          v-for="(geom, i) in edgeGeoms"
-          :key="`e${i}`"
-          :class="`edge edge-${geom.edge.provenance}`"
-        >
-          <title>{{ edgeTooltip(geom.edge) }}</title>
-          <!-- A wide invisible stroke makes the thin line hoverable. -->
-          <path class="edge-hit" :d="geom.d" />
-          <path
-            class="edge-line"
-            :d="geom.d"
-            :marker-end="`url(#map-arrow-${geom.edge.provenance})`"
-          />
-          <text
-            v-if="edgeLabelShown(geom, zoom, roomsInView)"
-            class="edge-label"
-            :x="geom.lx"
-            :y="geom.ly"
-          >
-            {{ geom.edge.label }}
-          </text>
-        </g>
+        <path
+          v-for="line in drawnLines"
+          :key="line.key"
+          class="way"
+          :class="{ 'way--planned': !line.made, 'way--own': line.own }"
+          :d="line.d"
+          :marker-end="
+            line.oneWay && map.experience.value === 'create'
+              ? `url(#${uid}-${line.own ? 'own' : 'rest'})`
+              : undefined
+          "
+          :data-testid="`map-way-${line.key}`"
+        />
         <g
           v-for="node in graph.nodes"
           :key="node.room"
           class="map-node"
-          :class="{
-            observed: node.observed,
-            planned: node.planned,
-            static: !node.observed && !node.planned,
-            selected: selected === node.room,
-            current: currentRoom === node.room,
-          }"
+          :class="{ planned: !isBuilt(node.room), selected: selected === node.room }"
           :transform="`translate(${posOf(node.room).x} ${posOf(node.room).y})`"
           tabindex="0"
           role="button"
+          :aria-pressed="selected === node.room"
           :aria-label="
             numberedLabel('room', node.room, { ...labels, name: node.title ?? '' }, 'option')
           "
+          :aria-describedby="`${uid}-planned-${node.room} ${uid}-hero-${node.room}`"
           :data-testid="`map-node-${node.room}`"
-          @click="selectRoom(node.room)"
-          @pointerenter="hovered = node.room"
-          @pointerleave="hovered = undefined"
-          @focus="focused = node.room"
-          @blur="focused = undefined"
-          @keydown="onNodeKeydown($event, node.room)"
-          @pointerdown="onNodePointerDown($event, node.room)"
-          @pointermove="onNodePointerMove"
-          @pointerup="onNodePointerUp($event, node.room)"
-          @pointercancel="onNodePointerCancel"
-          @lostpointercapture="onNodePointerCancel"
+          @click="pick(node.room)"
+          @dblclick="emit('open', node.room)"
+          @keydown="drag.onNodeKeydown($event, node.room)"
+          @pointerdown="drag.onNodePointerDown($event, node.room)"
+          @pointermove="drag.onNodePointerMove"
+          @pointerup="drag.onNodePointerUp($event, node.room)"
+          @pointercancel="drag.onNodePointerCancel"
+          @lostpointercapture="drag.onNodePointerCancel"
         >
-          <rect class="node-box" :width="NODE_W" :height="NODE_H" rx="7" />
+          <rect class="node-fill" :width="NODE_W" :height="NODE_H" rx="7" />
           <image
-            v-if="nodeThumbs.get(node.room)"
+            v-if="thumbs.get(node.room)"
             class="node-thumb"
-            :href="nodeThumbs.get(node.room)"
-            x="0"
-            y="0"
+            :href="thumbs.get(node.room)"
             :width="NODE_W"
             :height="IMG_H"
-            preserveAspectRatio="xMidYMid slice"
-            clip-path="url(#map-node-clip)"
+            preserveAspectRatio="none"
+            :clip-path="`url(#${uid}-clip)`"
           />
-          <text v-else class="node-empty-label" :x="NODE_W / 2" :y="IMG_H / 2">
-            {{ numberedSlot("room", node.room) }}
+          <text
+            v-else-if="!isBuilt(node.room)"
+            :id="`${uid}-planned-${node.room}`"
+            class="node-planned"
+            :x="NODE_W / 2"
+            :y="IMG_H / 2 + 6"
+            :font-size="captionSize"
+          >
+            {{ node.planned ? "Planned" : "Not built" }}
           </text>
-          <rect
-            class="node-caption"
-            :y="IMG_H"
-            :width="NODE_W"
-            :height="CAP_H"
-            clip-path="url(#map-node-clip)"
-          />
-          <text class="node-label" x="8" :y="IMG_H + 15">{{ nodeLabel(node, labels) }}</text>
+          <text class="node-label" x="5" :y="IMG_H + 15" :font-size="captionSize">
+            {{ caption(node) }}
+          </text>
+          <circle
+            v-if="currentRoom === node.room"
+            class="node-hero"
+            :cx="NODE_W - 10"
+            :cy="IMG_H + 11"
+            r="3.5"
+            data-testid="map-hero"
+          >
+            <title :id="`${uid}-hero-${node.room}`">The hero is here</title>
+          </circle>
+          <rect class="node-box" :width="NODE_W" :height="NODE_H" rx="7" />
         </g>
       </svg>
     </div>
-    <p v-show="graphOpen" class="map-legend">
-      <span class="edge edge-observed">—</span> walked
-      <template v-if="map.experience.value === 'create'">
-        · <span class="edge edge-planned">- -</span> planned ·
-        <span class="edge edge-static">…</span> in code
-      </template>
-    </p>
+    <div v-if="FOOT" class="map-pane__corner"><slot /></div>
   </section>
 </template>
 
 <style scoped>
-.map-graph-pane {
+.map-pane {
+  position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 240px;
-  /* A grid item refuses to shrink below its content size; without this the
-     svg's width would stretch the pane instead of scrolling inside it. */
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
-}
-.map-graph-pane.closed {
-  min-height: 0;
-}
-.map-graph-pane.compact {
-  min-height: 0;
-}
-.map-graph-pane.compact .map-graph-scroll {
-  flex: none;
-  height: 200px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
   background: var(--surface-0);
 }
-.map-graph-bar {
+.map-pane__alert {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
+  margin: 0;
   padding: var(--space-1) var(--space-4);
+  color: var(--danger);
+  font: var(--text-xs) / var(--leading) var(--font-sans);
 }
-.compact .map-graph-bar {
-  padding: 0 0 var(--space-1);
-}
-.map-graph-fold {
-  padding: var(--space-1) 0;
-  border: none;
-  color: var(--ink-3);
-  background: none;
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.map-zoom {
-  display: inline-flex;
-  gap: var(--space-1);
-  margin-left: auto;
-}
-.map-zoom-btn {
-  padding: 0 var(--space-3);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-sm);
-  color: var(--ink-2);
-  background: var(--surface-2);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  cursor: pointer;
-}
-.map-zoom-btn:hover {
-  background: var(--surface-3);
-}
-.map-zoom-level {
-  min-width: 44px;
-}
-.map-expand {
-  display: inline-grid;
-  place-items: center;
-}
-.map-graph-scroll {
+.map-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
   cursor: grab;
 }
-.map-graph-scroll.panning {
+.map-scroll.panning {
   cursor: grabbing;
+}
+.map-pane__corner {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
 }
 .map-graph {
   display: block;
@@ -598,108 +497,70 @@ defineExpose({ selectRoom });
   cursor: pointer;
   outline: none;
 }
-.map-node:focus-visible .node-box {
-  stroke: var(--focus);
-  stroke-width: 2.5;
+.node-fill {
+  fill: var(--surface-3);
+}
+.planned .node-fill {
+  fill: var(--surface-1);
 }
 .node-box {
-  fill: var(--surface-2);
+  fill: none;
   stroke: var(--hairline-strong);
   stroke-width: 1.5;
 }
-.map-node.observed .node-box {
-  fill: var(--surface-3);
+.planned .node-box {
   stroke: var(--ink-3);
+  stroke-dasharray: 5 4;
 }
-.map-node.static .node-box,
-.map-node.planned:not(.observed) .node-box {
-  stroke-dasharray: 4 3;
+.map-node:hover .node-box {
+  stroke: var(--ink-3);
 }
 .map-node.selected .node-box {
   stroke: var(--action);
-  stroke-width: 2.5;
+  stroke-width: 3;
 }
-.map-node.current .node-box {
-  stroke: var(--ok);
-  stroke-width: 2.5;
+.map-node:focus-visible .node-box {
+  stroke: var(--focus);
+  stroke-width: 3;
 }
 .node-thumb {
+  image-rendering: pixelated;
   pointer-events: none;
 }
-.node-caption {
-  fill: var(--surface-overlay);
-}
-.node-empty-label {
-  fill: var(--ink-3);
-  font-size: var(--text-sm);
-  text-anchor: middle;
+.node-label,
+.node-planned {
+  font-family: var(--font-sans);
+  pointer-events: none;
 }
 .node-label {
   fill: var(--ink);
-  font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
-  pointer-events: none;
 }
-.edge-line {
-  fill: none;
-  stroke: var(--hairline-strong);
-  stroke-width: 1.5;
+.planned .node-label {
+  fill: var(--ink-2);
 }
-.edge-observed .edge-line {
-  stroke: var(--ok);
-  stroke-width: 2;
+.node-planned {
+  fill: var(--ink-3);
+  text-anchor: middle;
 }
-.edge-planned .edge-line {
-  stroke: var(--warn);
-  stroke-dasharray: 7 4;
-}
-.edge-static .edge-line {
-  stroke: var(--ink-3);
-  stroke-dasharray: 2 4;
-}
-.arrow-observed {
+.node-hero {
   fill: var(--ok);
 }
-.arrow-planned {
-  fill: var(--warn);
-}
-.arrow-static {
-  fill: var(--ink-3);
-}
-/* Exit words read at the same on-screen size at any zoom, on a halo of the
-   pane's own colour so a crossing arc never runs through the letters. */
-.edge-label {
-  fill: var(--ink-2);
-  font-size: calc(var(--text-2xs) / var(--graph-zoom, 1));
-  font-weight: var(--weight-semibold);
-  text-anchor: middle;
-  paint-order: stroke;
-  stroke: var(--surface-0);
-  stroke-width: calc(4px / var(--graph-zoom, 1));
-  stroke-linejoin: round;
-  pointer-events: none;
-}
-.edge-hit {
+.way {
   fill: none;
-  stroke: transparent;
-  stroke-width: 12;
+  stroke: var(--ink-disabled);
+  stroke-width: 2.5;
 }
-.map-legend {
-  margin: 0;
-  padding: var(--space-2) var(--space-4);
-  color: var(--ink-3);
-  font-size: var(--text-2xs);
+.way--planned {
+  stroke-dasharray: 5 5;
 }
-.compact .map-legend {
-  padding: var(--space-1) 0 0;
+.way--own {
+  stroke: var(--action);
 }
-.map-legend .edge-observed {
-  color: var(--ok);
+.arrow--rest {
+  fill: var(--ink-disabled);
 }
-.map-legend .edge-planned {
-  color: var(--warn);
-}
-.map-legend .edge-static {
-  color: var(--ink-3);
+.arrow--own {
+  fill: var(--action);
 }
 </style>

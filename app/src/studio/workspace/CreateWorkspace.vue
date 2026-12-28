@@ -107,6 +107,11 @@ const GameStateTab = defineAsyncComponent({
   loadingComponent: EditorLoading,
   delay: 0,
 });
+const MapTab = defineAsyncComponent({
+  loader: () => import("./MapTab.vue"),
+  loadingComponent: EditorLoading,
+  delay: 0,
+});
 const MessagesTab = defineAsyncComponent({
   loader: () => import("./MessagesTab.vue"),
   loadingComponent: EditorLoading,
@@ -314,6 +319,17 @@ const {
   changeNumber,
   applyNumber,
 } = numbering;
+/** The rooms that the game has, each with the PICTURE that its row opens, for the map. */
+const mapRooms = computed(() => {
+  if (!snapshot.value) return undefined;
+  const rooms = new Map<number, string | undefined>();
+  for (const row of groups.value.find(({ label }) => label === "ROOMS")!.entries) {
+    if (row.room === undefined || row.planned) continue;
+    if (!row.child) rooms.set(row.room, undefined);
+    else rooms.set(row.room, rooms.get(row.room) ?? row.key);
+  }
+  return rooms;
+});
 const { phoneFrame } = editor;
 watch(phoneFrame, () => {
   editor.partsOpen.value = false;
@@ -690,6 +706,7 @@ onBeforeUnmount(() => {
     :bindings="typeof content('bindings') === 'string' ? String(content('bindings')) : undefined"
     :groups="groups"
     :selected="editor.selected.value"
+    :map-room="editor.selected.value === 'map' ? engine.roomMap.selected.value : undefined"
     :thumbnails="thumbnails"
     :views="viewThumbnails"
     :profile="profile"
@@ -1238,6 +1255,13 @@ onBeforeUnmount(() => {
         :profile="profile"
         :read-only="editingPaused || actionBusy"
         :name-state="nameState"
+      />
+      <MapTab
+        v-else-if="key === 'map'"
+        :active="creating && key === editor.selected.value"
+        :rooms="mapRooms"
+        :read-only="editingPaused || actionBusy"
+        @open="openPart"
       />
       <MessagesTab
         v-else-if="key === 'messages'"

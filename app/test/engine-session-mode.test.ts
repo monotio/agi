@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { scheduler } from "node:timers/promises";
-import { computed, effectScope, watch } from "vue";
+import { computed, effectScope, ref, watch, type Ref } from "vue";
 import { waitUntil } from "./async.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
 import { writeProjectWorkspace } from "../../src/authoring/projectWorkspace.ts";
@@ -33,9 +33,6 @@ import { PROFILES } from "../../src/runtime/profile.ts";
 
 interface AuthoringDepsCapture {
   ensureProjectSession: () => Promise<{ runToken: string; closed: boolean } | null>;
-  getBootedGame: () => BootedGame | null;
-  setBootedGame: (game: BootedGame) => void;
-  getProjectSession: () => { runToken: string; closed: boolean } | null;
 }
 
 interface HistoryViewDepsCapture {
@@ -59,7 +56,6 @@ interface TestFaultHooks {
   roomAuthoringImpl: ((owner: RoomProjectOwner) => Promise<string>) | null;
   mapBuildImpl: (() => Promise<void>) | null;
   buildRoomFromMap: RoomMapDeps["buildRoomFromMap"] | null;
-  onWorldEdited: RoomMapDeps["onWorldEdited"] | null;
   referenceListCalls: string[];
   listReferencesResult: unknown[];
   historyViewDeps: HistoryViewDepsCapture | null;
@@ -67,6 +63,8 @@ interface TestFaultHooks {
   audioImportStarted: boolean;
   audioConstructed: number;
   roomMapThrow: Error | null;
+  /** The room of a text on the map that the project does not have. */
+  unsavedText: Ref<number | undefined>;
   projectSessionGate: PromiseWithResolvers<void> | null;
   projectSessionImports: number;
   caseSeq: number;
@@ -83,7 +81,6 @@ const hooks: TestFaultHooks = {
   roomAuthoringImpl: null,
   mapBuildImpl: null,
   buildRoomFromMap: null,
-  onWorldEdited: null,
   referenceListCalls: [],
   listReferencesResult: [],
   historyViewDeps: null,
@@ -91,6 +88,7 @@ const hooks: TestFaultHooks = {
   audioImportStarted: false,
   audioConstructed: 0,
   roomMapThrow: null,
+  unsavedText: ref(),
   projectSessionGate: null,
   projectSessionImports: 0,
   caseSeq: 0,
@@ -198,10 +196,6 @@ registerHooks({
                 return null;
               },
               adoptSessionState: async () => {},
-              persistSessionState: async () => {
-                hooks.agentCalls.push("save plan of " + deps.getBootedGame()?.projectId);
-                return true;
-              },
               buildRoomFromMap: async () => {
                 hooks.agentCalls.push("build room in " + deps.getBootedGame()?.projectId);
                 return hooks.mapBuildImpl?.();
@@ -300,12 +294,11 @@ registerHooks({
           export function useRoomMap(deps) {
             if (hooks.roomMapThrow) throw hooks.roomMapThrow;
             hooks.buildRoomFromMap = deps.buildRoomFromMap;
-            hooks.onWorldEdited = deps.onWorldEdited;
             return {
               select() {},
               observeFrame() {},
+              unsavedText: hooks.unsavedText,
               projectImageAdmitted() {},
-              noteIntentFor: () => [],
               resources: { value: { profile: { id: "2.936" } } },
             };
           }
@@ -482,7 +475,6 @@ function resetHooks(): void {
   hooks.roomAuthoringImpl = null;
   hooks.mapBuildImpl = null;
   hooks.buildRoomFromMap = null;
-  hooks.onWorldEdited = null;
   hooks.referenceListCalls = [];
   hooks.listReferencesResult = [];
   hooks.historyViewDeps = null;
@@ -490,6 +482,7 @@ function resetHooks(): void {
   hooks.audioImportStarted = false;
   hooks.audioConstructed = 0;
   hooks.roomMapThrow = null;
+  hooks.unsavedText.value = undefined;
   hooks.projectSessionGate = null;
   hooks.projectSessionImports = 0;
   workers.length = 0;
@@ -690,6 +683,11 @@ for (const project of ["live", "idle"] as const) {
       const game = engine.getBootedGame();
       assert.ok(game?.authoredGame);
       assert.equal(engine.getProjectSession(), null);
+      // A Playing note can wait for storage in a game that has no project open.
+      hooks.unsavedText.value = 2;
+      await assert.rejects(engine.flushProject(), /What you typed for Room 2 on the map/);
+      hooks.unsavedText.value = undefined;
+      await engine.flushProject();
       const enteringCreate = engine.setProjectMode("create");
       const queryId = await createQuery.promise;
       const worker = workers.at(-1)!;
@@ -742,61 +740,48 @@ for (const project of ["live", "idle"] as const) {
   });
 }
 
-for (const first of ["room", "project"] as const)
-  test(`a World map room and the opening of its project wait for each other (${first} first)`, async () => {
-    resetHooks();
-    const data = makeAuthoredData(`map-room-before-${first}`);
-    await saveAuthoredGame(data.projectId, data);
-    const modules = Promise.withResolvers<void>();
-    hooks.projectSessionGate = modules;
-    const scope = effectScope();
-    try {
-      const engine = scope.run(() => useEngine(() => {}))!;
-      onWorkerMessage = (worker, msg) => {
-        if (msg.type === "boot") worker.emit({ type: "booted", profile: "2.936", kind: "default" });
-        else if (msg.type === "projectCreate")
-          worker.emit({
-            type: "projectCreated",
-            id: msg.id,
-            grant: { runToken: "map-room", identity: makeIdentity() },
-          });
-      };
-      await bootCached(engine, data);
-      const finished = Promise.withResolvers<void>();
-      const steps: string[] = [];
-      hooks.mapBuildImpl = async () => {
-        steps.push(engine.getProjectSession() ? "room starts in the project" : "room starts");
-        await finished.promise;
-        steps.push(engine.getProjectSession() ? "room ends in the project" : "room ends");
-      };
-      const settle = async () => {
-        for (let turn = 0; turn < 50; turn++) await scheduler.yield();
-      };
-      const build = () => hooks.buildRoomFromMap!(2, 1, []);
-      const built = first === "room" ? build() : undefined;
-      await settle();
-      const entering = engine.setProjectMode("create");
-      await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
-      const later = built ?? build();
-      await settle();
-      if (first === "project") assert.deepEqual(steps, []);
-      modules.resolve();
-      await settle();
-      finished.resolve();
-      await later;
-      assert.equal(await entering, true);
-      assert.ok(engine.getProjectSession());
-      assert.deepEqual(
-        steps,
-        first === "room"
-          ? ["room starts", "room ends"]
-          : ["room starts in the project", "room ends in the project"],
-      );
-    } finally {
-      modules.resolve();
-      scope.stop();
-    }
-  });
+test("a World map room waits for the project that Create opens, and Create does not wait for it", async () => {
+  resetHooks();
+  const data = makeAuthoredData("map-room-after-project");
+  await saveAuthoredGame(data.projectId, data);
+  const modules = Promise.withResolvers<void>();
+  hooks.projectSessionGate = modules;
+  const scope = effectScope();
+  try {
+    const engine = scope.run(() => useEngine(() => {}))!;
+    onWorkerMessage = (worker, msg) => {
+      if (msg.type === "boot") worker.emit({ type: "booted", profile: "2.936", kind: "default" });
+      else if (msg.type === "projectCreate")
+        worker.emit({
+          type: "projectCreated",
+          id: msg.id,
+          grant: { runToken: "map-room", identity: makeIdentity() },
+        });
+    };
+    await bootCached(engine, data);
+    const finished = Promise.withResolvers<void>();
+    const buildsIn: unknown[] = [];
+    hooks.mapBuildImpl = async () => {
+      buildsIn.push(engine.getProjectSession());
+      await finished.promise;
+    };
+    const entering = engine.setProjectMode("create");
+    await waitUntil(() => hooks.projectSessionImports > 0, "the project began to open");
+    const built = hooks.buildRoomFromMap!(2, 1);
+    for (let turn = 0; turn < 50; turn++) await scheduler.yield();
+    assert.deepEqual(buildsIn, []);
+    modules.resolve();
+    await waitUntil(() => buildsIn.length > 0, "the room never started");
+    assert.equal(await entering, true);
+    assert.ok(engine.getProjectSession());
+    assert.deepEqual(buildsIn, [engine.getProjectSession()]);
+    finished.resolve();
+    await built;
+  } finally {
+    modules.resolve();
+    scope.stop();
+  }
+});
 
 test("disposing the engine during project opening leaves no project session", async () => {
   resetHooks();
@@ -1199,16 +1184,9 @@ const dummyDecoded = {
 for (const [name, ask, check] of [
   [
     "building a room from the World map",
-    () => hooks.buildRoomFromMap!(2, 1, []),
+    () => hooks.buildRoomFromMap!(2, 1),
     async (settled: Promise<unknown>) => {
       assert.equal(await settled, undefined);
-    },
-  ],
-  [
-    "saving a World plan edit",
-    () => Promise.resolve(hooks.onWorldEdited!()),
-    async (settled: Promise<unknown>) => {
-      assert.equal(await settled, false);
     },
   ],
   [
@@ -1324,7 +1302,7 @@ test("building a room from the World map stops when the game changes while its p
     };
     await bootCached(engine, left);
     await waitUntil(() => hooks.projectSessionImports > 0, "left project began opening");
-    const build = hooks.buildRoomFromMap!(2, 1, []);
+    const build = hooks.buildRoomFromMap!(2, 1);
     await scheduler.yield();
     await engine.ejectGame({ abandonUnsaved: true, abandonHistory: true });
     hooks.projectSessionGate.resolve();
@@ -1405,10 +1383,7 @@ test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets ent
     };
     await bootCached(engine, data);
     await engine.getConversationAgent();
-    // Shape the live booted game as an installed catalog game without authoredGame yet.
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
+    Object.assign(engine.getBootedGame()!, {
       installed: true,
       authoredGame: undefined,
       historyLifetime: "catalog-life",
@@ -1427,6 +1402,8 @@ test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets ent
       "transfer status must be cleared on failure",
     );
     assert.equal(engine.state.conversationTransitioning, false);
+    await engine.openPowerUp(dummyConfig);
+    assert.equal(engine.state.paused, true, "engine must have rolled back to Play mode");
     assert.deepEqual(
       workers.at(-1)?.posted.findLast((message) => message.type === "observeSentences"),
       {
@@ -1439,12 +1416,10 @@ test("Medium 4a: rejecting prepareConversationTransfer rolls back mode, sets ent
   }
 });
 
-test("Medium 4b: same-worker remix via authoring controller setBootedGame during transfer completes Create transition", async () => {
+test("Create opens an installed game's project on the same worker after conversation transfer", async () => {
   resetHooks();
   const data = makeAuthoredData("medium-4b-catalog");
-  const remixData = makeAuthoredData("medium-4b-remix");
   await saveAuthoredGame(data.projectId, data);
-  await saveAuthoredGame(remixData.projectId, remixData);
 
   const scope = effectScope();
   try {
@@ -1469,94 +1444,22 @@ test("Medium 4b: same-worker remix via authoring controller setBootedGame during
 
     await bootCached(engine, data);
     await engine.getConversationAgent();
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
+    Object.assign(engine.getBootedGame()!, {
       installed: true,
       authoredGame: undefined,
       historyLifetime: "catalog-life",
     });
 
-    const savedRemix = (await loadAuthoredGameWithHistoryLifetime(remixData.projectId))!;
-    hooks.prepareConversationTransferImpl = async () => {
-      const current = hooks.authoringDeps!.getBootedGame()!;
-      hooks.authoringDeps!.setBootedGame({
-        ...current,
-        installed: false,
-        projectId: remixData.projectId,
-        authoredGame: savedRemix.data,
-        historyLifetime: savedRemix.lifetime,
-      });
-      return undefined;
-    };
-
+    const worker = workers.at(-1);
     const ok = await engine.setProjectMode("create");
-    assert.equal(ok, true, "same-worker remix during transfer should complete Create transition");
+    assert.equal(ok, true);
+    assert.equal(workers.at(-1), worker);
     assert.equal(engine.getProjectSession()?.runToken, "remix-run");
     assert.doesNotMatch(engine.state.status, /Finishing the current conversation/);
     assert.deepEqual(
       workers.at(-1)?.posted.findLast((message) => message.type === "observeSentences"),
       { type: "observeSentences", enabled: true },
     );
-  } finally {
-    scope.stop();
-  }
-});
-
-test("Medium 4d: failed transfer after same-worker remix still rolls back to Play, sets entryProblem, and clears transfer status", async () => {
-  resetHooks();
-  const data = makeAuthoredData("medium-4d-catalog");
-  const remixData = makeAuthoredData("medium-4d-remix");
-  await saveAuthoredGame(data.projectId, data);
-  await saveAuthoredGame(remixData.projectId, remixData);
-
-  const scope = effectScope();
-  try {
-    const engine = scope.run(() => useEngine(() => {}))!;
-    onWorkerMessage = (worker, msg) => {
-      if (msg.type === "boot") {
-        worker.emit({
-          type: "booted",
-          profile: "2.936",
-          kind: "default",
-        });
-      }
-    };
-
-    await bootCached(engine, data);
-    await engine.getConversationAgent();
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
-      installed: true,
-      authoredGame: undefined,
-      historyLifetime: "catalog-life",
-    });
-
-    const savedRemix = (await loadAuthoredGameWithHistoryLifetime(remixData.projectId))!;
-    hooks.prepareConversationTransferImpl = async () => {
-      const current = hooks.authoringDeps!.getBootedGame()!;
-      hooks.authoringDeps!.setBootedGame({
-        ...current,
-        installed: false,
-        projectId: remixData.projectId,
-        authoredGame: savedRemix.data,
-        historyLifetime: savedRemix.lifetime,
-      });
-      throw new Error("Transfer failed after same-worker remix");
-    };
-
-    const ok = await engine.setProjectMode("create");
-    assert.equal(ok, false);
-    assert.ok(engine.state.entryProblem.length > 0, "entryProblem must be set on failed transfer");
-    assert.doesNotMatch(
-      engine.state.status,
-      /Finishing the current conversation/,
-      "transfer status must be cleared on failure after remix",
-    );
-    // Verify mode rolled back to Play: opening PowerUp in Play pauses the engine (Create never pauses).
-    await engine.openPowerUp(dummyConfig);
-    assert.equal(engine.state.paused, true, "engine must have rolled back to Play mode");
   } finally {
     scope.stop();
   }
@@ -1586,9 +1489,7 @@ test("Medium 4e: switching back to Play during a held transfer clears the transf
 
     await bootCached(engine, data);
     await engine.getConversationAgent();
-    const booted = engine.getBootedGame()!;
-    hooks.authoringDeps!.setBootedGame({
-      ...booted,
+    Object.assign(engine.getBootedGame()!, {
       installed: true,
       authoredGame: undefined,
       historyLifetime: "catalog-life",
@@ -1891,6 +1792,61 @@ test("Minor 7: a circular queued log entry does not drop later queued entries or
   }
 });
 
+test("rewind keeps the project's latest plan without recording plan edits on the tape", async (t) => {
+  resetHooks();
+  const data = makeAuthoredData("plan-tape");
+  await saveAuthoredGame(data.projectId, data);
+  const scope = effectScope();
+  t.after(() => scope.stop());
+  const engine = scope.run(() => useEngine(() => {}))!;
+  onWorkerMessage = (worker, message) => {
+    if (message.type === "boot")
+      worker.emit({
+        type: "booted",
+        profile: "2.936",
+        kind: "default",
+        projectAdmission: { runToken: "plan", identity: makeIdentity() },
+      });
+    if (message.type === "projectCreate")
+      worker.emit({
+        type: "projectCreated",
+        id: message.id,
+        grant: { runToken: "rewound", identity: makeIdentity(2) },
+      });
+  };
+  await bootCached(engine, data);
+  await waitUntil(() => engine.getProjectSession() !== null, "project session opened");
+  const session = engine.getProjectSession()!;
+  await session.ready;
+  const posted = workers.at(-1)!.posted;
+  const start = posted.length;
+  const before = String(session.model.capture().read("world")!.content);
+  const after = before.replace("Home", "Garden");
+  await session.update([{ key: "world", content: after }]);
+  await session.undo();
+  await session.redo();
+  assert.equal(session.saveStatus().state, "pending");
+  await session.flush();
+  const files = Object.fromEntries(
+    Object.entries(data.files).map(([name, bytes]) => [
+      name,
+      Buffer.from(bytes).toString("base64"),
+    ]),
+  );
+  const recorded = { ...session.model.capture().documents() };
+  delete recorded["world"];
+  const documents = writeProjectWorkspace(recorded);
+  await hooks.historyViewDeps!.adoptSession(
+    engine.getBootedGame()!,
+    { files, profile: "2.936", project: { documents } },
+    undefined,
+  );
+  const rewound = engine.getProjectSession()!;
+  assert.equal(rewound.runToken, "rewound");
+  assert.equal(rewound.model.capture().read("world")?.content, after);
+  assert.equal(posted.slice(start).filter((message) => message.type === "authoring").length, 0);
+});
+
 test("Play exposes refused project save state, Retry, Discard and beforeunload without Create mounted", async (t) => {
   resetHooks();
   const data = makeAuthoredData("play-save-engine");
@@ -1988,6 +1944,17 @@ test("Play exposes refused project save state, Retry, Discard and beforeunload w
       true,
       "Retry persisted the Play change to IndexedDB",
     );
+
+    // A text on the map that clashes with another change is work that leaving would lose.
+    hooks.unsavedText.value = 2;
+    assert.equal(asksBeforeLeaving(), true);
+    await assert.rejects(
+      engine.flushProject(),
+      /What you typed for Room 2 on the map is not saved\. Open that room and try again\./,
+    );
+    hooks.unsavedText.value = undefined;
+    assert.equal(asksBeforeLeaving(), false);
+    await engine.flushProject();
 
     // Discard without Create mounted clears the session's recovery journal too.
     storageRefuses(true);

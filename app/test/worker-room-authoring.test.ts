@@ -112,8 +112,6 @@ async function rig(
     prompt: null,
     agentTask: null,
     profile: "2.936",
-    worldTick: 0,
-    planDurableRev: "",
     roomGeneration: null,
   } as unknown as EngineState;
   const game: BootedGame = {
@@ -174,12 +172,8 @@ async function rig(
     pauseEngine: () => {},
     resumeEngine: () => {},
     getBootedGame: () => game,
-    setBootedGame: () => {},
     getProjectSession: () => project,
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: () => {},
-    awaitPatched: async () => ({ resources: [], patchGen: 1 }),
     configForGame: (_p, config) => config,
     getLlmConfig: () => ({ provider: "stub", model: "offline-stub", apiKey: "" }),
     loadAuthoring: async () => {

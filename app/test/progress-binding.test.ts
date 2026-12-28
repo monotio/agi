@@ -759,7 +759,6 @@ function projectPublicationCallbacks(ports: {
   state: {
     copyCreated?: { projectId: string; originalTitle: string } | null;
     patchTick: number;
-    worldTick: number;
   };
   lifecycle: { setBootedGame(game: BootedGame): void };
   progressOwnership: Pick<ReturnType<typeof createProgressOwnership>, "acquire"> &
@@ -826,7 +825,7 @@ for (const originalKind of ["installed", "project"] as const) {
     let runtime = game;
     let resets = 0;
     let flushes = 0;
-    const state = { copyCreated: null, patchTick: 0, worldTick: 0 };
+    const state = { copyCreated: null, patchTick: 0 };
     const callbacks = projectPublicationCallbacks({
       game,
       state,
@@ -850,7 +849,7 @@ for (const originalKind of ["installed", "project"] as const) {
     });
     const newData = { ...originalData, projectId: remixId, title: "Game Remix" };
     const noticeCount = notices.length;
-    await callbacks.forked(newData, remixLifetime, true);
+    await callbacks.forked(newData, remixLifetime);
     assert.equal(runtime, game, "test saving keeps the running game's object");
     assert.equal(runtime.files, rig.files);
     assert.equal(runtime.revision, rig.revision);
@@ -990,7 +989,7 @@ test("Tests are documents: a test-only copy preserves an unbound game's progress
   let runtime = game;
   const callbacks = projectPublicationCallbacks({
     game,
-    state: { patchTick: 0, worldTick: 0 },
+    state: { patchTick: 0 },
     current: () => true,
     lifecycle: {
       setBootedGame(next: BootedGame) {
@@ -1006,7 +1005,7 @@ test("Tests are documents: a test-only copy preserves an unbound game's progress
     },
     hook: { autosave: 10 },
   });
-  await callbacks.forked({ ...game.authoredGame!, projectId: id }, "initial", true);
+  await callbacks.forked({ ...game.authoredGame!, projectId: id }, "initial");
   assert.equal(runtime, game);
   assert.equal(resolveProgressTarget(runtime), null);
   const slots = useSaveSlotController({ storage: localStorage, getBootedGame: () => runtime });
@@ -1108,7 +1107,7 @@ for (const source of ["catalog", "installed"] as const) {
       const lifetime = (await readHistoryLifetime(originalId))!;
       let game: BootedGame = {
         installed: source === "installed",
-        folder: "installed-game",
+        folder: "quest ünï dûx",
         projectId: originalId,
         title: data.title,
         authoredGame: data,
@@ -1125,6 +1124,8 @@ for (const source of ["catalog", "installed"] as const) {
         changed() {},
       });
       await ownership.acquire(originalTarget);
+      const originalPlace = `monotio_agi.autosave.${originalTarget.locator}`;
+      localStorage.setItem(originalPlace, "the original's place");
       const beforeGeneration = ownership.generation();
       const captured = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
@@ -1138,7 +1139,7 @@ for (const source of ["catalog", "installed"] as const) {
           game = next;
         },
         current: () => true,
-        state: { patchTick: 0, worldTick: 0, status: "", profile: null },
+        state: { patchTick: 0, status: "", profile: null },
         progressOwnership: ownership,
         autosaveController: {
           reset() {},
@@ -1233,6 +1234,11 @@ for (const source of ["catalog", "installed"] as const) {
         "the receipt transfers document ownership to the new copy",
       );
       assert.equal(game.authoredGame!.library!.revision, admittedRevision);
+      assert.deepEqual(
+        committed.library!.parent,
+        originalTarget.identity,
+        "the copy names the game it came from, also one in a folder with accents and spaces",
+      );
       assert.equal(game.authoredGame!.imported, true);
       for (const name of coalesced ? ["Intro", "Door"] : ["Intro"]) {
         assert.match(String(committedDocuments["tests"]), new RegExp(name));
@@ -1279,6 +1285,7 @@ for (const source of ["catalog", "installed"] as const) {
         {},
         "the original game's save slots are untouched",
       );
+      assert.equal(localStorage.getItem(originalPlace), "the original's place");
       claimProgressWriter(localStorage, target, "second-page");
       ownership.observe(progressWriterKey(target.locator));
       assert.equal(

@@ -64,12 +64,12 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       },
       {
         id: "map",
-        title: "The map",
+        title: "World map",
         body: [
-          "The map draws the rooms you have visited and the exits between them, and adds the rooms the game's own logic mentions as you explore. Pin a note to any room to remember what you found there.",
-          "The map button in the top bar opens it in Play and Create; Esc closes it. Choose a room in Create to open its PICTURE.",
+          "The map draws the rooms you have visited and the exits between them. Playing notes hold what you want to remember about a room. They are only for you.",
+          "World map in the top bar opens it. In Play it stands over the paused game, and Esc closes it. In Create it is a tab beside the game, with the planned rooms too. Click a room to read and change it, and double-click it to open its PICTURE.",
         ],
-        action: { kind: "map", label: "Open the map" },
+        action: { kind: "map", label: "Open World map" },
       },
       {
         id: "saving",
@@ -173,9 +173,9 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         title: "Plan the world",
         body: [
           VOCABULARY.plan.help,
-          "Rename rooms, describe their purpose and connect exits. The agent reads the plan when building each room.",
+          "On the World map, name a room, write what happens there and add its exits. The agent reads that when it builds the room.",
         ],
-        action: { kind: "map", label: "Open the map" },
+        action: { kind: "map", label: "Open World map" },
       },
       {
         id: "studio-lenses",

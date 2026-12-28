@@ -10,13 +10,15 @@ import {
   AUTHORING_TOOL_NAMES,
   executeAgentTool,
   executeAgentToolAsync,
+  validateAgentGameHandover,
 } from "../src/agent/tools.ts";
+import { assembleLogic } from "../src/logic/assembler.ts";
 import { executeAuthoringTool } from "../src/agent/authoringTools.ts";
 import { installBaseTemplate } from "./installBaseTemplate.ts";
 import { playtestRoom } from "../src/agent/playtest.ts";
 import { verifyPlanConnections } from "../src/agent/roomMap.ts";
 import { executeRoomTool } from "../src/agent/roomTools.ts";
-import { openContainer } from "../src/container/container.ts";
+import { openContainer, readableResources } from "../src/container/container.ts";
 import { buildView } from "../src/view/view.ts";
 
 /**
@@ -430,4 +432,94 @@ return;`,
   assert.equal(finish.success, false);
   assert.match(finish.error ?? "", /room 3 declares exit "right" to room 8/);
   assert.match(finish.error ?? "", /leaves the bottom edge instead/);
+});
+
+/** A game with rooms 1 and 2 built, whose creator planned an exit from 1 to the unbuilt room 9. */
+function plannedAhead(allowMissingRooms: boolean) {
+  const state = createAgentSessionState();
+  const write = (room: number, source: string) => {
+    state.container.putResource(
+      "logic",
+      room,
+      assembleLogic(source, { dictionary: new Map() }).payload,
+    );
+  };
+  const plan = (room: number, exits: Record<string, number>) => {
+    state.authoring.world.rooms[room] = { title: `Room ${room}`, description: "", exits };
+  };
+  write(1, "return;");
+  write(2, "return;");
+  plan(1, { up: 9 });
+  plan(2, {});
+  plan(9, {});
+  const { rooms } = structuredClone(state.authoring.world);
+  const logics = readableResources(state.container, "logic");
+  state.genesisComplete = true;
+  state.handoverBase = () => ({ rooms, logics, allowMissingRooms });
+  return { state, write, plan, finish: () => validateAgentGameHandover(state) };
+}
+
+test("an exit that the creator planned to an unbuilt room stops no change elsewhere", () => {
+  const { state, write, finish } = plannedAhead(true);
+  write(2, "assignn(v40, 1); return;");
+  assert.equal(finish().success, true, finish().error);
+  delete state.handoverBase;
+  assert.match(
+    finish().error ?? "",
+    /room 1 declares exit "up" to room 9/,
+    "a new game has it all",
+  );
+});
+
+test("a change connects the exits it adds or turns, and those of a room whose LOGIC it writes", () => {
+  const added = plannedAhead(true);
+  added.plan(2, { down: 9 });
+  assert.match(added.finish().error ?? "", /room 2 declares exit "down" to room 9/);
+  added.write(2, "new.room(9); return;");
+  assert.equal(added.finish().success, true);
+
+  const turned = plannedAhead(true);
+  turned.plan(1, { up: 2 });
+  assert.match(turned.finish().error ?? "", /room 1 declares exit "up" to room 2/);
+
+  const edited = plannedAhead(true);
+  edited.write(1, "assignn(v40, 1); return;");
+  assert.match(edited.finish().error ?? "", /room 1 declares exit "up" to room 9/);
+  edited.write(1, "assignn(v40, 1); new.room(9); return;");
+  assert.equal(edited.finish().success, true);
+});
+
+test("a change that takes away a way between two rooms is refused, also through a shared LOGIC", () => {
+  const { state, write, finish } = plannedAhead(true);
+  write(1, "call(7); return;");
+  write(7, "new.room(2); return;");
+  state.authoring.world.rooms[1]!.exits = { right: 2, up: 9 };
+  const { rooms } = structuredClone(state.authoring.world);
+  const logics = readableResources(state.container, "logic");
+  state.handoverBase = () => ({ rooms, logics, allowMissingRooms: true });
+  write(2, "assignn(v40, 1); return;");
+  assert.equal(finish().success, true, finish().error);
+  write(7, "return;");
+  assert.match(finish().error ?? "", /room 1 declares exit "right" to room 2/);
+  state.authoring.world.rooms[1]!.exits = { up: 9 };
+  assert.equal(finish().success, true, "the plan may give the way up");
+});
+
+test("a change that builds a room connects the planned ways into it", () => {
+  const { write, finish } = plannedAhead(true);
+  write(9, "return;");
+  assert.match(finish().error ?? "", /room 1 declares exit "up" to room 9/);
+  write(1, "new.room(9); return;");
+  assert.equal(finish().success, true);
+});
+
+test("a game that may not lead to a missing room is not asked to by the creator's plan", () => {
+  const { write, plan, finish } = plannedAhead(false);
+  plan(2, { down: 9 });
+  assert.match(finish().error ?? "", /room 2 declares exit "down" to room 9/, "the change's own");
+  plan(2, {});
+  write(1, "assignn(v40, 1); return;");
+  assert.equal(finish().success, true, finish().error);
+  write(9, "return;");
+  assert.equal(finish().success, false, "once the room is there its ways in are due");
 });

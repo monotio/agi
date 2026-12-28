@@ -775,7 +775,9 @@ test("an interpreter override travels with both exports and decodes the saves th
   const automatic = { ...data, library: { ...data.library!, profile: undefined } };
   const plain = await buildProjectZip(automatic, progress);
   assert.equal(new TextDecoder().decode(plain).includes('"profile"'), false);
-  await assert.rejects(readGameZip(plain), /SAVES\/SG\.1 is not a save file for this game/);
+  const undetected = await readGameZip(plain);
+  assert.equal(undetected.progress, undefined);
+  assert.match(undetected.savesWarning!, /cannot open them: save slot 1\./);
   // An interpreter this build does not ship is newer data: a Game or Project
   // naming one is refused before anything is staged, saves or not, rather
   // than played under another interpreter that would drop the choice.

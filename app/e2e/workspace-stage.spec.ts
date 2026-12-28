@@ -86,7 +86,7 @@ test("switching Play and Create follows the running room without moving it", asy
   await open(page, "part-room:8:picture:8");
   await playRoom(page);
   await expect.poll(async () => (await textHook(page)).room).toBe(8);
-  const zoom = page.locator(".studio-zoom__level:visible");
+  const zoom = page.locator(".ui-zoom__level:visible");
   await expect(zoom).toBeVisible();
   await expect(zoom).toHaveText(/^\d+%$/);
   await page.getByRole("radio", { name: "Play", exact: true }).click();

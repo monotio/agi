@@ -73,8 +73,6 @@ const OUTBOUND_TYPES = [
   "projectCreated",
   "roomTransition",
   "flushed",
-  "metadataPatched",
-  "patched",
   "frame",
   "trace",
   "print",
@@ -719,16 +717,6 @@ test("every WorkerOutbound member reaches its handler once", async () => {
         });
         assert.ok(depCalls.includes("flushed"));
         break;
-      case "metadataPatched":
-        deliver(w, { type });
-        break; // deliberate no-op — the assertion is that it is handled.
-      case "patched": {
-        const resources = [{ kind: "picture" as const, num: 3, hint: "7-0000abcd" }];
-        const acked = link.awaitPatched(resources, 200);
-        deliver(w, { type, resources, patchGen: 4 });
-        assert.deepEqual(await acked, { resources, patchGen: 4 });
-        break;
-      }
       case "frame": {
         const visual = new Uint8Array(160 * 168);
         const priority = new Uint8Array(160 * 168);

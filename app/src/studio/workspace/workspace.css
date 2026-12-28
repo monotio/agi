@@ -433,8 +433,8 @@ p.workspace-build-error {
   white-space: nowrap;
 }
 #workspace-status-left [data-testid="studio-source-kind"],
-#workspace-status-left .studio__status .studio-zoom,
-#workspace-status-left .view-studio__status .studio-zoom {
+#workspace-status-left .studio__status .ui-zoom,
+#workspace-status-left .view-studio__status .ui-zoom {
   flex: none;
 }
 #workspace-status-left .studio__spacer,
@@ -682,7 +682,7 @@ p.workspace-build-error {
     text-overflow: ellipsis;
   }
   /* The zoom keeps the line's end, so a message can take the rest of it. */
-  .workspace-status:has(.studio-zoom) > .workspace-status__right {
+  .workspace-status:has(.ui-zoom) > .workspace-status__right {
     order: -1;
   }
   .workspace-editor > .workspace-status {

@@ -4,7 +4,11 @@ import {
 } from "../../../src/authoring/projectConventions.ts";
 /** One editable model and immutable History for an opened project's lifetime. */
 import { migrateAgentChats, readAgentChats, type AgentChats } from "../../../src/agent/chats.ts";
-import { ProjectModel, type ProjectSnapshot } from "../../../src/authoring/projectModel.ts";
+import {
+  ProjectModel,
+  type ProjectImage,
+  type ProjectSnapshot,
+} from "../../../src/authoring/projectModel.ts";
 import { ProjectHistory } from "../../../src/authoring/projectHistory.ts";
 import { readProjectHistory } from "../../../src/authoring/projectHistoryCodec.ts";
 import { migrateScriptSize } from "../../../src/authoring/scriptSizeMigration.ts";
@@ -96,16 +100,11 @@ function createSession(
     readonly roomGenerationChanged?: (enabled: boolean) => void;
     readonly changed?: () => void;
     readonly checkpointReady?: () => void;
-    readonly forked?: (
-      data: CachedGameData,
-      lifetime: string,
-      documentOnly?: boolean,
-    ) => void | Promise<void>;
+    readonly forked?: (data: CachedGameData, lifetime: string) => void | Promise<void>;
     readonly saved?: (
       data: ProjectCommitRequest["data"],
       lifetime: string,
       generation: number,
-      documentOnly?: boolean,
     ) => void;
   },
   storage: ProjectSessionStorage,
@@ -490,9 +489,22 @@ function createSession(
         },
       };
     },
+    /** Run the edit on the plan the project has when its turn arrives. */
+    editPlan(label: string, edit: (current: ProjectSnapshot) => string) {
+      return admission.schedule(async () => {
+        const base = model.capture();
+        const content = edit(base);
+        if (content === base.read("world")?.content)
+          return { status: "committed" as const, diagnostics };
+        return admission.apply({
+          proposal: model.propose(base, label, [{ key: "world", content }]),
+          metadata: { label, origin: "logic", author: "creator", time: Date.now() },
+        });
+      });
+    },
     async stage(changes: readonly ProjectChange[]) {
       const drafts = session.drafts();
-      await drafts.ready;
+      if (!drafts.isReady()) await drafts.ready;
       if (!current() || journal.writeBlock !== undefined)
         throw new Error(session.saveStatus().message || "Reopen this game before editing.");
       const world = changes.find((change) => change.key === "world");
@@ -503,22 +515,10 @@ function createSession(
       ) {
         const before = model.capture().read("world")?.content;
         const edited = world.content;
-        const result = await admission.schedule(() => {
-          const saved = model.capture().read("world")?.content;
-          const content = mergeWorldLaunches(before, saved, edited);
-          if (content === saved)
-            return Promise.resolve({ status: "committed" as const, diagnostics });
-          return admission.apply({
-            proposal: model.propose(model.capture(), "Edit launches", [{ key: "world", content }]),
-            metadata: {
-              label: "Edit launches",
-              origin: "logic",
-              author: "creator",
-              time: Date.now(),
-            },
-          });
-        });
-        if (result.status !== "committed")
+        const result = await session.editPlan("Edit launches", (current) =>
+          mergeWorldLaunches(before, current.read("world")?.content, edited),
+        );
+        if (result.status === "refused")
           throw new Error("Launch changes could not be saved. Try again.");
         const remaining = changes.filter((change) => change.key !== "world");
         if (remaining.length) drafts.stageTransaction(remaining);
@@ -557,11 +557,11 @@ function createSession(
     chats() {
       return readAgentChats(data.chats);
     },
-    saveChats(chats: AgentChats) {
+    saveChats(chats: AgentChats | ((current: AgentChats) => AgentChats)) {
       return schedule(async () => {
         if (!current() || journal.writeBlock !== undefined)
           throw new Error("Project session was closed for writes.");
-        data.chats = readAgentChats(chats);
+        data.chats = readAgentChats(typeof chats === "function" ? chats(session.chats()) : chats);
         journal.recordOperation({ kind: "chats", chats: data.chats });
         journal.captureSave(model.capture(), undefined, false, true, true);
       });
@@ -702,9 +702,10 @@ function createSession(
     stopWrites(reason: "stale" | "removed" = "stale") {
       journal.stopWrites(reason);
     },
-    async replay(operation: ProjectJournalOperation) {
+    async replay(operation: ProjectJournalOperation, image?: ProjectImage) {
       if (operation.kind === "capture") {
-        journal.captureSave(model.capture());
+        const snapshot = model.capture();
+        journal.captureSave(image ? { ...snapshot, lastAdmissibleBuild: image } : snapshot);
         return;
       }
       if (operation.kind === "roomGeneration") return session.setRoomGeneration(operation.enabled);
@@ -825,22 +826,34 @@ export async function rebuildProjectJournal(
     storage,
   );
   try {
-    for (const operation of capture.operations) await session.replay(operation);
-    if (rebuilt === undefined) await session.replay({ kind: "capture" });
-    if (
-      capture.editorIntent !== true &&
-      (session.model.capture().lastAdmissibleBuild?.identity.buildId !== capture.identity.buildId ||
-        session.model.capture().lastAdmissibleBuild?.documentId !== capture.image)
-    )
+    // A draft can block a removal from the playable image while the project accepts it.
+    // Replay has no drafts, so keep the exact image wherever it occurs, including the base.
+    function acceptedImage() {
+      const image = session.model.capture().lastAdmissibleBuild;
+      if (
+        capture.editorIntent === true ||
+        (image?.identity.buildId === capture.identity.buildId && image.documentId === capture.image)
+      )
+        return image;
+      return undefined;
+    }
+    let image = acceptedImage();
+    for (const operation of capture.operations) {
+      await session.replay(operation);
+      image = acceptedImage() ?? image;
+    }
+    if (image === undefined)
       throw Object.assign(
         new Error("Project journal could not rebuild its exact accepted image."),
         { name: "ProjectJournalRefusalError" },
       );
+    const snapshot = session.model.capture();
+    if (rebuilt === undefined || image !== snapshot.lastAdmissibleBuild)
+      await session.replay({ kind: "capture" }, image);
     if (rebuilt === undefined)
       throw Object.assign(new Error("Project journal has no accepted capture."), {
         name: "ProjectJournalRefusalError",
       });
-    const snapshot = session.model.capture();
     return journalCandidate(
       capture,
       rebuilt,

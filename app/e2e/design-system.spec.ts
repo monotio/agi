@@ -4,6 +4,7 @@ import {
   isolateStorage,
   openGameOptions,
   openInspector,
+  openWorldMap,
   textHook,
   waitForCycles,
 } from "./engineProbe.ts";
@@ -96,7 +97,7 @@ test("Help, Game controls and the map close with the standard × button", async 
   await page.getByTestId("btn-world-map").click();
   const map = page.getByTestId("world-map");
   await expect(map.getByTestId("map-close")).toHaveText("");
-  await expect(map.getByRole("heading", { name: "Map" })).toBeVisible();
+  await expect(map.getByRole("heading", { name: "World map" })).toBeVisible();
   await map.getByTestId("map-close").click();
   await expect(map).toHaveCount(0);
 });
@@ -208,20 +209,20 @@ test("the library notes the verified games in one line and Help holds the full l
   await expect(help).toContainText("Apple IIgs: Space Quest II");
 });
 
-test("graph exit words read at the same size at any zoom", async ({ page }) => {
+test("room names on the World map stay readable when it gets smaller", async ({ page }) => {
   await playTutorial(page);
-  await page.getByTestId("btn-world-map").click();
-  await page.getByTestId("btn-world-plan").click();
-  const graph = page.getByTestId("world-map").getByTestId("map-graph");
-  const label = graph.locator(".edge-label").first();
-  await expect(label).toBeVisible();
-  const onScreen = () =>
-    label.evaluate((element) => (element as SVGTextElement).getBoundingClientRect().height);
-  const at75 = await onScreen();
-  await page.getByTestId("world-map").getByTestId("map-zoom-in").click();
-  const zoomedIn = await onScreen();
-  expect(at75).toBeGreaterThanOrEqual(11);
-  expect(Math.abs(zoomedIn - at75)).toBeLessThan(1.5);
+  await enterCreateMode(page);
+  const map = await openWorldMap(page);
+  const height = () =>
+    map
+      .getByTestId("map-node-1")
+      .locator(".node-label")
+      .evaluate((name) => name.getBoundingClientRect().height);
+  expect(await height()).toBeGreaterThanOrEqual(11);
+  const out = page.getByTestId("workspace-status").getByRole("button", { name: "Zoom out" });
+  for (let i = 0; i < 3; i++) await out.click();
+  await expect(page.locator(".ui-zoom__level:visible")).toHaveText(/^[4-7]\d%$/);
+  expect(await height()).toBeGreaterThanOrEqual(11);
 });
 
 test("the Inspect tab groups its views as one segmented control with a caption", async ({

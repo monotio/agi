@@ -303,19 +303,53 @@ test("the tab that opens a game gets what is still being typed in a field of the
   await second.getByTestId("part-inventory").click();
   await expect(object(second)).toHaveValue("golden key");
 
-  // In Create, choosing a room opens its PICTURE.
   await enterPlayMode(second);
-  await openWorldMap(second, "create");
-  await openWorldRoom(second.getByTestId("world-map"), 1);
+  await openWorldRoom(await openWorldMap(second), 1);
   await second.getByTestId("map-note").fill("The gardener hides the key here.");
   await expect(second.getByTestId("map-note")).toBeFocused();
   await takeBack(page);
   await expect(notice(page)).toBeHidden();
   await workspaceSaved(page);
   await enterPlayMode(page);
-  await openWorldMap(page, "create");
-  await openWorldRoom(page.getByTestId("world-map"), 1);
+  await openWorldRoom(await openWorldMap(page), 1);
   await expect(page.getByTestId("map-note")).toHaveValue("The gardener hides the key here.");
+});
+
+test("a tab keeps its game while a Playing note waits for storage, also when the game is only played", async ({
+  page,
+  context,
+}) => {
+  await starter(page);
+  const title = await page.getByRole("heading", { level: 1 }).innerText();
+  await page.getByTestId("btn-exit").click();
+  await savedGameCard(page, title).getByTestId("btn-resume-cached").click();
+  await waitForRoom(page, 1);
+  await openWorldRoom(await openWorldMap(page), 1);
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    const storage = window as unknown as { hasSpace?: boolean };
+    Storage.prototype.setItem = function (key, value) {
+      if (!storage.hasSpace && key.startsWith("monotio_agi.map."))
+        throw new DOMException("Full storage", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+  });
+  const note = (tab: Page) => tab.getByTestId("map-note");
+  await note(page).fill("The gardener hides the key here.");
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await expect(second.getByRole("alert")).toHaveText(
+    "This game is open in another tab. Close that tab, then try again.",
+  );
+  await expect(note(page)).toBeEditable();
+  await expect(note(page)).toHaveValue("The gardener hides the key here.");
+
+  await page.evaluate(() => Object.assign(window, { hasSpace: true }));
+  await note(page).fill("The gardener hides a golden key here.");
+  await savedGameCard(second, title).getByTestId("btn-resume-cached").click();
+  await waitForRoom(second, 1, { coldBoot: true });
+  await openWorldRoom(await openWorldMap(second), 1);
+  await expect(note(second)).toHaveValue("The gardener hides a golden key here.");
 });
 
 test("Home changes a game only after the tab that edits it has closed @webkit-desktop", async ({

@@ -4,6 +4,7 @@ import { installIndexedDbFixture } from "./indexedDbFixture.ts";
 import type { PreviewUpdateOutcome } from "../src/worker/workerProtocol.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import assert from "node:assert/strict";
+import { initialPlace } from "./storageFixture.ts";
 import { test, type TestContext } from "node:test";
 import { authoringFingerprint } from "../src/project/gameStorage.ts";
 import { openProjectDrafts } from "../src/project/projectPartDrafts.ts";
@@ -95,6 +96,7 @@ test("Update saves the second tab's notes while the stale tab keeps its refused 
   // Sessions share one owner per JS realm. The first tab uses its own draft store.
   let stale = false;
   const first = openProjectDrafts({
+    place: initialPlace,
     read: noParts,
     projectId,
     lifetime,
@@ -171,6 +173,7 @@ for (const next of ["retry", "close", "typing"] as const)
     await drafts.flush();
     const version = drafts.editVersion();
     const second = openProjectDrafts({
+      place: initialPlace,
       read: noParts,
       projectId,
       lifetime,

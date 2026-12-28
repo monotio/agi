@@ -231,6 +231,9 @@ export function scanContainerExits(
           (i.name === "call.v" && i.args?.[0] === 0) ||
           (i.name === "call" && rooms.has(i.args![0]!)),
       );
+  // LOGIC 0 runs in every room. Where it leads by itself, such as to the room that the game starts
+  // in, says nothing about one of them.
+  const main = new Set(scans.get(0)?.targets.map(({ to }) => to));
   for (const [num, scan] of scans) {
     if (!dispatch || !flow) break;
     if (
@@ -243,13 +246,19 @@ export function scanContainerExits(
     )
       continue;
     const contextual = flow.scan(num, num, options.main === true && dispatch);
-    scans.set(num, { ...scan, ...contextual });
+    const own = new Set(scan.targets.flatMap(({ to, edge }) => (edge === undefined ? to : [])));
+    const targets = contextual.targets.map((target) =>
+      target.edge === undefined && main.has(target.to) && !own.has(target.to)
+        ? { ...target, everywhere: true }
+        : target,
+    );
+    scans.set(num, { ...scan, ...contextual, targets });
   }
   return { scans, shared };
 }
 
 /** One exit the world plan declares: from --name--> to. */
-interface PlanConnection {
+export interface PlanConnection {
   readonly from: number;
   readonly name: string;
   readonly to: number;

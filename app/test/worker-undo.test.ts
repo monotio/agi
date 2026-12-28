@@ -18,6 +18,7 @@ import { createContainer } from "../../src/container/container.ts";
 import type { ProjectId } from "../../src/gameIdentity.ts";
 import { PROFILES } from "../../src/runtime/profile.ts";
 import { createMainProjectAdmission } from "../src/engine/mainProjectAdmission.ts";
+import { WorkerQueryTimeoutError } from "../src/engine/workerQueries.ts";
 import { saveAuthoredGame } from "../src/project/gameStorage.ts";
 import type { CachedGameData } from "../src/project/gameTypes.ts";
 import { preparePartDraftRemoval } from "../src/project/projectPartDrafts.ts";
@@ -110,6 +111,7 @@ async function open(projectId: ProjectId, library?: CachedGameData["library"]) {
   const boot = messages.find((message) => message.type === "booted");
   assert.ok(boot?.type === "booted" && boot.projectAdmission);
   let id = 0;
+  let loseAnswers = false;
   let during: (() => void) | undefined;
   const query = (async (type, extra) => {
     during?.();
@@ -126,6 +128,8 @@ async function open(projectId: ProjectId, library?: CachedGameData["library"]) {
           epoch: message.epoch,
           batch: message.batch.batch,
         });
+    if (loseAnswers && (type === "previewUpdate" || (extra && "transactionId" in extra)))
+      throw new WorkerQueryTimeoutError(queryId, type);
     return reply;
   }) as WorkerQueryFn;
   const session: ReturnType<typeof openProjectSession> = openProjectSession({
@@ -137,11 +141,22 @@ async function open(projectId: ProjectId, library?: CachedGameData["library"]) {
       current: () => true,
       acceptedImage: () => session.model.capture().lastAdmissibleBuild,
     }),
+    roomGenerationChanged: (enabled) => onWorkerMessage(ctx, { type: "authorRooms", enabled }),
     boundary: async () => {
       tick();
       await new Promise((resolve) => setImmediate(resolve));
     },
   });
+  // A plan or Launch reaches publication without a worker query. Type just before
+  // the project takes it, at the same point in the order of Undo steps.
+  const apply = session.model.apply.bind(session.model);
+  session.model.apply = (application) => {
+    if (during && application.proposal.changes().some(({ key }) => key === "world")) {
+      during();
+      during = undefined;
+    }
+    return apply(application);
+  };
   await session.drafts().ready;
   const running = () => Object.fromEntries(ctx.run.engine!.containerFiles);
   /** Update as Create does: every edit that shows goes into the game as one version. */
@@ -167,9 +182,10 @@ async function open(projectId: ProjectId, library?: CachedGameData["library"]) {
     engine: () => ctx.run.engine!,
     documents: () => session.model.capture().documents(),
     running,
+    loseAnswers: (lose: boolean) => (loseAnswers = lose),
     tick,
     update,
-    /** Do something once, while the running game takes the next change. */
+    /** Do something once, while the project takes the next change. */
     during: (action: (() => void) | undefined) => (during = action),
     /** The running game holds the project's playable bytes, or waits for a moment or a restart. */
     follows: () =>
@@ -545,6 +561,76 @@ test("a line typed while Undo runs stays, and the next Undo takes it back", asyn
   assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", undefined, one]);
   assert.deepEqual(await press(page, "undo", "logic:10"), ["an edit", undefined, undefined]);
   assert.deepEqual(await press(page, "undo", "logic:10"), ["nothing", undefined, undefined]);
+});
+
+const launch = {
+  key: "world",
+  content: JSON.stringify({ launches: { "1": { entries: [{ id: "home", name: "At home" }] } } }),
+};
+
+for (const cause of ["discard", "AI rooms"])
+  test(`a Launch updates the game and autosave when ${cause} makes an edit playable`, async (t) => {
+    const page = await open(await originalGame(cause === "discard" ? "discard-call" : "undo-exit"));
+    const { session } = page;
+    t.after(() => session.dispose());
+    if (cause === "discard") {
+      await agentChange(page, { key: "logic:20", content: "return;" });
+      session.drafts().stage([{ key: "logic:7", content: "call(20); return;" }]);
+      assert.equal(
+        (await agentChange(page, { key: "logic:20", content: null })).status,
+        "diagnostics",
+      );
+      assert.ok(await session.discardDrafts());
+    } else {
+      await session.setRoomGeneration(true);
+      await session.update([{ key: "logic:7", content: "new.room(50); return;" }]);
+      await session.update([{ key: "logic:7", content: "return;" }]);
+      await session.setRoomGeneration(false);
+      assert.equal((await session.undo())?.status, "diagnostics");
+      await session.setRoomGeneration(true);
+    }
+    const before = computeResourceRevision(page.running());
+    assert.equal((await session.stage([launch])).status, "committed");
+    await session.flush();
+    const running = computeResourceRevision(page.running());
+    assert.equal(await session.prepareCheckpoint(running), "ready");
+    assert.notEqual(running, before);
+  });
+
+test("a Launch saves and reopens while LOGIC has errors", async (t) => {
+  const id = await originalGame("launch-logic-error");
+  const page = await open(id);
+  t.after(() => page.session.dispose());
+  assert.equal(
+    (await agentChange(page, { key: "logic:7", content: "if (" })).status,
+    "diagnostics",
+  );
+  await page.session.stage([launch]);
+  await page.session.flush();
+  page.session.dispose();
+  const reopened = await open(id);
+  t.after(() => reopened.session.dispose());
+  assert.match(String(reopened.documents()["world"]), /At home/);
+  assert.equal(reopened.documents()["logic:7"], "if (");
+});
+
+test("the first Update after a lost Restart answer reaches the restarted game", async (t) => {
+  const page = await open(await originalGame("lost-restart"));
+  const { session } = page;
+  t.after(() => session.dispose());
+  session.drafts().stage([{ key: "logic:10", content: ORIGINAL["logic:1"] }]);
+  await page.update(10);
+  page.tick();
+  page.tick();
+  assert.equal((await session.undo())?.status, "restartRequired");
+  page.loseAnswers(true);
+  await assert.rejects(session.restartWithChanges(), WorkerQueryTimeoutError);
+  page.loseAnswers(false);
+  const change = { key: "logic:7", content: "assignn(v90,1); return;" };
+  assert.equal((await session.update([change])).status, "committed");
+  assert.equal(page.documents()[change.key], change.content);
+  assert.equal(session.pendingRestart, null);
+  assert.ok(page.follows());
 });
 
 test("a Launch goes into the game at once, so it is later than the lines typed before it", async (t) => {
@@ -1630,3 +1716,24 @@ for (const [kind, create, orders] of [
       page.session.dispose();
     }
   });
+
+test("Update carries out a restart that waits, also when only the plan changed since", async (t) => {
+  const page = await open(await originalGame("waiting-restart-plan"));
+  const { session } = page;
+  t.after(() => session.dispose());
+  session.drafts().stage([{ key: "logic:10", content: ORIGINAL["logic:1"] }]);
+  await page.update(10);
+  page.tick();
+  page.tick();
+  assert.equal((await session.undo())?.status, "restartRequired");
+  assert.equal((await session.stage([launch])).status, "committed");
+  assert.notEqual(session.pendingRestart, null, "a Launch leaves the restart waiting");
+  const second = JSON.stringify({ launches: { "1": { entries: [{ id: "b", name: "Later" }] } } });
+  const result = await session.update([{ key: "world", content: second }], false, {
+    room: 1,
+    beginning: false,
+  });
+  assert.equal(result.status, "committed");
+  assert.equal(session.pendingRestart, null);
+  assert.ok(page.follows());
+});

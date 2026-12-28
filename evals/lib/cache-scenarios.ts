@@ -175,7 +175,7 @@ export const SCENARIOS: readonly Scenario[] = [
           builder.build({
             room: 4,
             from: 3,
-            playerNotes: ["A quiet reading nook east of the archive."],
+            description: "A quiet reading nook east of the archive.",
           }),
       },
       {

@@ -192,7 +192,8 @@ export function numberRanges(nums: readonly number[]): string {
 export function createRuntimeRoomPrompt(
   room: number,
   from: number,
-  playerNotes?: readonly string[],
+  /** "What happens here" on the World map: the creator's own words for this room. */
+  whatHappensHere?: string,
   plannedExit?: string,
   imageModelLabel?: string | null,
 ): string {
@@ -201,18 +202,18 @@ export function createRuntimeRoomPrompt(
     op: "room",
     room,
     from,
-    ...(playerNotes?.length ? { playerNotes } : {}),
+    ...(whatHappensHere ? { whatHappensHere } : {}),
     ...(plannedExit ? { plannedExit } : {}),
     instruction: `Author exactly room ${room} (picture and standard AGI logic).${
       imageNote ? ` ${imageNote}` : ""
     }${
-      playerNotes?.length
-        ? " The playerNotes field lists intent the player pinned on the map for this room: wishes, not resources or observed behavior. Honor it where it fits the plan."
+      whatHappensHere
+        ? " whatHappensHere is the creator's own plan for this room: build what it says."
         : ""
     }${
       plannedExit
         ? ` The plan expects room ${from} to reach this room through its '${plannedExit}' exit. If room ${from}'s logic does not already implement that route, rewrite it in this response: the planned connection must be real compiled behavior, not intent.`
         : ""
-    } Connect it back to room ${from}. Consult read_plan to retrieve the planned room description, quests, and facts established during Genesis or earlier rooms. Inspect the departure snapshot with read_room for flags, inventory and ego's actual view. Read shared LOGIC 0 and connected room logic when choosing shared flags, variables or future exits; resources and inventory definitions follow below. Room ${room} is the turn's centre. Coordinate changes to existing LOGIC, PICTURE, VIEW and SOUND resources wherever the story needs them, including exits, earlier clues and shared consequences. The whole change lands as one transaction. Any exits to yet-unvisited rooms simply call new.room(targetRoom). Deliver room ${room} as a fully solvable section up to its exits. Use read_picture/read_view for visual inspection; gameplay is paused and read_room's frames section is unavailable during room preparation. Register any new words before compiling handlers, and author any new views or sounds the room uses. Keep every existing resource's number and identity stable when rewriting it. New objects are allowed: write_objects must keep the full existing table in order with unchanged names and startingRoom values, then append new objects. Existing live object locations are preserved. Call update_plan if new quests or facts emerge. When finished, call finish to validate the room and resume gameplay.`,
+    } Connect it back to room ${from}. Consult read_plan for the planned rooms around it, quests, and facts established during Genesis or earlier rooms. Inspect the departure snapshot with read_room for flags, inventory and ego's actual view. Read shared LOGIC 0 and connected room logic when choosing shared flags, variables or future exits; resources and inventory definitions follow below. Room ${room} is the turn's centre. Coordinate changes to existing LOGIC, PICTURE, VIEW and SOUND resources wherever the story needs them, including exits, earlier clues and shared consequences. The whole change lands as one transaction. Any exits to yet-unvisited rooms simply call new.room(targetRoom). Deliver room ${room} as a fully solvable section up to its exits. Use read_picture/read_view for visual inspection; gameplay is paused and read_room's frames section is unavailable during room preparation. Register any new words before compiling handlers, and author any new views or sounds the room uses. Keep every existing resource's number and identity stable when rewriting it. New objects are allowed: write_objects must keep the full existing table in order with unchanged names and startingRoom values, then append new objects. Existing live object locations are preserved. Call update_plan if new quests or facts emerge. When finished, call finish to validate the room and resume gameplay.`,
   });
 }

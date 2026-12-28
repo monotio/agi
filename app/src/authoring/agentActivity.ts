@@ -18,6 +18,7 @@ const ACTIVITY: Record<string, string> = {
   write_objects: "Updating inventory…",
   write_sound: "Composing sound…",
   playtest_room: "Checking the updated room…",
+  project: "Waiting for your last change…",
 };
 
 export function agentActivity(

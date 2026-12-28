@@ -1,10 +1,6 @@
 /**
- * The B4 progress-binding fragments: installed editions' conversation
- * records addressed by the physical `installed:` locator, remix ancestry
- * naming the original instance's logical identity, a remix owner bound to
- * its real saved body+epoch before it is installed, superseded-boot
- * refusal, and the export's typed `progressTarget` beside the released
- * `{ data, progressKey }` shape.
+ * Installed conversations use the physical locator, and exports return a typed
+ * progressTarget beside the released { data, progressKey } shape.
  *
  * Real IndexedDB fixture, real saved-body APIs, fake worker and link seams
  * only — the same pattern worker-studio-commit.test.ts drives.
@@ -20,18 +16,12 @@ import {
   useAuthoringController,
   type PowerUpUiState,
 } from "../src/authoring/useAuthoringController.ts";
-import { AgentSession } from "../src/agent/agentSession.ts";
 import * as authoringStack from "../src/agent/authoringStack.ts";
 import { bindProgressTarget } from "../src/project/progressBinding.ts";
 import { gameRevision, updateBootedResources } from "../src/project/gameMetadata.ts";
-import {
-  installedProgressLocator,
-  parseProgressLocator,
-  type ProgressTarget,
-} from "../src/project/progressTarget.ts";
+import { parseProgressLocator, type ProgressTarget } from "../src/project/progressTarget.ts";
 import {
   clearCachedGame,
-  loadAuthoredGame,
   loadGameConversation,
   readHistoryLifetime,
   saveAuthoredGame,
@@ -39,13 +29,12 @@ import {
   updateAuthoredGameFiles,
   type CachedGameData,
 } from "../src/project/gameStorage.ts";
-import { createContainer, openContainer } from "../../src/container/container.ts";
+import { createContainer } from "../../src/container/container.ts";
 import { assembleLogic } from "../../src/logic/assembler.ts";
 import { buildWordsTok } from "../../src/logic/words.ts";
 import { compilePictureSource } from "../../src/picture/source.ts";
 import { DEFAULT_V2_PROFILE } from "../../src/runtime/profile.ts";
 import { DownloadMovedError, type BootedGame } from "../src/project/gameTypes.ts";
-import type { AwaitPatchedFn } from "../src/engine/workerQueries.ts";
 import type { LlmConfig } from "../src/agent/llmClient.ts";
 
 const records = installIndexedDbFixture();
@@ -68,7 +57,6 @@ const compile = (source: string) =>
   compilePictureSource(source, { profile: DEFAULT_V2_PROFILE }).bytes;
 
 /** The worker's install ack, answered at once for the bytes sent. */
-const ackPatch: AwaitPatchedFn = async (resources) => ({ resources, patchGen: 1 });
 
 function powerUpUi(): PowerUpUiState {
   return {
@@ -113,23 +101,7 @@ async function installedGame(
   return game;
 }
 
-interface ControllerRig {
-  controller: ReturnType<typeof useAuthoringController>;
-  current(): BootedGame | null;
-  installed: (BootedGame | null)[];
-  remixes: string[];
-  clearedAutosaves: string[];
-}
-
-/** An authoring controller over the real storage stack with the boot slot wired by hand. */
-function controllerRig(
-  game: BootedGame,
-  hooks: { getBootedGame?: () => BootedGame | null } = {},
-): ControllerRig {
-  let current: BootedGame | null = game;
-  const installed: (BootedGame | null)[] = [];
-  const remixes: string[] = [];
-  const clearedAutosaves: string[] = [];
+function controllerRig(game: BootedGame) {
   const worker = { postMessage() {} } as unknown as Worker;
   const controller = useAuthoringController({
     state: {
@@ -138,12 +110,10 @@ function controllerRig(
       agentTask: null,
       agentLog: [],
       profile: "2.936",
-      worldTick: 0,
-      planDurableRev: "",
     },
     getWorker: () => worker,
     query: async <T>(type: string): Promise<T> => {
-      if (type === "exportFiles") return current!.files as T;
+      if (type === "exportFiles") return game.files as T;
       if (type === "state") return { room: 1, profile: "2.936" } as T;
       return null as T;
     },
@@ -151,91 +121,12 @@ function controllerRig(
     readFrames: async () => [],
     pauseEngine: () => {},
     resumeEngine: () => {},
-    getBootedGame: hooks.getBootedGame ?? (() => current),
-    setBootedGame: (next) => {
-      installed.push(next);
-      current = next;
-    },
+    getBootedGame: () => game,
     flushAutosave: async () => {},
-    getAutosaveWrite: async () => true,
-    clearAutosave: (key: string) => clearedAutosaves.push(key),
-    awaitPatched: ackPatch,
-    onRemixCreated: (id) => void remixes.push(id),
     loadAuthoring: async () => authoringStack,
   });
-  return { controller, current: () => current, installed, remixes, clearedAutosaves };
+  return controller;
 }
-
-/** Files one resource revision ahead of `files` — what a completed remix writes. */
-function remixedFiles(files: Record<string, Uint8Array>): Record<string, Uint8Array> {
-  const c = openContainer(new Map(Object.entries(files)));
-  c.putResource("logic", 7, assembleLogic("return;", { dictionary: new Map() }).payload);
-  return Object.fromEntries(c.files);
-}
-
-test("a Unicode-folder installation's remix names the minted parent and binds the saved body's epoch", async (t) => {
-  const files = testFiles();
-  const source = await installedGame("quest ünï dûx", files);
-  const target = source.progressTarget!;
-  assert.equal(target.locator, installedProgressLocator("quest ünï dûx", source.revision));
-  assert.ok(target.identity.project.startsWith("installed-"), "the folder mints a logical id");
-  const rig = controllerRig(source);
-  const author = AgentSession.fromAuthoredData(STUB, () => {}, files, []);
-  rig.controller.setSession(author);
-
-  const next = remixedFiles(files);
-  const committedRevision = await gameRevision(next);
-  await rig.controller.persistRemix(source, author, next);
-
-  // The remix runs on as the bound owner of its own durable body.
-  const owner = rig.current()!;
-  assert.equal(owner.installed, false);
-  const remixId = owner.projectId!;
-  t.after(() => clearCachedGame(remixId));
-  assert.deepEqual(rig.remixes, [remixId]);
-  const epoch = await readHistoryLifetime(remixId);
-  assert.ok(epoch, "the durable write minted a real lifetime");
-  assert.equal(owner.progressTarget?.locator, `project:${remixId}:${epoch}`);
-  assert.equal(owner.progressTarget?.identity.project, remixId);
-  assert.equal(
-    owner.progressTarget?.identity.revision,
-    committedRevision,
-    "the committed revision participates in the bound identity",
-  );
-
-  // The fork's record is readable and names the installation's minted
-  // logical identity — never its folder text, shared hash or locator.
-  const fork = (await loadAuthoredGame(remixId))!;
-  assert.equal(fork.library?.source, "remix");
-  assert.deepEqual(fork.library?.parent, {
-    project: target.identity.project,
-    revision: target.identity.revision,
-  });
-});
-
-test("a remix of an installed edition keeps the original's physical progress entry untouched", async (t) => {
-  const files = testFiles();
-  const source = await installedGame("ember-tale", files);
-  const target = source.progressTarget!;
-  // The checkpoint the instance owns under its locator, and the released
-  // hash spelling a pre-binding build could have written under.
-  localValues.setItem(`monotio_agi.autosave.${target.locator}`, "locator-checkpoint");
-  localValues.setItem(`monotio_agi.autosave.${SHARED_HASH}`, "legacy-checkpoint");
-  const rig = controllerRig(source);
-  const author = AgentSession.fromAuthoredData(STUB, () => {}, files, []);
-  rig.controller.setSession(author);
-
-  const next = remixedFiles(files);
-  await rig.controller.persistRemix(source, author, next);
-  const remixId = rig.current()!.projectId!;
-  t.after(() => clearCachedGame(remixId));
-
-  // Forking never clears or rewrites the original's progress records; the
-  // remix writes under its own `project:` address from here on.
-  assert.equal(localValues.getItem(`monotio_agi.autosave.${target.locator}`), "locator-checkpoint");
-  assert.equal(localValues.getItem(`monotio_agi.autosave.${SHARED_HASH}`), "legacy-checkpoint");
-  assert.deepEqual(rig.clearedAutosaves, []);
-});
 
 test("installed editions sharing a vocabulary hash read and write conversations under their own locators", async () => {
   const files = testFiles();
@@ -261,7 +152,7 @@ test("installed editions sharing a vocabulary hash read and write conversations 
 
   // A's session continues A's record — never the decoy the shared hash holds.
   const rigA = controllerRig(gameA);
-  const sessionA = await rigA.controller.createGameSession(gameA, STUB);
+  const sessionA = await rigA.createGameSession(gameA, STUB);
   assert.equal(
     JSON.stringify(sessionA.getTranscript()).includes("alpha-talk"),
     true,
@@ -272,13 +163,13 @@ test("installed editions sharing a vocabulary hash read and write conversations 
 
   // B's session starts clean: neither the decoy nor A's record leaks across.
   const rigB = controllerRig(gameB);
-  const sessionB = await rigB.controller.createGameSession(gameB, STUB);
+  const sessionB = await rigB.createGameSession(gameB, STUB);
   assert.equal(sessionB.getTranscript().length, 0);
   assert.deepEqual(sessionB.getMessages(), []);
 
   // B's settings write lands under B's locator alone.
-  rigB.controller.setSession(sessionB);
-  await rigB.controller.updateAiConfig({ ...STUB, model: "another-model" });
+  rigB.setSession(sessionB);
+  await rigB.updateAiConfig({ ...STUB, model: "another-model" });
   const written = records.get(`conversation/${locatorB}`) as
     { format?: string; version?: number; model?: string } | undefined;
   assert.equal(written?.format, "monotio.agi.conversation");
@@ -291,32 +182,6 @@ test("installed editions sharing a vocabulary hash read and write conversations 
     transcript: [{ turn: "hash-decoy" }],
     authoringState: { chat: [{ role: "user", text: "decoy chat" }] },
   });
-});
-
-test("a remix saved after a newer boot took the slot installs no owner", async () => {
-  const files = testFiles();
-  const source = await installedGame("ember-tale", files);
-  const replacement: BootedGame = {
-    installed: false,
-    projectId: testProjectId("superseding-boot"),
-    title: "Replacement",
-    revision: await gameRevision(files),
-    files,
-    words: [],
-  };
-  // The first read admits the save; every later read sees the new owner.
-  let reads = 0;
-  const rig = controllerRig(source, {
-    getBootedGame: () => (reads++ === 0 ? source : replacement),
-  });
-  const author = AgentSession.fromAuthoredData(STUB, () => {}, files, []);
-  rig.controller.setSession(author);
-  await assert.rejects(
-    rig.controller.persistRemix(source, author, remixedFiles(files)),
-    /game changed/i,
-  );
-  assert.deepEqual(rig.installed, [], "the retired save never installed an owner");
-  assert.deepEqual(rig.remixes, []);
 });
 
 /** A lifecycle over the running game; the link answers its one export query. */

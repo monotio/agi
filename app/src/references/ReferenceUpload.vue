@@ -25,8 +25,7 @@ import { useViewStudio } from "../world/useViewStudio.ts";
  * Reference-art upload: attach a picture the player supplies — a room plate
  * the agent hand-encodes with write_picture, or a cel sheet that
  * converts to a staged VIEW the player keeps, repairs in the VIEW editor, or
- * revises. Raised from the chat bubble or the world map's room detail via
- * referenceUploadState.
+ * revises. Raised from the chat bubble or a room's card on the map via referenceUploadState.
  */
 const engine = useEngineApi();
 const { llmConfig } = useAiSettings();

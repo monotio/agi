@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { initialPlace } from "./storageFixture.ts";
 import { test } from "node:test";
 import { preparePartDraftRemoval, openProjectDrafts } from "../src/project/projectPartDrafts.ts";
 import { compileProjectDocuments } from "../../src/authoring/projectDocuments.ts";
@@ -82,6 +83,7 @@ test("draft room deletion keeps incoming code and exits, prunes Launches, and Un
   assert.equal(next.launches["2"].entries[0].cameFrom, undefined);
   assert.deepEqual(before.documents(), model.capture().documents());
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: "room-draft-delete",
     lifetime: "initial",
     read: (key) => before.read(key)?.content,
@@ -147,6 +149,7 @@ test("deleting a room removes the tests that use it in one undoable draft", asyn
     ["Keep"],
   );
   const drafts = openProjectDrafts({
+    place: initialPlace,
     projectId: "room-test-cleanup",
     lifetime: "initial",
     read: (key) => before.read(key)?.content,

@@ -3,6 +3,43 @@
 Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Released notes are also available on [GitHub Releases](https://github.com/monotio/agi/releases).
 
+## [1.3.8] - 2026-12-28
+
+This release gives the World map a place of its own in Create, where you plan your game
+room by room while it runs.
+
+### Changed
+
+- **World map** opens as a tab in Create, beside the running game. Click a room to see its
+  card: its name, **What happens here**, its exits and your notes. Double-click it to open
+  its PICTURE.
+- Rooms that you have planned stand among the others in the parts list, marked
+  **Planned**, until they are built.
+- Names, exits and **What happens here** are part of your game now. A change to them is
+  saved at once, and **Undo** takes it back. You can go on planning while the game runs
+  and while the Agent works.
+- What you write in **What happens here** is the first thing the Agent reads when it
+  builds that room. Your own notes are now called **Playing notes**, and the Agent no
+  longer reads them. Copy what it should build from into **What happens here**.
+- In Play, the World map shows the rooms you have found, the ways between them and your
+  Playing notes. "Travel to this visit" and "Watch from here" are gone.
+- The Agent can change a game that has planned rooms which are not built yet. It still
+  connects the exits of the rooms that it builds.
+
+### Fixed
+
+- A Project file opens even when one of its saved positions no longer fits the game. The
+  message says which one was left out.
+- When a text on the World map could not be saved, or another change took its place, what
+  you typed stays in its field.
+- The World map no longer draws an exit from every room to the first one.
+- A finished AI room has no **Stop** while it goes into your game. Stop threw the room away.
+- You can leave a game that another tab changed, also after you used the Agent. Only
+  **Discard** let you out.
+- When the page closes right after you delete a part that an unsaved change still uses,
+  both are there when you come back.
+- A flag name that **Undo** took back no longer stays in the list of what opens a door.
+
 ## [1.3.7] - 2026-12-27
 
 This release lets you and the Agent build at the same time, and it keeps your work
@@ -955,6 +992,7 @@ See the [1.1.0 release notes](https://github.com/monotio/agi/releases/tag/v1.1.0
 
 See the [1.0.0 release notes](https://github.com/monotio/agi/releases/tag/v1.0.0).
 
+[1.3.8]: https://github.com/monotio/agi/releases/tag/v1.3.8
 [1.3.7]: https://github.com/monotio/agi/releases/tag/v1.3.7
 [1.3.6]: https://github.com/monotio/agi/releases/tag/v1.3.6
 [1.3.5]: https://github.com/monotio/agi/releases/tag/v1.3.5

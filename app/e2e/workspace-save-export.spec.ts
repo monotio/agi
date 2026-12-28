@@ -14,6 +14,8 @@ import {
   openWorldRoom,
   refuseDraftWrites,
   savedGameCard,
+  screenText,
+  waitForCycles,
   waitForRoom,
   workspaceSaved,
   workspaceUpdated,
@@ -205,8 +207,7 @@ test("a test recorded in a ready-made game leaves its Project file whole", async
   await expect(page.getByTestId("copy-created-note")).toBeVisible();
 
   await enterPlayMode(page);
-  await openWorldMap(page, "create");
-  const map = page.getByTestId("world-map");
+  const map = await openWorldMap(page);
   await openWorldRoom(map, 1);
   await page.getByTestId("map-note").fill("Ask about the elevator");
   await page.getByTestId("map-note").press("Tab");
@@ -224,4 +225,74 @@ test("a test recorded in a ready-made game leaves its Project file whole", async
   expect(archive.map?.notes["1"]).toBe("Ask about the elevator");
   expect(JSON.stringify(archive.project?.recoveryDraft)).toContain("Mine.");
   expect(archive.backupWarning).toBeUndefined();
+});
+
+test("a Project file opens without a save slot that the game has outgrown, and says which", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const title = "Moved picture";
+  await isolateStorage(page);
+  await page.goto("/#create-adventure");
+  await page
+    .getByTestId("create-adventure-disclosure")
+    .getByLabel("Name", { exact: true })
+    .fill(title);
+  await page.getByTestId("local-create-kind-starter").click();
+  await page.getByRole("button", { name: "Start building", exact: true }).click();
+  await expect(page.getByTestId("parts-list")).toBeVisible();
+  await workspaceSaved(page);
+
+  // Save in slot 1, in the game itself.
+  await enterPlayMode(page);
+  await waitForRoom(page, 1);
+  await waitForCycles(page, 2);
+  await page.getByTestId("input-line").focus();
+  await page.keyboard.press("F5");
+  await expect.poll(() => screenText(page)).toContain("Save game");
+  await page.keyboard.press("Enter");
+  await page.getByTestId("input-line").fill("Clearing");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => screenText(page)).toContain("Save in slot 1?");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).some((name) => name.startsWith("monotio_agi.saves.")),
+      ),
+    )
+    .toBe(true);
+
+  // The room's PICTURE gets another number, which the saved position does not know.
+  await enterCreateMode(page);
+  await page.getByTestId("part-room:1:picture:1").click();
+  await page.getByTestId("workspace-more").click();
+  await page.getByRole("menuitem", { name: "Change number…", exact: true }).click();
+  const change = page.getByRole("dialog", { name: "Change number", exact: true });
+  await change.getByLabel("Number", { exact: true }).fill("17");
+  await change.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(change).toBeHidden();
+  await workspaceSaved(page);
+
+  const download = page.waitForEvent("download");
+  await downloadFromSettings(page, true);
+  const path = (await (await download).path())!;
+  expect((await readZipEntries(new Uint8Array(await readFile(path)))).has("SAVES/SG.1")).toBe(true);
+
+  const clean = await browser.newContext({ baseURL: baseURL! });
+  try {
+    const other = await clean.newPage();
+    await isolateStorage(other);
+    await other.goto("/");
+    await other.getByTestId("game-zip-input").setInputFiles(path);
+    await expect(other.getByTestId("game-import-ready")).toContainText(
+      "Left out, because this game cannot open them: save slot 1. Keep the original ZIP to keep them.",
+    );
+    await other.screenshot({ path: test.info().outputPath("left-out-slot.png") });
+    await savedGameCard(other, title).getByTestId("btn-resume-cached").click();
+    await waitForRoom(other, 1);
+  } finally {
+    await clean.close();
+  }
 });

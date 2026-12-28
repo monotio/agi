@@ -9,7 +9,7 @@ import {
   sameNonTestDocuments,
 } from "../../../src/authoring/projectTestsMerge.ts";
 import { inspectedResourceKeys, resourceRenderingDependencies } from "./agentResults.ts";
-import { agentStepOnto, type AgentStep } from "./projectTurn.ts";
+import { agentStepOnto, handoverBaseOf, type AgentStep } from "./projectTurn.ts";
 import { agentHandoffContext } from "./agentHandoff.ts";
 import type { ProjectContent } from "../../../src/authoring/projectContent.ts";
 import { beginProviderTask } from "./providerBudget.ts";
@@ -952,6 +952,8 @@ export function createWorkspaceAgent(options: Options) {
           });
           ws.propose("Validate selection", []);
           const validatedState = ws.openToolState().state;
+          validatedState.handoverBase = () =>
+            handoverBaseOf(current, options.profileId, session.allowMissingRooms);
           const verdict = validateAgentGameHandover(validatedState);
           if (!verdict.success) throw new Error(verdict.error ?? "Handover rejected.");
           admittedRevision = computeResourceRevision(Object.fromEntries(validatedState.getFiles()));
@@ -1269,6 +1271,8 @@ export function createWorkspaceAgent(options: Options) {
       const candidate = captureWorkspace(proposal.documents()).openToolState().state;
       candidate.readCommittedTests = () => session.model.capture().read("tests")?.content;
       candidate.finishTestsBase = proposal.base.read("tests")?.content ?? null;
+      candidate.handoverBase = () =>
+        handoverBaseOf(proposal.base, profileId, session.allowMissingRooms);
       return candidate;
     }
     function openWorkspace(documents: Readonly<Record<string, ProjectContent>>, label?: string) {
@@ -1598,6 +1602,7 @@ export function createWorkspaceAgent(options: Options) {
       Object.assign(staged.state, { refusedViews });
       staged.state.readCommittedTests = () => session.model.capture().read("tests")?.content;
       staged.state.finishTestsBase = base.read("tests")?.content ?? null;
+      staged.state.handoverBase = () => handoverBaseOf(base, profileId, session.allowMissingRooms);
       return staged.state;
     }
     let capturedRuntime: WorkspaceAgentRuntime = {};

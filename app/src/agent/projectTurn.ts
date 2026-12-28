@@ -19,9 +19,10 @@ import {
 import { readBindingsDocument } from "../../../src/authoring/projectBindings.ts";
 import { compileProjectLogic } from "../../../src/authoring/projectLogic.ts";
 import { projectLogicReader } from "../../../src/authoring/projectLogicText.ts";
-import { openContainer } from "../../../src/container/container.ts";
+import { openContainer, readableResources } from "../../../src/container/container.ts";
+import { projectPlan } from "../../../src/authoring/world.ts";
 import { RESOURCE_KINDS } from "../../../src/types.ts";
-import type { AgentSessionState } from "../../../src/agent/agentState.ts";
+import type { AgentSessionState, HandoverBase } from "../../../src/agent/agentState.ts";
 import { documentLabel } from "../../../src/logic/numberedLabels.ts";
 import type { ProjectChange } from "../../../src/authoring/projectContent.ts";
 import {
@@ -61,6 +62,29 @@ export function refreshProjectAgent(
   state.finishTestsBase = base.read("tests")?.content ?? null;
   return base;
 }
+/** The game that a change starts from, as the handover measures it. */
+export function handoverBaseOf(
+  base: ProjectSnapshot,
+  profileId: ProfileId,
+  allowMissingRooms: boolean,
+): HandoverBase {
+  const files = base.lastAdmissibleBuild!.files();
+  return {
+    rooms: projectPlan(base).rooms,
+    logics: readableResources(openContainer(files, { profile: PROFILES[profileId] }), "logic"),
+    allowMissingRooms,
+  };
+}
+
+/** Everything a refused change names, for the model or the creator to act on. */
+function refusalText(cause: unknown): string {
+  let text = cause instanceof Error ? cause.message : String(cause);
+  if (cause instanceof AgentCandidateError)
+    for (const { key, message } of cause.diagnostics)
+      text += ` ${key ? `${documentLabel(key)}: ` : ""}${message}`;
+  return text;
+}
+
 /** What an Agent's tools changed since `base`, valid as a whole on those documents. */
 export function validateAgentState(
   base: ProjectSnapshot,
@@ -70,7 +94,11 @@ export function validateAgentState(
 ) {
   const candidate = workspaceOf(base, profileId, allowMissingRooms).openToolState();
   Object.assign(candidate.state, forkAgentState(state));
-  return candidate.finish("Authored room").changes();
+  try {
+    return candidate.finish("Authored room").changes();
+  } catch (cause) {
+    throw new Error(refusalText(cause), { cause });
+  }
 }
 
 /**
@@ -301,10 +329,7 @@ export function agentStepOnto(
     // With a choice open it depends on the pick, which Apply builds.
     if (!both.length) workspaceOf(now, profileId, allowMissingRooms).propose(label, merged);
   } catch (cause) {
-    problem = cause instanceof Error ? cause.message : String(cause);
-    if (cause instanceof AgentCandidateError)
-      for (const { key, message } of cause.diagnostics)
-        problem += ` ${key ? `${documentLabel(key)}: ` : ""}${message}`;
+    problem = refusalText(cause);
   }
   return { proposal: model.propose(now, label, merged), both, problem };
 }

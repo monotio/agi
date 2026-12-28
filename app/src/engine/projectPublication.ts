@@ -17,10 +17,7 @@ interface PublicationPorts {
   readonly getGame: () => BootedGame;
   readonly setGame: (game: BootedGame) => void;
   readonly current: () => boolean;
-  readonly state: Pick<
-    EngineState,
-    "copyCreated" | "patchTick" | "worldTick" | "profile" | "status"
-  >;
+  readonly state: Pick<EngineState, "copyCreated" | "patchTick" | "profile" | "status">;
   readonly progressOwnership: Pick<ReturnType<typeof createProgressOwnership>, "acquire" | "close">;
   readonly autosaveController: Pick<AutosaveController, "reset" | "flushAutosave">;
   readonly hook: Pick<TextHook, "autosave">;
@@ -84,7 +81,6 @@ export function createProjectPublication(
         void autosaveController.flushAutosave();
       }
       state.patchTick++;
-      state.worldTick++;
     },
     publish(snapshot, data, outcome, nativeInstalled, documentOnly) {
       if (!current()) return;
@@ -139,7 +135,6 @@ export function createProjectPublication(
       };
       if (running) ports.useGameFiles(game.files);
       state.patchTick++;
-      state.worldTick++;
       if (outcome?.status === "committed") ports.admitted(outcome);
     },
   };

@@ -414,7 +414,7 @@ export function createWorkspaceEditor(engine: EngineApi) {
     studioFocusRequest.value =
       intent !== "select-tab" &&
       (selectionChanged || intent === "quick-open") &&
-      /^(picture|view):/.test(key)
+      /^(map$|picture:|view:)/.test(key)
         ? { key, intent }
         : undefined;
     selected.value = key;

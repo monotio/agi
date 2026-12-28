@@ -68,10 +68,13 @@ async function gameAtTheDoor(
   const { projectAdmission } = ack;
   let queryId = 100;
   /** While set, the game takes an update and its word about it never comes back. */
-  const lost = { updates: false };
+  const lost = { updates: false, id: 0, next: [] as WorkerInbound[] };
   const query = (async (type, extra) => {
     const id = ++queryId;
-    onWorkerMessage(ctx, { type, id, ...extra } as WorkerInbound);
+    const message = { type, id, ...extra } as WorkerInbound;
+    if (lost.updates && type === "previewUpdate") lost.id = id;
+    if (lost.id && !lost.updates) lost.next.push(message);
+    onWorkerMessage(ctx, message);
     if (lost.updates && (type === "previewUpdate" || (extra && "transactionId" in extra)))
       throw new WorkerQueryTimeoutError(id, type);
     return messages.findLast((message) => "id" in message && message.id === id);
@@ -261,62 +264,136 @@ test("a second try saves the room when the game took the first one and its word 
   }
 });
 
-test("Retry adds a World map room once when the game took it and its word was lost", async () => {
-  const files = Object.fromEntries(createContainer().files);
-  const documents = {
-    "logic:0": "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;",
-    words: "[]",
-  };
-  const room = (number: number) => ({
-    [`logic:${number}`]: "return;",
-    [`picture:${number}`]: "vis 2\nfill 0,0\nend\n",
-  });
-  const { ctx, lost, session, answer } = await gameAtTheDoor("lost-map-word", files, documents);
-  const submit = (number: number, kind: "submit" | "submitPreparedRoom") =>
-    session[kind]({
-      proposal: session.model.propose(
-        session.model.capture(),
-        `Room ${number}`,
-        Object.entries(room(number)).map(([key, content]) => ({ key, content })),
-      ),
-      label: `Room ${number}`,
-      author: "agent",
-      origin: "agent",
+for (const place of ["door", "map"] as const)
+  test(`Retry after a plan edit first asks what happened to the finished room at the ${place}`, async (t) => {
+    const files = Object.fromEntries(createContainer().files);
+    const documents = {
+      "logic:0": "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;",
+      words: "[]",
+    };
+    const { ctx, lost, session, answer } = await gameAtTheDoor(
+      `lost-plan-${place}`,
+      files,
+      documents,
+    );
+    t.after(() => {
+      session.dispose();
+      ctx.fns.stopTimers();
     });
-  const inGame = (number: number) =>
-    openContainer(ctx.run.engine!.containerFiles).getResource("logic", number) !== null;
-  try {
     await session.ready;
+    const room = (number: number) => ({
+      [`logic:${number}`]: "return;",
+      [`picture:${number}`]: "vis 2\nfill 0,0\nend\n",
+    });
     const made = { ...documents, ...room(2) };
     answer(
       roomTwoOf(compileProjectDocuments({ files, documents: made, profileId: "2.936" }).files()),
     );
-    assert.equal((await submit(2, "submitPreparedRoom")).status, "committed");
-    const steps = () => session.history.capture().commits.map(({ label }) => label);
-    const before = steps();
-
+    const submit = (number: number) =>
+      session[number === 2 ? "submitPreparedRoom" : "submit"]({
+        proposal: session.model.propose(
+          session.model.capture(),
+          "Room",
+          Object.entries(room(number)).map(([key, content]) => ({ key, content })),
+        ),
+        label: `Room ${number}`,
+        author: "agent",
+        origin: "agent",
+      });
+    if (place === "map") await submit(2);
+    const number = place === "door" ? 2 : 3;
     lost.updates = true;
-    await assert.rejects(submit(3, "submit"), WorkerQueryTimeoutError);
-    assert.ok(inGame(3), "the game has the room");
-    assert.equal(session.model.capture().read("logic:3"), undefined, "the project does not");
-    assert.deepEqual(steps(), before);
-
+    await assert.rejects(submit(number), WorkerQueryTimeoutError);
     lost.updates = false;
-    assert.deepEqual(await submit(3, "submit"), {
-      status: "committed",
-      restarted: false,
-      diagnostics: [],
+    const plan = JSON.stringify({ rooms: {}, facts: {}, quests: {} });
+    await session.submit({
+      proposal: session.model.propose(session.model.capture(), "Plan", [
+        { key: "world", content: plan },
+      ]),
+      label: "Plan",
+      author: "creator",
+      origin: "guided",
     });
-    assert.equal(session.model.capture().read("logic:3")!.content, "return;");
-    assert.deepEqual(steps(), [...before, "Room 3"], "one step, which one Undo takes back");
-    // The game and the project agree again, so the next change goes in.
-    assert.equal((await submit(4, "submit")).status, "committed");
-    assert.ok(inGame(4));
-  } finally {
-    session.dispose();
-    ctx.fns.stopTimers();
-  }
-});
+    const result = await submit(number);
+    const first = lost.next[0];
+    assert.ok(first?.type === "previewUpdateStatus" && first.transactionId === lost.id);
+    assert.equal(result.status, "committed");
+    assert.equal(session.model.capture().read("world")?.content, plan);
+    assert.equal(session.model.capture().read(`logic:${number}`)?.content, "return;");
+    assert.deepEqual(
+      session.history
+        .capture()
+        .commits.slice(-2)
+        .map(({ label }) => label),
+      ["Plan", `Room ${number}`],
+    );
+  });
+
+for (const end of ["Retry adds it once", "Discard leaves it out"] as const)
+  test(`the game took a World map room and its word was lost: ${end}, and the next change goes in`, async () => {
+    const files = Object.fromEntries(createContainer().files);
+    const documents = {
+      "logic:0": "if (v40 == 0) { assignn(v40,1); new.room(2); } call.v(v0); return;",
+      words: "[]",
+    };
+    const room = (number: number) => ({
+      [`logic:${number}`]: "return;",
+      [`picture:${number}`]: "vis 2\nfill 0,0\nend\n",
+    });
+    const { ctx, lost, session, answer } = await gameAtTheDoor(
+      `lost-map-word-${end.split(" ")[0]!.toLowerCase()}`,
+      files,
+      documents,
+    );
+    const submit = (number: number, kind: "submit" | "submitPreparedRoom") =>
+      session[kind]({
+        proposal: session.model.propose(
+          session.model.capture(),
+          `Room ${number}`,
+          Object.entries(room(number)).map(([key, content]) => ({ key, content })),
+        ),
+        label: `Room ${number}`,
+        author: "agent",
+        origin: "agent",
+      });
+    const inGame = (number: number) =>
+      openContainer(ctx.run.engine!.containerFiles).getResource("logic", number) !== null;
+    try {
+      await session.ready;
+      const made = { ...documents, ...room(2) };
+      answer(
+        roomTwoOf(compileProjectDocuments({ files, documents: made, profileId: "2.936" }).files()),
+      );
+      assert.equal((await submit(2, "submitPreparedRoom")).status, "committed");
+      const steps = () => session.history.capture().commits.map(({ label }) => label);
+      const before = steps();
+
+      lost.updates = true;
+      await assert.rejects(submit(3, "submit"), WorkerQueryTimeoutError);
+      assert.ok(inGame(3), "the game has the room");
+      assert.equal(session.model.capture().read("logic:3"), undefined, "the project does not");
+      assert.deepEqual(steps(), before);
+
+      lost.updates = false;
+      if (end === "Retry adds it once") {
+        assert.deepEqual(await submit(3, "submit"), {
+          status: "committed",
+          restarted: false,
+          diagnostics: [],
+        });
+        assert.equal(session.model.capture().read("logic:3")!.content, "return;");
+        assert.deepEqual(steps(), [...before, "Room 3"], "one step, which one Undo takes back");
+      }
+      // The game and the project agree again, so the next change goes in.
+      assert.equal((await submit(4, "submit")).status, "committed");
+      assert.ok(session.model.capture().read("logic:4"));
+      assert.ok(inGame(4));
+      assert.equal(inGame(3), end === "Retry adds it once");
+    } finally {
+      session.dispose();
+      ctx.fns.stopTimers();
+    }
+  });
 
 /** The files of an imported game, whose own tools wrote its words and items differently. */
 function importedFiles(): Record<string, Uint8Array> {

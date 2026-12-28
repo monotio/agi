@@ -96,6 +96,7 @@ export function useWorkspaceParts(input: {
   const whenAdded: Record<string, ProjectSnapshot | undefined> = {};
   const roomHint = shallowRef<{ key: string; room: number }>();
   function openPart(key: string, room?: number, intent?: WorkspaceOpenIntent): void {
+    if (key === "map" && room !== undefined) engine.roomMap.selected.value = room;
     roomHint.value = room === undefined ? undefined : { key, room };
     if ((key === "words" || key === "inventory") && text(key) === undefined) edit(key, "[]\n");
     editor.open(key, intent);
@@ -364,6 +365,7 @@ export function useWorkspaceParts(input: {
       keys,
       rooms,
       names,
+      planned: Object.keys(plan).map(Number),
       currentRoom: engine.roomMap.currentRoom.value,
       debugging:
         editor.debugging.value || debugPartOpen.value || (input.breakpointCount?.() ?? 0) > 0,
@@ -392,10 +394,10 @@ export function useWorkspaceParts(input: {
   watch(
     groups,
     (next) => {
-      editor.parts.value = workspaceOpenParts(next).map((row) => ({
-        id: row.key,
-        title: row.label,
-        run: () => openPart(row.key, undefined, "quick-open"),
+      editor.parts.value = workspaceOpenParts(next).map(({ id, key, label, room }) => ({
+        id,
+        title: label,
+        run: () => openPart(key, room, "quick-open"),
       }));
     },
     { immediate: true },
@@ -433,6 +435,7 @@ export function useWorkspaceParts(input: {
   });
   const DATA_LABELS: Record<string, string> = {
     uses: "References",
+    map: "World map",
     state: "Game state",
     problems: "Problems",
     messages: "Messages",
