@@ -8,8 +8,8 @@ export const NODE_W = 128;
 /** Picture area height; the caption strip sits below it inside the node. */
 export const IMG_H = 80;
 export const NODE_H = IMG_H + 22;
-/** How far a line bends to go round a room that stands in its way. */
-const BEND = 150;
+/** How far from the sides of the rooms a line goes round them: inside the space between two rooms. */
+const ASIDE = 16;
 
 export interface Point {
   readonly x: number;
@@ -51,21 +51,31 @@ export function pairLines(
     const to = centre(posOf(b));
     const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
     const dir = { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
+    const free = (s: Point, e: Point) =>
+      !rooms.some((room) => room !== a && room !== b && crosses(s, e, posOf(room)));
     // The line stops at the borders, or the rooms would cover its ends.
     const inset = toBorder(dir);
-    const s = { x: from.x + dir.x * inset, y: from.y + dir.y * inset };
-    const e = { x: to.x - dir.x * inset, y: to.y - dir.y * inset };
-    const crossed = rooms.some((room) => room !== a && room !== b && crosses(s, e, posOf(room)));
-    const straight = { x: (s.x + e.x) / 2, y: (s.y + e.y) / 2 };
-    const c = { x: straight.x - dir.y * BEND, y: straight.y + dir.x * BEND };
+    const s = beside(from, dir, inset);
+    const e = beside(to, dir, -inset);
+    // With a room in the way it leaves by the side, runs along the rooms and comes in by the side.
+    const left = { x: -dir.y, y: dir.x };
+    const right = { x: dir.y, y: -dir.x };
+    const border = toBorder(left);
+    // On a slope, the corners of the rooms between reach out further than that border.
+    const out = (Math.abs(left.x) * NODE_W + Math.abs(left.y) * NODE_H) / 2 + ASIDE;
+    const clear = (side: Point) => free(beside(from, side, out), beside(to, side, out));
+    const side = free(s, e) ? undefined : clear(left) || !clear(right) ? left : right;
+    const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    // A curve comes three quarters of the way to the points that pull it.
+    const pull = border + ((out - border) * 4) / 3;
     return {
       key,
       a,
       b,
-      d: crossed
-        ? `M ${s.x} ${s.y} Q ${c.x} ${c.y} ${e.x} ${e.y}`
-        : `M ${s.x} ${s.y} L ${e.x} ${e.y}`,
-      middle: crossed ? { x: (straight.x + c.x) / 2, y: (straight.y + c.y) / 2 } : straight,
+      d: side
+        ? `M ${xy(beside(from, side, border))} C ${xy(beside(from, side, pull))} ${xy(beside(to, side, pull))} ${xy(beside(to, side, border))}`
+        : `M ${xy(s)} L ${xy(e)}`,
+      middle: side ? beside(middle, side, out) : middle,
       made,
       oneWay: !back,
     };
@@ -73,6 +83,11 @@ export function pairLines(
 }
 
 const centre = ({ x, y }: Point) => ({ x: x + NODE_W / 2, y: y + NODE_H / 2 });
+const beside = ({ x, y }: Point, dir: Point, by: number) => ({
+  x: x + dir.x * by,
+  y: y + dir.y * by,
+});
+const xy = ({ x, y }: Point) => `${x} ${y}`;
 
 /** From a room's centre to its border along a direction, and a little space for the arrowhead. */
 function toBorder(dir: Point): number {
