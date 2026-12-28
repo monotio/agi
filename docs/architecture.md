@@ -678,6 +678,11 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   meets it when they reload while a change waits. The chats load with the Agent, which keeps them
   out of the start of every game, and the change waits there unharmed.
   `app/src/agent/AgentPanel.vue`, `changeWaits`.
+- **A line on the World map can be hard to follow between rooms that were moved close together.** A
+  creator can meet it by dragging: with rooms close on both sides of a line, part of it runs under
+  one of them, and between two rooms that nearly touch, the arrowhead turns round or the line goes
+  away. The room's card lists every exit, and moving a room a little brings the line back.
+  `app/src/world/graphGeometry.ts`, `pairLines`.
 - **An automatic change can wait for Apply after an unrelated edit.** A creator can meet it when
   their own edit to another part lands in the instant that the Agent's change goes in. Nothing is
   lost: **Apply** puts it in. `app/src/agent/workspaceAgent.ts`, `offer`.
