@@ -678,10 +678,6 @@ interpreters belong in [Interpreter compatibility](fidelity.md) instead.
   meets it when they reload while a change waits. The chats load with the Agent, which keeps them
   out of the start of every game, and the change waits there unharmed.
   `app/src/agent/AgentPanel.vue`, `changeWaits`.
-- **Undo after Add to What happens here leaves the Playing note empty.** A creator can meet it: they
-  move a note to the text and press Undo. The text goes back, and the words are in History, where
-  **Redo** brings them back. Playing notes are the player's own and are no part of History.
-  `app/src/world/useRoomMap.ts`, `addNoteToRoom`.
 - **An automatic change can wait for Apply after an unrelated edit.** A creator can meet it when
   their own edit to another part lands in the instant that the Agent's change goes in. Nothing is
   lost: **Apply** puts it in. `app/src/agent/workspaceAgent.ts`, `offer`.

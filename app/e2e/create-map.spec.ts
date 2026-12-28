@@ -203,36 +203,7 @@ test("an exit to the first room of a new game does not change its name", async (
   );
 });
 
-// Rule: Playing notes are the person's own. Only this button moves one to the text the Agent reads.
-test("a Playing note goes to What happens here in one step, and Undo takes it out again", async ({
-  page,
-}) => {
-  await openGarden(page);
-  const map = await openWorldMap(page);
-  const card = await openWorldRoom(map, 8);
-  const text = card.getByRole("textbox", { name: "What happens here" });
-  const note = card.getByRole("textbox", { name: "Playing notes" });
-  const move = card.getByRole("button", { name: "Add to What happens here" });
-  await expect(note).toHaveAttribute("placeholder", "Only for you");
-  await expect(move).toHaveCount(0);
-  await text.fill("Roses grow here.");
-  await note.fill("The gate squeaks.");
-  await move.click();
-  await expect(text).toHaveValue("Roses grow here.\nThe gate squeaks.");
-  await expect(note).toHaveValue("");
-  await expect(move).toHaveCount(0);
-  await workspaceSaved(page);
-  await page.reload();
-  await expect(card).toHaveAttribute("data-room", "1");
-  await openWorldRoom(map, 8);
-  await expect(text).toHaveValue("Roses grow here.\nThe gate squeaks.");
-  await expect(note).toHaveValue("");
-  await page.getByTestId("workspace-undo").click();
-  await expect(text).toHaveValue("Roses grow here.");
-  await page.getByTestId("workspace-undo").click();
-  await expect(text).toHaveValue("");
-});
-
+// Rule: Playing notes are the person's own, and stay out of the text that the Agent reads.
 test("a Playing note from Play is there in Create, and stays out of What happens here", async ({
   page,
 }) => {
@@ -241,7 +212,6 @@ test("a Playing note from Play is there in Create, and stays out of What happens
   const found = await openWorldMap(page);
   await openWorldRoom(found, 1);
   await found.getByRole("textbox", { name: "Playing notes" }).fill("Look behind the tree");
-  await expect(found.getByRole("button", { name: "Add to What happens here" })).toHaveCount(0);
   await found.getByTestId("map-close").click();
   await enterCreateMode(page);
   const card = await openWorldRoom(await openWorldMap(page), 1);

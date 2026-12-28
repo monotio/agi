@@ -19,8 +19,8 @@ room by room while it runs.
   saved at once, and **Undo** takes it back. You can go on planning while the game runs
   and while the Agent works.
 - What you write in **What happens here** is the first thing the Agent reads when it
-  builds that room. Your own notes are now called **Playing notes**, and the Agent does
-  not read them. **Add to What happens here** moves a note over.
+  builds that room. Your own notes are now called **Playing notes**, and the Agent no
+  longer reads them. Copy what it should build from into **What happens here**.
 - In Play, the World map shows the rooms you have found, the ways between them and your
   Playing notes. "Travel to this visit" and "Watch from here" are gone.
 - The Agent can change a game that has planned rooms which are not built yet. It still

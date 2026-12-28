@@ -190,8 +190,6 @@ export interface RoomMap {
   resetLayout(): void;
   noteFor(room: number): string;
   setNote(room: number, note: string): void;
-  /** Add a room's note to What happens here, and empty it once it is in. */
-  addNoteToRoom(room: number): Promise<boolean>;
   /** The notes on the ways out of a room. */
   exitNotes(room: number): { to: number; label: string; note: string }[];
   setExitNote(from: number, to: number, label: string, note: string): void;
@@ -1027,34 +1025,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     if (unsaved.value) unsavedNote.value = room;
   }
 
-  /** The rooms whose note is on its way. A second click does not send it again. */
-  const notesOnTheWay = new Set<number>();
-  async function addNoteToRoom(room: number): Promise<boolean> {
-    const note = noteFor(room);
-    const text = note.trim();
-    if (!text || notesOnTheWay.has(room)) return false;
-    const project = deps.getProjectSession();
-    notesOnTheWay.add(room);
-    const added = await editPlan((plan, now) => {
-      enter(plan, room, now);
-      const before = plan.rooms[String(room)]?.description ?? "";
-      // An earlier try that could not be saved has put it there already.
-      if (!`\n${before}`.endsWith(`\n${text}`))
-        describeRoom(plan, room, [before, text].filter(Boolean).join("\n"));
-    });
-    // The note stays until storage has the room's text. The project says when it could not save.
-    const kept =
-      added &&
-      (await project!.flush().then(
-        () => true,
-        () => false,
-      ));
-    notesOnTheWay.delete(room);
-    // Another game can be open by now, and what was typed meanwhile stays.
-    if (kept && project === deps.getProjectSession() && noteFor(room) === note) setNote(room, "");
-    return added;
-  }
-
   /** The sidecar's key for a way: `from->to:label`, with an empty label for none. */
   function exitNotes(room: number): { to: number; label: string; note: string }[] {
     return Object.entries(edgeNotes).flatMap(([key, note]) => {
@@ -1547,7 +1517,6 @@ export function useRoomMap(deps: RoomMapDeps): RoomMap {
     resetLayout,
     noteFor,
     setNote,
-    addNoteToRoom,
     exitNotes,
     setExitNote,
     thumbnailFor,

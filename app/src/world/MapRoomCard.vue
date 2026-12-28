@@ -91,11 +91,6 @@ watch(
 function keepNote(): void {
   if (note.value.trim() !== stored.value) map.setNote(room, note.value.trim());
 }
-const briefField = useTemplateRef("briefField");
-async function addNoteToRoom(byKey: boolean): Promise<void> {
-  save();
-  if ((await map.addNoteToRoom(room)) && byKey) briefField.value?.focus();
-}
 /** Nobody can write new ones, and the ones that are there stay in reach. */
 const exitNotes = computed(() => map.exitNotes(room));
 
@@ -307,7 +302,6 @@ defineExpose({
         <label class="room-card__label" :for="briefId">What happens here</label>
         <UiInput
           :id="briefId"
-          ref="briefField"
           v-model="edit.brief.draft"
           tag="textarea"
           size="sm"
@@ -432,19 +426,7 @@ defineExpose({
     </template>
 
     <div class="room-card__note">
-      <div class="room-card__notehead">
-        <label class="room-card__label" :for="noteId">Playing notes</label>
-        <button
-          v-if="edit && note.trim()"
-          type="button"
-          data-testid="map-note-to-room"
-          :disabled="readOnly"
-          :title="readOnly ? 'Editing is paused.' : undefined"
-          @click="addNoteToRoom($event.detail === 0)"
-        >
-          Add to What happens here
-        </button>
-      </div>
+      <label class="room-card__label" :for="noteId">Playing notes</label>
       <UiInput
         :id="noteId"
         v-model="note"
@@ -554,28 +536,6 @@ defineExpose({
 .room-card__open > .room-card__stop {
   flex: none;
 }
-.room-card__notehead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.room-card__notehead button {
-  padding: 0;
-  border: 0;
-  color: var(--action);
-  background: transparent;
-  font: var(--weight-medium) var(--text-xs) / var(--leading-tight) var(--font-sans);
-  text-align: right;
-  cursor: pointer;
-}
-.room-card__notehead button:hover {
-  text-decoration: underline;
-}
-.room-card__notehead button:disabled {
-  color: var(--ink-disabled);
-  cursor: not-allowed;
-}
 /* A text grows with its words. Where the browser cannot do that, it keeps its rows and scrolls. */
 @supports (field-sizing: content) {
   .room-card__text.room-card__text {
@@ -680,8 +640,7 @@ defineExpose({
   font-size: var(--text-xs);
 }
 @media (pointer: coarse) {
-  .room-card__exits li,
-  .room-card__notehead button {
+  .room-card__exits li {
     min-height: var(--control-h-touch);
   }
 }

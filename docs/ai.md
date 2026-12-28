@@ -73,8 +73,7 @@ it in **Details…**, from Home's **Game actions** or the editor tab's **More ac
 
 In Create, **World map** opens a tab beside the running game. Click a room to name it, to write
 **What happens here** (what the agent builds) and to plan its exits. **Build this room** builds a
-planned one. Your own **Playing notes**, there or in Play, are not read by the agent. **Add to What
-happens here** moves a note to the text that it does read.
+planned one. Your own **Playing notes**, there or in Play, are not read by the agent.
 
 You can keep editing in Create while AI makes a room. Your changes and the room both go in. If both
 changed the same part, your version stays and the room waits. Undo your change and choose **Retry**,

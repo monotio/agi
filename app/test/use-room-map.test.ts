@@ -1222,19 +1222,6 @@ test("a built room that the hero never saw keeps what is typed for it after a lo
   assert.equal(map.unsavedText.value, 2);
 });
 
-test("a Playing note that is on its way is not added a second time", async (t) => {
-  const { map, project, plan } = await planHarness(t, { 2: { title: "Vault" } });
-  map.showTab(true);
-  map.setNote(2, "Try the lamp here");
-  const steps = () => project.history.capture().commits.length;
-  const before = steps();
-  await Promise.all([map.addNoteToRoom(2), map.addNoteToRoom(2)]);
-  assert.equal(plan()["2"]!.description, "Try the lamp here");
-  assert.equal(steps(), before + 1);
-  map.setNote(2, "Again");
-  assert.equal(await map.addNoteToRoom(2), true, "the next note goes in as usual");
-});
-
 test("a new room never takes the number of a room that LOGIC leads to", async (t) => {
   const { map, project, plan } = await planHarness(
     t,
@@ -1279,43 +1266,6 @@ test("a room keeps the name from its PICTURE when the plan gets its entry", asyn
   assert.equal(plan()["1"]!.title, "Meadow");
   assert.equal(plan()["1"]!.titleIsDefault, true, "nobody typed it, so the field stays empty");
   assert.equal(map.beginPlanEdit(1)!.title.draft, "");
-});
-
-test("a Playing note is added to What happens here as one step, and is empty then", async (t) => {
-  let status: "committed" | "refused" = "committed";
-  const { map, project, plan } = await planHarness(
-    t,
-    { 2: { title: "Vault", description: "Dark." }, 3: { title: "Attic" } },
-    { admit: async () => ({ ...COMMITTED, status }) },
-  );
-  map.showTab(true);
-  map.setNote(2, "Try the lamp here");
-  map.setNote(3, "Dusty");
-  const edit = map.beginPlanEdit(2)!;
-  const steps = () => project.history.capture().commits.length;
-  const before = steps();
-  assert.equal(await map.addNoteToRoom(2), true);
-  assert.equal(plan()["2"]!.description, "Dark.\nTry the lamp here");
-  assert.equal(steps(), before + 1);
-  assert.equal(map.noteFor(2), "");
-  map.syncPlanEdit(edit);
-  assert.equal(edit.brief.draft, "Dark.\nTry the lamp here");
-  await map.addNoteToRoom(3);
-  assert.equal(plan()["3"]!.description, "Dusty", "no empty line before the first text");
-
-  await project.submit({
-    proposal: project.model.propose(project.model.capture(), "Door", [
-      { key: "logic:1", content: "new.room(250); return;" },
-    ]),
-    label: "Door",
-    origin: "logic",
-    author: "creator",
-  });
-  await project.setRoomGeneration(true);
-  status = "refused";
-  map.setNote(2, "Ask the guard");
-  assert.equal(await map.addNoteToRoom(2), false);
-  assert.equal(map.noteFor(2), "Ask the guard", "a note stays until it is in the project");
 });
 
 test("a room that the game has without a plan is edited like any other", async (t) => {
@@ -1429,22 +1379,6 @@ test("a map edit that storage refuses stays in the project, which says so and tr
   free();
   await project.retry();
   assert.equal((await stored())[room!]!.title, "Tower");
-});
-
-test("a Playing note stays until storage has the room's text, and is not added twice", async (t) => {
-  const { map, project, plan } = await planHarness(t, { 2: { title: "Cellar" } });
-  map.showTab(true);
-  await project.flush();
-  map.setNote(2, "Try the lamp here");
-  const free = fillStorage(t);
-  await map.addNoteToRoom(2);
-  assert.equal(plan()["2"]!.description, "Try the lamp here");
-  assert.equal(map.noteFor(2), "Try the lamp here", "nothing else has it after a reload");
-  free();
-  await project.retry();
-  await map.addNoteToRoom(2);
-  assert.equal(plan()["2"]!.description, "Try the lamp here");
-  assert.equal(map.noteFor(2), "");
 });
 
 test("a text stays in its field when the project refuses the edit, and the map says that it is not saved", async (t) => {
