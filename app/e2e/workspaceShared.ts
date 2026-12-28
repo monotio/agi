@@ -33,7 +33,10 @@ export async function openStoredWorkspace(page: Page, title: string): Promise<vo
   await workspaceSaved(page);
 }
 
-/** Show the list of parts. On a phone it opens by itself only while no part is open. */
+/**
+ * Show the list of parts, with its rows in their places: a click on a row that moves is lost. On a
+ * phone the list opens by itself only while no part is open.
+ */
 export async function openParts(page: Page): Promise<void> {
   const parts = page.getByTestId("parts-list");
   if (page.viewportSize()!.width <= 600)
@@ -42,6 +45,7 @@ export async function openParts(page: Page): Promise<void> {
       await expect(parts).toBeVisible({ timeout: 1_000 });
     }).toPass({ timeout: FIRST_LOAD_BUDGET_MS });
   await expect(parts).toBeVisible({ timeout: FIRST_LOAD_BUDGET_MS });
+  await waitForPartRows(page);
 }
 
 // Analysis can insert PICTURE rows and wrap LOGIC labels, moving every row below them.
